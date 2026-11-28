@@ -94,7 +94,7 @@ jobs:
                   ref: ${{ steps.source.outputs.commit_sha }}
 
             - name: Install Nix
-              uses: cachix/install-nix-action@v31
+              uses: cachix/install-nix-action@v32
 
             - name: Build file-based Nix cache
               id: artifact
