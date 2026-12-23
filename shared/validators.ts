@@ -257,7 +257,7 @@ function parseStringArray(raw: unknown, maxLen: number): string[] | null {
     return out;
 }
 
-export function parseServerMessage(v: unknown): ServerMessage | null {
+function parseServerMessageInner(v: unknown): ServerMessage | null {
     if (!isRecord(v) || v.v !== PROTOCOL_VERSION || typeof v.type !== 'string') return null;
 
     if (v.type === 'welcome') {
@@ -322,6 +322,14 @@ export function parseServerMessage(v: unknown): ServerMessage | null {
         removedObjects,
         events
     };
+}
+
+export function parseServerMessage(v: unknown): ServerMessage | null {
+    try {
+        return parseServerMessageInner(v);
+    } catch {
+        return null;
+    }
 }
 
 export function isServerMessage(v: unknown): v is ServerMessage {

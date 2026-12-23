@@ -21,7 +21,7 @@ export function findOnlyMarkers(source) {
 }
 
 function collectFromDir(dir, out) {
-    for (const entry of readdirSync(dir).sort()) {
+    for (const entry of readdirSync(dir).toSorted()) {
         const full = resolve(dir, entry);
         if (statSync(full).isDirectory()) collectFromDir(full, out);
         else if (TEST_FILE_PATTERN.test(entry)) out.add(full);
@@ -36,7 +36,7 @@ export function collectTestFiles(args) {
         if (statSync(full).isDirectory()) collectFromDir(full, files);
         else files.add(full);
     }
-    return [...files].sort();
+    return [...files].toSorted();
 }
 
 export function main(argv = process.argv.slice(2)) {

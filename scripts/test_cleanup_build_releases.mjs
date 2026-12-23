@@ -44,7 +44,7 @@ test('cleanup sorts output deterministically regardless of input order', () => {
         { tagName: tagFor('6'), createdAt: daysAgo(80), isDraft: false }
     ];
     const a = planBuildReleaseCleanup({ releases: items, nowMs });
-    const b = planBuildReleaseCleanup({ releases: [...items].reverse(), nowMs });
+    const b = planBuildReleaseCleanup({ releases: items.toReversed(), nowMs });
     assert.deepEqual(a, b);
 });
 

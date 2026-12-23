@@ -105,6 +105,7 @@ export class GameScene extends Phaser.Scene {
         let slowed = false;
         for (const o of this.network.objects.values())
             if (o.type === 'oilPuddle' && Math.hypot(o.x - visual.x, o.y - visual.y) <= (o.radius ?? 0)) slowed = true;
+        this.localHero.applyPendingReconcile();
         this.localHero.predictor.advance(
             delta / 1000,
             { x: enabled ? this.inputManager.moveX : 0, y: enabled ? this.inputManager.moveY : 0 },
@@ -142,7 +143,7 @@ export class GameScene extends Phaser.Scene {
             this.lastPlayerId = self.id;
             this.localHero.snapTo(self.x, self.y);
         }
-        this.localHero.applyServerState(self, 0);
+        this.localHero.applyServerState(self, this.network.getSnapshotServerAgeMs());
         this.inputManager.syncWeaponId(self.weaponId);
         const nextColliders: ColliderShape[] = [];
         for (const o of msg.objects) {

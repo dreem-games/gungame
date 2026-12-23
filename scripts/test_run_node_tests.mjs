@@ -10,13 +10,16 @@ import { findOnlyMarkers } from './run_node_tests.mjs';
 const RUNNER = new URL('./run_node_tests.mjs', import.meta.url).pathname;
 
 test('findOnlyMarkers detects focused test/it/describe calls and ignores // comments', () => {
+    const tOnly = `test${'.only'}`;
+    const iOnly = `it${'.only'}`;
+    const dOnly = `describe${'.only'}`;
     const code = [
         "test('ok', () => {});",
-        'test' + '.only("bad", () => {});',
-        'it' + '.only ("bad2", () => {});',
-        'describe' + '.only("bad3", () => {});',
-        '// ' + 'test' + '.only("commented", () => {});',
-        '   // ' + 'describe' + '.only("also commented", () => {});'
+        `${tOnly}("bad", () => {});`,
+        `${iOnly} ("bad2", () => {});`,
+        `${dOnly}("bad3", () => {});`,
+        `// ${tOnly}("commented", () => {});`,
+        `   // ${dOnly}("also commented", () => {});`
     ].join('\n');
     const markers = findOnlyMarkers(code);
     assert.equal(markers.length, 3);
@@ -36,10 +39,8 @@ test('runner rejects .only in files before running any tests', () => {
     const dir = mkdtempSync(join(tmpdir(), 'runner-only-'));
     try {
         mkdirSync(join(dir, 'sub'));
-        writeFileSync(
-            join(dir, 'sub', 'a.test.mjs'),
-            "import test from 'node:test';\n" + 'test' + ".only('x', () => {});\n"
-        );
+        const tOnly = `test${'.only'}`;
+        writeFileSync(join(dir, 'sub', 'a.test.mjs'), `import test from 'node:test';\n${tOnly}('x', () => {});\n`);
         writeFileSync(join(dir, 'sentinel.txt'), 'untouched');
         const result = spawnSync(process.execPath, [RUNNER, dir], { encoding: 'utf8' });
         assert.notEqual(result.status, 0);

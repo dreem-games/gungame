@@ -379,6 +379,7 @@ export class World {
             wantWeapon: null
         };
         this.players.set(id, player);
+        if (options.connected === false) this.setConnected(player, false);
         return player;
     }
 
@@ -759,7 +760,7 @@ export class World {
         this.stepBullets(dtSeconds, time, prevPositions);
         this.processExplosions(time);
 
-        for (const obj of [...this.worldObjects.values()]) {
+        for (const obj of Array.from(this.worldObjects.values())) {
             if (obj.type === 'oilTank' && obj.health <= 0) this.ruptureQueue.add(obj.id);
         }
         if (this.ruptureQueue.size > 0) {
@@ -806,7 +807,7 @@ export class World {
             .map((p) => makeCircleShape(`player:${p.id}`, p.body.position.x, p.body.position.y, PLAYER_RADIUS));
         const allShapes = [...activeShapes, ...playerShapes];
 
-        for (const [templateId, entry] of [...this.respawning.entries()]) {
+        for (const [templateId, entry] of Array.from(this.respawning.entries())) {
             if (nowMs + EPS_MS < entry.respawnAtMs) continue;
             const occupied = this.spotOccupied(entry.template, allShapes);
             if (!occupied) {
@@ -862,7 +863,7 @@ export class World {
     }
 
     private stepBullets(dtSeconds: number, nowMs: number, prevPositions: Map<number, { x: number; y: number }>): void {
-        for (const bullet of [...this.projectiles.values()]) {
+        for (const bullet of Array.from(this.projectiles.values())) {
             if (!this.projectiles.has(bullet.id)) continue;
             const nx = bullet.x + bullet.dirX * bullet.speedPxPerSec * dtSeconds;
             const ny = bullet.y + bullet.dirY * bullet.speedPxPerSec * dtSeconds;
@@ -1017,7 +1018,7 @@ export class World {
             radius: EXPLOSION_VISUAL_RADIUS
         });
 
-        for (const obj of [...this.worldObjects.values()]) {
+        for (const obj of Array.from(this.worldObjects.values())) {
             if (!obj.inWorld || obj.id === id) continue;
             const dx = obj.body.position.x - center.x;
             const dy = obj.body.position.y - center.y;
@@ -1048,7 +1049,7 @@ export class World {
             }
         }
 
-        for (const player of [...this.players.values()]) {
+        for (const player of Array.from(this.players.values())) {
             if (!player.connected || player.isDead || !player.inWorld) continue;
             const dx = player.body.position.x - center.x;
             const dy = player.body.position.y - center.y;
@@ -1072,7 +1073,7 @@ export class World {
         const id = tank.id;
         this.destroyObjectWithRespawn(tank, nowMs);
         const prefix = `${id}-puddle-`;
-        for (const key of [...this.puddles.keys()]) {
+        for (const key of Array.from(this.puddles.keys())) {
             if (key.startsWith(prefix)) this.puddles.delete(key);
         }
         for (let i = 0; i <= OIL_PUDDLE_RING_COUNT; i++) {
@@ -1103,8 +1104,8 @@ export class World {
             id: player.id,
             x: r1(player.body.position.x),
             y: r1(player.body.position.y),
-            vx: player.connected && !player.isDead ? r1(player.body.velocity.x * 60) : 0,
-            vy: player.connected && !player.isDead ? r1(player.body.velocity.y * 60) : 0,
+            vx: player.connected && !player.isDead ? Math.round(player.body.velocity.x * 60) : 0,
+            vy: player.connected && !player.isDead ? Math.round(player.body.velocity.y * 60) : 0,
             rotation: Math.round((player.isDead ? player.corpseRotation : player.body.angle) * 1000) / 1000,
             hp: player.hp,
             isDead: player.isDead,
@@ -1140,8 +1141,8 @@ export class World {
                 type: obj.type as ObjectType,
                 x: r1(obj.body.position.x),
                 y: r1(obj.body.position.y),
-                vx: obj.body.isStatic ? 0 : r1(obj.body.velocity.x * 60),
-                vy: obj.body.isStatic ? 0 : r1(obj.body.velocity.y * 60),
+                vx: obj.body.isStatic ? 0 : Math.round(obj.body.velocity.x * 60),
+                vy: obj.body.isStatic ? 0 : Math.round(obj.body.velocity.y * 60),
                 rotation: Math.round(obj.body.angle * 1000) / 1000
             });
         }
@@ -1151,8 +1152,8 @@ export class World {
                 type: 'projectile',
                 x: r1(bullet.x),
                 y: r1(bullet.y),
-                vx: r1(bullet.dirX * bullet.speedPxPerSec),
-                vy: r1(bullet.dirY * bullet.speedPxPerSec),
+                vx: Math.round(bullet.dirX * bullet.speedPxPerSec),
+                vy: Math.round(bullet.dirY * bullet.speedPxPerSec),
                 rotation: r1(Math.atan2(bullet.dirY, bullet.dirX))
             });
         }

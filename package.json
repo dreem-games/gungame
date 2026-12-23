@@ -17,7 +17,7 @@
         "server": "node server/main.ts",
         "test:e2e": "playwright test",
         "test:integration": "node scripts/run_node_tests.mjs tests/integration",
-        "test:load": "node scripts/run_node_tests.mjs tests/load",
+        "test:load": "node scripts/run_node_tests.mjs tests/load/combat-load.test.ts && node scripts/run_node_tests.mjs tests/load/mutants.test.ts",
         "test:release": "node scripts/run_node_tests.mjs scripts/test_publish_release.mjs scripts/test_verify_release_manifest.mjs scripts/test_build_script.mjs scripts/test_cleanup_build_releases.mjs scripts/test_run_node_tests.mjs",
         "test:unit": "node scripts/run_node_tests.mjs tests/unit",
         "typecheck": "tsc --noEmit"

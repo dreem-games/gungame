@@ -1,0 +1,293 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+    BARREL_RADIUS,
+    BULLET_RADIUS,
+    OIL_TANK_RADIUS,
+    PLAYER_RADIUS,
+    WALL_THICKNESS,
+    WORLD_SIZE
+} from '../../../shared/constants.ts';
+import {
+    borderWallShapes,
+    bulletSpawnPoint,
+    castRay,
+    colliderFromState,
+    collidersOverlap,
+    laserEndpoint,
+    makeBoxShape,
+    makeCircleShape,
+    muzzlePosition,
+    playerCollider,
+    resolveCircle,
+    segmentBoxT,
+    segmentCircleT
+} from '../../../shared/geometry.ts';
+import type { ColliderShape } from '../../../shared/geometry.ts';
+import { mulberry32 } from '../../../shared/rng.ts';
+
+test('segmentBoxT: попадание в торец и в грань с точной долей пути t', () => {
+    assert.equal(segmentBoxT(-100, 0, 100, 0, 0, 0, 50, 20, 0), 0.25);
+    assert.equal(segmentBoxT(0, 100, 0, -100, 0, 0, 50, 20, 0), 0.4);
+    // Отрезок заканчивается до стены — промах.
+    assert.equal(segmentBoxT(-100, 0, -60, 0, 0, 0, 50, 20, 0), null);
+});
+
+test('segmentBoxT: OBB повёрнут на angle ≠ 0 — угол и грань считаются в локальной системе', () => {
+    const angle = Math.PI / 4;
+    const c = Math.cos(angle);
+    const s = Math.sin(angle);
+    const toWorld = (lx: number, ly: number) => ({ x: lx * c - ly * s, y: lx * s + ly * c });
+    // Луч через локальный угол (40, 10): из (120, 30) в (-40, -30), вход ровно на 0.5 пути.
+    const from = toWorld(120, 30);
+    const to = toWorld(-40, -30);
+    const tCorner = segmentBoxT(from.x, from.y, to.x, to.y, 0, 0, 40, 10, 0, angle);
+    assert.ok(tCorner !== null);
+    assert.ok(Math.abs(tCorner - 0.5) < 1e-9, `corner t=${tCorner}`);
+    // Тот же луч против AABB (angle=0) дал бы другую точку входа — проверяем, что поворот учитывается.
+    const tAabb = segmentBoxT(from.x, from.y, to.x, to.y, 0, 0, 40, 10, 0, 0);
+    assert.ok(tAabb !== null && Math.abs(tAabb - tCorner) > 0.05);
+});
+
+test('segmentBoxT: старт внутри даёт t=0, промах на 0.5px учитывает pad, pad=0 касается грани точно', () => {
+    assert.equal(segmentBoxT(0, 0, 10, 0, 0, 0, 50, 20, 0), 0);
+    assert.equal(segmentBoxT(52, 0, 80, 0, 0, 0, 50, 20, 4), 0);
+    // Грань y=20, pad=4 -> эффективная граница y=24. При y=24.5 промах на 0.5px, при y=24 касание.
+    assert.equal(segmentBoxT(-100, 24.5, 100, 24.5, 0, 0, 50, 20, BULLET_RADIUS), null);
+    assert.ok(segmentBoxT(-100, 24, 100, 24, 0, 0, 50, 20, BULLET_RADIUS) !== null);
+    assert.equal(segmentBoxT(-100, 20.5, 100, 20.5, 0, 0, 50, 20, 0), null);
+    assert.ok(segmentBoxT(-100, 20, 100, 20, 0, 0, 50, 20, 0) !== null);
+});
+
+test('segmentCircleT: попадание, pad через radiusPlusPad, старт внутри и промах на 0.5px', () => {
+    assert.ok(Math.abs((segmentCircleT(-100, 0, 100, 0, 0, 0, 20) ?? -1) - 0.4) < 1e-12);
+    assert.ok(Math.abs((segmentCircleT(-100, 0, 100, 0, 0, 0, 24) ?? -1) - 0.38) < 1e-12);
+    assert.equal(segmentCircleT(0, 0, 50, 0, 0, 0, 20), 0);
+    assert.equal(segmentCircleT(10, 0, 50, 0, 0, 0, 20), 0);
+    assert.equal(segmentCircleT(-100, 24.5, 100, 24.5, 0, 0, 20 + BULLET_RADIUS), null);
+    // Касание дискриминантом 0.
+    const tangent = segmentCircleT(-100, 20, 100, 20, 0, 0, 20);
+    assert.ok(tangent !== null && Math.abs(tangent - 0.5) < 1e-9);
+});
+
+test('castRay: ближайшее препятствие и независимость от порядка элементов массива', () => {
+    const farBox = makeBoxShape('far', 1600, 1000, 64, 64);
+    const nearBox = makeBoxShape('near', 1200, 1000, 32, 32);
+    const midCircle = makeCircleShape('mid', 1400, 1000, 30);
+    const base = castRay(1000, 1000, 1, 0, 3000, [farBox, midCircle, nearBox]);
+    assert.equal(base.hit?.id, 'near');
+    assert.ok(Math.abs(base.dist - 168) < 1e-9); // 1200 - 32 - 1000
+
+    const rng = mulberry32(99);
+    const shapes = [farBox, midCircle, nearBox];
+    for (let iter = 0; iter < 20; iter++) {
+        for (let i = shapes.length - 1; i > 0; i--) {
+            const j = Math.floor(rng() * (i + 1));
+            const tmp = shapes[i];
+            shapes[i] = shapes[j];
+            shapes[j] = tmp;
+        }
+        const r = castRay(1000, 1000, 5, 0, 3000, shapes);
+        assert.equal(r.hit?.id, base.hit?.id);
+        assert.ok(Math.abs(r.dist - base.dist) < 1e-9);
+        assert.ok(Math.abs(r.x - base.x) < 1e-9 && Math.abs(r.y - base.y) < 1e-9);
+    }
+});
+
+test('castRay: при одинаковом t выбор детерминирован по id, свободный путь даёт dist == maxDist и hit=null', () => {
+    const a = makeBoxShape('a-shape', 1200, 1000, 50, 50);
+    const b = makeBoxShape('b-shape', 1200, 1000, 50, 50);
+    const r1 = castRay(1000, 1000, 1, 0, 500, [a, b]);
+    const r2 = castRay(1000, 1000, 1, 0, 500, [b, a]);
+    assert.equal(r1.hit?.id, 'a-shape');
+    assert.equal(r2.hit?.id, 'a-shape');
+
+    const free = castRay(3000, 3000, 6, 8, 500, [], 0);
+    assert.equal(free.dist, 500);
+    assert.equal(free.hit, null);
+    assert.ok(Math.abs(free.x - 3300) < 1e-9 && Math.abs(free.y - 3400) < 1e-9);
+});
+
+test('castRay: внутренние грани полос [0..128] и [worldSize-128..worldSize] бьются при пустом shapes', () => {
+    const mid = WORLD_SIZE / 2;
+    const cases: Array<{ dx: number; dy: number; id: string; x: number; y: number }> = [
+        { dx: -1, dy: 0, id: 'border-left', x: WALL_THICKNESS, y: mid },
+        { dx: 1, dy: 0, id: 'border-right', x: WORLD_SIZE - WALL_THICKNESS, y: mid },
+        { dx: 0, dy: -1, id: 'border-top', x: mid, y: WALL_THICKNESS },
+        { dx: 0, dy: 1, id: 'border-bottom', x: mid, y: WORLD_SIZE - WALL_THICKNESS }
+    ];
+    for (const c of cases) {
+        const hit = castRay(mid, mid, c.dx, c.dy, 10000, [], 0);
+        assert.equal(hit.hit?.id, c.id);
+        assert.ok(Math.abs(hit.x - c.x) < 1e-9 && Math.abs(hit.y - c.y) < 1e-9);
+        assert.ok(Math.abs(hit.dist - Math.hypot(c.x - mid, c.y - mid)) < 1e-9);
+    }
+});
+
+test('Лазер (pad=0) заканчивается на ближней грани препятствий, лужи и копоть луч не держат', () => {
+    // pad=0 бьёт ровно в грань x=-50, pad=4 останавливается на 4px раньше.
+    const withLaserPad = castRay(-100, 0, 1, 0, 500, [makeBoxShape('w', 0, 0, 50, 50, 0)], 0);
+    const withBulletPad = castRay(-100, 0, 1, 0, 500, [makeBoxShape('w', 0, 0, 50, 50, 0)], BULLET_RADIUS);
+    assert.ok(Math.abs(withLaserPad.dist - 50) < 1e-9);
+    assert.ok(Math.abs(withBulletPad.dist - 46) < 1e-9);
+
+    const obstacleSpecs = [
+        { type: 'box', expectedHalf: 64 },
+        { type: 'barrel', expectedHalf: BARREL_RADIUS },
+        { type: 'oilTank', expectedHalf: OIL_TANK_RADIUS },
+        { type: 'thinWall', expectedHalf: 16 }
+    ];
+    for (const item of obstacleSpecs) {
+        const shape = colliderFromState({ id: 'o', type: item.type, x: 1500, y: 1000, rotation: 0 });
+        assert.ok(shape !== null);
+        const end = laserEndpoint(1000, 1000, 0, 2000, [shape]);
+        assert.ok(Math.abs(end.x - (1500 - item.expectedHalf)) < 1e-9, `${item.type} laser end x=${end.x}`);
+    }
+
+    const nonObstacles = ['oilPuddle', 'scorch', 'projectile'].map((type) =>
+        colliderFromState({ id: type, type, x: 1200, y: 1000, rotation: 0, radius: 420 })
+    );
+    assert.equal(nonObstacles.length, 3);
+    for (const item of nonObstacles) assert.equal(item, null);
+    const shapes = nonObstacles.filter((s): s is ColliderShape => s !== null);
+    const clearLaser = laserEndpoint(1000, 1000, 0, 2000, shapes);
+    assert.ok(Math.abs(clearLaser.x - 3000) < 1e-9 && Math.abs(clearLaser.y - 1000) < 1e-9);
+});
+
+test('collidersOverlap: box/box, circle/box, circle/circle и повёрнутые OBB (не AABB)', () => {
+    const a = makeBoxShape('a', 0, 0, 50, 50, 0);
+    assert.equal(collidersOverlap(a, makeBoxShape('b', 90, 0, 50, 50, 0), 0), true);
+    assert.equal(collidersOverlap(a, makeBoxShape('b', 110, 0, 50, 50, 0), 0), false);
+    assert.equal(collidersOverlap(a, makeBoxShape('b', 110, 0, 50, 50, 0), 15), true);
+    assert.equal(collidersOverlap(a, makeCircleShape('c', 70, 0, 25), 0), true);
+    assert.equal(collidersOverlap(a, makeCircleShape('c', 80, 0, 25), 0), false);
+    assert.equal(collidersOverlap(makeCircleShape('c1', 0, 0, 30), makeCircleShape('c2', 55, 0, 30), 0), true);
+
+    // Два повёрнутых на 45° бруска: AABB пересекаются, но OBB нет.
+    const angle = Math.PI / 4;
+    const barA = makeBoxShape('barA', 0, 0, 100, 10, angle);
+    const barB = makeBoxShape('barB', -35.35533905932738, 35.35533905932738, 100, 10, angle);
+    assert.equal(collidersOverlap(barA, barB, 0), false);
+    assert.equal(collidersOverlap(barA, barB, 35), true);
+    // Sanity: их мировые AABB при этом пересекаются.
+    const aabbHalf = 100 * Math.cos(angle) + 10 * Math.sin(angle);
+    assert.ok(Math.abs(barA.x - barB.x) < aabbHalf * 2 && Math.abs(barA.y - barB.y) < aabbHalf * 2);
+});
+
+test('resolveCircle: выталкивание из box, круга, углов мира с остаточным перекрытием < 0.5px и без NaN при d=0', () => {
+    const radius = PLAYER_RADIUS;
+    const box = makeBoxShape('box', 500, 500, 64, 64, 0.37);
+    const circle = makeCircleShape('circle', 900, 900, 64);
+
+    for (const start of [
+        { x: 500, y: 500 },
+        { x: 470, y: 480 },
+        { x: 450, y: 540 }
+    ]) {
+        const r = resolveCircle(start.x, start.y, radius, [box]);
+        assert.equal(collidersOverlap(makeCircleShape('p', r.x, r.y, radius - 0.5), box, 0), false);
+    }
+
+    // Точное совпадение центра с кругом (d = 0): детерминированно и без NaN.
+    const c0 = resolveCircle(900, 900, radius, [circle]);
+    const c0Again = resolveCircle(900, 900, radius, [circle]);
+    assert.deepEqual(c0, c0Again);
+    assert.ok(Number.isFinite(c0.x) && Number.isFinite(c0.y));
+    assert.equal(collidersOverlap(makeCircleShape('p', c0.x, c0.y, radius - 0.5), circle, 0), false);
+
+    // Углы арены: центр попадает в [128+r, worldSize-128-r], перекрытия полос стен 0.
+    const minB = WALL_THICKNESS + radius;
+    const maxB = WORLD_SIZE - WALL_THICKNESS - radius;
+    const walls = borderWallShapes();
+    for (const corner of [
+        { x: 0, y: 0 },
+        { x: WORLD_SIZE, y: 0 },
+        { x: 0, y: WORLD_SIZE },
+        { x: WORLD_SIZE, y: WORLD_SIZE }
+    ]) {
+        const r = resolveCircle(corner.x, corner.y, radius, [], WORLD_SIZE);
+        assert.ok(r.x >= minB - 1e-9 && r.x <= maxB + 1e-9 && r.y >= minB - 1e-9 && r.y <= maxB + 1e-9);
+        for (const w of walls) {
+            assert.equal(collidersOverlap(makeCircleShape('p', r.x, r.y, radius), w, 0), false);
+        }
+    }
+
+    // ≥200 случайных позиций вокруг граней и углов OBB.
+    const rng = mulberry32(1234);
+    for (let i = 0; i < 240; i++) {
+        const x = 500 + (rng() - 0.5) * 200;
+        const y = 500 + (rng() - 0.5) * 200;
+        const r = resolveCircle(x, y, radius, [box, circle], WORLD_SIZE);
+        assert.ok(Number.isFinite(r.x) && Number.isFinite(r.y));
+        assert.equal(collidersOverlap(makeCircleShape('p', r.x, r.y, radius - 0.5), box, 0), false);
+        assert.equal(collidersOverlap(makeCircleShape('p', r.x, r.y, radius - 0.5), circle, 0), false);
+    }
+});
+
+test('muzzlePosition: локальная точка (170, 36), инвариант радиуса и поворота на +π/2', () => {
+    const p0 = muzzlePosition(100, 200, 0);
+    assert.deepEqual(p0, { x: 270, y: 236 });
+    const radius = Math.hypot(170, 36);
+    for (let k = 0; k < 64; k++) {
+        const angle = -Math.PI + (k * 2 * Math.PI) / 64;
+        const m = muzzlePosition(100, 200, angle);
+        assert.ok(Math.abs(Math.hypot(m.x - 100, m.y - 200) - radius) < 1e-9);
+        const m90 = muzzlePosition(100, 200, angle + Math.PI / 2);
+        // Вектор смещения при +π/2 поворачивается ровно на +π/2.
+        const rx = -(m.y - 200);
+        const ry = m.x - 100;
+        assert.ok(Math.abs(m90.x - 100 - rx) < 1e-9 && Math.abs(m90.y - 200 - ry) < 1e-9);
+    }
+});
+
+test('bulletSpawnPoint: сетка 30..1000 — S никогда внутри стены с BULLET_RADIUS и не за ближней гранью на P→M', () => {
+    const wallHalf = 16;
+    let checked = 0;
+    for (let d = 30; d <= 1000; d += 2) {
+        for (let k = 0; k < 16; k++) {
+            const angle = (k * 2 * Math.PI) / 16;
+            const m = muzzlePosition(0, 0, angle);
+            const pmLen = Math.hypot(m.x, m.y);
+            const ux = m.x / pmLen;
+            const uy = m.y / pmLen;
+            // Центр стены на прямой P→M на расстоянии d от игрока; стена осевая (0 или π/2).
+            const wx = ux * d;
+            const wy = uy * d;
+            const wallAngle = k % 2 === 0 ? 0 : Math.PI / 2;
+            const wall = makeBoxShape('seg', wx, wy, wallHalf, wallHalf, wallAngle);
+
+            const s = bulletSpawnPoint(0, 0, angle, [wall]);
+            assert.equal(
+                collidersOverlap(makeCircleShape('s', s.x, s.y, BULLET_RADIUS), wall, -0.5),
+                false,
+                `S inside wall at d=${d}, angle=${angle}`
+            );
+
+            const ray = castRay(0, 0, m.x, m.y, pmLen, [wall], 0);
+            if (ray.hit !== null && ray.dist < pmLen) {
+                // Ближайшая грань стены по оси P→M (минимум проекции четырёх углов OBB).
+                let nearFaceProj = Number.POSITIVE_INFINITY;
+                for (const cx of [-wallHalf, wallHalf]) {
+                    for (const cy of [-wallHalf, wallHalf]) {
+                        const rx = cx * Math.cos(wallAngle) - cy * Math.sin(wallAngle);
+                        const ry = cx * Math.sin(wallAngle) + cy * Math.cos(wallAngle);
+                        nearFaceProj = Math.min(nearFaceProj, (wx + rx) * ux + (wy + ry) * uy);
+                    }
+                }
+                const sProj = s.x * ux + s.y * uy;
+                assert.ok(sProj <= nearFaceProj + 1e-6, `S past near face: sProj=${sProj}, near=${nearFaceProj}`);
+            }
+            checked++;
+        }
+    }
+    assert.equal(checked, 486 * 16);
+});
+
+test('playerCollider использует PLAYER_RADIUS для сетевой геометрии', () => {
+    const c = playerCollider('p1', 10, 20);
+    assert.equal(c.kind, 'circle');
+    assert.equal(c.r, PLAYER_RADIUS);
+    assert.equal(c.x, 10);
+    assert.equal(c.y, 20);
+});

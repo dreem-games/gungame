@@ -19,8 +19,8 @@ function isPlainObject(v) {
 
 function assertExactKeys(obj, expectedKeys, label) {
     if (!isPlainObject(obj)) throw new Error(`${label} must be an object`);
-    const keys = Object.keys(obj).sort();
-    const expected = [...expectedKeys].sort();
+    const keys = Object.keys(obj).toSorted();
+    const expected = Array.from(expectedKeys).toSorted();
     if (keys.length !== expected.length || keys.some((k, i) => k !== expected[i])) {
         throw new Error(`${label} has unexpected keys: ${keys.join(', ')}`);
     }

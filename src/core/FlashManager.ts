@@ -14,6 +14,7 @@ type FlashSlot = {
     texture: Phaser.Textures.CanvasTexture;
     ctx: CanvasRenderingContext2D;
     sprite: Phaser.GameObjects.Sprite;
+    dirty: boolean;
 };
 export type OccluderProvider = (cx: number, cy: number, radius: number) => readonly ColliderShape[];
 
@@ -24,6 +25,8 @@ export class FlashManager {
     private readonly slots: FlashSlot[] = [];
     private counter = 0;
     private destroyed = false;
+    private refreshScheduled = false;
+    private readonly dirtySlots: FlashSlot[] = [];
 
     constructor(scene: Phaser.Scene, getOccluders: OccluderProvider) {
         this.scene = scene;
@@ -38,7 +41,7 @@ export class FlashManager {
                 .setName('muzzleFlash')
                 .setDepth(10)
                 .setVisible(false);
-            this.slots.push({ texture, ctx: texture.context, sprite });
+            this.slots.push({ texture, ctx: texture.context, sprite, dirty: false });
         }
         scene.events.on('shutdown', this.destroy, this);
     }
@@ -47,7 +50,13 @@ export class FlashManager {
         if (this.destroyed || radius <= 0) return;
         const slot = this.slots[this.counter++ % this.slots.length];
         const { ctx } = slot;
-        const occluders = this.getOccluders(x, y, radius);
+        const reach = radius + 200;
+        const occluders = this.getOccluders(x, y, radius).filter((o) => {
+            const dx = o.x - x;
+            const dy = o.y - y;
+            const r = reach + (o.kind === 'box' ? Math.hypot(o.halfW, o.halfH) : o.r);
+            return dx * dx + dy * dy <= r * r;
+        });
         const scale = HALF / radius;
 
         ctx.save();
@@ -71,7 +80,7 @@ export class FlashManager {
         ctx.fillRect(0, 0, SIZE, SIZE);
         ctx.restore();
 
-        slot.texture.refresh();
+        this.scheduleRefresh(slot);
         this.scene.tweens.killTweensOf(slot.sprite);
         slot.sprite
             .setPosition(x, y)
@@ -88,6 +97,25 @@ export class FlashManager {
                 if (!this.destroyed) slot.sprite.setVisible(false).setActive(false);
             }
         });
+    }
+
+    private scheduleRefresh(slot: FlashSlot): void {
+        if (!slot.dirty) {
+            slot.dirty = true;
+            this.dirtySlots.push(slot);
+        }
+        if (!this.refreshScheduled) {
+            this.refreshScheduled = true;
+            queueMicrotask(() => {
+                this.refreshScheduled = false;
+                const dirty = this.dirtySlots.splice(0);
+                if (this.destroyed) return;
+                for (const item of dirty) {
+                    item.dirty = false;
+                    if (this.scene.textures.exists(item.texture.key)) item.texture.refresh();
+                }
+            });
+        }
     }
 
     destroy(): void {

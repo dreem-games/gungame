@@ -73,8 +73,9 @@ export class NetworkManager {
     private readonly viewRadius: number | undefined;
     private reconnectTimer: unknown = null;
     private backoffIndex = 0;
-    private lastManualRetryMs = -Infinity;
+    private serverFullThrottleUntilMs = 0;
     private clockOffsetMs: number | null = null;
+    private lastServerTimeMs = 0;
     private lastSnapshotLocalMs = 0;
     private seq = 0;
     private destroyed = false;
@@ -100,6 +101,10 @@ export class NetworkManager {
 
     isReady = (): boolean => this.ws !== null && this.ws.readyState === WS_OPEN && this.welcomedSocket === this.ws;
     getNowMs = (): number => this.now();
+    getSnapshotServerAgeMs = (): number =>
+        this.clockOffsetMs === null
+            ? 0
+            : Math.min(100, Math.max(0, this.now() + this.clockOffsetMs - this.lastServerTimeMs));
     getVisibleObjects = (): ObjectState[] => [...this.objects.values()];
     getSnapshotAgeMs = (): number =>
         this.lastSnapshotLocalMs > 0 ? Math.max(0, this.now() - this.lastSnapshotLocalMs) : 0;
@@ -151,6 +156,7 @@ export class NetworkManager {
                 this.clearStoredToken();
                 this.setState(ev.code === 4001 ? 'replaced' : 'version-mismatch');
             } else if (ev.code === 1013) {
+                this.serverFullThrottleUntilMs = this.now() + MANUAL_RETRY_MIN_INTERVAL_MS;
                 this.setState('server-full');
                 this.scheduleReconnect(Math.max(SERVER_FULL_RETRY_MS, BACKOFF_MS[this.backoffIndex]));
             } else {
@@ -164,6 +170,7 @@ export class NetworkManager {
     private handleWelcome(socket: WebSocketLike, id: string, token: string): void {
         if (socket !== this.ws || this.welcomedSocket === socket) return;
         this.welcomedSocket = socket;
+        this.serverFullThrottleUntilMs = 0;
         this.playerId = id;
         this.sessionToken = token;
         this.welcomeCount += 1;
@@ -191,10 +198,11 @@ export class NetworkManager {
             this.clockOffsetMs === null ? offset : this.clockOffsetMs + (offset - this.clockOffsetMs) * 0.1;
         this.lastSnapshotLocalMs = nowMs;
         this.self = msg.self;
+        this.lastServerTimeMs = msg.serverTimeMs;
 
         if (msg.baseline) {
             const ids = new Set(msg.objects.map((o) => o.id));
-            for (const id of [...this.objects.keys()]) if (!ids.has(id)) this.objects.delete(id);
+            for (const id of Array.from(this.objects.keys())) if (!ids.has(id)) this.objects.delete(id);
         }
         for (const id of msg.removedObjects) this.objects.delete(id);
         for (const obj of msg.objects) this.objects.set(obj.id, obj);
@@ -258,9 +266,10 @@ export class NetworkManager {
         if (this.destroyed || this.connectionState === 'replaced' || this.connectionState === 'version-mismatch')
             return false;
         const nowMs = this.now();
-        if (this.connectionState === 'server-full' && nowMs - this.lastManualRetryMs < MANUAL_RETRY_MIN_INTERVAL_MS)
-            return false;
-        this.lastManualRetryMs = nowMs;
+        if (nowMs < this.serverFullThrottleUntilMs) return false;
+        if (this.connectionState === 'server-full') {
+            this.serverFullThrottleUntilMs = nowMs + MANUAL_RETRY_MIN_INTERVAL_MS;
+        }
         this.backoffIndex = 0;
         this.setState(this.welcomeCount > 0 ? 'reconnecting' : 'connecting');
         this.openSocket();

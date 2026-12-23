@@ -1,0 +1,633 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { INTERP_DELAY_MS } from '../../../shared/constants.ts';
+import type { ObjectState, PlayerState, SelfState, SnapshotMessage } from '../../../shared/protocol.ts';
+import { createMemoryStorage, TOKEN_STORAGE_KEY } from '../../../shared/sessionEnv.ts';
+import type { TokenStorage } from '../../../shared/sessionEnv.ts';
+import type { WeaponId } from '../../../shared/weapons.ts';
+import type { WebSocketLike } from '../../../src/core/NetworkManager.ts';
+
+import { loadSrcModule } from './srcModuleLoader.ts';
+
+const netModule =
+    await loadSrcModule<typeof import('../../../src/core/NetworkManager.ts')>('src/core/NetworkManager.ts');
+const { NetworkManager, SERVER_FULL_RETRY_MS, MANUAL_RETRY_MIN_INTERVAL_MS } = netModule;
+
+class FakeWebSocket implements WebSocketLike {
+    readyState = 0;
+    onopen: ((ev?: unknown) => void) | null = null;
+    onmessage: ((ev: { data: unknown }) => void) | null = null;
+    onclose: ((ev: { code: number; reason?: string }) => void) | null = null;
+    onerror: ((ev?: unknown) => void) | null = null;
+
+    readonly url: string;
+    readonly sent: string[] = [];
+    readonly closeCalls: Array<{ code?: number; reason?: string }> = [];
+
+    constructor(url: string) {
+        this.url = url;
+    }
+
+    open(): void {
+        if (this.readyState !== 0) return;
+        this.readyState = 1;
+        this.onopen?.({ type: 'open' });
+    }
+
+    send(data: string): void {
+        if (this.readyState !== 1) throw new Error('FakeWebSocket.send on non-OPEN socket');
+        this.sent.push(data);
+    }
+
+    close(code?: number, reason?: string): void {
+        if (this.readyState === 3) return;
+        this.readyState = 3;
+        this.closeCalls.push({ code, reason });
+        this.onclose?.({ code: code ?? 1000, reason });
+    }
+
+    serverClose(code: number, reason = ''): void {
+        if (this.readyState === 3) return;
+        this.readyState = 3;
+        this.onclose?.({ code, reason });
+    }
+
+    receive(payload: unknown): void {
+        const data = typeof payload === 'string' ? payload : JSON.stringify(payload);
+        this.onmessage?.({ data });
+    }
+
+    lastSentJson(): Record<string, unknown> {
+        assert.ok(this.sent.length > 0, 'ожидалось хотя бы одно отправленное сообщение');
+        return JSON.parse(this.sent[this.sent.length - 1]) as Record<string, unknown>;
+    }
+}
+
+type TimerTask = { dueMs: number; seq: number; cb: () => void };
+
+class FakeTimers {
+    nowMs = 0;
+    private nextId = 1;
+    private tasks = new Map<number, TimerTask>();
+
+    setTimer = (cb: () => void, ms: number): unknown => {
+        const id = this.nextId++;
+        this.tasks.set(id, { dueMs: this.nowMs + Math.max(0, ms), seq: id, cb });
+        return id;
+    };
+
+    clearTimer = (handle: unknown): void => {
+        this.tasks.delete(handle as number);
+    };
+
+    pendingCount(): number {
+        return this.tasks.size;
+    }
+
+    advance(ms: number): void {
+        const target = this.nowMs + ms;
+        for (;;) {
+            let bestId: number | null = null;
+            let best: TimerTask | null = null;
+            for (const [id, task] of this.tasks) {
+                if (task.dueMs > target + 1e-9) continue;
+                if (
+                    !best ||
+                    task.dueMs < best.dueMs - 1e-9 ||
+                    (Math.abs(task.dueMs - best.dueMs) <= 1e-9 && task.seq < best.seq)
+                ) {
+                    best = task;
+                    bestId = id;
+                }
+            }
+            if (!best || bestId === null) break;
+            this.tasks.delete(bestId);
+            if (best.dueMs > this.nowMs) this.nowMs = best.dueMs;
+            best.cb();
+        }
+        if (target > this.nowMs) this.nowMs = target;
+    }
+}
+
+function makeSelf(id = 'p1', patch: Partial<SelfState> = {}): SelfState {
+    return {
+        id,
+        x: 100,
+        y: 200,
+        vx: 0,
+        vy: 0,
+        rotation: 0,
+        hp: 100,
+        isDead: false,
+        teleportSeq: 0,
+        stamina: 100,
+        weaponId: 'rifle',
+        ammo: 5,
+        reloadRemainingMs: 0,
+        switchRemainingMs: 0,
+        respawnRemainingMs: 0,
+        ...patch
+    };
+}
+
+function makeRemote(id: string, x: number, patch: Partial<PlayerState> = {}): PlayerState {
+    return {
+        id,
+        x,
+        y: 0,
+        vx: 0,
+        vy: 0,
+        rotation: 0,
+        hp: 100,
+        isDead: false,
+        teleportSeq: 0,
+        ...patch
+    };
+}
+
+function selfHp(m: { self: SelfState | null }): number | undefined {
+    return m.self?.hp;
+}
+
+function selfId(m: { self: SelfState | null }): string | undefined {
+    return m.self?.id;
+}
+
+function makeObject(id: string, x = 50): ObjectState {
+    return { id, type: 'box', x, y: 10, vx: 0, vy: 0, rotation: 0 };
+}
+
+function makeSnapshot(patch: Partial<SnapshotMessage> = {}): SnapshotMessage {
+    return {
+        v: 3,
+        type: 'snapshot',
+        baseline: true,
+        tick: 1,
+        serverTimeMs: 1000,
+        self: makeSelf(),
+        players: [],
+        objects: [],
+        removedPlayers: [],
+        removedObjects: [],
+        events: [],
+        ...patch
+    };
+}
+
+function setupNetwork(options: { storage?: TokenStorage; viewRadius?: number; autoConnect?: boolean } = {}) {
+    const timers = new FakeTimers();
+    const storage = options.storage ?? createMemoryStorage();
+    const sockets: FakeWebSocket[] = [];
+    const createdUrls: string[] = [];
+    const nm = new NetworkManager({
+        url: 'ws://127.0.0.1:8080/ws',
+        storage,
+        now: () => timers.nowMs,
+        setTimer: timers.setTimer,
+        clearTimer: timers.clearTimer,
+        viewRadius: options.viewRadius,
+        autoConnect: options.autoConnect,
+        wsFactory: (url: string) => {
+            createdUrls.push(url);
+            const s = new FakeWebSocket(url);
+            sockets.push(s);
+            return s;
+        }
+    });
+    return { nm, timers, storage, sockets, createdUrls };
+}
+
+function welcomeAndReady(sockets: FakeWebSocket[], index = 0, id = 'p1', token = 'tok1'): FakeWebSocket {
+    const s = sockets[index];
+    assert.ok(s !== undefined, `нет сокета #${index}`);
+    s.open();
+    s.receive({ v: 3, type: 'welcome', id, sessionToken: token });
+    return s;
+}
+
+test('NetworkManager: старт в connecting, isReady=false до welcome, команды не шлются до welcome', () => {
+    const { nm, sockets, createdUrls, timers } = setupNetwork();
+    assert.equal(nm.connectionState, 'connecting');
+    assert.equal(nm.isReady(), false);
+    assert.equal(sockets.length, 1);
+
+    const s = sockets[0];
+    s.open();
+    assert.equal(sentCountOfType(s, 'hello'), 1);
+    assert.equal(s.lastSentJson().v, 3);
+    assert.equal(s.lastSentJson().type, 'hello');
+    assert.equal('sessionToken' in s.lastSentJson(), false);
+    assert.equal(nm.isReady(), false);
+
+    const input = { moveX: 1, moveY: 0, aimAngle: 0, running: true, trigger: true, dash: false };
+    assert.equal(nm.sendInput(input), false);
+    assert.equal(nm.sendReload(), false);
+    assert.equal(nm.sendSwitchWeapon('rifle'), false);
+    assert.equal(nm.sendRespawn(), false);
+    assert.equal(s.sent.length, 1, 'до welcome отправлен только hello');
+
+    // Снапшот до welcome тоже игнорируется.
+    s.receive(makeSnapshot());
+    assert.equal(nm.self, null);
+    assert.equal(nm.droppedMessages, 1);
+
+    welcomeAndReady(sockets, 0);
+    // welcome уже принят на этом сокете второй раз подряд — игнорируется (welcomeAndReady выше вызвал open заново? нет, открыт уже).
+    assert.equal(nm.connectionState, 'ready');
+    assert.equal(nm.isReady(), true);
+    assert.equal(nm.playerId, 'p1');
+    assert.equal(nm.sessionToken, 'tok1');
+    assert.equal(s.lastSentJson().type, 'hello');
+
+    assert.equal(nm.sendInput(input), true);
+    assert.equal(nm.sendReload(), true);
+    assert.equal(nm.sendSwitchWeapon('shotgun'), true);
+    assert.equal(nm.sendSwitchWeapon('laser' as WeaponId), false);
+    assert.equal(nm.sendRespawn(), true);
+    assert.equal(timers.pendingCount(), 0);
+
+    for (const url of createdUrls) {
+        assert.equal(url.includes('?'), false, 'sessionToken/параметры не должны быть в URL');
+        assert.equal(url.includes('tok1'), false);
+        assert.ok(url.endsWith('/ws'));
+    }
+    nm.destroy();
+});
+
+function sentCountOfType(s: FakeWebSocket, type: string): number {
+    return s.sent.filter((text) => (JSON.parse(text) as { type?: string }).type === type).length;
+}
+
+test('NetworkManager: sessionToken из хранилища идёт в теле hello, а не в URL; welcome сохраняет токен', () => {
+    const storage = createMemoryStorage();
+    storage.setItem(TOKEN_STORAGE_KEY, 'saved-tok');
+    const { nm, sockets, createdUrls } = setupNetwork({ storage });
+
+    assert.equal(nm.sessionToken, 'saved-tok');
+    const s = sockets[0];
+    s.open();
+    const hello = s.lastSentJson();
+    assert.equal(hello.type, 'hello');
+    assert.equal(hello.sessionToken, 'saved-tok');
+    for (const url of createdUrls) {
+        assert.equal(url.includes('saved-tok'), false);
+        assert.equal(url.includes('?'), false);
+    }
+
+    s.receive({ v: 3, type: 'welcome', id: 'p7', sessionToken: 'rotated-token' });
+    assert.equal(nm.playerId, 'p7');
+    assert.equal(storage.getItem(TOKEN_STORAGE_KEY), 'rotated-token');
+
+    // Повторный welcome на том же сокете игнорируется.
+    s.receive({ v: 3, type: 'welcome', id: 'other-id', sessionToken: 'other-token' });
+    assert.equal(nm.playerId, 'p7');
+    assert.equal(nm.sessionToken, 'rotated-token');
+    assert.equal(nm.welcomeCount, 1);
+    assert.equal(nm.connectionState, 'ready');
+
+    // Бинарный Uint8Array JSON тоже читается.
+    const bytes = new TextEncoder().encode(JSON.stringify(makeSnapshot({ tick: 42 })));
+    s.onmessage?.({ data: bytes });
+    assert.equal(selfId(nm), undefined); // self.id 'p1' !== playerId 'p7' -> отброшен
+    s.receive(makeSnapshot({ self: makeSelf('p7'), tick: 43 }));
+    assert.equal(selfId(nm), 'p7');
+    nm.destroy();
+});
+
+test('NetworkManager: snapshot чужого self.id и players:[null] дропаются, single writer HP только из self', () => {
+    const { nm, sockets } = setupNetwork();
+    const s = welcomeAndReady(sockets);
+    let callbackCount = 0;
+    nm.onSnapshot = () => {
+        callbackCount++;
+    };
+
+    s.receive(makeSnapshot({ self: makeSelf('other'), objects: [makeObject('o-bad')] }));
+    assert.equal(nm.self, null);
+    assert.equal(nm.objects.size, 0);
+    assert.equal(callbackCount, 0);
+    assert.equal(nm.droppedMessages, 1);
+
+    const droppedBefore = nm.droppedMessages;
+    s.receive(validJsonWithNullPlayer());
+    assert.equal(nm.droppedMessages, droppedBefore + 1);
+    assert.equal(callbackCount, 0);
+
+    // Proxy с бросающим геттером data и битый JSON не роняют обработчик.
+    assert.doesNotThrow(() => {
+        const evil = new Proxy(
+            { data: '' },
+            {
+                get() {
+                    throw new Error('evil getter');
+                }
+            }
+        );
+        s.onmessage?.(evil);
+        s.onmessage?.({ data: '{broken json' });
+    });
+    assert.equal(nm.droppedMessages, droppedBefore + 3);
+
+    // Валидный baseline: self применяется, объекты появляются.
+    s.receive(
+        makeSnapshot({
+            self: makeSelf('p1', { hp: 80 }),
+            players: [makeRemote('p1', 999, { hp: 10 }), makeRemote('p2', 500, { hp: 50 })],
+            objects: [makeObject('o1', 10), makeObject('o2', 20)]
+        })
+    );
+    assert.equal(selfHp(nm), 80);
+    assert.equal(nm.objects.size, 2);
+    assert.equal(callbackCount, 1);
+
+    // Дельта: удаление removedObjects, upsert новых, self.hp берётся ТОЛЬКО из msg.self (событие playerDamaged не меняет hp).
+    s.receive(
+        makeSnapshot({
+            baseline: false,
+            self: makeSelf('p1', { hp: 80 }),
+            players: [],
+            objects: [makeObject('o2', 25), makeObject('o3', 30)],
+            removedObjects: ['o1'],
+            events: [{ type: 'playerDamaged', id: 'p1', damage: 50, x: 100, y: 200 }]
+        })
+    );
+    assert.equal(selfHp(nm), 80, 'событие playerDamaged не должно менять self.hp');
+    assert.equal(nm.objects.has('o1'), false);
+    assert.equal(nm.objects.get('o2')?.x, 25);
+    assert.equal(nm.objects.has('o3'), true);
+
+    // Новый baseline полностью заменяет Map объектов.
+    s.receive(makeSnapshot({ baseline: true, objects: [makeObject('o9')] }));
+    assert.deepEqual([...nm.objects.keys()], ['o9']);
+
+    // Новый sendInput после welcome шлёт seq 1,2 и клампит viewRadius в [1400, 2900].
+    assert.equal(
+        nm.sendInput({
+            moveX: 1,
+            moveY: 0,
+            aimAngle: 0,
+            running: false,
+            trigger: false,
+            dash: false,
+            viewRadius: 9999
+        }),
+        true
+    );
+    assert.equal(s.lastSentJson().viewRadius, 2900);
+    assert.equal(s.lastSentJson().seq, 1);
+    nm.sendInput({ moveX: 0, moveY: 0, aimAngle: 0, running: false, trigger: false, dash: false, viewRadius: 10 });
+    assert.equal(s.lastSentJson().viewRadius, 1400);
+    assert.equal(s.lastSentJson().seq, 2);
+    nm.destroy();
+});
+
+function validJsonWithNullPlayer(): string {
+    const raw = JSON.parse(JSON.stringify(makeSnapshot())) as Record<string, unknown>;
+    raw.players = [null];
+    return JSON.stringify(raw);
+}
+
+test('NetworkManager: close 4001 (replaced) и 4002 (version-mismatch) очищают токен и не переподключаются', () => {
+    for (const [code, expectedState] of [
+        [4001, 'replaced'],
+        [4002, 'version-mismatch']
+    ] as const) {
+        const storage = createMemoryStorage();
+        const { nm, timers, sockets } = setupNetwork({ storage });
+        const s = welcomeAndReady(sockets);
+        assert.equal(storage.getItem(TOKEN_STORAGE_KEY), 'tok1');
+
+        s.serverClose(code, 'bye');
+        assert.equal(nm.connectionState, expectedState);
+        assert.equal(nm.lastCloseCode, code);
+        assert.equal(nm.sessionToken, null);
+        assert.equal(storage.getItem(TOKEN_STORAGE_KEY), null);
+        assert.equal(nm.isReady(), false);
+        assert.equal(timers.pendingCount(), 0);
+
+        assert.equal(nm.retryNow(), false);
+        timers.advance(10_000);
+        assert.equal(sockets.length, 1, `для кода ${code} не должно быть новых сокетов`);
+        assert.equal(timers.pendingCount(), 0);
+
+        // Новый NetworkManager на том же хранилище стартует без токена.
+        nm.destroy();
+        const next = setupNetwork({ storage });
+        assert.equal(next.nm.sessionToken, null);
+        next.sockets[0].open();
+        assert.equal('sessionToken' in next.sockets[0].lastSentJson(), false);
+        next.nm.destroy();
+    }
+});
+
+test('NetworkManager: close 1013 (server-full) авто-ретрай ≥5с и ручной retryNow не чаще раза в 2с', () => {
+    const { nm, timers, sockets } = setupNetwork();
+    const s = welcomeAndReady(sockets);
+    s.serverClose(1013, 'server full');
+    assert.equal(nm.connectionState, 'server-full');
+    assert.equal(timers.pendingCount(), 1);
+    assert.ok(SERVER_FULL_RETRY_MS >= 5000);
+    assert.equal(MANUAL_RETRY_MIN_INTERVAL_MS, 2000);
+
+    timers.advance(4000);
+    assert.equal(sockets.length, 1, 'до 4с авто-попытки быть не должно');
+    timers.advance(1100);
+    assert.equal(sockets.length, 2, 'после >5с авто-попытка создаёт ровно 1 новый сокет');
+
+    // Повторный 1013 ставит throttle 2 с: ручной retryNow в первые 2 с после 1013 возвращает false и не создаёт сокетов.
+    const autoSock = sockets[1];
+    autoSock.serverClose(1013, 'still full');
+    assert.equal(nm.connectionState, 'server-full');
+    assert.equal(timers.pendingCount(), 1);
+
+    const beforeManual = sockets.length;
+    assert.equal(nm.retryNow(), false, 'ручной retryNow < 2000 мс после закрытия 1013 заблокирован');
+    assert.equal(sockets.length, beforeManual);
+
+    timers.advance(2000); // теперь ровно 2000 мс с 1013 — throttle истёк, авто-таймер (5000 мс) ещё не срабатывал
+    assert.equal(nm.retryNow(), true);
+    assert.equal(sockets.length, beforeManual + 1);
+    assert.equal(timers.pendingCount(), 0, 'openSocket очистил авто-таймер переподключения');
+
+    // Повторный ручной retryNow < 2000 мс от последней ручной попытки игнорируется (даже после смены состояния на reconnecting).
+    assert.equal(
+        nm.retryNow(),
+        false,
+        'повторный ручной retry < 2000 мс от предыдущего ручного retry должен быть проигнорирован'
+    );
+    assert.equal(sockets.length, beforeManual + 1);
+
+    timers.advance(2100);
+    assert.equal(nm.retryNow(), true);
+    assert.equal(sockets.length, beforeManual + 2);
+    nm.destroy();
+});
+
+test('NetworkManager: backoff 0.5→1→2→3с с потолком 3с и сбросом после welcome; один таймер reconnect', () => {
+    const { nm, timers, sockets } = setupNetwork();
+    const expectedDelays = [500, 1000, 2000, 3000, 3000];
+    for (const delay of expectedDelays) {
+        const current = sockets[sockets.length - 1];
+        current.open();
+        current.serverClose(1006, 'lost');
+        assert.equal(nm.connectionState, 'reconnecting');
+        assert.equal(timers.pendingCount(), 1, 'в очереди таймеров ровно один reconnect-таймер');
+        const countBefore = sockets.length;
+        timers.advance(delay - 1);
+        assert.equal(sockets.length, countBefore, `ещё нет нового сокета до ${delay}мс`);
+        timers.advance(1);
+        assert.equal(sockets.length, countBefore + 1, `новый сокет ровно на ${delay}мс`);
+        assert.equal(timers.pendingCount(), 0);
+    }
+
+    // После welcome backoff сбрасывается обратно в 500 мс.
+    const sock = sockets[sockets.length - 1];
+    welcomeAndReady(sockets, sockets.length - 1, 'p1', 'tok2');
+    assert.equal(nm.welcomeCount, 1);
+    sock.serverClose(1006, 'again');
+    const countBefore = sockets.length;
+    timers.advance(499);
+    assert.equal(sockets.length, countBefore);
+    timers.advance(1);
+    assert.equal(sockets.length, countBefore + 1);
+    assert.equal(nm.retryNow(), true); // сбрасывает pending таймер (он уже пуст) и открывает новый немедленно
+    nm.destroy();
+});
+
+test('NetworkManager: retryNow во время reconnecting отменяет таймер, не плодит лишних сокетов позже', () => {
+    const { nm, timers, sockets } = setupNetwork();
+    welcomeAndReady(sockets);
+    sockets[0].serverClose(1006);
+    assert.equal(timers.pendingCount(), 1);
+
+    // На reconnect-таймере открывается ровно один сокет, ручной retryNow до срабатывания таймера чистит его.
+    assert.equal(nm.retryNow(), true);
+    assert.equal(sockets.length, 2);
+    assert.equal(timers.pendingCount(), 0);
+    timers.advance(10_000);
+    assert.equal(sockets.length, 2, 'старый таймер не должен открыть дубликат сокета');
+
+    // Когда сокет закрыт (ws === null) и висит reconnectTimer, retryNow тоже очищает его.
+    sockets[1].serverClose(1006);
+    assert.equal(timers.pendingCount(), 1);
+    nm.retryNow();
+    assert.equal(sockets.length, 3);
+    assert.equal(timers.pendingCount(), 0);
+    timers.advance(10_000);
+    assert.equal(sockets.length, 3);
+    nm.destroy();
+});
+
+test('NetworkManager: retryNow при CONNECTING/OPEN без welcome отсоединяет старый сокет, старые события игнорируются', () => {
+    for (const openOld of [false, true]) {
+        const { nm, timers, sockets } = setupNetwork();
+        const oldSock = sockets[0];
+        if (openOld) oldSock.open();
+        assert.equal(nm.connectionState, 'connecting');
+
+        // Сохраняем ссылки на старые колбэки, чтобы вызвать их «из прошлого» после retryNow.
+        const staleOnClose = oldSock.onclose;
+        const staleOnOpen = oldSock.onopen;
+        const staleOnMessage = oldSock.onmessage;
+        const oldSentCount = oldSock.sent.length;
+
+        assert.equal(nm.retryNow(), true);
+        assert.equal(sockets.length, 2);
+        assert.ok(oldSock.closeCalls.length >= 1, 'старый сокет должен быть закрыт');
+        assert.equal(oldSock.onopen, null);
+        assert.equal(oldSock.onclose, null);
+        assert.equal(oldSock.onmessage, null);
+
+        // Старые сохранённые хендлеры, вызванные позже, не трогают новое состояние (проверка socket !== this.ws).
+        staleOnOpen?.({});
+        staleOnClose?.({ code: 1006, reason: 'stale close' });
+        staleOnMessage?.({ data: JSON.stringify({ v: 3, type: 'welcome', id: 'ghost', sessionToken: 'ghost-tok' }) });
+        assert.equal(oldSock.sent.length, oldSentCount);
+        assert.equal(nm.playerId, null);
+        assert.equal(timers.pendingCount(), 0, 'старый onclose не планирует reconnect');
+        assert.equal(nm.connectionState, 'connecting');
+
+        const fresh = sockets[1];
+        fresh.open();
+        fresh.receive({ v: 3, type: 'welcome', id: 'p-new', sessionToken: 'new-tok' });
+        assert.equal(nm.isReady(), true);
+        assert.equal(nm.playerId, 'p-new');
+        nm.destroy();
+    }
+});
+
+test('NetworkManager: closeSocketForReload сохраняет токен в памяти и хранилище, не переподключается сам, новый NM делает resume', () => {
+    const storage = createMemoryStorage();
+    const { nm, timers, sockets } = setupNetwork({ storage });
+    const s = welcomeAndReady(sockets, 0, 'p1', 'reload-tok');
+    nm.closeSocketForReload();
+
+    assert.equal(nm.connectionState, 'reconnecting');
+    assert.equal(nm.isReady(), false);
+    assert.equal(nm.sessionToken, 'reload-tok');
+    assert.equal(storage.getItem(TOKEN_STORAGE_KEY), 'reload-tok');
+    assert.ok(s.closeCalls.length >= 1);
+
+    timers.advance(20_000);
+    assert.equal(sockets.length, 1, 'старый NM после closeSocketForReload сам не переподключается');
+
+    const next = setupNetwork({ storage });
+    assert.equal(next.nm.sessionToken, 'reload-tok');
+    const s2 = next.sockets[0];
+    s2.open();
+    assert.equal(s2.lastSentJson().sessionToken, 'reload-tok');
+    // closeSocketForReload сам токен не стёр — токен в хранилище нетронут.
+    assert.equal(storage.getItem(TOKEN_STORAGE_KEY), 'reload-tok');
+    assert.equal(nm.sessionToken, 'reload-tok');
+    next.nm.destroy();
+});
+
+test('NetworkManager: destroy очищает токен, таймеры и интерполятор, дальнейшие retryNow запрещены', () => {
+    const { nm, timers, sockets } = setupNetwork();
+    welcomeAndReady(sockets);
+    nm.destroy();
+    assert.equal(nm.sessionToken, null);
+    assert.equal(nm.isReady(), false);
+    assert.equal(nm.objects.size, 0);
+    assert.equal(nm.interpolator.size, 0);
+    assert.equal(timers.pendingCount(), 0);
+    assert.equal(nm.retryNow(), false);
+    timers.advance(20_000);
+    assert.equal(sockets.length, 1);
+});
+
+test('NetworkManager: getRemotePlayers интерполирует по серверным часам с INTERP_DELAY_MS и исключает self', () => {
+    const { nm, timers, sockets } = setupNetwork();
+    const s = welcomeAndReady(sockets);
+    assert.equal(INTERP_DELAY_MS, 100);
+
+    // Серверные часы опережают локальные на 4000 мс: снапшот 1 local=1000 server=5000, снапшот 2 local=1033 server=5033.
+    timers.nowMs = 1000;
+    s.receive(makeSnapshot({ serverTimeMs: 5000, players: [makeRemote('p2', 0)] }));
+    timers.nowMs = 1033;
+    s.receive(
+        makeSnapshot({
+            baseline: false,
+            serverTimeMs: 5033,
+            players: [makeRemote('p2', 100), makeRemote('p1', 777)]
+        })
+    );
+
+    // renderTime = localNow + 4000 - 100. Чтобы попасть в середину [5000, 5033] = 5016.5, localNow = 1116.5.
+    timers.nowMs = 1116.5;
+    const mid = nm.getRemotePlayers();
+    assert.equal(mid.length, 1, 'self (p1) не должен присутствовать среди remote players');
+    assert.equal(mid[0].id, 'p2');
+    assert.ok(Math.abs(mid[0].x - 50) < 1, `interpolated remote x=${mid[0].x}`);
+
+    // Явный аргумент localNowMs позже окна — экстраполяция в пределах 50 мс, не прыжок.
+    const later = nm.getRemotePlayers(2000);
+    assert.equal(later.length, 1);
+    assert.ok(Number.isFinite(later[0].x));
+
+    // removedPlayers удаляет игрока из интерполятора.
+    s.receive(makeSnapshot({ baseline: false, serverTimeMs: 5066, players: [], removedPlayers: ['p2'] }));
+    assert.deepEqual(nm.getRemotePlayers(1116.5), []);
+    nm.destroy();
+});

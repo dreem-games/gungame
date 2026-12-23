@@ -7,5 +7,5 @@
     "sortImports": {
         "groups": ["builtin", "external", "internal", "parent", "sibling", "index"]
     },
-    "ignorePatterns": ["public/assets/**/*.json", "plan.md"]
+    "ignorePatterns": ["public/assets/**/*.json"]
 }

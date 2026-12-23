@@ -30,7 +30,7 @@ export class RemoteInterpolator {
         return this.histories.size;
     }
 
-    trackedIds = (): string[] => [...this.histories.keys()].sort();
+    trackedIds = (): string[] => [...this.histories.keys()].toSorted();
     remove = (playerId: string): void => void this.histories.delete(playerId);
     clear = (): void => void this.histories.clear();
 
@@ -53,7 +53,8 @@ export class RemoteInterpolator {
         else {
             let idx = arr.length - 1;
             while (idx > 0 && arr[idx - 1].t > serverTimeMs) idx -= 1;
-            arr.splice(idx, 0, point);
+            if (arr[idx].t === serverTimeMs) arr[idx] = point;
+            else arr.splice(idx, 0, point);
         }
         while (arr.length > this.maxSamples) arr.shift();
         while (arr.length > 2 && serverTimeMs - arr[0].t > this.historyMs) arr.shift();

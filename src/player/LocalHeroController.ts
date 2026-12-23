@@ -25,8 +25,21 @@ export class LocalHeroController {
         scene.events.once(Phaser.Scenes.Events.SHUTDOWN, this.destroy, this);
     }
 
+    private pendingServer: { self: SelfState; ageMs: number } | null = null;
+
     applyServerState(self: SelfState, ageMs: number): void {
-        this.predictor.reconcile(self, ageMs);
+        this.pendingServer = { self, ageMs };
+    }
+    applyPendingReconcile(): void {
+        if (!this.pendingServer) return;
+        const p = this.pendingServer;
+        this.pendingServer = null;
+        this.predictor.reconcile(p.self, p.ageMs);
+        const lead = Math.min(100, p.ageMs + 20) / 1000;
+        const tx = p.self.isDead ? p.self.x : p.self.x + p.self.vx * lead;
+        const ty = p.self.isDead ? p.self.y : p.self.y + p.self.vy * lead;
+        this.predictor.simPos.x += (tx - this.predictor.simPos.x) * 0.4;
+        this.predictor.simPos.y += (ty - this.predictor.simPos.y) * 0.4;
     }
 
     snapTo(x: number, y: number): void {

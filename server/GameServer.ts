@@ -123,6 +123,11 @@ class NumericRing {
     private index = 0;
     private count = 0;
 
+    reset(): void {
+        this.index = 0;
+        this.count = 0;
+    }
+
     push(value: number): void {
         this.values[this.index] = value;
         this.index = (this.index + 1) % this.values.length;
@@ -131,7 +136,7 @@ class NumericRing {
 
     percentile(p: number): number {
         if (this.count === 0) return 0;
-        const slice = Array.from(this.values.subarray(0, this.count)).sort((a, b) => a - b);
+        const slice = Array.from(this.values.subarray(0, this.count)).toSorted((a, b) => a - b);
         const idx = Math.min(slice.length - 1, Math.max(0, Math.ceil((p / 100) * slice.length) - 1));
         return slice[idx];
     }
@@ -169,17 +174,19 @@ export class GameServer {
     };
 
     private loopTimer: ReturnType<typeof setInterval> | null = null;
+    private broadcastTimer: ReturnType<typeof setInterval> | null = null;
     private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
     private started = false;
     private startPromise: Promise<{ port: number }> | null = null;
     private stopPromise: Promise<void> | null = null;
+    private broadcastCountInWindow = 0;
+    private bBuildTotalMs = 0;
+    private bSendTotalMs = 0;
     private simAccumulatorMs = 0;
-    private broadcastAccumulatorMs = 0;
     private lastRealMs = 0;
-    private lastBroadcastRealMs = 0;
     private playerSeq = 0;
     private readonly forcedTerminations: { ws: WebSocket; atMs: number }[] = [];
-    private readonly eventLoopHistogram = monitorEventLoopDelay({ resolution: 10 });
+    private readonly eventLoopHistogram = monitorEventLoopDelay({ resolution: 5 });
     private readonly simRing = new NumericRing();
     private readonly broadcastRing = new NumericRing();
     private metricsTimer: ReturnType<typeof setInterval> | null = null;
@@ -260,7 +267,6 @@ export class GameServer {
         this.world = this.createWorld();
         this.simulationTimeMs = 0;
         this.simAccumulatorMs = 0;
-        this.broadcastAccumulatorMs = 0;
         this.sessionsByToken.clear();
         this.socketToSession.clear();
         this.pendingSockets.clear();
@@ -317,9 +323,9 @@ export class GameServer {
 
         this.started = true;
         this.lastRealMs = performance.now();
-        this.lastBroadcastRealMs = this.lastRealMs;
         this.eventLoopHistogram.enable();
-        this.loopTimer = setInterval(() => this.tickLoop(), 10);
+        this.loopTimer = setInterval(() => this.tickLoop(), 5);
+        this.broadcastTimer = setInterval(() => this.broadcast(), 1000 / BROADCAST_HZ);
         this.heartbeatTimer = setInterval(
             () => this.sendHeartbeat(),
             this.opts.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL_MS
@@ -346,9 +352,11 @@ export class GameServer {
         this.startPromise = null;
 
         if (this.loopTimer) clearInterval(this.loopTimer);
+        if (this.broadcastTimer) clearInterval(this.broadcastTimer);
         if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
         if (this.metricsTimer) clearInterval(this.metricsTimer);
         this.loopTimer = null;
+        this.broadcastTimer = null;
         this.heartbeatTimer = null;
         this.metricsTimer = null;
         this.eventLoopHistogram.disable();
@@ -613,6 +621,7 @@ export class GameServer {
         session.expiresAtMs = this.simulationTimeMs + this.sessionGraceMs;
         session.delta.clearPendingEvents();
         this.world.setConnected(session.player, false);
+        this.enforceIdleSessionCap();
     }
 
     private closeSocket(ws: WebSocket, code: number, reason: string): void {
@@ -636,7 +645,7 @@ export class GameServer {
     }
 
     pruneExpiredSessions(nowMs: number): void {
-        for (const [token, session] of [...this.sessionsByToken.entries()]) {
+        for (const [token, session] of Array.from(this.sessionsByToken.entries())) {
             if (session.socket === null && nowMs >= session.expiresAtMs) {
                 this.evictSession(session, token);
             }
@@ -651,9 +660,9 @@ export class GameServer {
     }
 
     enforceIdleSessionCap(): void {
-        const idle = [...this.sessionsByToken.entries()]
+        const idle = Array.from(this.sessionsByToken.entries())
             .filter(([, session]) => session.socket === null)
-            .sort((a, b) => a[1].expiresAtMs - b[1].expiresAtMs);
+            .toSorted((a, b) => a[1].expiresAtMs - b[1].expiresAtMs);
         while (idle.length > this.maxIdleSessions) {
             const entry = idle.shift();
             if (!entry) break;
@@ -669,7 +678,7 @@ export class GameServer {
     }
 
     private checkPendingHellos(): void {
-        for (const [ws, pending] of [...this.pendingSockets.entries()]) {
+        for (const [ws, pending] of Array.from(this.pendingSockets.entries())) {
             if (this.simulationTimeMs - pending.connectedAtSimMs >= this.helloTimeoutMs) {
                 this.pendingSockets.delete(ws);
                 this.closeSocket(ws, 1008, 'hello-timeout');
@@ -682,25 +691,19 @@ export class GameServer {
         const deltaMs = Math.min(MAX_FRAME_MS, Math.max(0, now - this.lastRealMs));
         this.lastRealMs = now;
         this.simAccumulatorMs += deltaMs;
-        this.broadcastAccumulatorMs += deltaMs;
 
-        while (this.simAccumulatorMs >= STEP_MS) {
+        let steps = 0;
+        while (this.simAccumulatorMs >= STEP_MS && steps < 15) {
             const t0 = performance.now();
-            this.world.step(STEP_SECONDS, this.simulationTimeMs);
             this.simulationTimeMs += STEP_MS;
+            this.world.step(STEP_SECONDS, this.simulationTimeMs);
             this.pruneExpiredSessions(this.simulationTimeMs);
             this.checkPendingHellos();
             this.simRing.push(performance.now() - t0);
             this.simAccumulatorMs -= STEP_MS;
+            steps += 1;
         }
-
-        const broadcastInterval = 1000 / BROADCAST_HZ;
-        if (this.broadcastAccumulatorMs >= broadcastInterval) {
-            this.broadcastAccumulatorMs %= broadcastInterval;
-            this.broadcast();
-            this.lastBroadcastRealMs = now;
-        }
-        void this.lastBroadcastRealMs;
+        if (this.simAccumulatorMs > STEP_MS * 15) this.simAccumulatorMs = 0;
     }
 
     broadcast(): void {
@@ -751,7 +754,8 @@ export class GameServer {
                 continue;
             }
 
-            const self: SelfState = this.world.buildSelfState(player, this.simulationTimeMs);
+            const bs = performance.now();
+            const self: SelfState = this.world.buildSelfState(player, this.world.lastNowMs);
             const input: DeltaBuildInput = {
                 self,
                 centerX: cx,
@@ -765,7 +769,12 @@ export class GameServer {
             };
             const built = session.delta.buildJson(input);
             if (!built) continue;
-            if (this.sendRaw(ws, built.json)) {
+            const bs2 = performance.now();
+            this.bBuildTotalMs += bs2 - bs;
+            const ss = performance.now();
+            const ok = this.sendRaw(ws, built.json);
+            this.bSendTotalMs += performance.now() - ss;
+            if (ok) {
                 session.delta.commitAfterSend(input);
                 this.stats.broadcastMessagesSent += 1;
             } else {
@@ -773,6 +782,7 @@ export class GameServer {
             }
         }
         this.broadcastRing.push(performance.now() - t0);
+        this.broadcastCountInWindow += 1;
     }
 
     setBufferedAmountForTest(ws: WebSocket, bytes: number): void {
@@ -785,16 +795,29 @@ export class GameServer {
 
     private emitMetrics(): void {
         const eventLoopP95Ms = this.eventLoopHistogram.percentile(95) / 1e6;
+        const simulateP95Ms = this.simRing.percentile(95);
+        const broadcastP95Ms = this.broadcastRing.percentile(95);
+        const n = Math.max(1, this.broadcastCountInWindow);
+        const buildLoopMs = this.bBuildTotalMs / n;
+        const sendLoopMs = this.bSendTotalMs / n;
         this.eventLoopHistogram.reset();
+        this.simRing.reset();
+        this.broadcastRing.reset();
+        this.bBuildTotalMs = 0;
+        this.bSendTotalMs = 0;
+        this.broadcastCountInWindow = 0;
         console.log(
             JSON.stringify({
                 event: 'metrics',
                 tick: this.world.tick,
                 online: this.onlineCount,
                 eventLoopP95Ms: Math.round(eventLoopP95Ms * 100) / 100,
-                simulateP95Ms: Math.round(this.simRing.percentile(95) * 1000) / 1000,
-                broadcastP95Ms: Math.round(this.broadcastRing.percentile(95) * 1000) / 1000,
-                shotsFired: this.world.shotsFired
+                simulateP95Ms: Math.round(simulateP95Ms * 1000) / 1000,
+                broadcastP95Ms: Math.round(broadcastP95Ms * 1000) / 1000,
+                shotsFired: this.world.shotsFired,
+                backpressureSkips: this.stats.backpressureSkips,
+                buildLoopMs: Math.round(buildLoopMs * 1000) / 1000,
+                sendLoopMs: Math.round(sendLoopMs * 1000) / 1000
             })
         );
     }

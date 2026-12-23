@@ -34,6 +34,30 @@ export interface DeltaBuildInput {
     serverTimeMs: number;
 }
 
+type Entry = { id: string; x: number; y: number };
+
+type LookupCache<V extends Entry> = {
+    map: Map<string, V>;
+    duplicates: boolean;
+};
+
+const playerLookups = new WeakMap<readonly PlayerEntry[], LookupCache<PlayerEntry>>();
+const objectLookups = new WeakMap<readonly ObjectEntry[], LookupCache<ObjectEntry>>();
+
+function cachedLookup<V extends Entry>(
+    arr: readonly V[],
+    cache: WeakMap<readonly V[], LookupCache<V>>
+): LookupCache<V> {
+    let cached = cache.get(arr);
+    if (!cached) {
+        const map = new Map<string, V>();
+        for (const entry of arr) map.set(entry.id, entry);
+        cached = { map, duplicates: map.size !== arr.length };
+        cache.set(arr, cached);
+    }
+    return cached;
+}
+
 /**
  * Состояние дельта-снимков одного получателя.
  * Хранит JSON-строки видимых сущностей для O(1) сравнения и Map обновляется только после успешного `send`.
@@ -44,6 +68,8 @@ export class RecipientDelta {
     prevObjects = new Map<string, string>();
     pendingEvents: GameEvent[] = [];
     pendingEventJsons: string[] = [];
+
+    private readonly dedupeObjectIds = new Set<string>();
 
     canSend(bufferedAmount: number): boolean {
         return bufferedAmount <= MAX_BUFFERED_BYTES;
@@ -68,11 +94,13 @@ export class RecipientDelta {
         radius: number,
         selfId: string
     ): void {
+        const r2 = radius * radius;
         for (const entry of entries) {
             const ev = entry.event;
+            const dx = ev.x - centerX;
+            const dy = ev.y - centerY;
             const isVictim = ev.type === 'playerDamaged' && ev.id === selfId;
-            const dist = Math.hypot(ev.x - centerX, ev.y - centerY);
-            if (isVictim || dist <= radius) {
+            if (isVictim || dx * dx + dy * dy <= r2) {
                 this.pendingEvents.push(ev);
                 this.pendingEventJsons.push(entry.json);
             }
@@ -84,66 +112,91 @@ export class RecipientDelta {
         }
     }
 
-    /**
-     * Формирует JSON строку кадра (не меняет previous до commit).
-     * Возвращает null, если сообщение нарушило бы лимиты валидатора (например слишком много объектов в базлайне).
-     */
     buildJson(input: DeltaBuildInput): { json: string; isBaseline: boolean } | null {
         const isBaseline = this.needsBaseline;
         const r2 = input.radius * input.radius;
+        const cx = input.centerX;
+        const cy = input.centerY;
+        const selfId = input.self.id;
+        const prevPlayers = this.prevPlayers;
+        const prevObjects = this.prevObjects;
 
-        const visPlayerIds = new Set<string>();
-        const nextPlayers = new Map<string, string>();
-        const playerChunks: string[] = [];
+        let playersJson = '';
+        let firstPlayer = true;
         for (const entry of input.players) {
-            if (entry.id === input.self.id) continue;
-            const dx = entry.x - input.centerX;
-            const dy = entry.y - input.centerY;
+            if (entry.id === selfId) continue;
+            const dx = entry.x - cx;
+            const dy = entry.y - cy;
             if (dx * dx + dy * dy > r2) continue;
-            visPlayerIds.add(entry.id);
-            nextPlayers.set(entry.id, entry.json);
-            if (isBaseline || this.prevPlayers.get(entry.id) !== entry.json) {
-                playerChunks.push(entry.json);
+            if (isBaseline || prevPlayers.get(entry.id) !== entry.json) {
+                playersJson += (firstPlayer ? '' : ',') + entry.json;
+                firstPlayer = false;
             }
         }
 
-        const nextObjects = new Map<string, string>();
-        const objectChunks: string[] = [];
+        const objLookup = cachedLookup(input.objects, objectLookups);
+        const dedupe = objLookup.duplicates ? this.dedupeObjectIds : null;
+        if (dedupe) dedupe.clear();
+
+        let objectsJson = '';
+        let firstObject = true;
         let objectBudget = MAX_OBJECTS_PER_SNAPSHOT;
         for (const entry of input.objects) {
             if (objectBudget <= 0) break;
-            const dx = entry.x - input.centerX;
-            const dy = entry.y - input.centerY;
+            const dx = entry.x - cx;
+            const dy = entry.y - cy;
             if (dx * dx + dy * dy > r2) continue;
-            if (nextObjects.has(entry.id)) continue;
-            nextObjects.set(entry.id, entry.json);
-            if (isBaseline || this.prevObjects.get(entry.id) !== entry.json) {
-                objectChunks.push(entry.json);
-                objectBudget -= 1;
+            if (dedupe) {
+                const before = dedupe.size;
+                dedupe.add(entry.id);
+                if (dedupe.size === before) continue;
+            }
+            objectBudget -= 1;
+            if (isBaseline || prevObjects.get(entry.id) !== entry.json) {
+                objectsJson += (firstObject ? '' : ',') + entry.json;
+                firstObject = false;
             }
         }
 
-        const removedPlayerChunks: string[] = [];
-        const removedObjectChunks: string[] = [];
+        const pLookup = cachedLookup(input.players, playerLookups).map;
+        const oMap = objLookup.map;
+        let removedPlayersJson = '';
+        let removedObjectsJson = '';
         if (!isBaseline) {
-            for (const id of this.prevPlayers.keys()) {
-                if (!visPlayerIds.has(id)) removedPlayerChunks.push(JSON.stringify(id));
+            let firstRemovedP = true;
+            for (const id of prevPlayers.keys()) {
+                if (id === selfId) continue;
+                const entry = pLookup.get(id);
+                const dx = entry ? entry.x - cx : 0;
+                const dy = entry ? entry.y - cy : 0;
+                if (!entry || dx * dx + dy * dy > r2) {
+                    removedPlayersJson += (firstRemovedP ? '' : ',') + JSON.stringify(id);
+                    firstRemovedP = false;
+                }
             }
-            for (const id of this.prevObjects.keys()) {
-                if (!nextObjects.has(id)) removedObjectChunks.push(JSON.stringify(id));
+            let firstRemovedO = true;
+            for (const id of prevObjects.keys()) {
+                const entry = oMap.get(id);
+                const dx = entry ? entry.x - cx : 0;
+                const dy = entry ? entry.y - cy : 0;
+                if (!entry || dx * dx + dy * dy > r2) {
+                    removedObjectsJson += (firstRemovedO ? '' : ',') + JSON.stringify(id);
+                    firstRemovedO = false;
+                }
             }
         }
 
-        const eventChunks = this.pendingEventJsons.slice(-256);
+        const eventJsons =
+            this.pendingEventJsons.length > 256 ? this.pendingEventJsons.slice(-256) : this.pendingEventJsons;
         const json =
             `{"v":${PROTOCOL_VERSION},"type":"snapshot","baseline":${isBaseline ? 'true' : 'false'},` +
             `"tick":${input.tick},"serverTimeMs":${Math.round(input.serverTimeMs * 10) / 10},` +
             `"self":${JSON.stringify(input.self)},` +
-            `"players":[${playerChunks.join(',')}],` +
-            `"objects":[${objectChunks.join(',')}],` +
-            `"removedPlayers":[${removedPlayerChunks.join(',')}],` +
-            `"removedObjects":[${removedObjectChunks.join(',')}],` +
-            `"events":[${eventChunks.join(',')}]}`;
+            `"players":[${playersJson}],` +
+            `"objects":[${objectsJson}],` +
+            `"removedPlayers":[${removedPlayersJson}],` +
+            `"removedObjects":[${removedObjectsJson}],` +
+            `"events":[${eventJsons.join(',')}]}`;
 
         return { json, isBaseline };
     }
@@ -151,32 +204,51 @@ export class RecipientDelta {
     /** Вызывается ТОЛЬКО после успешного синхронного вызова ws.send(text). */
     commitAfterSend(input: DeltaBuildInput): void {
         const r2 = input.radius * input.radius;
-        const visPlayerIds = new Set<string>();
-        const nextObjects = new Map<string, string>();
-        for (const entry of input.players) {
-            if (entry.id === input.self.id) continue;
-            const dx = entry.x - input.centerX;
-            const dy = entry.y - input.centerY;
-            if (dx * dx + dy * dy <= r2) visPlayerIds.add(entry.id);
-        }
-        for (const entry of input.objects) {
-            if (nextObjects.size >= MAX_OBJECTS_PER_SNAPSHOT) break;
-            const dx = entry.x - input.centerX;
-            const dy = entry.y - input.centerY;
-            if (dx * dx + dy * dy <= r2 && !nextObjects.has(entry.id)) {
-                nextObjects.set(entry.id, entry.json);
-            }
-        }
+        const cx = input.centerX;
+        const cy = input.centerY;
+        const selfId = input.self.id;
+        const pMap = cachedLookup(input.players, playerLookups).map;
+        const oMap = cachedLookup(input.objects, objectLookups).map;
         for (const id of this.prevPlayers.keys()) {
-            if (!visPlayerIds.has(id)) this.prevPlayers.delete(id);
-        }
-        for (const entry of input.players) {
-            if (visPlayerIds.has(entry.id)) this.prevPlayers.set(entry.id, entry.json);
+            if (id === selfId) {
+                this.prevPlayers.delete(id);
+                continue;
+            }
+            const entry = pMap.get(id);
+            const dx = entry ? entry.x - cx : 0;
+            const dy = entry ? entry.y - cy : 0;
+            if (!entry || dx * dx + dy * dy > r2) this.prevPlayers.delete(id);
         }
         for (const id of this.prevObjects.keys()) {
-            if (!nextObjects.has(id)) this.prevObjects.delete(id);
+            const entry = oMap.get(id);
+            const dx = entry ? entry.x - cx : 0;
+            const dy = entry ? entry.y - cy : 0;
+            if (!entry || dx * dx + dy * dy > r2) this.prevObjects.delete(id);
         }
-        for (const [id, json] of nextObjects) this.prevObjects.set(id, json);
+        for (const entry of input.players) {
+            if (entry.id !== selfId) {
+                const dx = entry.x - cx;
+                const dy = entry.y - cy;
+                if (dx * dx + dy * dy <= r2) this.prevPlayers.set(entry.id, entry.json);
+            }
+        }
+        let budget = MAX_OBJECTS_PER_SNAPSHOT;
+        const dedupe = this.dedupeObjectIds;
+        dedupe.clear();
+        const hasDup = cachedLookup(input.objects, objectLookups).duplicates;
+        for (const entry of input.objects) {
+            if (budget <= 0) break;
+            const dx = entry.x - cx;
+            const dy = entry.y - cy;
+            if (dx * dx + dy * dy > r2) continue;
+            if (hasDup) {
+                const before = dedupe.size;
+                dedupe.add(entry.id);
+                if (dedupe.size === before) continue;
+            }
+            budget -= 1;
+            this.prevObjects.set(entry.id, entry.json);
+        }
         this.needsBaseline = false;
         this.clearPendingEvents();
     }

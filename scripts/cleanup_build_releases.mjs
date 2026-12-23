@@ -6,6 +6,8 @@ import { pathToFileURL } from 'node:url';
 
 export const BUILD_RELEASE_TAG_RE = /^gungame-build-[0-9a-f]{40}$/;
 
+const byTag = (a, b) => a.tag.localeCompare(b.tag);
+
 export function planBuildReleaseCleanup(options) {
     const releases = Array.isArray(options.releases) ? options.releases : [];
     const nowMs = options.nowMs;
@@ -61,7 +63,6 @@ export function planBuildReleaseCleanup(options) {
         toDelete.push({ tag, id: release.id, reason: 'older-than-threshold' });
     }
 
-    const byTag = (a, b) => a.tag.localeCompare(b.tag);
     toDelete.sort(byTag);
     skipped.sort(byTag);
     return { toDelete, skipped };
