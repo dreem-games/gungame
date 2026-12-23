@@ -60,6 +60,8 @@ type Bot = {
     self: SelfState | null;
     players: PlayerState[];
     objects: ObjectState[];
+    playersById: Map<string, PlayerState>;
+    objectsById: Map<string, ObjectState>;
     frames: Frame[];
     bytesInWindow: number;
     shotEventsSeen: number;
@@ -208,6 +210,8 @@ test(
                             self: null,
                             players: [],
                             objects: [],
+                            playersById: new Map(),
+                            objectsById: new Map(),
                             frames: [],
                             bytesInWindow: 0,
                             shotEventsSeen: 0,
@@ -246,6 +250,8 @@ test(
                                 self?: SelfState;
                                 players?: PlayerState[];
                                 objects?: ObjectState[];
+                                removedPlayers?: string[];
+                                removedObjects?: string[];
                                 events?: Array<{ type: string }>;
                             };
                             if (msg.type === 'welcome' && msg.id) {
@@ -256,9 +262,17 @@ test(
                             }
                             if (msg.type !== 'snapshot' || !msg.self || !msg.tick) return;
                             bot.self = msg.self;
-                            bot.players = msg.players ?? [];
-                            bot.objects = msg.objects ?? [];
-                            if (msg.baseline) bot.gotBaseline = true;
+                            if (msg.baseline) {
+                                bot.playersById.clear();
+                                bot.objectsById.clear();
+                                bot.gotBaseline = true;
+                            }
+                            for (const id of msg.removedPlayers ?? []) bot.playersById.delete(id);
+                            for (const id of msg.removedObjects ?? []) bot.objectsById.delete(id);
+                            for (const p of msg.players ?? []) if (p.id !== bot.id) bot.playersById.set(p.id, p);
+                            for (const o of msg.objects ?? []) bot.objectsById.set(o.id, o);
+                            bot.players = [...bot.playersById.values()];
+                            bot.objects = [...bot.objectsById.values()];
                             if (!measureOpen) return;
                             bot.windowPeakOthers = Math.max(bot.windowPeakOthers, bot.players.length);
                             if (msg.baseline) bot.baselineFramesInWindow += 1;
@@ -301,7 +315,7 @@ test(
                 })
             );
 
-            const welcomeAvgMs = median(bots.map((b) => b.welcomedAtMs - b.connectStartedMs));
+            const welcomeAvgMs = bots.reduce((sum, b) => sum + (b.welcomedAtMs - b.connectStartedMs), 0) / bots.length;
             assert.equal(bots.filter((b) => b.welcomed).length, BOTS_COUNT);
             for (const b of bots) {
                 assert.ok(

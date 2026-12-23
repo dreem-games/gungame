@@ -28,7 +28,7 @@ type NmInstance = InstanceType<NmExports['NetworkManager']>;
 let moduleCache: Promise<{ mod: NmExports; dir: string }> | null = null;
 
 /**
- * Node 24 определяет формат .ts по ближайшему package.json: в корне стоит "type": "commonjs",
+ * Node 26 определяет формат .ts по ближайшему package.json: в корне стоит "type": "commonjs",
  * поэтому src/core/NetworkManager.ts напрямую импортировать в ESM-тесте нельзя.
  * Копируем НЕИЗМЕНЁННЫЕ исходники src/core + shared в временную ESM-директорию и грузим нативно.
  */

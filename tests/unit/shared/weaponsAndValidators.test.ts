@@ -472,3 +472,68 @@ test('parseServerMessage: лишние поля срезаются и не те�
     assert.equal('damage' in parsed.players[0], false);
     assert.equal('isAdmin' in parsed.players[0], false);
 });
+
+test('parseServerMessage: границы координат, скоростей, урона, radius и обязательность radius у лужи/копоти', () => {
+    assert.equal(parseServerMessage(validSnapshot({ self: validSelf({ x: 1e9 }) })), null);
+    assert.equal(parseServerMessage(validSnapshot({ self: validSelf({ vx: -1e9 }) })), null);
+    assert.equal(parseServerMessage(validSnapshot({ self: validSelf({ rotation: 1e12 }) })), null);
+    assert.equal(parseServerMessage(validSnapshot({ players: [validSelf({ y: 1e12 })] })), null);
+    // Реальные значения мира (0..6144 px, дэш 3000 px/s) принимаются.
+    assert.notEqual(
+        parseServerMessage(validSnapshot({ self: validSelf({ x: 6144, y: 1, vx: 3000, rotation: 12 }) })),
+        null
+    );
+
+    const baseObj = { id: 'o1', vx: 0, vy: 0, rotation: 0 };
+    // Поддельная огромная/отрицательная/бесконечная область радиуса отвергается.
+    assert.equal(
+        parseServerMessage(validSnapshot({ objects: [{ ...baseObj, type: 'oilPuddle', x: 10, y: 10, radius: 1e12 }] })),
+        null
+    );
+    assert.equal(
+        parseServerMessage(validSnapshot({ objects: [{ ...baseObj, type: 'oilPuddle', x: 10, y: 10 }] })),
+        null
+    );
+    assert.equal(parseServerMessage(validSnapshot({ objects: [{ ...baseObj, type: 'scorch', x: 10, y: 10 }] })), null);
+    // Штатные лужа и копоть с серверным radius принимаются, box без radius — тоже.
+    assert.notEqual(
+        parseServerMessage(validSnapshot({ objects: [{ ...baseObj, type: 'oilPuddle', x: 10, y: 10, radius: 420 }] })),
+        null
+    );
+    assert.notEqual(
+        parseServerMessage(validSnapshot({ objects: [{ ...baseObj, type: 'scorch', x: 10, y: 10, radius: 350 }] })),
+        null
+    );
+    assert.notEqual(parseServerMessage(validSnapshot({ objects: [{ ...baseObj, type: 'box', x: 10, y: 10 }] })), null);
+
+    assert.equal(
+        parseServerMessage(
+            validSnapshot({ events: [{ type: 'explosion', id: 'b1', kind: 'barrel', x: 5, y: 5, radius: 1e9 }] })
+        ),
+        null
+    );
+    assert.equal(
+        parseServerMessage(
+            validSnapshot({ events: [{ type: 'explosion', id: 'b1', kind: 'barrel', x: 1e12, y: 5, radius: 500 }] })
+        ),
+        null
+    );
+    assert.equal(
+        parseServerMessage(validSnapshot({ events: [{ type: 'playerDamaged', id: 'p1', damage: -1, x: 1, y: 2 }] })),
+        null
+    );
+    assert.equal(
+        parseServerMessage(
+            validSnapshot({
+                events: [{ type: 'playerShot', playerId: 'p1', weaponId: 'rifle', x: 1e12, y: 2, angle: 0 }]
+            })
+        ),
+        null
+    );
+    assert.notEqual(
+        parseServerMessage(
+            validSnapshot({ events: [{ type: 'explosion', id: 'b1', kind: 'barrel', x: 5, y: 6, radius: 500 }] })
+        ),
+        null
+    );
+});

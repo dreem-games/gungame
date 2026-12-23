@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import {
@@ -160,4 +161,18 @@ test('verifyRequiredChecks fails on missing, in_progress, or non-success checks'
 test('verifyRequiredChecks rejects non-array payload safely', () => {
     assert.throws(() => verifyRequiredChecks(null));
     assert.throws(() => verifyRequiredChecks({ check_runs: 'nope' }));
+});
+
+test('publish-release.yml uses verified artifact manifest commitSha instead of workflow_run.head_sha and re-checks tags', () => {
+    const yaml = readFileSync(new URL('../.github/workflows/publish-release.yml', import.meta.url), 'utf8');
+    assert.equal(yaml.includes('EXPECTED_SHA: ${{ github.event.workflow_run.head_sha }}'), false);
+    assert.equal(yaml.includes('COMMIT_SHA: ${{ github.event.workflow_run.head_sha }}'), false);
+    assert.ok(yaml.includes('echo "EXPECTED_SHA=$commit_sha"'));
+    assert.ok(yaml.includes('process.stdout.write(m.commitSha)'));
+    assert.ok(yaml.includes('refs/tags/$ref_name:refs/tags/$ref_name'));
+    assert.ok(yaml.includes('git rev-list -n 1 "refs/tags/$ref_name"'));
+    const verifyIdx = yaml.indexOf('node scripts/verify_release_manifest.mjs');
+    const publishIdx = yaml.indexOf('bash scripts/publish_nix_release.sh');
+    const tagCheckIdx = yaml.indexOf('git rev-list -n 1 "refs/tags/$ref_name"');
+    assert.ok(verifyIdx > 0 && publishIdx > verifyIdx && tagCheckIdx > verifyIdx && tagCheckIdx < publishIdx);
 });

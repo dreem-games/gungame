@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { WebSocket } from 'ws';
+
 import {
     SocketBag,
     bodyRefCount,
@@ -275,3 +277,82 @@ test(
         assert.ok(c2.ws.readyState === 1 && c3.ws.readyState === 1);
     }
 );
+
+test(
+    'after resume replaced socket is detached from session and cannot poison lastInputSeq of new owner',
+    { timeout: 15_000 },
+    async (t) => {
+        const bag = new SocketBag();
+        t.after(() => bag.cleanup());
+        const { server, url } = await startTestServer({}, bag);
+
+        const a = await connectWelcomed(url, {}, bag);
+        const idA = a.id!;
+        const session = sessionForPlayer(server, idA);
+        const oldServerWs = session.socket!;
+        assert.ok(oldServerWs);
+
+        const b = await connectWelcomed(url, { sessionToken: session.token }, bag);
+        assert.equal(b.id, idA);
+        assert.notEqual(session.socket, oldServerWs);
+        assert.equal(server.socketToSession.has(oldServerWs), false);
+
+        const player = session.player;
+        assert.equal(player.lastInputSeq, -1);
+
+        // Даже если старый сокет ещё шлёт кадры до обработки close-фрейма, сервер их полностью игнорирует.
+        const rawHandler = (
+            server as unknown as {
+                handleRawMessage(ws: WebSocket, data: Buffer, isBinary: boolean): void;
+            }
+        ).handleRawMessage.bind(server);
+        rawHandler(oldServerWs, Buffer.from(JSON.stringify(inputPayload(999_999, { moveX: 1 }))), false);
+        rawHandler(oldServerWs, Buffer.from(JSON.stringify({ v: 999, type: 'input' })), false);
+        assert.equal(player.lastInputSeq, -1, 'старый сокет не должен менять lastInputSeq');
+        assert.equal(b.closed, false, 'команды со старого сокета не закрывают сессию');
+
+        b.sendJson(inputPayload(1, { moveX: 1 }));
+        await waitFor(() => player.lastInputSeq === 1);
+        assert.equal(player.input.moveX, 1);
+    }
+);
+
+test(
+    'heartbeat terminates sockets without pong (autoPong:false) and keeps responsive clients alive',
+    { timeout: 15_000 },
+    async (t) => {
+        const bag = new SocketBag();
+        t.after(() => bag.cleanup());
+        const { server, url } = await startTestServer({ heartbeatIntervalMs: 80 }, bag);
+
+        const good = await connectWelcomed(url, {}, bag);
+        const deadWs = bag.trackSocket(new WebSocket(url, { autoPong: false }));
+        let deadWelcomed = false;
+        deadWs.on('message', (raw) => {
+            const m = JSON.parse(String(raw)) as { type: string };
+            if (m.type === 'welcome') deadWelcomed = true;
+        });
+        await new Promise<void>((resolve, reject) => {
+            deadWs.once('open', () => {
+                deadWs.send(JSON.stringify({ v: 3, type: 'hello' }));
+                resolve();
+            });
+            deadWs.once('error', reject);
+        });
+        await waitFor(() => deadWelcomed && server.onlineCount === 2, 3000);
+        assert.equal(good.closed, false);
+
+        // Сервер сначала отправляет ping, на следующем интервале без pong вызывает terminate().
+        await waitFor(() => deadWs.readyState === WebSocket.CLOSED, 2500);
+        await waitFor(() => server.onlineCount === 1, 2000);
+        assert.equal(sessionForPlayer(server, good.id!).socket !== null, true);
+
+        await sleepMs(500);
+        assert.equal(good.closed, false);
+        assert.equal(good.ws.readyState, WebSocket.OPEN);
+    }
+);
+
+function sleepMs(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}

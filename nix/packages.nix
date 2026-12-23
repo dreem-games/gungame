@@ -15,6 +15,7 @@ let
       ../package-lock.json
       ../public
       ../scripts/convert_atlas.js
+      ../scripts/check_budgets.mjs
       ../server
       ../shared
       ../src
@@ -40,7 +41,7 @@ in
   gungame-frontend = pkgs.buildNpmPackage {
     pname = "gungame-frontend";
     inherit version npmDeps npmConfigHook;
-    nodejs = pkgs.nodejs_24;
+    nodejs = pkgs.nodejs_26;
     src = frontendSource;
 
     npmBuildScript = "build";
@@ -56,7 +57,7 @@ in
   gungame-server = pkgs.buildNpmPackage {
     pname = "gungame-server";
     inherit version npmDeps npmConfigHook;
-    nodejs = pkgs.nodejs_24;
+    nodejs = pkgs.nodejs_26;
     src = serverSource;
 
     npmInstallFlags = [ "--omit=dev" ];
@@ -71,7 +72,7 @@ in
       cp package.json "$out/lib/gungame/"
       cp -R node_modules "$out/lib/gungame/"
 
-      makeWrapper ${pkgs.nodejs_24}/bin/node "$out/bin/gungame-server" \
+      makeWrapper ${pkgs.nodejs_26}/bin/node "$out/bin/gungame-server" \
         --add-flags "$out/lib/gungame/server/main.ts"
 
       runHook postInstall

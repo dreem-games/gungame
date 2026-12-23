@@ -1,15 +1,15 @@
 # Настройка проекта и разработка
 
-GunGame состоит из браузерного клиента без физического движка (Phaser 4) и авторитетного сервера (Node.js 24 + Matter.js + `ws`), который всегда отвечает за игровой мир по протоколу `v: 3`.
+GunGame состоит из браузерного клиента без физического движка (Phaser 4) и авторитетного сервера (Node.js 26 + Matter.js + `ws`), который всегда отвечает за игровой мир по протоколу `v: 3`.
 
 ## Требования
 
-- **Node.js 24 LTS** — строго диапазон `>=24 <25` (поле `engines.node` в `package.json`): сервер исполняет `.ts` файлы нативным type stripping Node 24. В корне лежит `.nvmrc` со значением `24`; если используется nvm, выполните:
+- **Node.js 26 LTS** — строго диапазон `>=26 <27` (поле `engines.node` в `package.json`): сервер исполняет `.ts` файлы нативным type stripping Node 26. В корне лежит `.nvmrc` со значением `26`; если используется nvm, выполните:
     ```bash
     nvm use
     ```
-    Если системный Node отличается от 24 (например v22 или v26), переключайте версию через nvm, Volta, devenv или Nix перед запуском команд.
-- **npm** из комплекта Node 24. Поле `packageManager` в `package.json` намеренно отсутствует — отдельного пина менеджера пакетов через Corepack не требуется.
+    Если системный Node отличается от 26 (например v24 или v22), переключайте версию через nvm, Volta, devenv или Nix перед запуском команд.
+- **npm** из комплекта Node 26. Поле `packageManager` в `package.json` намеренно отсутствует — отдельного пина менеджера пакетов через Corepack не требуется.
 - **Установка зависимостей — только `npm ci`:** основной и воспроизводимый способ установки — `npm ci`, который ставит точные версии из `package-lock.json` и не переписывает lockfile (в отличие от `npm install`, который используется только при осознанном изменении зависимостей через PR).
 
 ### Воспроизводимая среда с devenv / Nix
@@ -21,7 +21,7 @@ devenv shell
 gg-install    # выполняет npm ci
 ```
 
-В `devenv.nix` включён `languages.javascript` на пакете `nodejs_24` (с npm), добавлены `git`, `jq` и `actionlint`. Для каждого скрипта из `package.json` автоматически создаётся команда с префиксом `gg-` (двоеточия и слэши в имени заменяются на дефис): `npm run typecheck` доступен как `gg-typecheck`, `npm run format:check` — как `gg-format-check`, `npm run test:e2e` — как `gg-test-e2e`.
+В `devenv.nix` включён `languages.javascript` на пакете `nodejs_26` (с npm), добавлены `git`, `jq` и `actionlint`. Для каждого скрипта из `package.json` автоматически создаётся команда с префиксом `gg-` (двоеточия и слэши в имени заменяются на дефис): `npm run typecheck` доступен как `gg-typecheck`, `npm run format:check` — как `gg-format-check`, `npm run test:e2e` — как `gg-test-e2e`.
 
 ## Быстрый старт локально
 
@@ -174,14 +174,14 @@ nix build .#packages.aarch64-linux.gungame-frontend
 
 ### `importNpmLock` и состав серверного пакета
 
-Пакеты в `nix/packages.nix` собираются через `pkgs.buildNpmPackage` с зависимостями от `pkgs.importNpmLock { npmRoot = ../.; }` и `npmConfigHook = pkgs.importNpmLock.npmConfigHook`, а `nodejs` — `pkgs.nodejs_24`. Поскольку Nix получает дерево пакетов и хеши напрямую из `package-lock.json`, **ручной пересчёт хеша зависимостей в Nix при изменении lockfile не нужен**: PR Dependabot, меняющие только `package.json`/`package-lock.json`, проходят Nix-проверку без правок файлов в `nix/`. Исходники для пакетов выбираются явно через `lib.fileset` (`serverSource` — только `package.json`, `package-lock.json`, `server`, `shared`), поэтому новые файлы попадают в сборку лишь после коммита в разрешённые каталоги.
+Пакеты в `nix/packages.nix` собираются через `pkgs.buildNpmPackage` с зависимостями от `pkgs.importNpmLock { npmRoot = ../.; }` и `npmConfigHook = pkgs.importNpmLock.npmConfigHook`, а `nodejs` — `pkgs.nodejs_26`. Поскольку Nix получает дерево пакетов и хеши напрямую из `package-lock.json`, **ручной пересчёт хеша зависимостей в Nix при изменении lockfile не нужен**: PR Dependabot, меняющие только `package.json`/`package-lock.json`, проходят Nix-проверку без правок файлов в `nix/`. Исходники для пакетов выбираются явно через `lib.fileset` (`serverSource` — только `package.json`, `package-lock.json`, `server`, `shared`), поэтому новые файлы попадают в сборку лишь после коммита в разрешённые каталоги.
 
 Серверный пакет намеренно минимален:
 
-- собирается с `npmInstallFlags = [ "--omit=dev" ]` и `dontNpmBuild = true` (компилировать TypeScript не нужно — серверный пакет запускает исходные `.ts` нативно под Node 24);
+- собирается с `npmInstallFlags = [ "--omit=dev" ]` и `dontNpmBuild = true` (компилировать TypeScript не нужно — серверный пакет запускает исходные `.ts` нативно под Node 26);
 - runtime-зависимости в `package.json` (ключ `dependencies`) — строго **`matter-js` и `ws`** (`phaser` и `simplex-noise` лежат в `devDependencies` как зависимости сборки/инструментов клиента, хотя `simplex-noise` используется процедурной генерацией текстур клиента — и серверный пакет не тянет ни Phaser ~118 МБ, ни лишний клиентский код);
 - фактический размер `node_modules` сервера — около **1,5–2 МБ** вместо прежних ~119 МБ;
-- `bin/gungame-server` создаётся `makeWrapper` и вызывает `${pkgs.nodejs_24}/bin/node $out/lib/gungame/server/main.ts` — нативный запуск `.ts` под Node 24 с рабочим каталогом `lib/gungame`.
+- `bin/gungame-server` создаётся `makeWrapper` и вызывает `${pkgs.nodejs_26}/bin/node $out/lib/gungame/server/main.ts` — нативный запуск `.ts` под Node 26 с рабочим каталогом `lib/gungame`.
 
 ### NixOS модуль `services.gungame`
 
@@ -243,7 +243,7 @@ nix build .#packages.aarch64-linux.gungame-frontend
 
 `devenv.nix` воспроизводит контракт «статика + same-origin WebSocket через Nginx» на отдельных loopback-портах:
 
-- процесс `processes.gungame-server` запускает `HOST=127.0.0.1 PORT=18082 npm run server` (отдельный Node 24 сервер);
+- процесс `processes.gungame-server` запускает `HOST=127.0.0.1 PORT=18082 npm run server` (отдельный Node 26 сервер);
 - сервис `services.nginx` слушает `http://127.0.0.1:18083`, раздаёт `root ${projectRoot}/dist`, делает SPA fallback `try_files $uri $uri/ /index.html` и проксирует `location = /ws` на `http://127.0.0.1:18082` с заголовками `Upgrade`, `Connection "upgrade"`, `Host $http_host` и `proxy_read_timeout 65s` (ping каждые 30 с держит соединение активным);
 - скрипт `gg-production` экспортирует `NODE_ENV=production`, выполняет `npm run build` (собирает свежий `dist/`) и запускает `exec devenv up` (поднимает процесс сервера и Nginx). Базовый `env.NODE_ENV` в остальном devenv остаётся `"development"`.
 
@@ -285,7 +285,7 @@ bash scripts/build_nix_release.sh release-artifacts
 npm run check
 ```
 
-`npm run check` — единый локальный гейт, который также запускает CI-джоба `Quality` (после `npm ci` и проверки, что мажорная версия Node ровно 24). Скрипт последовательно выполняет реальные этапы из `package.json`: `test:release` → `typecheck` → `lint` → `format:check` → `build` → `check:budgets` → `node scripts/convert_atlas.js --check` → `check:scripts` → `test:unit` → `test:integration` → `test:load`.
+`npm run check` — единый локальный гейт, который также запускает CI-джоба `Quality` (после `npm ci` и проверки, что мажорная версия Node ровно 26). Скрипт последовательно выполняет реальные этапы из `package.json`: `test:release` → `typecheck` → `lint` → `format:check` → `build` → `check:budgets` → `node scripts/convert_atlas.js --check` → `check:scripts` → `test:unit` → `test:integration` → `test:load`.
 
 Отдельные команды (все существуют в `package.json`):
 

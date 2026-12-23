@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
-// Единый раннер node:test без зависимостей: принимает файлы и/или каталоги, запрещает .only.
+// Единый раннер node:test без зависимостей: принимает файлы и/или каталоги, запрещает .only/.skip/.todo, skip: true и process.exit.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ONLY_PATTERN = /\b(?:test|it|describe)\s*\.\s*only\b/;
+const ONLY_PATTERN = /\b(?:test|it|describe)\s*\.\s*(?:only|skip|todo)\b|\bskip\s*:\s*true\b|\bprocess\.exit\s*\(/;
 const TEST_FILE_PATTERN = /\.test\.(?:ts|mjs|js)$/;
 
 export function findOnlyMarkers(source) {
@@ -55,7 +55,7 @@ export function main(argv = process.argv.slice(2)) {
     }
     if (onlyOffenders.length > 0) {
         console.error(
-            `run_node_tests: forbidden .only markers found before test execution:\n${onlyOffenders.join('\n')}`
+            `run_node_tests: forbidden .only/.skip/.todo/skip:true/process.exit markers found before test execution:\n${onlyOffenders.join('\n')}`
         );
         process.exitCode = 1;
         return 1;

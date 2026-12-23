@@ -1,4 +1,4 @@
-import { MAX_OBJECTS_PER_SNAPSHOT } from './constants.ts';
+import { MAX_OBJECTS_PER_SNAPSHOT, WORLD_SIZE } from './constants.ts';
 import { canonicalAngle, normalizeMove } from './movement.ts';
 import {
     PROTOCOL_VERSION,
@@ -30,6 +30,25 @@ function isFiniteNumber(v: unknown): v is number {
 
 function isNonNegFinite(v: unknown): v is number {
     return isFiniteNumber(v) && v >= 0;
+}
+
+// Границы шире любых серверных значений (карта 6144, пули ≤3600 px/s, дэш 3000, взрыв 500), но отсекают мусор.
+const MIN_COORD = -1_024;
+const MAX_COORD = WORLD_SIZE + 1_024;
+const MAX_ABS_SPEED = 20_000;
+const MAX_ABS_ROTATION = 100_000;
+const MAX_RADIUS = 2_000;
+
+function isCoord(v: unknown): v is number {
+    return isFiniteNumber(v) && v >= MIN_COORD && v <= MAX_COORD;
+}
+
+function isSpeed(v: unknown): v is number {
+    return isFiniteNumber(v) && Math.abs(v) <= MAX_ABS_SPEED;
+}
+
+function isRotation(v: unknown): v is number {
+    return isFiniteNumber(v) && Math.abs(v) <= MAX_ABS_ROTATION;
 }
 
 function isIdString(v: unknown): v is string {
@@ -123,11 +142,11 @@ export function parseClientMessage(raw: unknown): ClientCommand | null {
 function isPlayerShape(v: Record<string, unknown>): boolean {
     return (
         isIdString(v.id) &&
-        isFiniteNumber(v.x) &&
-        isFiniteNumber(v.y) &&
-        isFiniteNumber(v.vx) &&
-        isFiniteNumber(v.vy) &&
-        isFiniteNumber(v.rotation) &&
+        isCoord(v.x) &&
+        isCoord(v.y) &&
+        isSpeed(v.vx) &&
+        isSpeed(v.vy) &&
+        isRotation(v.rotation) &&
         isFiniteNumber(v.hp) &&
         v.hp >= 0 &&
         v.hp <= 100 &&
@@ -191,15 +210,16 @@ function parseObjectState(v: unknown): ObjectState | null {
         !isIdString(v.id) ||
         typeof v.type !== 'string' ||
         !OBJECT_TYPES.has(v.type) ||
-        !isFiniteNumber(v.x) ||
-        !isFiniteNumber(v.y) ||
-        !isFiniteNumber(v.vx) ||
-        !isFiniteNumber(v.vy) ||
-        !isFiniteNumber(v.rotation)
+        !isCoord(v.x) ||
+        !isCoord(v.y) ||
+        !isSpeed(v.vx) ||
+        !isSpeed(v.vy) ||
+        !isRotation(v.rotation)
     ) {
         return null;
     }
-    if (v.radius !== undefined && (!isFiniteNumber(v.radius) || v.radius <= 0)) return null;
+    if (v.radius !== undefined && (!isFiniteNumber(v.radius) || v.radius <= 0 || v.radius > MAX_RADIUS)) return null;
+    if ((v.type === 'oilPuddle' || v.type === 'scorch') && v.radius === undefined) return null;
     const base: ObjectState = {
         id: v.id,
         type: v.type as ObjectType,
@@ -219,26 +239,27 @@ function parseGameEvent(v: unknown): GameEvent | null {
         if (
             !isIdString(v.playerId) ||
             !isWeaponId(v.weaponId) ||
-            !isFiniteNumber(v.x) ||
-            !isFiniteNumber(v.y) ||
-            !isFiniteNumber(v.angle)
+            !isCoord(v.x) ||
+            !isCoord(v.y) ||
+            !isRotation(v.angle)
         ) {
             return null;
         }
         return { type: 'playerShot', playerId: v.playerId, weaponId: v.weaponId, x: v.x, y: v.y, angle: v.angle };
     }
     if (v.type === 'playerDamaged') {
-        if (!isIdString(v.id) || !isNonNegFinite(v.damage) || !isFiniteNumber(v.x) || !isFiniteNumber(v.y)) return null;
+        if (!isIdString(v.id) || !isNonNegFinite(v.damage) || !isCoord(v.x) || !isCoord(v.y)) return null;
         return { type: 'playerDamaged', id: v.id, damage: v.damage, x: v.x, y: v.y };
     }
     if (v.type === 'explosion') {
         if (
             !isIdString(v.id) ||
             (v.kind !== 'barrel' && v.kind !== 'oilTank') ||
-            !isFiniteNumber(v.x) ||
-            !isFiniteNumber(v.y) ||
+            !isCoord(v.x) ||
+            !isCoord(v.y) ||
             !isFiniteNumber(v.radius) ||
-            v.radius <= 0
+            v.radius <= 0 ||
+            v.radius > MAX_RADIUS
         ) {
             return null;
         }

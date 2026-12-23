@@ -467,12 +467,12 @@ test('Гигиена репозитория: легаси-файлы удале�
     assert.equal(rules['typescript/no-explicit-any'], 'error');
 });
 
-test('package.json, .nvmrc, вложенные package.json и tsconfig.json соответствуют нативному Node 24 ESM контуру', () => {
+test('package.json, .nvmrc, вложенные package.json и tsconfig.json соответствуют нативному Node 26 ESM контуру', () => {
     const pkg = readJsonRecord('package.json');
     assert.ok(!('packageManager' in pkg), 'в package.json не должно быть пина packageManager');
     assert.equal(pkg.type, 'commonjs');
     const engines = requireRecord(pkg.engines, 'package.json.engines');
-    assert.equal(engines.node, '>=24 <25');
+    assert.equal(engines.node, '>=26 <27');
 
     const dependencies = requireRecord(pkg.dependencies, 'package.json.dependencies');
     assert.deepEqual(
@@ -486,7 +486,7 @@ test('package.json, .nvmrc, вложенные package.json и tsconfig.json с�
         assert.ok(!(clientDep in dependencies), `${clientDep} не должен попадать в прод-зависимости сервера`);
     }
 
-    assert.equal(readRel('.nvmrc').trim(), '24', '.nvmrc должен содержать 24');
+    assert.equal(readRel('.nvmrc').trim(), '26', '.nvmrc должен содержать 26');
 
     for (const nested of ['server/package.json', 'shared/package.json', 'tests/package.json']) {
         assert.equal(readJsonRecord(nested).type, 'module', `${nested} должен задавать type: module`);

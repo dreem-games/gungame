@@ -169,21 +169,26 @@ test('6. Чужой выстрел слышен, даёт вспышку и сн
                     const s = await requireSelf(page);
                     const objsNow = await getVisibleObjects(page);
                     const shapes = objsNow.map((o) => colliderFromState(o)).filter((c) => c !== null);
-                    let bestAngle = 0;
-                    let bestDist = -1;
+                    const p2 = await requireSelf(page2);
+                    const toP2 = Math.atan2(p2.y - s.y, p2.x - s.x);
+                    let bestAngle: number | null = null;
+                    let bestScore = -1;
                     for (let i = 0; i < 32; i++) {
                         const a = (i * Math.PI) / 16;
+                        const diff = Math.abs(Math.atan2(Math.sin(a - toP2), Math.cos(a - toP2)));
+                        if (diff > 0.7) continue;
                         const m = muzzlePosition(s.x, s.y, a);
-                        const d = castRay(m.x, m.y, Math.cos(a), Math.sin(a), 1500, shapes, 24).dist;
-                        if (d > bestDist) {
-                            bestDist = d;
+                        const d = castRay(m.x, m.y, Math.cos(a), Math.sin(a), 1200, shapes, 24).dist;
+                        const score = Math.min(d, 1000) - 300 * diff;
+                        if (score > bestScore) {
+                            bestScore = score;
                             bestAngle = a;
                         }
                     }
-                    if (bestDist < 450) return false;
+                    if (bestAngle === null || bestScore < 420) return false;
                     const cur = await requireSelf(page);
                     const mAim = muzzlePosition(cur.x, cur.y, bestAngle);
-                    await aimMouseAtWorld(page, mAim.x + Math.cos(bestAngle) * 400, mAim.y + Math.sin(bestAngle) * 400);
+                    await aimMouseAtWorld(page, mAim.x + Math.cos(bestAngle) * 350, mAim.y + Math.sin(bestAngle) * 350);
                     await page.mouse.down();
                     await waitBrowserMs(page, 500);
                     await page.mouse.up();

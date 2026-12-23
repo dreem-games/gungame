@@ -70,6 +70,7 @@ export class RecipientDelta {
     pendingEventJsons: string[] = [];
 
     private readonly dedupeObjectIds = new Set<string>();
+    private readonly budgetObjectIds = new Set<string>();
 
     canSend(bufferedAmount: number): boolean {
         return bufferedAmount <= MAX_BUFFERED_BYTES;
@@ -141,6 +142,8 @@ export class RecipientDelta {
         let objectsJson = '';
         let firstObject = true;
         let objectBudget = MAX_OBJECTS_PER_SNAPSHOT;
+        const budgetIds = this.budgetObjectIds;
+        budgetIds.clear();
         for (const entry of input.objects) {
             if (objectBudget <= 0) break;
             const dx = entry.x - cx;
@@ -152,6 +155,7 @@ export class RecipientDelta {
                 if (dedupe.size === before) continue;
             }
             objectBudget -= 1;
+            budgetIds.add(entry.id);
             if (isBaseline || prevObjects.get(entry.id) !== entry.json) {
                 objectsJson += (firstObject ? '' : ',') + entry.json;
                 firstObject = false;
@@ -159,7 +163,6 @@ export class RecipientDelta {
         }
 
         const pLookup = cachedLookup(input.players, playerLookups).map;
-        const oMap = objLookup.map;
         let removedPlayersJson = '';
         let removedObjectsJson = '';
         if (!isBaseline) {
@@ -176,10 +179,7 @@ export class RecipientDelta {
             }
             let firstRemovedO = true;
             for (const id of prevObjects.keys()) {
-                const entry = oMap.get(id);
-                const dx = entry ? entry.x - cx : 0;
-                const dy = entry ? entry.y - cy : 0;
-                if (!entry || dx * dx + dy * dy > r2) {
+                if (!budgetIds.has(id)) {
                     removedObjectsJson += (firstRemovedO ? '' : ',') + JSON.stringify(id);
                     firstRemovedO = false;
                 }
@@ -208,7 +208,7 @@ export class RecipientDelta {
         const cy = input.centerY;
         const selfId = input.self.id;
         const pMap = cachedLookup(input.players, playerLookups).map;
-        const oMap = cachedLookup(input.objects, objectLookups).map;
+        const budgetIds = this.budgetObjectIds;
         for (const id of this.prevPlayers.keys()) {
             if (id === selfId) {
                 this.prevPlayers.delete(id);
@@ -220,10 +220,7 @@ export class RecipientDelta {
             if (!entry || dx * dx + dy * dy > r2) this.prevPlayers.delete(id);
         }
         for (const id of this.prevObjects.keys()) {
-            const entry = oMap.get(id);
-            const dx = entry ? entry.x - cx : 0;
-            const dy = entry ? entry.y - cy : 0;
-            if (!entry || dx * dx + dy * dy > r2) this.prevObjects.delete(id);
+            if (!budgetIds.has(id)) this.prevObjects.delete(id);
         }
         for (const entry of input.players) {
             if (entry.id !== selfId) {
@@ -247,6 +244,7 @@ export class RecipientDelta {
                 if (dedupe.size === before) continue;
             }
             budget -= 1;
+            budgetIds.add(entry.id);
             this.prevObjects.set(entry.id, entry.json);
         }
         this.needsBaseline = false;

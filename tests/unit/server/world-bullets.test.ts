@@ -542,37 +542,37 @@ test('ttlSec уменьшается ровно на dtSeconds и пуля уда
     assert.equal(bodyInEngine(world, boxBody), false);
 });
 
-test('Порядок попаданий по t детерминирован: разный порядок ключей в Map даёт побитово тот же исход', () => {
-    const runScenario = (reverseMapOrder: boolean) => {
-        const world = makeCleanWorld(77);
-        // Создаём объекты в одном порядке (одинаковые template id), но меняем порядок обхода Map у второго мира.
-        const b1 = world.spawnObject('barrel', 3500, 3036, 0);
-        world.spawnObject('barrel', 3512, 3036, 0); // частично перекрывает траекторию — важен ближайший t
-        world.spawnObject('thinWall', 3450, 3036, 0);
-        const target = placePlayer(world, 'target', 4150, 3036);
-        const shooter = placePlayer(world, 'shooter', 3000, 3000);
+const runScenario = (reverseMapOrder: boolean) => {
+    const world = makeCleanWorld(77);
+    // Создаём объекты в одном порядке (одинаковые template id), но меняем порядок обхода Map у второго мира.
+    const b1 = world.spawnObject('barrel', 3500, 3036, 0);
+    world.spawnObject('barrel', 3512, 3036, 0); // частично перекрывает траекторию — важен ближайший t
+    world.spawnObject('thinWall', 3450, 3036, 0);
+    const target = placePlayer(world, 'target', 4150, 3036);
+    const shooter = placePlayer(world, 'shooter', 3000, 3000);
 
-        if (reverseMapOrder) {
-            const reversedEntries = [...world.worldObjects.entries()].toReversed();
-            world.worldObjects.clear();
-            for (const entry of reversedEntries) world.worldObjects.set(entry[0], entry[1]);
-        }
+    if (reverseMapOrder) {
+        const reversedEntries = [...world.worldObjects.entries()].toReversed();
+        world.worldObjects.clear();
+        for (const entry of reversedEntries) world.worldObjects.set(entry[0], entry[1]);
+    }
 
-        world.applyInput(shooter, baseInput({ seq: 1, trigger: true, aimAngle: 0 }));
-        for (let tick = 1; tick <= 40; tick++) {
-            world.step(STEP_SECONDS, tick * DT_MS);
-        }
-        assert.ok(b1 !== undefined);
-        const objects = world.buildObjectStates().toSorted((a, b) => a.id.localeCompare(b.id));
-        return {
-            events: world.drainEvents(),
-            objects,
-            targetHp: target.hp,
-            targetX: Math.round(target.body.position.x * 1000) / 1000,
-            shotsFired: world.shotsFired
-        };
+    world.applyInput(shooter, baseInput({ seq: 1, trigger: true, aimAngle: 0 }));
+    for (let tick = 1; tick <= 40; tick++) {
+        world.step(STEP_SECONDS, tick * DT_MS);
+    }
+    assert.ok(b1 !== undefined);
+    const objects = world.buildObjectStates().toSorted((a, b) => a.id.localeCompare(b.id));
+    return {
+        events: world.drainEvents(),
+        objects,
+        targetHp: target.hp,
+        targetX: Math.round(target.body.position.x * 1000) / 1000,
+        shotsFired: world.shotsFired
     };
+};
 
+test('Порядок попаданий по t детерминирован: разный порядок ключей в Map даёт побитово тот же исход', () => {
     const normal = runScenario(false);
     const reversed = runScenario(true);
     assert.deepEqual(reversed, normal);

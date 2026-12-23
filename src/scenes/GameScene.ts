@@ -1,7 +1,14 @@
 import Phaser from 'phaser';
 
-import { DEFAULT_VIEW_RADIUS, OIL_SLOW_MULTIPLIER, SWITCH_DELAY_MS, WORLD_SIZE } from '../../shared/constants.ts';
-import { colliderFromState, muzzlePosition } from '../../shared/geometry.ts';
+import {
+    BARREL_LOCAL_X,
+    BARREL_LOCAL_Y,
+    DEFAULT_VIEW_RADIUS,
+    OIL_SLOW_MULTIPLIER,
+    SWITCH_DELAY_MS,
+    WORLD_SIZE
+} from '../../shared/constants.ts';
+import { colliderFromState } from '../../shared/geometry.ts';
 import type { ColliderShape } from '../../shared/geometry.ts';
 import type { SnapshotMessage } from '../../shared/protocol.ts';
 import { WEAPON_IDS, WEAPONS } from '../../shared/weapons.ts';
@@ -146,7 +153,7 @@ export class GameScene extends Phaser.Scene {
         this.localHero.applyServerState(self, this.network.getSnapshotServerAgeMs());
         this.inputManager.syncWeaponId(self.weaponId);
         const nextColliders: ColliderShape[] = [];
-        for (const o of msg.objects) {
+        for (const o of this.network.objects.values()) {
             const c = colliderFromState(o);
             if (c) nextColliders.push(c);
         }
@@ -181,9 +188,11 @@ export class GameScene extends Phaser.Scene {
         if (rs.active) return Math.atan2(rs.y, rs.x);
         const pointer = this.input.activePointer;
         const worldPoint = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
-        const m = muzzlePosition(px, py, currentAngle);
-        if (Math.hypot(worldPoint.x - m.x, worldPoint.y - m.y) <= 4) return currentAngle;
-        return Math.atan2(worldPoint.y - m.y, worldPoint.x - m.x);
+        const dx = worldPoint.x - px;
+        const dy = worldPoint.y - py;
+        if (dx * dx + dy * dy <= BARREL_LOCAL_X ** 2 + BARREL_LOCAL_Y ** 2) return currentAngle;
+        // Точное решение (T - m(a))×dir(a) = 0: итерация от m(currentAngle) даёт колебания периода 2.
+        return Math.atan2(dy, dx) - Math.asin(BARREL_LOCAL_Y / Math.hypot(dx, dy));
     }
 
     private syncRemotePlayers(): void {

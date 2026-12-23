@@ -5,12 +5,12 @@
 Top-down шутер в браузере с авторитетным мультиплеером на 100 игроков.
 Клиент — Phaser 4 **без физического движка**: в конфиге `src/main.ts` нет блока физики, в браузере 0 тел Matter.
 Клиент рисует состояние сервера и предсказывает только позицию своего героя; вся физика, бой и правила мира — на сервере.
-Сервер — авторитетный `World` на Matter.js, запущенный под Node 24 (нативный запуск TypeScript), протокол `v: 3`.
+Сервер — авторитетный `World` на Matter.js, запущенный под Node 26 (нативный запуск TypeScript), протокол `v: 3`.
 
 ## Стек и версии
 
 - **Язык:** TypeScript 7 (`strict`, `erasableSyntaxOnly`, `noUnusedLocals`, `noUnusedParameters` в `tsconfig.json`).
-- **Рантайм сервера:** Node.js 24 LTS (`engines.node` = `>=24 <25`, `.nvmrc` содержит `24`), нативный type stripping без сборщика сервера.
+- **Рантайм сервера:** Node.js 26 LTS (`engines.node` = `>=26 <27`, `.nvmrc` содержит `26`), нативный type stripping без сборщика сервера.
 - **Сборка клиента:** Vite 8 + Rolldown (`vite.config.mts`), точка входа `index.html` → `src/main.ts`.
 - **Клиент:** Phaser 4 (`^4.2.1`, devDependency), рендеринг спрайтов/графики/текста и ввод с клавиатуры, мыши и геймпада.
 - **Серверная физика:** Matter.js (`^0.20.0`, зависимость рантайма, только на сервере; только `import Matter from 'matter-js'`).
@@ -97,7 +97,7 @@ node scripts/convert_atlas.js --check   # проверка воспроизво�
     5. `parseClientCommand` — `unsupported-version` закрывает `4002` всегда, прочая невалидность до сессии закрывает `1008`, после сессии игнорируется;
     6. без сессии принимается только `hello` (таймаут `HELLO_TIMEOUT_MS` = 5000 мс проверяется в цикле сервера и закрывает `1008`).
 - **Подключение и resume:** при `hello` новая сессия получает `id` вида `p<N>` и `sessionToken` из `randomUUID()`, если `onlineCount < maxPlayers` (иначе `1013`). При resume токен ротируется, `session.socket` переключается на новый сокет **до** закрытия старого (`4001`, затем `terminate` через 2000 мс), `delta.needsBaseline` выставляется в `true` и клиенту отправляется `welcome`.
-- **Дисконнект:** `onSocketClose` проверяет, что закрывшийся сокет всё ещё владеет сессией (`session.socket === ws`); только тогда `session.socket = null`, `expiresAtMs = simulationTimeMs + 15000` и `world.setConnected(player, false)` сразу убирает тело из физического мира.
+- **Дисконнект:** `onSocketClose` проверяет, что закрывшийся сокет всё ещё владеет сессией (`session.socket === ws`); только тогда `session.socket = null`, `expiresAtMs = simulationTimeMs + 15000` и `world.setConnected(player, false)` сразу убирает тело из физического мира. Heartbeat (`heartbeatIntervalMs`, по умолчанию 30 с) пингует сокеты и делает `terminate` без `pong`; заменённый при resume сокет немедленно теряет доступ к сессии.
 - **Апгрейд HTTP:** `GameServer.upgradeHandler` парсит `req.url` через `new URL(..., 'http://localhost')` в `try/catch` (ошибка → HTTP 400 и destroy). Во встроенном режиме (`embedded: true`) апгрейды не на `/ws` просто игнорируются `GameServer` и достаются Vite (HMR); в standalone они отклоняются HTTP 404.
 - **Снимки получателя (`RecipientDelta` в `server/delta.ts`):** `self` сериализуется всегда целиком, `players` и `objects` — только изменившиеся JSON-строки относительно `prevPlayers`/`prevObjects` в пределах `viewRadius` (клэмп `[1400, 2900]`). Обновление `previous` и сброс `needsBaseline` делаются только в `commitAfterSend` после успешного `sendRaw`. При `ws.bufferedAmount > 65536` кадр пропускается (`markBackpressureSkipped`), накапливаются требование `baseline` и сброс старых событий, но `previous` не трогается.
 - **Смерть и возрождение:** смерть ставит `isDead = true`, `respawnAtMs = nowMs + 2000` и сразу удаляет тело из мира. Респавн по `respawn` исполняется только мёртвым и подключённым после `respawnAtMs`, восстанавливает HP 100, стамину 100 и все магазины, растит `teleportSeq` — клиентский предиктор делает snap без lerp. Сокет и сцена при этом не пересоздаются.

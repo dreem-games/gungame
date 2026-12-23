@@ -174,9 +174,9 @@ test('RecipientDelta: события фильтруются по radius, жер�
         { type: 'playerShot', playerId: 'p2', weaponId: 'rifle', x: 1000 + 1400, y: 1000, angle: 0 }, // ровно на радиусе
         { type: 'playerShot', playerId: 'p2', weaponId: 'rifle', x: 1000 + 1400.5, y: 1000, angle: 0 }, // чуть за радиусом
         { type: 'explosion', id: 'b1', kind: 'barrel', x: 500, y: 500, radius: 500 }, // внутри
-        { type: 'explosion', id: 'b2', kind: 'oilTank', x: 50_000, y: 50_000, radius: 500 }, // далеко
-        { type: 'playerDamaged', id: 'p1', damage: 25, x: 90_000, y: 90_000 }, // жертва — сам получатель, очень далеко
-        { type: 'playerDamaged', id: 'p2', damage: 25, x: 90_000, y: 90_000 } // чужой урон очень далеко
+        { type: 'explosion', id: 'b2', kind: 'oilTank', x: 5_500, y: 5_500, radius: 500 }, // далеко
+        { type: 'playerDamaged', id: 'p1', damage: 25, x: 6_500, y: 6_500 }, // жертва — сам получатель, очень далеко
+        { type: 'playerDamaged', id: 'p2', damage: 25, x: 6_500, y: 6_500 } // чужой урон очень далеко
     ];
     delta.collectEvents(events.map(toEventEntry), 1000, 1000, 1400, 'p1');
     assert.equal(delta.pendingEvents.length, 3, 'на радиусе, внутри радиуса и урон самому получателю — 3 события');
@@ -267,6 +267,39 @@ test('RecipientDelta: лимит объектов в baseline не превыш�
     assert.ok(delta.prevObjects.size <= MAX_OBJECTS_PER_SNAPSHOT);
 });
 
+test('RecipientDelta: объекты, срезанные бюджетом кадра, снимаются у клиента через removedObjects и не залипают', () => {
+    const delta = new RecipientDelta();
+    const objects: ObjectEntry[] = [];
+    for (let i = 0; i < MAX_OBJECTS_PER_SNAPSHOT + 30; i++) {
+        objects.push(toObjectEntry(makeObjectState(`obj-${i}`, 1000 + (i % 100), 1000)));
+    }
+    const client = new Map<string, string>();
+    const apply = (msg: { objects: ObjectState[]; removedObjects: string[] }) => {
+        for (const o of msg.objects) client.set(o.id, canonO(o));
+        for (const id of msg.removedObjects) client.delete(id);
+    };
+    const in1 = makeInput({ objects });
+    const b1 = delta.buildJson(in1);
+    assert.ok(b1);
+    const m1 = parseServerMessage(JSON.parse(b1.json));
+    assert.ok(m1 && m1.type === 'snapshot');
+    apply(m1);
+    assert.equal(client.size, MAX_OBJECTS_PER_SNAPSHOT);
+    delta.commitAfterSend(in1);
+
+    // Сдвигаем в начало новые объекты: первые в бюджете теперь другие id, часть прежних 2000 вытеснена.
+    const rotated = [...objects.slice(30), ...objects.slice(0, 30)];
+    const in2 = makeInput({ objects: rotated, tick: 2 });
+    const b2 = delta.buildJson(in2);
+    assert.ok(b2);
+    const m2 = parseServerMessage(JSON.parse(b2.json));
+    assert.ok(m2 && m2.type === 'snapshot');
+    apply(m2);
+    delta.commitAfterSend(in2);
+    assert.equal(delta.prevObjects.size, MAX_OBJECTS_PER_SNAPSHOT);
+    assert.equal(client.size, MAX_OBJECTS_PER_SNAPSHOT);
+    assert.ok(m2.removedObjects.length > 0, 'вытесненные бюджетом объекты должны быть в removedObjects');
+});
 test('Свойство дельта ≡ baseline: 200 seed × 100 шагов, модель клиента побитово совпадает с видимостью сервера (<3000мс)', () => {
     const tStart = performance.now();
     const objTypes = ['box', 'barrel', 'oilTank', 'thinWall', 'projectile', 'oilPuddle', 'scorch'] as const;
@@ -311,8 +344,8 @@ test('Свойство дельта ≡ baseline: 200 seed × 100 шагов, м
             }
             for (const p of playersBase) {
                 if (rng() < 0.6) {
-                    p.x += (rng() - 0.5) * 400;
-                    p.y += (rng() - 0.5) * 400;
+                    p.x = Math.min(6_080, Math.max(64, p.x + (rng() - 0.5) * 400));
+                    p.y = Math.min(6_080, Math.max(64, p.y + (rng() - 0.5) * 400));
                     p.hp = Math.floor(rng() * 101);
                     p.isDead = p.hp === 0;
                 }
@@ -320,7 +353,9 @@ test('Свойство дельта ≡ baseline: 200 seed × 100 шагов, м
             const objs: ObjectState[] = [];
             for (const base of objsBase) {
                 if (rng() < 0.12) continue; // объект временно отсутствует в мире (смерть/удаление)
-                const o = makeObjectState(base.id, base.x + (rng() - 0.5) * 150, base.y + (rng() - 0.5) * 150, {
+                const ox = Math.min(6_080, Math.max(64, base.x + (rng() - 0.5) * 150));
+                const oy = Math.min(6_080, Math.max(64, base.y + (rng() - 0.5) * 150));
+                const o = makeObjectState(base.id, ox, oy, {
                     type: base.type,
                     vx: 3,
                     vy: -2
@@ -357,8 +392,9 @@ test('Свойство дельта ≡ baseline: 200 seed × 100 шагов, м
             const events: GameEvent[] = [];
             if (rng() < 0.5) {
                 const victim = rng() < 0.5;
-                const ex = victim ? centerX + radius + 500 : centerX + (rng() - 0.5) * radius * 2.4;
-                const ey = victim ? centerY : centerY + (rng() - 0.5) * radius * 2.4;
+                const farX = centerX + radius + 500 <= 7_000 ? centerX + radius + 500 : centerX - radius - 500;
+                const ex = victim ? farX : Math.max(-1_000, Math.min(7_100, centerX + (rng() - 0.5) * radius * 2.4));
+                const ey = victim ? centerY : Math.max(-1_000, Math.min(7_100, centerY + (rng() - 0.5) * radius * 2.4));
                 events.push({ type: 'playerDamaged', id: victim ? selfId : 'p2', damage: 5, x: ex, y: ey });
             }
             const eventEntries = events.map(toEventEntry);

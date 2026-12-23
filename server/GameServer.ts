@@ -186,6 +186,7 @@ export class GameServer {
     private lastRealMs = 0;
     private playerSeq = 0;
     private readonly forcedTerminations: { ws: WebSocket; atMs: number }[] = [];
+    private readonly aliveSockets = new Set<WebSocket>();
     private readonly eventLoopHistogram = monitorEventLoopDelay({ resolution: 5 });
     private readonly simRing = new NumericRing();
     private readonly broadcastRing = new NumericRing();
@@ -273,6 +274,7 @@ export class GameServer {
         this.bucketsBySocket.clear();
         this.bufferedOverrides.clear();
         this.forcedTerminations.length = 0;
+        this.aliveSockets.clear();
 
         this.wss = new WebSocketServer({
             noServer: true,
@@ -374,6 +376,7 @@ export class GameServer {
         this.pendingSockets.clear();
         this.bucketsBySocket.clear();
         this.bufferedOverrides.clear();
+        this.aliveSockets.clear();
 
         if (wss) {
             for (const ws of wss.clients) ws.terminate();
@@ -426,12 +429,15 @@ export class GameServer {
     private sendHeartbeat(): void {
         if (!this.wss) return;
         for (const ws of this.wss.clients) {
-            if (ws.readyState === WebSocket.OPEN) {
-                try {
-                    ws.ping();
-                } catch {
-                    // ignore ping failure on closing socket
-                }
+            if (ws.readyState !== WebSocket.OPEN) continue;
+            if (!this.aliveSockets.delete(ws)) {
+                ws.terminate();
+                continue;
+            }
+            try {
+                ws.ping();
+            } catch {
+                ws.terminate();
             }
         }
     }
@@ -439,6 +445,10 @@ export class GameServer {
     private onConnection(ws: WebSocket, _req: http.IncomingMessage): void {
         ws.on('error', () => {});
         ws.binaryType = 'nodebuffer';
+        this.aliveSockets.add(ws);
+        ws.on('pong', () => {
+            if (ws.readyState === WebSocket.OPEN) this.aliveSockets.add(ws);
+        });
         this.bucketsBySocket.set(ws, { tokens: INPUT_BUCKET_BURST, lastRefillMs: this.simulationTimeMs });
         this.pendingSockets.set(ws, {
             ws,
@@ -458,6 +468,7 @@ export class GameServer {
     private handleRawMessage(ws: WebSocket, data: WebSocket.RawData, isBinary: boolean): void {
         try {
             const session = this.socketToSession.get(ws);
+            if (session && session.socket !== ws) return;
             if (isBinary) {
                 this.stats.binaryRejected += 1;
                 this.closeSocket(ws, 1003, 'binary-not-allowed');
@@ -586,6 +597,7 @@ export class GameServer {
             session.player.input.trigger = false;
 
             if (oldSocket && oldSocket !== ws) {
+                this.socketToSession.delete(oldSocket);
                 this.closeSocket(oldSocket, 4001, 'session-replaced');
                 this.forcedTerminations.push({ ws: oldSocket, atMs: this.simulationTimeMs + REPLACED_TERMINATE_MS });
             }
@@ -614,6 +626,7 @@ export class GameServer {
     private onSocketClose(ws: WebSocket): void {
         this.pendingSockets.delete(ws);
         this.bucketsBySocket.delete(ws);
+        this.aliveSockets.delete(ws);
         const session = this.socketToSession.get(ws);
         this.socketToSession.delete(ws);
         if (!session || session.socket !== ws) return;

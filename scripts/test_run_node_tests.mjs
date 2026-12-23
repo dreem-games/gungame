@@ -71,3 +71,42 @@ test('runner executes passing .test.mjs files in explicit file mode and returns 
         rmSync(dir, { recursive: true, force: true });
     }
 });
+
+test('findOnlyMarkers rejects skip/todo modifiers and process exit calls but not ordinary options', () => {
+    const sSkip = ['test', 'skip'].join('.');
+    const iTodo = ['it', 'todo'].join('.');
+    const dSkip = ['describe', 'skip'].join('.');
+    const skipOpt = ['skip', 'true'].join(': ');
+    const exitCall = ['process', 'exit(0)'].join('.');
+    const code = [
+        `${sSkip}('s', () => {});`,
+        `${iTodo}('t', () => {});`,
+        `${dSkip} ('d', () => {});`,
+        `test('o', { ${skipOpt} }, () => {});`,
+        `${exitCall}`,
+        `test('plain skip word', () => {}); // skip mention`
+    ].join('\n');
+    assert.equal(findOnlyMarkers(code).length, 5);
+});
+
+test('runner rejects skip option and process exit before executing any test', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'runner-skip-'));
+    try {
+        const f1 = join(dir, 'a.test.mjs');
+        const f2 = join(dir, 'b.test.mjs');
+        const skipOpt = ['skip', 'true'].join(': ');
+        const exitCall = ['process', 'exit(0)'].join('.');
+        writeFileSync(f1, `import test from 'node:test';\ntest('x', { ${skipOpt} }, () => {});\n`);
+        writeFileSync(f2, `import test from 'node:test';\ntest('y', () => {});\n`);
+        const r1 = spawnSync(process.execPath, [RUNNER, f1, f2], { encoding: 'utf8' });
+        assert.notEqual(r1.status, 0);
+        assert.match(r1.stderr, /forbidden/);
+
+        writeFileSync(f1, `import test from 'node:test';\ntest('x', () => { ${exitCall}; });\n`);
+        const r2 = spawnSync(process.execPath, [RUNNER, f1, f2], { encoding: 'utf8' });
+        assert.notEqual(r2.status, 0);
+        assert.match(r2.stderr, /forbidden/);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});

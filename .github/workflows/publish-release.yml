@@ -41,7 +41,6 @@ jobs:
               env:
                   GH_TOKEN: ${{ github.token }}
                   RUN_ID: ${{ github.event.workflow_run.id }}
-                  EXPECTED_SHA: ${{ github.event.workflow_run.head_sha }}
               run: |
                   gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --dir incoming
                   shopt -s nullglob
@@ -50,32 +49,36 @@ jobs:
                       echo "Expected exactly one release artifact directory, found ${#dirs[@]}" >&2
                       exit 1
                   fi
-                  expected_dir="incoming/gungame-release-${EXPECTED_SHA}"
+                  commit_sha="$(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));if(!/^[0-9a-f]{40}$/.test(m.commitSha||""))process.exit(1);process.stdout.write(m.commitSha)' "${dirs[0]}/manifest.json")"
+                  expected_dir="incoming/gungame-release-${commit_sha}"
                   test "${dirs[0]}" = "$expected_dir"
-                  asset="$expected_dir/gungame-${EXPECTED_SHA}-x86_64-linux.nix-cache.tar.gz"
+                  asset="$expected_dir/gungame-${commit_sha}-x86_64-linux.nix-cache.tar.gz"
                   test -f "$asset"
                   test -f "$asset.sha256"
                   {
                       echo "ASSET_PATH=$asset"
                       echo "ASSET=$asset"
                       echo "CHECKSUM=$asset.sha256"
+                      echo "EXPECTED_SHA=$commit_sha"
                   } >> "$GITHUB_ENV"
 
             - name: Verify manifest, checksum, ancestry, and CI status
               env:
                   GH_TOKEN: ${{ github.token }}
-                  EXPECTED_SHA: ${{ github.event.workflow_run.head_sha }}
                   WEB_REF: refs/remotes/origin/web
                   BASELINE_SHA: 75dc118083ad0ac017837c68df1c76ccafa5845c
               run: |
                   node scripts/verify_release_manifest.mjs
 
             - name: Publish verified release
-              env:
-                  COMMIT_SHA: ${{ github.event.workflow_run.head_sha }}
-                  REF_TYPE: branch
-                  REF_NAME: web
+              shell: bash
               run: |
-                  ref_type="$(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(m.refType)' "$(dirname "$ASSET_PATH")/manifest.json")"
-                  ref_name="$(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(m.refName)' "$(dirname "$ASSET_PATH")/manifest.json")"
-                  COMMIT_SHA="$COMMIT_SHA" REF_TYPE="$ref_type" REF_NAME="$ref_name" bash scripts/publish_nix_release.sh
+                  manifest_path="$(dirname "$ASSET_PATH")/manifest.json"
+                  commit_sha="$(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(m.commitSha)' "$manifest_path")"
+                  ref_type="$(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(m.refType)' "$manifest_path")"
+                  ref_name="$(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(m.refName)' "$manifest_path")"
+                  if [[ "$ref_type" == "tag" ]]; then
+                      git fetch --force --no-tags origin "refs/tags/$ref_name:refs/tags/$ref_name"
+                      test "$(git rev-list -n 1 "refs/tags/$ref_name")" = "$commit_sha"
+                  fi
+                  COMMIT_SHA="$commit_sha" REF_TYPE="$ref_type" REF_NAME="$ref_name" bash scripts/publish_nix_release.sh

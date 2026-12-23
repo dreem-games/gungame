@@ -9,6 +9,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const srcDirPrefix = resolve(repoRoot, 'src') + '/';
 const moduleUrlCache = new Map<string, string>();
+const PHASER_STUB_URL = `data:text/javascript,${encodeURIComponent(
+    'const C = class {}; export default new Proxy({ Scenes: { Events: { SHUTDOWN: "shutdown" } } }, { get: (t, k) => (k in t ? t[k] : C) });'
+)}`;
 
 function buildModuleUrl(absPath: string): string {
     const cached = moduleUrlCache.get(absPath);
@@ -19,6 +22,7 @@ function buildModuleUrl(absPath: string): string {
     code = code.replace(
         /((?:from|import)\s*["'])([^"']+)(["'])/g,
         (match: string, prefix: string, spec: string, suffix: string): string => {
+            if (spec === 'phaser') return prefix + PHASER_STUB_URL + suffix;
             if (!spec.startsWith('.')) return match;
             let target = resolve(dir, spec);
             if (!extname(target)) target += '.ts';

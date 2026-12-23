@@ -56,7 +56,7 @@ assert builtins.length allScriptNames == builtins.length uniqueScriptNames;
 
   languages.javascript = {
     enable = true;
-    package = pkgs.nodejs_24;
+    package = pkgs.nodejs_26;
     lsp.enable = false;
     npm.enable = true;
   };

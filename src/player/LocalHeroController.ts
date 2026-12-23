@@ -34,12 +34,15 @@ export class LocalHeroController {
         if (!this.pendingServer) return;
         const p = this.pendingServer;
         this.pendingServer = null;
+        if (p.self.isDead) {
+            this.predictor.snapTo(p.self.x, p.self.y);
+            return;
+        }
         this.predictor.reconcile(p.self, p.ageMs);
+        if (this.predictor.renderOffset.x === 0 && this.predictor.renderOffset.y === 0) return;
         const lead = Math.min(100, p.ageMs + 20) / 1000;
-        const tx = p.self.isDead ? p.self.x : p.self.x + p.self.vx * lead;
-        const ty = p.self.isDead ? p.self.y : p.self.y + p.self.vy * lead;
-        this.predictor.simPos.x += (tx - this.predictor.simPos.x) * 0.4;
-        this.predictor.simPos.y += (ty - this.predictor.simPos.y) * 0.4;
+        this.predictor.simPos.x += (p.self.x + p.self.vx * lead - this.predictor.simPos.x) * 0.4;
+        this.predictor.simPos.y += (p.self.y + p.self.vy * lead - this.predictor.simPos.y) * 0.4;
     }
 
     snapTo(x: number, y: number): void {

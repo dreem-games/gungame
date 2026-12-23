@@ -263,6 +263,16 @@ test('M-C: Atomics.wait 25ms inside broadcast raises eventLoopP95Ms and fails lo
     assert.ok(failures.some((line) => line.includes('event loop p95')));
 });
 
+const countPellets = (w: World): number => {
+    clearArena(w);
+    const shooter = w.addPlayer('shooter', { x: 3072, y: 3072 });
+    shooter.selectedWeapon = 'shotgun';
+    w.applyInput(shooter, { seq: 1, moveX: 0, moveY: 0, aimAngle: 0, running: false, trigger: true, dash: false });
+    const before = w.projectiles.size;
+    w.step(STEP_SECONDS, 16);
+    return w.projectiles.size - before;
+};
+
 test('M-D: shotgun with 24 pellets instead of 32 fails pellet-count invariant', async () => {
     const realWorld = new World({ seed: 1 });
     const mutWorld = await importWorldFrom(
@@ -274,21 +284,33 @@ test('M-D: shotgun with 24 pellets instead of 32 fails pellet-count invariant', 
             )
         )
     );
-    const countPellets = (w: World): number => {
-        clearArena(w);
-        const shooter = w.addPlayer('shooter', { x: 3072, y: 3072 });
-        shooter.selectedWeapon = 'shotgun';
-        w.applyInput(shooter, { seq: 1, moveX: 0, moveY: 0, aimAngle: 0, running: false, trigger: true, dash: false });
-        const before = w.projectiles.size;
-        w.step(STEP_SECONDS, 16);
-        return w.projectiles.size - before;
-    };
     const realCount = countPellets(realWorld);
     const mutCount = countPellets(mutWorld);
     assert.equal(realCount, 32);
     assert.equal(mutCount, 24);
     assert.throws(() => assert.equal(mutCount, 32));
 });
+
+const minAmmoOverRun = (w: World): number => {
+    clearArena(w);
+    const shooter = w.addPlayer('shooter', { x: 3072, y: 3072 });
+    w.applyInput(shooter, { seq: 1, moveX: 0, moveY: 0, aimAngle: 0, running: false, trigger: true, dash: false });
+    let minAmmo = 5;
+    for (let t = 1; t <= 480; t++) {
+        w.applyInput(shooter, {
+            seq: t + 1,
+            moveX: 0,
+            moveY: 0,
+            aimAngle: 0,
+            running: false,
+            trigger: true,
+            dash: false
+        });
+        w.step(STEP_SECONDS, t * STEP_MS);
+        minAmmo = Math.min(minAmmo, shooter.ammoByWeapon[shooter.selectedWeapon]);
+    }
+    return minAmmo;
+};
 
 test('M-ammo: firing without ammo check drives ammo negative and fails magazine budget', async () => {
     const mutWorld = await importWorldFrom(
@@ -298,26 +320,6 @@ test('M-ammo: firing without ammo check drives ammo negative and fails magazine 
             return out;
         })
     );
-    const minAmmoOverRun = (w: World): number => {
-        clearArena(w);
-        const shooter = w.addPlayer('shooter', { x: 3072, y: 3072 });
-        w.applyInput(shooter, { seq: 1, moveX: 0, moveY: 0, aimAngle: 0, running: false, trigger: true, dash: false });
-        let minAmmo = 5;
-        for (let t = 1; t <= 480; t++) {
-            w.applyInput(shooter, {
-                seq: t + 1,
-                moveX: 0,
-                moveY: 0,
-                aimAngle: 0,
-                running: false,
-                trigger: true,
-                dash: false
-            });
-            w.step(STEP_SECONDS, t * STEP_MS);
-            minAmmo = Math.min(minAmmo, shooter.ammoByWeapon[shooter.selectedWeapon]);
-        }
-        return minAmmo;
-    };
     const realWorld = new World({ seed: 1 });
     const realMin = minAmmoOverRun(realWorld);
     const mutMin = minAmmoOverRun(mutWorld);
@@ -325,6 +327,49 @@ test('M-ammo: firing without ammo check drives ammo negative and fails magazine 
     assert.ok(mutMin < 0);
     assert.throws(() => assert.ok(mutMin >= 0));
 });
+
+const countDashMisses = (w: World, speedPxPerSec: number): number => {
+    clearArena(w);
+    const owner = w.addPlayer('owner', { x: 800, y: 4500 });
+    let misses = 0;
+    for (let k = 0; k < 200; k++) {
+        w.projectiles.clear();
+        w.drainEvents();
+        const bx = 2850 + (k * 60) / 200;
+        w.projectiles.set(`s${k}`, {
+            id: `s${k}`,
+            ownerId: owner.id,
+            weaponId: speedPxPerSec > 2000 ? 'rifle' : 'assaultRifle',
+            x: bx,
+            y: 2000,
+            dirX: 1,
+            dirY: 0,
+            speedPxPerSec,
+            damage: speedPxPerSec > 2000 ? 55 : 10,
+            piercing: false,
+            ttlSec: 3,
+            hitIds: new Set()
+        });
+        const target = w.addPlayer(`dash-${k}`, { x: 3200, y: 2000 });
+        for (let t = 1; t <= 24; t++) {
+            w.applyInput(target, {
+                seq: t,
+                moveX: -1,
+                moveY: 0,
+                aimAngle: Math.PI,
+                running: false,
+                trigger: false,
+                dash: t === 1
+            });
+            w.step(STEP_SECONDS, t * STEP_MS);
+            if (target.hp < 100 || !w.projectiles.has(`s${k}`)) break;
+        }
+        if (target.hp >= 100) misses += 1;
+        w.removePlayer(target);
+    }
+    w.removePlayer(owner);
+    return misses;
+};
 
 test('M-tunnel: non-swept point collision check misses dashes that real swept World catches', async () => {
     const mutWorld = await importWorldFrom(
@@ -336,48 +381,6 @@ test('M-tunnel: non-swept point collision check misses dashes that real swept Wo
             )
         )
     );
-    const countDashMisses = (w: World, speedPxPerSec: number): number => {
-        clearArena(w);
-        const owner = w.addPlayer('owner', { x: 800, y: 4500 });
-        let misses = 0;
-        for (let k = 0; k < 200; k++) {
-            w.projectiles.clear();
-            w.drainEvents();
-            const bx = 2850 + (k * 60) / 200;
-            w.projectiles.set(`s${k}`, {
-                id: `s${k}`,
-                ownerId: owner.id,
-                weaponId: speedPxPerSec > 2000 ? 'rifle' : 'assaultRifle',
-                x: bx,
-                y: 2000,
-                dirX: 1,
-                dirY: 0,
-                speedPxPerSec,
-                damage: speedPxPerSec > 2000 ? 55 : 10,
-                piercing: false,
-                ttlSec: 3,
-                hitIds: new Set()
-            });
-            const target = w.addPlayer(`dash-${k}`, { x: 3200, y: 2000 });
-            for (let t = 1; t <= 24; t++) {
-                w.applyInput(target, {
-                    seq: t,
-                    moveX: -1,
-                    moveY: 0,
-                    aimAngle: Math.PI,
-                    running: false,
-                    trigger: false,
-                    dash: t === 1
-                });
-                w.step(STEP_SECONDS, t * STEP_MS);
-                if (target.hp < 100 || !w.projectiles.has(`s${k}`)) break;
-            }
-            if (target.hp >= 100) misses += 1;
-            w.removePlayer(target);
-        }
-        w.removePlayer(owner);
-        return misses;
-    };
     const realRifleMisses = countDashMisses(new World({ seed: 1 }), 3600);
     const realArMisses = countDashMisses(new World({ seed: 1 }), 1800);
     assert.equal(realRifleMisses, 0, 'Real rifle swept bullets must hit all 200 dashing targets');
@@ -389,6 +392,18 @@ test('M-tunnel: non-swept point collision check misses dashes that real swept Wo
     assert.throws(() => assert.equal(mutMisses, 0));
 });
 
+const aliveRespawnMutates = (w: World): boolean => {
+    clearArena(w);
+    const p = w.addPlayer('p', { x: 2000, y: 2000 });
+    w.damagePlayer(p, 30, 0);
+    w.step(STEP_SECONDS, 10);
+    const before = { hp: p.hp, seq: p.teleportSeq, x: p.body.position.x, ammo: p.ammoByWeapon.rifle };
+    p.ammoByWeapon.rifle = 2;
+    w.queueRespawn(p);
+    w.step(STEP_SECONDS, 50);
+    return !(p.hp === before.hp && p.teleportSeq === before.seq && Math.abs(p.body.position.x - before.x) < 1);
+};
+
 test('M-revive: allowing respawn on alive player fails strict no-op invariant', async () => {
     const mutWorld = await importWorldFrom(
         mutateFile('World.ts', (src) =>
@@ -399,17 +414,6 @@ test('M-revive: allowing respawn on alive player fails strict no-op invariant', 
             )
         )
     );
-    const aliveRespawnMutates = (w: World): boolean => {
-        clearArena(w);
-        const p = w.addPlayer('p', { x: 2000, y: 2000 });
-        w.damagePlayer(p, 30, 0);
-        w.step(STEP_SECONDS, 10);
-        const before = { hp: p.hp, seq: p.teleportSeq, x: p.body.position.x, ammo: p.ammoByWeapon.rifle };
-        p.ammoByWeapon.rifle = 2;
-        w.queueRespawn(p);
-        w.step(STEP_SECONDS, 50);
-        return !(p.hp === before.hp && p.teleportSeq === before.seq && Math.abs(p.body.position.x - before.x) < 1);
-    };
     assert.equal(aliveRespawnMutates(new World({ seed: 1 })), false);
     assert.equal(aliveRespawnMutates(mutWorld), true);
 });
@@ -478,45 +482,44 @@ test('M-E: embedded game upgrade handler that also handles "/" breaks Vite HMR u
     assert.throws(() => assert.equal(mutProbe.gameConnections, 0));
 });
 
-test('M-G: resume teleporting player to (1000,1000) fails position-preservation check', async () => {
-    const runResume = async (gs: GameServer): Promise<number> => {
-        const { port } = await gs.start({ host: '127.0.0.1', port: 0 });
-        const url = `ws://127.0.0.1:${port}/ws`;
-        const helloOnce = (token?: string): Promise<{ id: string; token: string; ws: WebSocket }> =>
-            new Promise((resolve, reject) => {
-                const ws = new WebSocket(url);
-                ws.on('open', () =>
-                    ws.send(JSON.stringify({ v: 3, type: 'hello', ...(token ? { sessionToken: token } : {}) }))
-                );
-                ws.on('message', (raw) => {
-                    const m = JSON.parse(String(raw)) as { type: string; id?: string; sessionToken?: string };
-                    if (m.type === 'welcome' && m.id && m.sessionToken)
-                        resolve({ id: m.id, token: m.sessionToken, ws });
-                });
-                ws.on('error', reject);
+const runResume = async (gs: GameServer): Promise<number> => {
+    const { port } = await gs.start({ host: '127.0.0.1', port: 0 });
+    const url = `ws://127.0.0.1:${port}/ws`;
+    const helloOnce = (token?: string): Promise<{ id: string; token: string; ws: WebSocket }> =>
+        new Promise((resolve, reject) => {
+            const ws = new WebSocket(url);
+            ws.on('open', () =>
+                ws.send(JSON.stringify({ v: 3, type: 'hello', ...(token ? { sessionToken: token } : {}) }))
+            );
+            ws.on('message', (raw) => {
+                const m = JSON.parse(String(raw)) as { type: string; id?: string; sessionToken?: string };
+                if (m.type === 'welcome' && m.id && m.sessionToken) resolve({ id: m.id, token: m.sessionToken, ws });
             });
+            ws.on('error', reject);
+        });
 
-        const a = await helloOnce();
-        const playerA = gs.world.players.get(a.id);
-        assert.ok(playerA);
-        placeBody(playerA, 2500, 3200);
-        gs.world.step(STEP_SECONDS, 100);
-        const beforeX = playerA.body.position.x;
-        const beforeY = playerA.body.position.y;
-        a.ws.close();
-        await waitUntil(() => playerA.connected === false);
+    const a = await helloOnce();
+    const playerA = gs.world.players.get(a.id);
+    assert.ok(playerA);
+    placeBody(playerA, 2500, 3200);
+    gs.world.step(STEP_SECONDS, 100);
+    const beforeX = playerA.body.position.x;
+    const beforeY = playerA.body.position.y;
+    a.ws.close();
+    await waitUntil(() => playerA.connected === false);
 
-        const b = await helloOnce(a.token);
-        assert.equal(b.id, a.id);
-        const resumed = gs.world.players.get(b.id);
-        assert.ok(resumed);
-        const distance = Math.hypot(resumed.body.position.x - beforeX, resumed.body.position.y - beforeY);
-        b.ws.close();
-        a.ws.terminate();
-        await gs.stop();
-        return distance;
-    };
+    const b = await helloOnce(a.token);
+    assert.equal(b.id, a.id);
+    const resumed = gs.world.players.get(b.id);
+    assert.ok(resumed);
+    const distance = Math.hypot(resumed.body.position.x - beforeX, resumed.body.position.y - beforeY);
+    b.ws.close();
+    a.ws.terminate();
+    await gs.stop();
+    return distance;
+};
 
+test('M-G: resume teleporting player to (1000,1000) fails position-preservation check', async () => {
     const mutGs = await importGameServerFrom(
         mutateFile(
             'GameServer.ts',
