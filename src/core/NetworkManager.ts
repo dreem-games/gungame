@@ -1,363 +1,337 @@
-export interface RemotePlayerState {
-    id: string;
-    x: number;
-    y: number;
-    rotation: number;
-    isDead?: boolean;
-    hp?: number;
-    stamina?: number;
-    vx?: number;
-    vy?: number;
-}
+import { DEFAULT_VIEW_RADIUS, INTERP_DELAY_MS, MAX_VIEW_RADIUS, MIN_VIEW_RADIUS } from '../../shared/constants.ts';
+import { PROTOCOL_VERSION } from '../../shared/protocol.ts';
+import type { InputPayload, ObjectState, SelfState, SnapshotMessage } from '../../shared/protocol.ts';
+import {
+    createMemoryStorage,
+    defaultTokenStorage,
+    defaultWebSocketUrl,
+    extractMessageText,
+    TOKEN_STORAGE_KEY
+} from '../../shared/sessionEnv.ts';
+import type { TokenStorage } from '../../shared/sessionEnv.ts';
+import { parseServerMessage } from '../../shared/validators.ts';
+import { isWeaponId, type WeaponId } from '../../shared/weapons.ts';
 
-export interface WorldObjectState {
-    id: string;
-    type: string;
-    x: number;
-    y: number;
-    rotation: number;
-    isDead?: boolean;
-    vx: number;
-    vy: number;
-    radius?: number;
-    ownerId?: string;
-    texture?: string;
-    frame?: string;
-    piercing?: boolean;
-}
+import { RemoteInterpolator } from './interpolator.ts';
 
-export interface WorldLayout {
-    boxes: { id: string; x: number; y: number }[];
-    barrels: { id: string; x: number; y: number }[];
-    oilTank: { id: string; x: number; y: number } | null;
-    thinWall: { x: number; y: number; isVertical: boolean; segments: { id: string; index: number }[] } | null;
-}
+export { TOKEN_STORAGE_KEY, type TokenStorage };
 
-export interface WorldEvent {
-    type:
-        | 'barrelExploded'
-        | 'oilTankRuptured'
-        | 'thinWallDestroyed'
-        | 'playerDamaged'
-        | 'projectileFired'
-        | 'projectileDestroyed';
-    id: string;
-    x: number;
-    y: number;
-    damage?: number;
-    angle?: number;
-    speed?: number;
-    texture?: string;
-    frame?: string;
-    piercing?: boolean;
-    playerId?: string;
-}
+const WS_OPEN = 1;
+const BACKOFF_MS = [500, 1000, 2000, 3000] as const;
+export const SERVER_FULL_RETRY_MS = 5000;
+export const MANUAL_RETRY_MIN_INTERVAL_MS = 2000;
+
+export type WebSocketLike = {
+    readyState: number;
+    send(data: string): void;
+    close(code?: number, reason?: string): void;
+    onopen: ((ev?: unknown) => void) | null;
+    onmessage: ((ev: { data: unknown }) => void) | null;
+    onclose: ((ev: { code: number; reason?: string }) => void) | null;
+    onerror: ((ev?: unknown) => void) | null;
+};
+export type ConnectionState = 'connecting' | 'ready' | 'reconnecting' | 'replaced' | 'version-mismatch' | 'server-full';
+export type NetworkManagerOptions = {
+    url?: string;
+    wsFactory?: (url: string) => WebSocketLike;
+    storage?: TokenStorage | null;
+    now?: () => number;
+    setTimer?: (cb: () => void, ms: number) => unknown;
+    clearTimer?: (handle: unknown) => void;
+    viewRadius?: number;
+    autoConnect?: boolean;
+};
+export type RemotePlayerViewState = { id: string; x: number; y: number; rotation: number } & {
+    hp: number;
+    isDead: boolean;
+    teleportSeq: number;
+};
 
 export class NetworkManager {
-    private socket!: WebSocket;
+    connectionState: ConnectionState = 'connecting';
+    playerId: string | null = null;
+    sessionToken: string | null = null;
+    self: SelfState | null = null;
+    lastCloseCode: number | null = null;
+    welcomeCount = 0;
+    droppedMessages = 0;
+
+    readonly objects = new Map<string, ObjectState>();
+    readonly interpolator = new RemoteInterpolator();
+    onWelcome?: (id: string) => void;
+    onSnapshot?: (msg: SnapshotMessage) => void;
+    onStateChange?: (state: ConnectionState) => void;
+
+    private ws: WebSocketLike | null = null;
+    private welcomedSocket: WebSocketLike | null = null;
+    private readonly storage: TokenStorage;
     private readonly url: string;
-    private sessionToken: string | null = null;
-    private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-    private reconnectDelay = 500;
+    private readonly wsFactory: (url: string) => WebSocketLike;
+    private readonly now: () => number;
+    private readonly setTimer: (cb: () => void, ms: number) => unknown;
+    private readonly clearTimer: (handle: unknown) => void;
+    private readonly viewRadius: number | undefined;
+    private reconnectTimer: unknown = null;
+    private backoffIndex = 0;
+    private lastManualRetryMs = -Infinity;
+    private clockOffsetMs: number | null = null;
+    private lastSnapshotLocalMs = 0;
+    private seq = 0;
     private destroyed = false;
-    private localPlayerId: string | null = null;
-    private players = new Map<string, RemotePlayerState>();
-    private lastSentAt = 0;
-    private isAuthoritative = false;
-    private worldObjects: WorldObjectState[] = [];
-    private worldLayout: WorldLayout | null = null;
-    private spawnPosition: { x: number; y: number } | null = null;
-    private worldEvents: WorldEvent[] = [];
-    private welcomeSequence = 0;
-    private hasWorldState = false;
-    private sessionReplaced = false;
-    private playerHistory = new Map<string, { receivedAt: number; state: RemotePlayerState }[]>();
-    private snapshotIntervals: number[] = [];
-    private lastSnapshotAt = 0;
-    private interpolationDelay = 100;
-    private everConnected = false;
-    private lost = false;
 
-    constructor(interestRadius: number) {
-        // Игровой ws-сервер в дев-режиме живёт рядом с Vite на том же порту (путь /ws, vite.config.ts);
-        // в автономном режиме сервера отдельный адрес задаётся снаружи.
-        const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
-        this.url = `${scheme}://${window.location.host}/ws?v=2&radius=${Math.ceil(interestRadius)}`;
-        this.connect();
+    constructor(options: NetworkManagerOptions = {}) {
+        const metaEnv = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env;
+        this.url = options.url ?? defaultWebSocketUrl(metaEnv?.VITE_WS_URL);
+        this.storage =
+            options.storage === undefined ? defaultTokenStorage() : (options.storage ?? createMemoryStorage());
+        this.wsFactory = options.wsFactory ?? ((url) => new WebSocket(url) as unknown as WebSocketLike);
+        this.now = options.now ?? (() => performance.now());
+        this.setTimer = options.setTimer ?? ((cb, ms) => setTimeout(cb, ms));
+        this.clearTimer = options.clearTimer ?? ((h) => clearTimeout(h as Parameters<typeof clearTimeout>[0]));
+        this.viewRadius = options.viewRadius;
+        try {
+            const stored = this.storage.getItem(TOKEN_STORAGE_KEY);
+            this.sessionToken = stored && stored.length > 0 ? stored : null;
+        } catch {
+            this.sessionToken = null;
+        }
+        if (options.autoConnect !== false) this.openSocket();
     }
 
-    private connect() {
-        const suffix = this.sessionToken ? `&session=${encodeURIComponent(this.sessionToken)}` : '';
-        const socket = new WebSocket(this.url + suffix);
-        this.socket = socket;
-        socket.addEventListener('close', () => {
-            if (socket !== this.socket || this.destroyed) return;
-            // «Потеря связи» — только если клиент уже получил welcome
-            if (this.everConnected) this.lost = true;
-            this.localPlayerId = null;
-            this.reconnectTimer = setTimeout(() => {
-                this.reconnectTimer = null;
-                this.connect();
-            }, this.reconnectDelay);
-            this.reconnectDelay = Math.min(3000, this.reconnectDelay * 2);
-        });
-        socket.addEventListener('message', (event) => {
-            if (socket === this.socket) this.handleMessage(event);
-        });
+    isReady = (): boolean => this.ws !== null && this.ws.readyState === WS_OPEN && this.welcomedSocket === this.ws;
+    getNowMs = (): number => this.now();
+    getVisibleObjects = (): ObjectState[] => [...this.objects.values()];
+    getSnapshotAgeMs = (): number =>
+        this.lastSnapshotLocalMs > 0 ? Math.max(0, this.now() - this.lastSnapshotLocalMs) : 0;
+
+    private setState(state: ConnectionState): void {
+        if (this.connectionState === state) return;
+        this.connectionState = state;
+        this.onStateChange?.(state);
     }
 
-    public sendInput(x: number, y: number, rotation: number, running: boolean, dash: boolean, interestRadius: number) {
-        if (this.socket.readyState !== WebSocket.OPEN || performance.now() - this.lastSentAt < 33) return;
+    private openSocket(): void {
+        if (this.destroyed) return;
+        this.clearReconnectTimer();
+        if (this.ws) this.detachSocket(this.ws);
+        const socket = this.wsFactory(this.url);
+        this.ws = socket;
+        this.welcomedSocket = null;
+        this.seq = 0;
 
-        this.lastSentAt = performance.now();
-        this.socket.send(JSON.stringify({ type: 'input', x, y, rotation, running, dash, interestRadius }));
+        socket.onopen = () => {
+            if (this.destroyed || socket !== this.ws) return;
+            const hello: Record<string, unknown> = { v: PROTOCOL_VERSION, type: 'hello' };
+            if (this.sessionToken) hello.sessionToken = this.sessionToken;
+            this.sendRaw(socket, JSON.stringify(hello));
+        };
+        socket.onmessage = (ev) => {
+            if (this.destroyed || socket !== this.ws) return;
+            try {
+                const text = extractMessageText(ev.data);
+                const parsed = text === null ? null : parseServerMessage(JSON.parse(text));
+                if (!parsed) {
+                    this.droppedMessages += 1;
+                    return;
+                }
+                if (parsed.type === 'welcome') this.handleWelcome(socket, parsed.id, parsed.sessionToken);
+                else this.handleSnapshot(socket, parsed);
+            } catch {
+                this.droppedMessages += 1;
+            }
+        };
+        socket.onerror = () => {};
+        socket.onclose = (ev) => {
+            if (this.destroyed || socket !== this.ws) return;
+            this.lastCloseCode = ev.code;
+            this.welcomedSocket = null;
+            this.detachSocket(socket);
+            this.ws = null;
+            if (ev.code === 4001 || ev.code === 4002) {
+                this.clearStoredToken();
+                this.setState(ev.code === 4001 ? 'replaced' : 'version-mismatch');
+            } else if (ev.code === 1013) {
+                this.setState('server-full');
+                this.scheduleReconnect(Math.max(SERVER_FULL_RETRY_MS, BACKOFF_MS[this.backoffIndex]));
+            } else {
+                this.setState('reconnecting');
+                this.scheduleReconnect(BACKOFF_MS[this.backoffIndex]);
+                this.backoffIndex = Math.min(BACKOFF_MS.length - 1, this.backoffIndex + 1);
+            }
+        };
     }
 
-    public getRemotePlayers(): ReadonlyMap<string, RemotePlayerState> {
-        const result = new Map<string, RemotePlayerState>();
-        const renderAt = performance.now() - this.interpolationDelay;
-        for (const [id, state] of this.players) {
-            if (id === this.localPlayerId) continue;
-            const history = this.playerHistory.get(id);
-            if (!history?.length) {
-                result.set(id, state);
-                continue;
-            }
-            const afterIndex = history.findIndex(({ receivedAt }) => receivedAt >= renderAt);
-            if (afterIndex <= 0) {
-                result.set(id, afterIndex === 0 ? history[0].state : history.at(-1)!.state);
-                continue;
-            }
-            const before = history[afterIndex - 1];
-            const after = history[afterIndex];
-            if (Math.hypot(after.state.x - before.state.x, after.state.y - before.state.y) > 80) {
-                result.set(id, after.state);
-                continue;
-            }
-            const span = after.receivedAt - before.receivedAt;
-            const t = span > 0 ? (renderAt - before.receivedAt) / span : 1;
-            const angleDelta = Math.atan2(
-                Math.sin(after.state.rotation - before.state.rotation),
-                Math.cos(after.state.rotation - before.state.rotation)
-            );
-            result.set(id, {
-                ...after.state,
-                x: before.state.x + (after.state.x - before.state.x) * t,
-                y: before.state.y + (after.state.y - before.state.y) * t,
-                rotation: before.state.rotation + angleDelta * t
+    private handleWelcome(socket: WebSocketLike, id: string, token: string): void {
+        if (socket !== this.ws || this.welcomedSocket === socket) return;
+        this.welcomedSocket = socket;
+        this.playerId = id;
+        this.sessionToken = token;
+        this.welcomeCount += 1;
+        this.backoffIndex = 0;
+        this.clearReconnectTimer();
+        try {
+            this.storage.setItem(TOKEN_STORAGE_KEY, token);
+        } catch {
+            // Игнорируем недоступное хранилище.
+        }
+        this.self = null;
+        this.clockOffsetMs = null;
+        this.setState('ready');
+        this.onWelcome?.(id);
+    }
+
+    private handleSnapshot(socket: WebSocketLike, msg: SnapshotMessage): void {
+        if (socket !== this.ws || this.welcomedSocket !== socket || msg.self.id !== this.playerId) {
+            this.droppedMessages += 1;
+            return;
+        }
+        const nowMs = this.now();
+        const offset = msg.serverTimeMs - nowMs;
+        this.clockOffsetMs =
+            this.clockOffsetMs === null ? offset : this.clockOffsetMs + (offset - this.clockOffsetMs) * 0.1;
+        this.lastSnapshotLocalMs = nowMs;
+        this.self = msg.self;
+
+        if (msg.baseline) {
+            const ids = new Set(msg.objects.map((o) => o.id));
+            for (const id of [...this.objects.keys()]) if (!ids.has(id)) this.objects.delete(id);
+        }
+        for (const id of msg.removedObjects) this.objects.delete(id);
+        for (const obj of msg.objects) this.objects.set(obj.id, obj);
+        for (const id of msg.removedPlayers) this.interpolator.remove(id);
+
+        const visiblePlayers = new Set<string>();
+        for (const p of msg.players) {
+            if (p.id === this.playerId) continue;
+            visiblePlayers.add(p.id);
+            this.interpolator.push(p.id, msg.serverTimeMs, {
+                x: p.x,
+                y: p.y,
+                vx: p.vx,
+                vy: p.vy,
+                rotation: p.rotation,
+                hp: p.hp,
+                isDead: p.isDead,
+                teleportSeq: p.teleportSeq
             });
+        }
+        if (msg.baseline) this.interpolator.prune(visiblePlayers);
+        this.onSnapshot?.(msg);
+    }
+
+    getRemotePlayers(localNowMs: number = this.now()): RemotePlayerViewState[] {
+        const renderTimeMs = localNowMs + (this.clockOffsetMs ?? 0) - INTERP_DELAY_MS;
+        const result: RemotePlayerViewState[] = [];
+        for (const id of this.interpolator.trackedIds()) {
+            const s = this.interpolator.sample(id, renderTimeMs);
+            if (s)
+                result.push({
+                    id,
+                    x: s.x,
+                    y: s.y,
+                    rotation: s.rotation,
+                    hp: s.hp,
+                    isDead: s.isDead,
+                    teleportSeq: s.teleportSeq
+                });
         }
         return result;
     }
 
-    public getLocalPlayer(): RemotePlayerState | undefined {
-        return this.isAuthoritative && this.localPlayerId ? this.players.get(this.localPlayerId) : undefined;
+    sendInput(payload: InputPayload): boolean {
+        if (!this.isReady()) return false;
+        const viewRadius =
+            payload.viewRadius !== undefined
+                ? Math.min(MAX_VIEW_RADIUS, Math.max(MIN_VIEW_RADIUS, payload.viewRadius))
+                : (this.viewRadius ?? DEFAULT_VIEW_RADIUS);
+        return this.sendJson({ v: PROTOCOL_VERSION, type: 'input', seq: ++this.seq, ...payload, viewRadius });
     }
 
-    public getWorldObjects(): readonly WorldObjectState[] {
-        return this.worldObjects;
+    sendReload = (): boolean => this.isReady() && this.sendJson({ v: PROTOCOL_VERSION, type: 'reload' });
+    sendRespawn = (): boolean => this.isReady() && this.sendJson({ v: PROTOCOL_VERSION, type: 'respawn' });
+    sendSwitchWeapon = (weaponId: WeaponId): boolean =>
+        this.isReady() &&
+        isWeaponId(weaponId) &&
+        this.sendJson({ v: PROTOCOL_VERSION, type: 'switchWeapon', weaponId });
+
+    retryNow(): boolean {
+        if (this.destroyed || this.connectionState === 'replaced' || this.connectionState === 'version-mismatch')
+            return false;
+        const nowMs = this.now();
+        if (this.connectionState === 'server-full' && nowMs - this.lastManualRetryMs < MANUAL_RETRY_MIN_INTERVAL_MS)
+            return false;
+        this.lastManualRetryMs = nowMs;
+        this.backoffIndex = 0;
+        this.setState(this.welcomeCount > 0 ? 'reconnecting' : 'connecting');
+        this.openSocket();
+        return true;
     }
 
-    public hasReceivedWorldState(): boolean {
-        return this.hasWorldState;
+    /** Закрывает сокет без очистки токена — эквивалент F5, но не destroy(). */
+    closeSocketForReload(): void {
+        this.clearReconnectTimer();
+        if (this.ws) this.detachSocket(this.ws);
+        this.ws = null;
+        this.welcomedSocket = null;
+        this.setState('reconnecting');
     }
 
-    public getWorldLayout(): WorldLayout | null {
-        return this.worldLayout;
-    }
-
-    public getSpawnPosition(): { x: number; y: number } | null {
-        return this.spawnPosition;
-    }
-
-    public getWelcomeSequence(): number {
-        return this.welcomeSequence;
-    }
-
-    public consumeSessionReplacement(): boolean {
-        const replaced = this.sessionReplaced;
-        this.sessionReplaced = false;
-        return replaced;
-    }
-
-    public consumeWorldEvents(): WorldEvent[] {
-        const events = this.worldEvents;
-        this.worldEvents = [];
-        return events;
-    }
-
-    public sendFire(
-        id: string,
-        x: number,
-        y: number,
-        angle: number,
-        speed: number,
-        damage: number,
-        texture: string,
-        frame: string,
-        piercing: boolean
-    ) {
-        if (this.socket.readyState === WebSocket.OPEN) {
-            this.socket.send(
-                JSON.stringify({ type: 'fire', id, x, y, angle, speed, damage, texture, frame, piercing })
-            );
-        }
-    }
-
-    public isConnected(): boolean {
-        return this.socket.readyState === WebSocket.OPEN && this.localPlayerId !== null;
-    }
-
-    public hasLostConnection(): boolean {
-        return this.lost;
-    }
-
-    public retryNow() {
-        if (this.destroyed || !this.reconnectTimer) return;
-        clearTimeout(this.reconnectTimer);
-        this.reconnectTimer = null;
-        this.reconnectDelay = 500;
-        this.connect();
-    }
-
-    public destroy() {
+    destroy(): void {
+        if (this.destroyed) return;
         this.destroyed = true;
-        if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
-        this.socket.close(1000, 'restart');
+        this.clearReconnectTimer();
+        if (this.ws) this.detachSocket(this.ws);
+        this.ws = null;
+        this.welcomedSocket = null;
+        this.clearStoredToken();
+        this.objects.clear();
+        this.interpolator.clear();
     }
 
-    private handleMessage(event: MessageEvent<string>) {
-        let message: unknown;
+    private clearStoredToken(): void {
+        this.sessionToken = null;
         try {
-            message = JSON.parse(event.data);
+            this.storage.removeItem(TOKEN_STORAGE_KEY);
         } catch {
-            return;
+            // Хранилище недоступно.
         }
-        if (!this.isMessage(message)) return;
-
-        if (message.type === 'welcome') {
-            this.sessionReplaced = this.sessionToken !== null && this.sessionToken !== message.sessionToken;
-            this.players.clear();
-            this.worldObjects = [];
-            this.worldEvents = [];
-            this.playerHistory.clear();
-            this.snapshotIntervals = [];
-            this.lastSnapshotAt = 0;
-            this.hasWorldState = false;
-            this.localPlayerId = message.id;
-            this.worldLayout = message.world;
-            this.spawnPosition = { x: message.x, y: message.y };
-            this.sessionToken = message.sessionToken ?? null;
-            this.welcomeSequence++;
-            this.everConnected = true;
-            this.lost = false;
-            this.reconnectDelay = 500;
-            return;
-        }
-
-        const receivedAt = performance.now();
-        if (this.lastSnapshotAt) {
-            this.snapshotIntervals.push(receivedAt - this.lastSnapshotAt);
-            if (this.snapshotIntervals.length > 30) this.snapshotIntervals.shift();
-            const sorted = this.snapshotIntervals.toSorted((a, b) => a - b);
-            this.interpolationDelay = Math.max(40, Math.min(200, sorted[Math.floor(sorted.length * 0.9)] * 2));
-        }
-        this.lastSnapshotAt = receivedAt;
-        this.hasWorldState = true;
-        this.isAuthoritative = message.authoritative;
-        if (message.type === 'snapshot') {
-            this.players = new Map(message.players.map((player) => [player.id, player]));
-            this.worldObjects = message.objects;
-            for (const id of this.playerHistory.keys()) {
-                if (!this.players.has(id)) this.playerHistory.delete(id);
-            }
-        } else {
-            for (const id of message.removedPlayers) {
-                this.players.delete(id);
-                this.playerHistory.delete(id);
-            }
-            for (const player of message.players) this.players.set(player.id, player);
-            const objects = new Map(this.worldObjects.map((object) => [object.id, object]));
-            for (const id of message.removedObjects) objects.delete(id);
-            for (const object of message.objects) objects.set(object.id, object);
-            this.worldObjects = [...objects.values()];
-        }
-        for (const player of message.players) {
-            if (player.id === this.localPlayerId) continue;
-            const history = this.playerHistory.get(player.id) ?? [];
-            history.push({ receivedAt, state: player });
-            if (history.length > 10) history.shift();
-            this.playerHistory.set(player.id, history);
-        }
-        this.worldEvents.push(...message.events);
     }
 
-    private isMessage(message: unknown): message is
-        | {
-              v?: number;
-              tick?: number;
-              type: 'welcome';
-              id: string;
-              x: number;
-              y: number;
-              world: WorldLayout;
-              sessionToken?: string;
-          }
-        | {
-              v?: number;
-              tick?: number;
-              type: 'snapshot';
-              authoritative: boolean;
-              players: RemotePlayerState[];
-              objects: WorldObjectState[];
-              events: WorldEvent[];
-          }
-        | {
-              v: 2;
-              tick: number;
-              type: 'snapshotDelta';
-              authoritative: boolean;
-              players: RemotePlayerState[];
-              removedPlayers: string[];
-              objects: WorldObjectState[];
-              removedObjects: string[];
-              events: WorldEvent[];
-          } {
-        if (typeof message !== 'object' || message === null || !('type' in message)) return false;
-        const hasValidEnvelope =
-            (!('v' in message) || message.v === 2) &&
-            (!('tick' in message) || (typeof message.tick === 'number' && Number.isInteger(message.tick)));
-        if (!hasValidEnvelope) return false;
-        if (message.type === 'snapshotDelta' && (!('v' in message) || message.v !== 2)) return false;
-        if (message.type === 'welcome') {
-            return (
-                'id' in message &&
-                typeof message.id === 'string' &&
-                'x' in message &&
-                typeof message.x === 'number' &&
-                Number.isFinite(message.x) &&
-                'y' in message &&
-                typeof message.y === 'number' &&
-                Number.isFinite(message.y) &&
-                (!('sessionToken' in message) || typeof message.sessionToken === 'string') &&
-                'world' in message
-            );
+    private sendJson(body: Record<string, unknown>): boolean {
+        return this.sendRaw(this.ws, JSON.stringify(body));
+    }
+
+    private sendRaw(socket: WebSocketLike | null, data: string): boolean {
+        if (!socket || socket.readyState !== WS_OPEN) return false;
+        socket.send(data);
+        return true;
+    }
+
+    private scheduleReconnect(delayMs: number): void {
+        this.clearReconnectTimer();
+        if (this.destroyed) return;
+        this.reconnectTimer = this.setTimer(() => {
+            this.reconnectTimer = null;
+            if (!this.destroyed) this.openSocket();
+        }, delayMs);
+    }
+
+    private clearReconnectTimer(): void {
+        if (this.reconnectTimer !== null) {
+            this.clearTimer(this.reconnectTimer);
+            this.reconnectTimer = null;
         }
-        return (
-            (message.type === 'snapshot' || message.type === 'snapshotDelta') &&
-            'authoritative' in message &&
-            typeof message.authoritative === 'boolean' &&
-            'players' in message &&
-            Array.isArray(message.players) &&
-            'objects' in message &&
-            Array.isArray(message.objects) &&
-            'events' in message &&
-            Array.isArray(message.events) &&
-            (message.type === 'snapshot' ||
-                ('removedPlayers' in message &&
-                    Array.isArray(message.removedPlayers) &&
-                    'removedObjects' in message &&
-                    Array.isArray(message.removedObjects)))
-        );
+    }
+
+    private detachSocket(socket: WebSocketLike): void {
+        socket.onopen = null;
+        socket.onmessage = null;
+        socket.onclose = null;
+        socket.onerror = null;
+        try {
+            socket.close(1000);
+        } catch {
+            // Сокет мог быть уже закрыт.
+        }
     }
 }

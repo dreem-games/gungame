@@ -24,6 +24,11 @@ if [[ "$(git rev-parse HEAD)" != "${commit_sha}" ]]; then
     exit 65
 fi
 
+if [[ -n "$(git status --porcelain --untracked-files=normal)" ]]; then
+    echo "Refusing to build release from a dirty working tree" >&2
+    exit 65
+fi
+
 if ! git merge-base --is-ancestor "${baseline_sha}" HEAD; then
     echo "The commit does not descend from the GunGame deployment baseline" >&2
     exit 65
@@ -31,6 +36,10 @@ fi
 
 case "${ref_type}" in
     branch)
+        if [[ "${ref_name}" != "web" ]]; then
+            echo "Branch releases are only built from web" >&2
+            exit 64
+        fi
         git check-ref-format --branch "${ref_name}" >/dev/null
         ;;
     tag)

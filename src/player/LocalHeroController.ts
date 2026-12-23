@@ -1,0 +1,70 @@
+import Phaser from 'phaser';
+
+import { laserEndpoint, muzzlePosition } from '../../shared/geometry.ts';
+import type { ColliderShape } from '../../shared/geometry.ts';
+import type { SelfState } from '../../shared/protocol.ts';
+
+import { setHeroFrame } from './heroFrame.ts';
+import { LocalHeroPredictor } from './predictor.ts';
+
+export class LocalHeroController {
+    readonly sprite: Phaser.GameObjects.Sprite;
+    readonly laser: Phaser.GameObjects.Graphics;
+    readonly predictor = new LocalHeroPredictor();
+    damageFlashCount = 0;
+
+    private readonly scene: Phaser.Scene;
+    private damageTimer: Phaser.Time.TimerEvent | null = null;
+    private destroyed = false;
+
+    constructor(scene: Phaser.Scene, x: number, y: number) {
+        this.scene = scene;
+        this.sprite = scene.add.sprite(x, y, 'hero', 'hero').setDepth(2).setName('localHero').setOrigin(0.2, 0.5);
+        this.predictor.snapTo(x, y);
+        this.laser = scene.add.graphics().setDepth(3);
+        scene.events.once(Phaser.Scenes.Events.SHUTDOWN, this.destroy, this);
+    }
+
+    applyServerState(self: SelfState, ageMs: number): void {
+        this.predictor.reconcile(self, ageMs);
+    }
+
+    snapTo(x: number, y: number): void {
+        this.predictor.snapTo(x, y);
+    }
+
+    flashDamage(): void {
+        if (this.destroyed) return;
+        this.damageFlashCount += 1;
+        this.sprite.setTint(0xff3333);
+        this.damageTimer?.remove(false);
+        this.damageTimer = this.scene.time.delayedCall(90, () => {
+            if (!this.destroyed) this.sprite.clearTint();
+        });
+    }
+
+    updateVisual(enabled: boolean, isDead: boolean, colliders: readonly ColliderShape[], showLaser: boolean): void {
+        const pos = this.predictor.visual();
+        this.sprite.setPosition(pos.x, pos.y).setRotation(this.predictor.renderAngle);
+        setHeroFrame(this.sprite, isDead);
+
+        this.laser.clear();
+        if (!enabled || isDead || !showLaser) {
+            this.laser.setVisible(false);
+            return;
+        }
+        const m = muzzlePosition(pos.x, pos.y, this.predictor.renderAngle);
+        const end = laserEndpoint(m.x, m.y, this.predictor.renderAngle, 2400, colliders);
+        this.laser.lineStyle(2, 0xff4444, 0.45).beginPath().moveTo(m.x, m.y).lineTo(end.x, end.y).strokePath();
+        this.laser.setVisible(true);
+    }
+
+    destroy(): void {
+        if (this.destroyed) return;
+        this.destroyed = true;
+        this.damageTimer?.remove(false);
+        this.damageTimer = null;
+        if (this.laser.active) this.laser.destroy();
+        if (this.sprite.active) this.sprite.destroy();
+    }
+}

@@ -7,5 +7,5 @@
     "sortImports": {
         "groups": ["builtin", "external", "internal", "parent", "sibling", "index"]
     },
-    "ignorePatterns": ["assets/**", "public/assets/**/*.json", "multiplayer-map.json"]
+    "ignorePatterns": ["public/assets/**/*.json", "plan.md"]
 }

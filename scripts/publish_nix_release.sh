@@ -36,7 +36,13 @@ if is_draft="$(gh release view "$release_tag" --repo "$GITHUB_REPOSITORY" --json
             echo "$release_tag is already published"
             exit 0
             ;;
-        true) ;;
+        true)
+            author_login="$(gh release view "$release_tag" --repo "$GITHUB_REPOSITORY" --json author --jq '.author.login')"
+            if [[ "$author_login" != "github-actions[bot]" ]]; then
+                echo "Refusing to publish a draft not created by github-actions[bot]: $author_login" >&2
+                exit 65
+            fi
+            ;;
         *) echo "Unexpected release state: $is_draft" >&2; exit 65 ;;
     esac
 else

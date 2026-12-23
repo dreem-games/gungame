@@ -1,34 +1,42 @@
 name: Build release artifact
 
-on:
-    push:
+'on':
+    workflow_run:
+        workflows:
+            - CI
+        types:
+            - completed
         branches:
-            - '**'
+            - web
+    push:
         tags:
-            - 'v*'
+            - 'v*.*.*'
     workflow_dispatch:
         inputs:
             commit_sha:
-                description: Full commit SHA to build
+                description: 'Полный SHA коммита с зелёным CI из ветки web'
                 required: true
                 type: string
             ref_type:
-                description: Source ref type
+                description: 'Тип ссылки'
                 required: true
+                default: branch
                 type: choice
                 options:
                     - branch
                     - tag
             ref_name:
-                description: Source branch or tag name
+                description: 'web для ветки или SemVer тег (vX.Y.Z)'
                 required: true
+                default: web
                 type: string
 
 permissions:
     contents: read
+    checks: read
 
 concurrency:
-    group: gungame-build-${{ github.event_name == 'workflow_dispatch' && inputs.commit_sha || github.sha }}
+    group: gungame-build-${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
     cancel-in-progress: false
 
 jobs:
@@ -36,79 +44,74 @@ jobs:
         name: Build x86_64-linux artifact
         runs-on: ubuntu-latest
         timeout-minutes: 30
-
+        if: ${{ github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push') }}
         steps:
-            - name: Resolve source metadata
-              id: source
-              env:
-                  DISPATCH_SHA: ${{ inputs.commit_sha }}
-                  DISPATCH_REF_NAME: ${{ inputs.ref_name }}
-                  DISPATCH_REF_TYPE: ${{ inputs.ref_type }}
-                  EVENT_NAME: ${{ github.event_name }}
-                  EVENT_REF_NAME: ${{ github.ref_name }}
-                  EVENT_REF_TYPE: ${{ github.ref_type }}
-                  EVENT_SHA: ${{ github.sha }}
+            - name: Resolve release metadata
+              id: meta
+              shell: bash
               run: |
-                  if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
-                      commit_sha="$DISPATCH_SHA"
-                      ref_type="$DISPATCH_REF_TYPE"
-                      ref_name="$DISPATCH_REF_NAME"
+                  if [[ "${{ github.event_name }}" == "workflow_run" ]]; then
+                      commit_sha="${{ github.event.workflow_run.head_sha }}"
+                      ref_type="branch"
+                      ref_name="web"
+                  elif [[ "${{ github.event_name }}" == "push" ]]; then
+                      commit_sha="${{ github.sha }}"
+                      ref_type="tag"
+                      ref_name="${{ github.ref_name }}"
                   else
-                      commit_sha="$EVENT_SHA"
-                      ref_type="$EVENT_REF_TYPE"
-                      ref_name="$EVENT_REF_NAME"
+                      commit_sha="${{ inputs.commit_sha }}"
+                      ref_type="${{ inputs.ref_type }}"
+                      ref_name="${{ inputs.ref_name }}"
                   fi
-
-                  if [[ ! "$commit_sha" =~ ^[0-9a-f]{40}$ ]]; then
-                      echo "commit_sha must be a full lowercase SHA" >&2
-                      exit 64
-                  fi
-
-                  case "$ref_type" in
-                      branch)
-                          git check-ref-format --branch "$ref_name" >/dev/null
-                          ;;
-                      tag)
-                          if [[ ! "$ref_name" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-                              echo "Release tags must use vMAJOR.MINOR.PATCH" >&2
-                              exit 64
-                          fi
-                          ;;
-                      *)
-                          echo "ref_type must be branch or tag" >&2
-                          exit 64
-                          ;;
-                  esac
-
+                  [[ "$commit_sha" =~ ^[0-9a-f]{40}$ ]]
                   {
-                      printf 'commit_sha=%s\n' "$commit_sha"
-                      printf 'ref_type=%s\n' "$ref_type"
-                      printf 'ref_name=%s\n' "$ref_name"
+                      echo "commit_sha=$commit_sha"
+                      echo "ref_type=$ref_type"
+                      echo "ref_name=$ref_name"
                   } >> "$GITHUB_OUTPUT"
 
-            - name: Checkout requested commit
-              uses: actions/checkout@v7
+            - name: Checkout release commit
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
               with:
+                  ref: ${{ steps.meta.outputs.commit_sha }}
                   fetch-depth: 0
-                  fetch-tags: true
-                  ref: ${{ steps.source.outputs.commit_sha }}
+                  fetch-tags: false
+
+            - name: Verify commit ancestry on web and green CI
+              shell: bash
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  COMMIT_SHA: ${{ steps.meta.outputs.commit_sha }}
+                  REF_TYPE: ${{ steps.meta.outputs.ref_type }}
+                  REF_NAME: ${{ steps.meta.outputs.ref_name }}
+              run: |
+                  git fetch --no-tags origin web:refs/remotes/origin/web
+                  git merge-base --is-ancestor "$COMMIT_SHA" refs/remotes/origin/web
+                  node scripts/verify_release_manifest.mjs --check-ci "$COMMIT_SHA"
+                  if [[ "$REF_TYPE" == "tag" ]]; then
+                      [[ "$REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+                      git fetch --no-tags origin "refs/tags/$REF_NAME:refs/tags/$REF_NAME"
+                      tag_commit="$(git rev-list -n 1 "refs/tags/$REF_NAME")"
+                      test "$tag_commit" = "$COMMIT_SHA"
+                  fi
 
             - name: Install Nix
-              uses: cachix/install-nix-action@v31
+              uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
 
-            - name: Build file-based Nix cache
+            - name: Build Nix release artifact
               id: artifact
+              shell: bash
               env:
-                  GUNGAME_COMMIT_SHA: ${{ steps.source.outputs.commit_sha }}
-                  GUNGAME_REF_NAME: ${{ steps.source.outputs.ref_name }}
-                  GUNGAME_REF_TYPE: ${{ steps.source.outputs.ref_type }}
+                  GUNGAME_COMMIT_SHA: ${{ steps.meta.outputs.commit_sha }}
+                  GUNGAME_REF_TYPE: ${{ steps.meta.outputs.ref_type }}
+                  GUNGAME_REF_NAME: ${{ steps.meta.outputs.ref_name }}
               run: bash scripts/build_nix_release.sh release-artifacts
 
-            - name: Upload artifact for trusted publisher
-              uses: actions/upload-artifact@v7
+            - name: Upload release artifact
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
               with:
                   name: gungame-release-${{ steps.artifact.outputs.commit_sha }}
-                  path: release-artifacts/
-                  if-no-files-found: error
-                  retention-days: 1
+                  path: release-artifacts
+                  retention-days: 7
                   compression-level: 0
+                  if-no-files-found: error

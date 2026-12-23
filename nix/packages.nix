@@ -1,39 +1,46 @@
 { pkgs }:
 
 let
-  inherit (pkgs) lib;
+  lib = pkgs.lib;
   packageJson = builtins.fromJSON (builtins.readFile ../package.json);
   version = packageJson.version;
-  npmDepsHash = "sha256-BGRieG9uXPK4UAfxi0Z+B5NTX4rbBlAlz7SjbPiupiw=";
+  npmDeps = pkgs.importNpmLock { npmRoot = ../.; };
+  npmConfigHook = pkgs.importNpmLock.npmConfigHook;
 
   frontendSource = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.unions [
       ../index.html
-      ../multiplayer-map.json
       ../package.json
       ../package-lock.json
       ../public
+      ../scripts/convert_atlas.js
+      ../server
+      ../shared
       ../src
+      ../tests
+      ../tools
       ../tsconfig.json
+      ../vite.config.mts
+      ../playwright.config.ts
     ];
   };
 
   serverSource = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.unions [
-      ../map-gen.js
-      ../multiplayer-map.json
       ../package.json
       ../package-lock.json
-      ../server.js
+      ../server
+      ../shared
     ];
   };
 in
 {
   gungame-frontend = pkgs.buildNpmPackage {
     pname = "gungame-frontend";
-    inherit version npmDepsHash;
+    inherit version npmDeps npmConfigHook;
+    nodejs = pkgs.nodejs_24;
     src = frontendSource;
 
     npmBuildScript = "build";
@@ -48,7 +55,8 @@ in
 
   gungame-server = pkgs.buildNpmPackage {
     pname = "gungame-server";
-    inherit version npmDepsHash;
+    inherit version npmDeps npmConfigHook;
+    nodejs = pkgs.nodejs_24;
     src = serverSource;
 
     npmInstallFlags = [ "--omit=dev" ];
@@ -59,11 +67,12 @@ in
       runHook preInstall
 
       mkdir -p "$out/lib/gungame" "$out/bin"
-      cp map-gen.js multiplayer-map.json server.js "$out/lib/gungame/"
+      cp -R server shared "$out/lib/gungame/"
+      cp package.json "$out/lib/gungame/"
       cp -R node_modules "$out/lib/gungame/"
 
       makeWrapper ${pkgs.nodejs_24}/bin/node "$out/bin/gungame-server" \
-        --add-flags "$out/lib/gungame/server.js"
+        --add-flags "$out/lib/gungame/server/main.ts"
 
       runHook postInstall
     '';

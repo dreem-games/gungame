@@ -25,6 +25,7 @@ let
   customScripts = {
     gg-install.exec = "npm ci";
     gg-production.exec = ''
+      export NODE_ENV=production
       npm run build
       exec devenv up
     '';
@@ -49,6 +50,8 @@ assert builtins.length allScriptNames == builtins.length uniqueScriptNames;
 
   packages = with pkgs; [
     git
+    jq
+    actionlint
   ];
 
   languages.javascript = {
@@ -58,7 +61,7 @@ assert builtins.length allScriptNames == builtins.length uniqueScriptNames;
     npm.enable = true;
   };
 
-  processes.gungame-server.exec = "HOST=127.0.0.1 PORT=18082 node server.js";
+  processes.gungame-server.exec = "HOST=127.0.0.1 PORT=18082 npm run server";
 
   services.nginx = {
     enable = true;
@@ -73,6 +76,8 @@ assert builtins.length allScriptNames == builtins.length uniqueScriptNames;
           proxy_http_version 1.1;
           proxy_set_header Upgrade $http_upgrade;
           proxy_set_header Connection "upgrade";
+          proxy_set_header Host $http_host;
+          proxy_read_timeout 65s;
         }
 
         location / {

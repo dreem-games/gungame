@@ -1,95 +1,129 @@
 import Phaser from 'phaser';
 
-import { EventDispatcher } from '../core/EventBus';
-import { BaseWeapon } from '../weapons/BaseWeapon';
+import { SWITCH_DELAY_MS, DASH_STAMINA_COST, STAMINA_MAX } from '../../shared/constants.ts';
+import { WEAPONS } from '../../shared/weapons.ts';
+import {
+    onHudHealth,
+    onHudProgress,
+    onHudStamina,
+    onHudWeapon,
+    onUiOverlay,
+    emitUiReady,
+    type HudProgressPayload
+} from '../core/events.ts';
+import { computeIconScale, ICON_DISPLAY_BOX } from '../view/iconLayout.ts';
+
+const BAR_WIDTH = 160;
+const FONT = { fontFamily: 'Orbitron, Arial, sans-serif', color: '#ffffff' };
 
 export class UIScene extends Phaser.Scene {
-    private ammoText!: Phaser.GameObjects.Text;
-    private weaponIcon!: Phaser.GameObjects.Sprite;
-    private bloodOverlay!: Phaser.GameObjects.Graphics;
+    weaponIcon!: Phaser.GameObjects.Sprite;
+    ammoText!: Phaser.GameObjects.Text;
+    healthBar!: Phaser.GameObjects.Rectangle;
+    staminaBar!: Phaser.GameObjects.Rectangle;
+    reloadBar!: Phaser.GameObjects.Rectangle;
+    overlayBg!: Phaser.GameObjects.Rectangle;
+    overlayText!: Phaser.GameObjects.Text;
+
+    private progress: HudProgressPayload = {
+        reloadRemainingMs: 0,
+        reloadTotalMs: WEAPONS.rifle.reloadMs,
+        switchRemainingMs: 0,
+        switchTotalMs: SWITCH_DELAY_MS
+    };
+    private progressReceivedAt = 0;
+    private readonly unsubscribers: Array<() => void> = [];
 
     constructor() {
-        super({ key: 'UIScene' });
+        super('UIScene');
     }
 
-    create() {
-        this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.shutdown, this);
-
-        // UI Layout in top-left
-        const padding = 20;
-
-        // Weapon Icon Background
+    create(): void {
+        this.unsubscribers.length = 0;
+        const cx = 24,
+            top = 16;
         this.add
-            .rectangle(padding + 40, padding + 40, 80, 80, 0x000000, 0.8)
-            .setStrokeStyle(2, 0xffffff, 0.8)
-            .setScrollFactor(0);
+            .rectangle(cx, top + 24, ICON_DISPLAY_BOX.w + 16, ICON_DISPLAY_BOX.h + 12, 0x000000, 0.35)
+            .setOrigin(0, 0.5);
+        this.weaponIcon = this.add.sprite(cx + 70, top + 22, 'guns', 'rifle').setName('weaponIcon');
+        this.ammoText = this.add.text(cx, top + 52, '5 / ∞', { ...FONT, fontSize: '28px' }).setName('ammoText');
+        this.healthBar = this.createBar(cx, top + 98, 14, 0xd83a3a, 'healthBar');
+        this.staminaBar = this.createBar(cx, top + 118, 10, 0x4cd964, 'staminaBar');
+        this.add.rectangle(cx + (DASH_STAMINA_COST / STAMINA_MAX) * BAR_WIDTH, top + 118, 3, 14, 0xffffff, 0.85);
+        this.reloadBar = this.add
+            .rectangle(cx, top + 134, BAR_WIDTH, 6, 0xffd24c, 1)
+            .setOrigin(0, 0.5)
+            .setName('reloadBar')
+            .setScale(0, 1)
+            .setVisible(false);
 
-        // Add the blood overlay behind the weapon
-        this.bloodOverlay = this.add.graphics();
-        this.bloodOverlay.setScrollFactor(0);
+        const cxS = this.scale.width / 2,
+            cyS = this.scale.height / 2;
+        this.overlayBg = this.add
+            .rectangle(cxS, cyS, Math.min(900, this.scale.width - 40), 96, 0x000000, 0.72)
+            .setVisible(false);
+        this.overlayText = this.add
+            .text(cxS, cyS, '', {
+                ...FONT,
+                fontSize: '22px',
+                align: 'center',
+                wordWrap: { width: Math.min(860, this.scale.width - 60) }
+            })
+            .setOrigin(0.5)
+            .setName('overlayText')
+            .setVisible(false);
 
-        // Weapon Icon Sprite (scaled to fit)
-        this.weaponIcon = this.add.sprite(padding + 40, padding + 40, 'guns', 'rifle');
-        this.weaponIcon.setScrollFactor(0);
-
-        // Scale logic depends on the specific weapon sprite aspect ratio,
-        // let's adjust it in `onWeaponChanged` to keep it proportional,
-        // but set a default scale first.
-        this.weaponIcon.setScale(0.15);
-
-        // Ammo Text
-        this.ammoText = this.add.text(padding + 90, padding + 25, '5 / ∞', {
-            fontFamily: 'Orbitron, Arial',
-            fontSize: '28px',
-            color: '#ffffff',
-            stroke: '#000000',
-            strokeThickness: 4
-        });
-        this.ammoText.setScrollFactor(0);
-
-        // Listen for events from GameScene via the global game EventBus
-        this.game.events.on('weaponChanged', this.onWeaponChanged, this);
-        this.game.events.on('ammoChanged', this.onAmmoChanged, this);
-
-        EventDispatcher.on('hero-damage', this.onHeroDamage, this);
+        this.unsubscribers.push(
+            onHudWeapon(this.game, (p) => {
+                if (this.weaponIcon.frame.name !== p.iconFrame) this.weaponIcon.setFrame(p.iconFrame);
+                this.weaponIcon.setScale(
+                    computeIconScale(this.weaponIcon.frame.realWidth, this.weaponIcon.frame.realHeight)
+                );
+                if (this.ammoText.text !== `${p.ammo} / ∞`) this.ammoText.setText(`${p.ammo} / ∞`);
+            }),
+            onHudHealth(this.game, (p) => {
+                this.healthBar.setScale(Math.max(0, Math.min(1, p.hp / 100)), 1);
+                this.healthBar.setFillStyle(p.hp > 30 ? 0xd83a3a : 0xff7b00, 1);
+            }),
+            onHudStamina(this.game, (p) =>
+                this.staminaBar.setScale(Math.max(0, Math.min(1, p.stamina / STAMINA_MAX)), 1)
+            ),
+            onHudProgress(this.game, (p) => {
+                this.progress = p;
+                this.progressReceivedAt = performance.now();
+            }),
+            onUiOverlay(this.game, (p) => {
+                if (this.overlayText.text !== p.text) this.overlayText.setText(p.text);
+                this.overlayText.setVisible(p.visible);
+                this.overlayBg.setVisible(p.visible);
+            })
+        );
+        this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.cleanup, this);
+        emitUiReady(this.game);
     }
 
-    private onWeaponChanged(weapon: BaseWeapon) {
-        this.weaponIcon.setFrame(weapon.stats.iconFrame);
-
-        // Adjust scale dynamically so it fits nicely inside the 80x80 box
-        if (weapon.stats.iconFrame === 'rifle' || weapon.stats.iconFrame === 'shotgun') {
-            this.weaponIcon.setScale(0.08); // These sprites are very long (~900px wide)
-        } else if (weapon.stats.iconFrame === 'smg') {
-            this.weaponIcon.setScale(0.12); // Slightly shorter (~600px wide)
-        }
-
-        // Let's ensure the sprite uses its actual colors but maybe make it brighter
-        this.weaponIcon.clearTint();
-
-        this.ammoText.setText(`${weapon.currentAmmo} / ∞`);
+    private createBar(x: number, y: number, h: number, color: number, name: string): Phaser.GameObjects.Rectangle {
+        this.add.rectangle(x, y, BAR_WIDTH, h, 0x222222, 0.9).setOrigin(0, 0.5);
+        return this.add.rectangle(x, y, BAR_WIDTH, h, color, 1).setOrigin(0, 0.5).setName(name);
     }
 
-    private onAmmoChanged(currentAmmo: number, _maxAmmo: number) {
-        this.ammoText.setText(`${currentAmmo} / ∞`);
+    update(): void {
+        const elapsed = performance.now() - this.progressReceivedAt;
+        const switchMs = Math.max(0, this.progress.switchRemainingMs - elapsed),
+            reloadMs = Math.max(0, this.progress.reloadRemainingMs - elapsed);
+        if (switchMs > 0)
+            this.reloadBar
+                .setVisible(true)
+                .setScale(Math.min(1, Math.max(0.01, switchMs / Math.max(1, this.progress.switchTotalMs))), 1);
+        else if (reloadMs > 0)
+            this.reloadBar
+                .setVisible(true)
+                .setScale(Math.min(1, Math.max(0.01, 1 - reloadMs / Math.max(1, this.progress.reloadTotalMs))), 1);
+        else this.reloadBar.setVisible(false).setScale(0, 1);
     }
 
-    private onHeroDamage(currentHp: number) {
-        const maxHp = 100;
-        const damagePercent = 1 - currentHp / maxHp;
-
-        this.bloodOverlay.clear();
-
-        if (damagePercent > 0) {
-            // Draw a red rectangle over the background, with opacity scaling by damage taken
-            this.bloodOverlay.fillStyle(0xff0000, damagePercent * 0.8);
-            this.bloodOverlay.fillRect(20 + 40 - 40, 20 + 40 - 40, 80, 80); // padding is 20, rect is at 60,60 center with 80x80 size. Top left is 20, 20.
-        }
-    }
-
-    private shutdown() {
-        this.game.events.off('weaponChanged', this.onWeaponChanged, this);
-        this.game.events.off('ammoChanged', this.onAmmoChanged, this);
-        EventDispatcher.off('hero-damage', this.onHeroDamage, this);
+    private cleanup(): void {
+        for (const unsubscribe of this.unsubscribers) unsubscribe();
+        this.unsubscribers.length = 0;
     }
 }

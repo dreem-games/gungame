@@ -1,50 +1,78 @@
 import Phaser from 'phaser';
 
-import { generateSeamlessNoiseTexture, generateScorchTexture } from '../utils/NoiseGenerator';
+import { generateScorchTexture, generateSeamlessNoiseTexture } from '../utils/NoiseGenerator';
+import { ensureThinWallTexture } from '../view/objectView.ts';
+
+const AUDIO_KEYS = [
+    'rifle_shot_sound',
+    'smg_shot_sound',
+    'shotgun_shot_sound',
+    'reload',
+    'empty_gun_shot',
+    'barrel_explosion',
+    'death'
+] as const;
 
 export class PreloadScene extends Phaser.Scene {
+    private loadFailed = false;
+
     constructor() {
         super('PreloadScene');
     }
 
-    preload() {
-        const width = this.cameras.main.width;
-        const height = this.cameras.main.height;
-        const loadingText = this.make.text({
-            x: width / 2,
-            y: height / 2,
-            text: 'Loading...',
-            style: {
-                font: '20px monospace',
-                color: '#ffffff'
-            }
-        });
-        loadingText.setOrigin(0.5, 0.5);
-
-        this.load.atlas('hero', 'assets/texture/hero.png', 'assets/texture/hero.json');
-        this.load.atlas('level1', 'assets/texture/level1.png', 'assets/texture/level1.json');
-        this.load.atlas('explosion', 'assets/texture/explosion.png', 'assets/texture/explosion.json');
-        this.load.atlas('projectiles', 'assets/texture/projectiles.png', 'assets/texture/projectiles.json');
-
-        this.load.atlas('guns', 'assets/ui/guns.png', 'assets/ui/guns.json');
-
-        this.load.image('cursor', 'assets/texture/cursor.png');
-
-        // Sounds
-        this.load.audio('rifle_shot_sound', 'assets/sound/rifle_shot_sound.wav');
-        this.load.audio('smg_shot_sound', 'assets/sound/smg_shot_sound.wav');
-        this.load.audio('shotgun_shot_sound', 'assets/sound/shotgun_shot_sound.wav');
-        this.load.audio('reload', 'assets/sound/reload.wav');
-        this.load.audio('empty_gun_shot', 'assets/sound/empty_gun_shot.wav');
-        this.load.audio('barrel_explosion', 'assets/sound/barrel_explosion.wav');
-        this.load.audio('death', 'assets/sound/death.wav');
+    preload(): void {
+        this.loadFailed = false;
+        this.load.on('loaderror', () => (this.loadFailed = true));
+        const base = import.meta.env.BASE_URL.endsWith('/') ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`;
+        for (const key of ['hero', 'level1', 'explosion', 'projectiles']) {
+            this.load.atlas(key, `${base}assets/texture/${key}.webp`, `${base}assets/texture/${key}.json`);
+        }
+        this.load.atlas('guns', `${base}assets/ui/guns.webp`, `${base}assets/ui/guns.json`);
+        for (const key of AUDIO_KEYS) this.load.audio(key, `${base}assets/sound/${key}.ogg`);
     }
 
-    create() {
-        // Generate noise texture once before starting the game
-        generateSeamlessNoiseTexture(this, 'grass_noise', 512);
-        generateScorchTexture(this, 'scorch', 256);
+    create(): void {
+        if (this.loadFailed) {
+            this.add
+                .text(
+                    this.scale.width / 2,
+                    this.scale.height / 2,
+                    'Ошибка загрузки ресурсов. Обновите страницу (F5).',
+                    {
+                        fontFamily: 'Orbitron, Arial, sans-serif',
+                        fontSize: '24px',
+                        color: '#ffcc99',
+                        align: 'center',
+                        wordWrap: { width: this.scale.width - 80 }
+                    }
+                )
+                .setOrigin(0.5)
+                .setName('loadErrorText');
+            return;
+        }
 
-        this.scene.start('GameScene');
+        if (!this.textures.exists('grass_noise')) generateSeamlessNoiseTexture(this, 'grass_noise', 512);
+        if (!this.textures.exists('scorch')) generateScorchTexture(this, 'scorch', 256);
+        ensureThinWallTexture(this);
+        if (!this.anims.exists('explosion')) {
+            this.anims.create({
+                key: 'explosion',
+                frames: Array.from({ length: 25 }, (_, i) => ({ key: 'explosion', frame: `explosion_${i + 1}` })),
+                frameRate: 55
+            });
+        }
+        void this.finishLoading();
+    }
+
+    private async finishLoading(): Promise<void> {
+        try {
+            await Promise.race([
+                document.fonts.load('28px Orbitron'),
+                new Promise((resolve) => setTimeout(resolve, 1500))
+            ]);
+        } catch {
+            // Fallback на системный шрифт, если Orbitron не успел загрузиться.
+        }
+        if (this.scene.isActive('PreloadScene')) this.scene.start('GameScene');
     }
 }

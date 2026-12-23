@@ -1,63 +1,63 @@
 {
   "frames": {
-    "smg": {
-      "frame": {
-        "x": 1,
-        "y": 1,
-        "w": 633,
-        "h": 293
-      },
-      "rotated": false,
-      "trimmed": true,
-      "spriteSourceSize": {
-        "x": 0,
-        "y": 0,
-        "w": 633,
-        "h": 293
-      },
-      "sourceSize": {
-        "w": 633,
-        "h": 293
-      }
-    },
     "rifle": {
       "frame": {
         "x": 1,
-        "y": 595,
-        "w": 932,
-        "h": 262
+        "y": 1,
+        "w": 200,
+        "h": 56
       },
       "rotated": false,
       "trimmed": true,
       "spriteSourceSize": {
         "x": 0,
         "y": 0,
-        "w": 932,
-        "h": 262
+        "w": 200,
+        "h": 56
       },
       "sourceSize": {
-        "w": 932,
-        "h": 262
+        "w": 200,
+        "h": 56
+      }
+    },
+    "smg": {
+      "frame": {
+        "x": 1,
+        "y": 86,
+        "w": 173,
+        "h": 80
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 173,
+        "h": 80
+      },
+      "sourceSize": {
+        "w": 173,
+        "h": 80
       }
     },
     "shotgun": {
       "frame": {
         "x": 1,
-        "y": 296,
-        "w": 882,
-        "h": 297
+        "y": 171,
+        "w": 200,
+        "h": 67
       },
       "rotated": false,
       "trimmed": true,
       "spriteSourceSize": {
         "x": 0,
         "y": 0,
-        "w": 882,
-        "h": 297
+        "w": 200,
+        "h": 67
       },
       "sourceSize": {
-        "w": 882,
-        "h": 297
+        "w": 200,
+        "h": 67
       }
     }
   }
