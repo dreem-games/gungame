@@ -619,6 +619,86 @@
         "w": 256,
         "h": 256
       }
+    },
+    "barrel_b": {
+      "frame": {
+        "x": 1820,
+        "y": 400,
+        "w": 224,
+        "h": 224
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 224,
+        "h": 224
+      },
+      "sourceSize": {
+        "w": 224,
+        "h": 224
+      }
+    },
+    "barrel_c": {
+      "frame": {
+        "x": 1820,
+        "y": 1314,
+        "w": 224,
+        "h": 224
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 224,
+        "h": 224
+      },
+      "sourceSize": {
+        "w": 224,
+        "h": 224
+      }
+    },
+    "box_b": {
+      "frame": {
+        "x": 1820,
+        "y": 1544,
+        "w": 224,
+        "h": 224
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 224,
+        "h": 224
+      },
+      "sourceSize": {
+        "w": 224,
+        "h": 224
+      }
+    },
+    "box_c": {
+      "frame": {
+        "x": 1820,
+        "y": 1774,
+        "w": 224,
+        "h": 224
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 224,
+        "h": 224
+      },
+      "sourceSize": {
+        "w": 224,
+        "h": 224
+      }
     }
   }
 }

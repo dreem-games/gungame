@@ -1,8 +1,5 @@
 import Phaser from 'phaser';
 
-import { generateScorchTexture } from '../utils/NoiseGenerator';
-import { ensureThinWallTexture } from '../view/objectView.ts';
-
 const AUDIO_KEYS = [
     'rifle_shot_sound',
     'smg_shot_sound',
@@ -51,8 +48,6 @@ export class PreloadScene extends Phaser.Scene {
             return;
         }
 
-        if (!this.textures.exists('scorch')) generateScorchTexture(this, 'scorch', 256);
-        ensureThinWallTexture(this);
         if (!this.anims.exists('explosion')) {
             this.anims.create({
                 key: 'explosion',

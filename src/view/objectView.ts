@@ -1,14 +1,26 @@
 import Phaser from 'phaser';
 
-import { BUNKER_SIZE } from '../../shared/constants.ts';
+import {
+    BARREL_RADIUS,
+    BOX_SIZE,
+    BUNKER_SIZE,
+    OIL_TANK_RADIUS,
+    SCORCH_RADIUS,
+    THIN_WALL_SEGMENT_SIZE
+} from '../../shared/constants.ts';
 import { borderWallShapes } from '../../shared/geometry.ts';
 import type { ObjectState } from '../../shared/protocol.ts';
 import { mulberry32 } from '../../shared/rng.ts';
 
 import { DEPTHS } from './depths.ts';
+import { hashId } from './fxMath.ts';
 
 export const PROJECTILE_EXTRAPOLATION_MAX_MS = 66;
-export const THIN_WALL_TEXTURE_KEY = 'thin_wall_tex';
+
+const SKINS: Partial<Record<ObjectState['type'], readonly string[]>> = {
+    box: ['box', 'box_b', 'box_c'],
+    barrel: ['barrel', 'barrel_b', 'barrel_c']
+};
 
 export type ObjectViewSpec = {
     kind: 'image' | 'circle';
@@ -22,32 +34,34 @@ export type ObjectViewSpec = {
 };
 
 export const OBJECT_VIEW: Record<ObjectState['type'], ObjectViewSpec> = {
-    box: { kind: 'image', texture: 'level1', frame: 'box', displaySize: 128, depth: DEPTHS.worldObject },
+    box: { kind: 'image', texture: 'level1', frame: 'box', displaySize: BOX_SIZE, depth: DEPTHS.worldObject },
     bunker: { kind: 'image', texture: 'level1', frame: 'bunker', displaySize: BUNKER_SIZE, depth: DEPTHS.worldObject },
-    barrel: { kind: 'image', texture: 'level1', frame: 'barrel', displaySize: 128, depth: DEPTHS.worldObject },
-    oilTank: {
+    barrel: {
         kind: 'image',
         texture: 'level1',
         frame: 'barrel',
-        displaySize: 204.8,
-        depth: DEPTHS.worldObject,
-        tint: 0x444444
+        displaySize: BARREL_RADIUS * 2,
+        depth: DEPTHS.worldObject
     },
-    thinWall: { kind: 'image', texture: THIN_WALL_TEXTURE_KEY, displaySize: 32, depth: DEPTHS.worldObject },
+    oilTank: {
+        kind: 'image',
+        texture: 'level1',
+        frame: 'oilTank',
+        displaySize: OIL_TANK_RADIUS * 2,
+        depth: DEPTHS.worldObject
+    },
+    thinWall: {
+        kind: 'image',
+        texture: 'level1',
+        frame: 'thinWall',
+        displaySize: THIN_WALL_SEGMENT_SIZE,
+        alpha: 1,
+        depth: DEPTHS.worldObject
+    },
     projectile: { kind: 'image', texture: 'projectiles', frame: 'bullet', depth: DEPTHS.heroAndProjectile },
     oilPuddle: { kind: 'circle', color: 0x1a2b1a, alpha: 0.8, depth: DEPTHS.oilPuddle },
-    scorch: { kind: 'image', texture: 'scorch', displaySize: 700, depth: DEPTHS.scorch }
+    scorch: { kind: 'image', texture: 'level1', frame: 'scorch', displaySize: SCORCH_RADIUS * 2, depth: DEPTHS.scorch }
 };
-
-export function ensureThinWallTexture(scene: Phaser.Scene): void {
-    if (scene.textures.exists(THIN_WALL_TEXTURE_KEY)) return;
-    const g = scene.make.graphics({ x: 0, y: 0 });
-    g.fillStyle(0x8b5a2b, 1).fillRect(0, 0, 32, 32);
-    g.lineStyle(2, 0x5c3a21, 1).strokeRect(0, 0, 32, 32);
-    for (const y of [8, 16, 24]) g.lineBetween(0, y, 32, y);
-    g.generateTexture(THIN_WALL_TEXTURE_KEY, 32, 32);
-    g.destroy();
-}
 
 export function drawArenaBackdrop(scene: Phaser.Scene, worldSize: number): void {
     const half = worldSize / 2;
@@ -274,10 +288,13 @@ export class ObjectViewSync {
 
     private createView(state: ObjectState): ObjectViewObject {
         const spec = OBJECT_VIEW[state.type];
+        const skins = SKINS[state.type];
+        const h = skins ? hashId(state.id) : 0;
         const view: ObjectViewObject =
             spec.kind === 'circle'
                 ? this.scene.add.circle(state.x, state.y, state.radius ?? 100, spec.color ?? 0x1a2b1a, spec.alpha ?? 1)
-                : this.scene.add.image(state.x, state.y, spec.texture ?? 'level1', spec.frame);
+                : this.scene.add.image(state.x, state.y, spec.texture ?? 'level1', skins ? skins[h % 3] : spec.frame);
+        if (skins && 'setFlip' in view) view.setFlip((h & 256) !== 0, (h & 512) !== 0);
         if (spec.kind === 'image' && spec.displaySize !== undefined && state.type !== 'scorch')
             view.setDisplaySize(spec.displaySize, spec.displaySize);
         if (spec.tint !== undefined && 'setTint' in view) view.setTint(spec.tint);

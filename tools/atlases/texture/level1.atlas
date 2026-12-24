@@ -220,3 +220,31 @@ ground_verge
   orig: 256, 256
   offset: 0, 0
   index: -1
+barrel_b
+  rotate: false
+  xy: 1820, 400
+  size: 224, 224
+  orig: 224, 224
+  offset: 0, 0
+  index: -1
+barrel_c
+  rotate: false
+  xy: 1820, 1314
+  size: 224, 224
+  orig: 224, 224
+  offset: 0, 0
+  index: -1
+box_b
+  rotate: false
+  xy: 1820, 1544
+  size: 224, 224
+  orig: 224, 224
+  offset: 0, 0
+  index: -1
+box_c
+  rotate: false
+  xy: 1820, 1774
+  size: 224, 224
+  orig: 224, 224
+  offset: 0, 0
+  index: -1

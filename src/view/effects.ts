@@ -5,6 +5,8 @@ import type { GameEvent } from '../../shared/protocol.ts';
 import { WEAPONS } from '../../shared/weapons.ts';
 import type { FlashManager } from '../core/FlashManager.ts';
 
+import type { EffectsManager } from './effectsManager.ts';
+
 export const SHOT_AUDIBLE_RADIUS = 2200;
 export const EXPLOSION_AUDIBLE_RADIUS = 2500;
 export const EXPLOSION_SHAKE_RADIUS = 1800;
@@ -37,7 +39,8 @@ export function playServerEventsFeedback(
     heroPos: { x: number; y: number },
     selfId: string | null,
     flashManager: FlashManager,
-    onSelfDamaged: () => void
+    onSelfDamaged: () => void,
+    effects?: EffectsManager
 ): void {
     for (const event of events) {
         if (event.type === 'playerShot') {
@@ -64,4 +67,5 @@ export function playServerEventsFeedback(
             onSelfDamaged();
         }
     }
+    effects?.handleEvents(events, heroPos, selfId);
 }

@@ -65,7 +65,11 @@ export const FRAMES = [
     { name: 'puddle2', width: 512, height: 512, srcFile: 'tools/art-src/puddle2.png' },
     { name: 'puddle3', width: 512, height: 512, srcFile: 'tools/art-src/puddle3.png' },
     { name: 'ground_wear', width: 256, height: 256, srcFile: 'tools/art-src/ground_wear.png' },
-    { name: 'ground_verge', width: 256, height: 256, srcFile: 'tools/art-src/ground_verge.png' }
+    { name: 'ground_verge', width: 256, height: 256, srcFile: 'tools/art-src/ground_verge.png' },
+    { name: 'barrel_b', width: 224, height: 224, srcFile: 'tools/art-src/barrel_b.png' },
+    { name: 'barrel_c', width: 224, height: 224, srcFile: 'tools/art-src/barrel_c.png' },
+    { name: 'box_b', width: 224, height: 224, srcFile: 'tools/art-src/box_b.png' },
+    { name: 'box_c', width: 224, height: 224, srcFile: 'tools/art-src/box_c.png' }
 ];
 
 /**

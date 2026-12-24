@@ -27,6 +27,7 @@ import { computeOverlayState } from '../core/overlay.ts';
 import { setHeroFrame } from '../player/heroFrame.ts';
 import { LocalHeroController } from '../player/LocalHeroController.ts';
 import { playServerEventsFeedback } from '../view/effects.ts';
+import { EffectsManager } from '../view/effectsManager.ts';
 import { drawArenaBackdrop, ObjectViewSync, type ObjectViewObject } from '../view/objectView.ts';
 
 export class GameScene extends Phaser.Scene {
@@ -35,6 +36,7 @@ export class GameScene extends Phaser.Scene {
     flashManager!: FlashManager;
     objectViewSync!: ObjectViewSync;
     inputManager!: InputManager;
+    effects!: EffectsManager;
 
     readonly remoteSprites = new Map<string, Phaser.GameObjects.Sprite>();
     private unsubscribeUiReady: (() => void) | null = null;
@@ -61,6 +63,7 @@ export class GameScene extends Phaser.Scene {
         drawArenaBackdrop(this, WORLD_SIZE);
 
         this.objectViewSync = new ObjectViewSync(this);
+        this.effects = new EffectsManager(this);
         this.inputManager = new InputManager(this);
         this.flashManager = new FlashManager(this, () => this.colliders);
         if (!this.network) this.network = new NetworkManager({ viewRadius: DEFAULT_VIEW_RADIUS });
@@ -140,6 +143,7 @@ export class GameScene extends Phaser.Scene {
 
         this.localHero.updateVisual(enabled, Boolean(self?.isDead), this.colliders, true);
         this.objectViewSync.sync(this.network.getVisibleObjects(), this.network.getSnapshotAgeMs());
+        this.effects?.update(delta);
         this.syncRemotePlayers();
         this.pushOverlay();
     }
@@ -178,7 +182,8 @@ export class GameScene extends Phaser.Scene {
             this.localHero.predictor.visual(),
             this.network.playerId,
             this.flashManager,
-            () => this.localHero.flashDamage()
+            () => this.localHero.flashDamage(),
+            this.effects
         );
         this.pushOverlay();
     }
@@ -250,5 +255,6 @@ export class GameScene extends Phaser.Scene {
         this.inputManager.destroy();
         this.localHero.destroy();
         this.remoteSprites.clear();
+        this.effects?.destroy();
     }
 }
