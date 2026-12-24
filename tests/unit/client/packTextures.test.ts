@@ -53,7 +53,9 @@ const EXPECTED_SIZES: Record<string, number> = {
     splat3: 256,
     puddle1: 512,
     puddle2: 512,
-    puddle3: 512
+    puddle3: 512,
+    ground_wear: 256,
+    ground_verge: 256
 };
 
 function assertNoOverlapWithGap(
@@ -95,8 +97,8 @@ function makeSyntheticWebp(fourcc: string, totalBytes: number, chunkSize: number
     return buf;
 }
 
-test('pack_textures.mjs: каталог FRAMES — ровно 29 кадров §4.2 с фиксированными именами и размерами', () => {
-    assert.equal(pack.FRAMES.length, 29);
+test('pack_textures.mjs: каталог FRAMES — ровно 31 кадр (29 кадров §4.2 + 2 кадра земли Э2) с фиксированными именами и размерами', () => {
+    assert.equal(pack.FRAMES.length, 31);
     assert.deepEqual(
         pack.FRAMES.map((f) => f.name),
         Object.keys(EXPECTED_SIZES),
@@ -114,7 +116,7 @@ test('pack_textures.mjs: каталог FRAMES — ровно 29 кадров §
         [...histogram.entries()].toSorted((a, b) => b[0] - a[0]),
         [
             [512, 8],
-            [256, 15],
+            [256, 17],
             [128, 2],
             [64, 1],
             [32, 3]
@@ -132,7 +134,7 @@ test('pack_textures.mjs: computeAtlasLayout детерминирован, без
     const second = pack.computeAtlasLayout(pack.FRAMES);
     assert.notEqual(first, second);
     assert.deepEqual(first, second);
-    assert.equal(first.length, 29);
+    assert.equal(first.length, 31);
     assertNoOverlapWithGap(first, pack.ATLAS_GAP, pack.ATLAS_WIDTH, pack.ATLAS_HEIGHT, pack.ATLAS_PAD);
 
     // Каждый префикс раскладки совпадает с полной раскладкой в тех же координатах xy.
@@ -269,7 +271,7 @@ test('pack_textures: закоммиченные level1.atlas, level1.webp и lev
     assert.deepEqual(
         fs.readdirSync(srcDir).toSorted(),
         pack.FRAMES.map((f) => `${f.name}.png`).toSorted(),
-        'в tools/art-src лежат ровно 29 плоских PNG исходников'
+        'в tools/art-src лежат ровно 31 плоский PNG исходников'
     );
 
     const check = pack.checkPackedLevel1(repoRoot);
@@ -292,7 +294,7 @@ test('pack_textures: закоммиченные level1.atlas, level1.webp и lev
     assert.deepEqual(
         Object.keys(frames).toSorted(),
         pack.FRAMES.map((f) => f.name).toSorted(),
-        'в level1.json ровно 29 ожидаемых имён без суффиксов _0'
+        'в level1.json ровно 31 ожидаемое имя без суффиксов _0'
     );
 
     const fromAtlas = convert.convertAtlasContent(atlasText).frames;

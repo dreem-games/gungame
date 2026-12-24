@@ -63,7 +63,9 @@ export const FRAMES = [
     { name: 'splat3', width: 256, height: 256, srcFile: 'tools/art-src/splat3.png' },
     { name: 'puddle1', width: 512, height: 512, srcFile: 'tools/art-src/puddle1.png' },
     { name: 'puddle2', width: 512, height: 512, srcFile: 'tools/art-src/puddle2.png' },
-    { name: 'puddle3', width: 512, height: 512, srcFile: 'tools/art-src/puddle3.png' }
+    { name: 'puddle3', width: 512, height: 512, srcFile: 'tools/art-src/puddle3.png' },
+    { name: 'ground_wear', width: 256, height: 256, srcFile: 'tools/art-src/ground_wear.png' },
+    { name: 'ground_verge', width: 256, height: 256, srcFile: 'tools/art-src/ground_verge.png' }
 ];
 
 /**

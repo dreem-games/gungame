@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 
-import { generateScorchTexture, generateSeamlessNoiseTexture } from '../utils/NoiseGenerator';
+import { generateScorchTexture } from '../utils/NoiseGenerator';
 import { ensureThinWallTexture } from '../view/objectView.ts';
 
 const AUDIO_KEYS = [
@@ -51,7 +51,6 @@ export class PreloadScene extends Phaser.Scene {
             return;
         }
 
-        if (!this.textures.exists('grass_noise')) generateSeamlessNoiseTexture(this, 'grass_noise', 512);
         if (!this.textures.exists('scorch')) generateScorchTexture(this, 'scorch', 256);
         ensureThinWallTexture(this);
         if (!this.anims.exists('explosion')) {
