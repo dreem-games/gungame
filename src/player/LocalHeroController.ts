@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 
-import { laserEndpoint, muzzlePosition } from '../../shared/geometry.ts';
+import { laserEndpoint, muzzleIgnoreIds, muzzlePosition } from '../../shared/geometry.ts';
 import type { ColliderShape } from '../../shared/geometry.ts';
 import type { SelfState } from '../../shared/protocol.ts';
 
@@ -70,7 +70,7 @@ export class LocalHeroController {
             return;
         }
         const m = muzzlePosition(pos.x, pos.y, this.predictor.renderAngle);
-        const end = laserEndpoint(m.x, m.y, this.predictor.renderAngle, 2400, colliders);
+        const end = laserEndpoint(m.x, m.y, this.predictor.renderAngle, 2400, colliders, muzzleIgnoreIds(m, colliders));
         this.laser.lineStyle(2, 0xff4444, 0.45).beginPath().moveTo(m.x, m.y).lineTo(end.x, end.y).strokePath();
         this.laser.setVisible(true);
     }

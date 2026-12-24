@@ -174,7 +174,8 @@ export function castRay(
     dy: number,
     maxDist: number,
     shapes: readonly ColliderShape[],
-    pad = 0
+    pad = 0,
+    ignoreIds?: ReadonlySet<string>
 ): RayHit {
     const len = Math.hypot(dx, dy);
     if (len < 1e-12 || maxDist <= 0) {
@@ -188,6 +189,7 @@ export function castRay(
     let bestHit: ColliderShape | null = null;
 
     for (const shape of shapes) {
+        if (ignoreIds?.has(shape.id)) continue;
         const t = segmentShapeT(shape, ox, oy, ex, ey, pad);
         if (t === null) continue;
         if (t < bestT - 1e-9 || (Math.abs(t - bestT) <= 1e-9 && bestHit !== null && shape.id < bestHit.id)) {
@@ -206,14 +208,16 @@ export function castRay(
     return { x: ox + ux * bestT * maxDist, y: oy + uy * bestT * maxDist, dist: bestT * maxDist, hit: bestHit };
 }
 
+// Лазер стартует в дуле и, как и пуля, пропускает преграды под дулом (ignoreIds = muzzleIgnoreIds).
 export function laserEndpoint(
     ox: number,
     oy: number,
     angle: number,
     maxDist: number,
-    shapes: readonly ColliderShape[]
+    shapes: readonly ColliderShape[],
+    ignoreIds?: ReadonlySet<string>
 ): Point {
-    const hit = castRay(ox, oy, Math.cos(angle), Math.sin(angle), maxDist, shapes, 0);
+    const hit = castRay(ox, oy, Math.cos(angle), Math.sin(angle), maxDist, shapes, 0, ignoreIds);
     return { x: hit.x, y: hit.y };
 }
 
@@ -379,7 +383,17 @@ export function muzzlePosition(px: number, py: number, angle: number): Point {
 
 export type BulletSpawn = Point & { ignoreIds: Set<string> };
 
-// Пуля рождается в дуле без отката за укрытие; преграды, перекрывающие дуло в момент выстрела, пуля игнорирует.
+// Укрытия под дулом: общий набор ignoreIds для пули сервера и лазера указателя на клиенте.
+export function muzzleIgnoreIds(m: Point, shapes: readonly ColliderShape[]): Set<string> {
+    const mCircle = makeCircleShape('bullet-muzzle', m.x, m.y, MUZZLE_IGNORE_RADIUS);
+    const ignoreIds = new Set<string>();
+    for (const shape of shapes) {
+        if (collidersOverlap(mCircle, shape)) ignoreIds.add(shape.id);
+    }
+    return ignoreIds;
+}
+
+// Пуля рождается в дуле без отката за укрытие; преграды под дулом (muzzleIgnoreIds) пуля игнорирует.
 export function bulletSpawnPoint(
     px: number,
     py: number,
@@ -387,10 +401,5 @@ export function bulletSpawnPoint(
     shapes: readonly ColliderShape[]
 ): BulletSpawn {
     const m = muzzlePosition(px, py, aimAngle);
-    const mCircle = makeCircleShape('bullet-muzzle', m.x, m.y, MUZZLE_IGNORE_RADIUS);
-    const ignoreIds = new Set<string>();
-    for (const shape of shapes) {
-        if (collidersOverlap(mCircle, shape)) ignoreIds.add(shape.id);
-    }
-    return { ...m, ignoreIds };
+    return { ...m, ignoreIds: muzzleIgnoreIds(m, shapes) };
 }

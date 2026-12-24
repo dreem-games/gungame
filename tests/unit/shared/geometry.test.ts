@@ -19,6 +19,7 @@ import {
     laserEndpoint,
     makeBoxShape,
     makeCircleShape,
+    muzzleIgnoreIds,
     muzzlePosition,
     playerCollider,
     resolveCircle,
@@ -154,6 +155,43 @@ test('Лазер (pad=0) заканчивается на ближней гран
     const shapes = nonObstacles.filter((s): s is ColliderShape => s !== null);
     const clearLaser = laserEndpoint(1000, 1000, 0, 2000, shapes);
     assert.ok(Math.abs(clearLaser.x - 3000) < 1e-9 && Math.abs(clearLaser.y - 1000) < 1e-9);
+});
+
+test('laserEndpoint с muzzleIgnoreIds: лазер из дула проходит над укрытием под ним и совпадает с ignoreIds пули', () => {
+    const box = makeBoxShape('box-under', 2000, 1000, 64, 64, 0);
+    const farBox = makeBoxShape('box-far', 2600, 1000, 64, 64, 0);
+    const shapes = [box, farBox];
+
+    // angle = 0: muzzle = (px + 170, py + 36). Ставим дуло на 4 px внутрь ближней грани ящика (x = 1936 + 4).
+    const angle = 0;
+    const mRef = muzzlePosition(0, 0, angle);
+    const m = { x: 1940, y: 1000 };
+    const px = m.x - mRef.x;
+    const py = m.y - mRef.y;
+
+    // Без ignoreIds луч стартует внутри ящика и схлопывается в точку (t = 0).
+    assert.ok(Math.abs(laserEndpoint(m.x, m.y, angle, 2000, shapes).x - m.x) < 1e-9);
+
+    const ignoreIds = muzzleIgnoreIds(m, shapes);
+    const spawn = bulletSpawnPoint(px, py, angle, shapes);
+    assert.deepEqual([...ignoreIds].toSorted(), [...spawn.ignoreIds].toSorted());
+    assert.deepEqual([...ignoreIds], ['box-under']);
+
+    // Лазер проходит ящик под дулом и останавливается на ближней грани следующего ящика.
+    const end = laserEndpoint(m.x, m.y, angle, 2000, shapes, ignoreIds);
+    assert.ok(Math.abs(end.x - (2600 - 64)) < 1e-9, `end.x=${end.x}`);
+    assert.ok(Math.abs(end.y - m.y) < 1e-9);
+
+    // Без дальнего ящика лазер не гаснет и доходит до maxDist.
+    const endOpen = laserEndpoint(m.x, m.y, angle, 2000, [box], ignoreIds);
+    assert.ok(Math.abs(endOpen.x - (m.x + 2000)) < 1e-9);
+
+    // Дуло перед ящиком (вне зоны дула) — ни пуля, ни лазер ящик не игнорируют.
+    const mOut = { x: 2000 - 64 - 30, y: 1000 };
+    const idsOut = muzzleIgnoreIds(mOut, shapes);
+    assert.equal(idsOut.size, 0);
+    assert.equal(bulletSpawnPoint(mOut.x - mRef.x, mOut.y - mRef.y, angle, shapes).ignoreIds.size, 0);
+    assert.ok(Math.abs(laserEndpoint(mOut.x, mOut.y, angle, 2000, shapes, idsOut).x - (2000 - 64)) < 1e-9);
 });
 
 test('collidersOverlap: box/box, circle/box, circle/circle и повёрнутые OBB (не AABB)', () => {
