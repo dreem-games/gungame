@@ -23,7 +23,7 @@ export interface SelfState extends PlayerState {
     respawnRemainingMs: number;
 }
 
-export type ObjectType = 'box' | 'barrel' | 'oilTank' | 'thinWall' | 'projectile' | 'oilPuddle' | 'scorch';
+export type ObjectType = 'box' | 'bunker' | 'barrel' | 'oilTank' | 'thinWall' | 'projectile' | 'oilPuddle' | 'scorch';
 
 export interface ObjectState {
     id: string;

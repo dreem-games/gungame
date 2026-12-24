@@ -10,6 +10,7 @@ import {
     BLAST_PUSH_RADIUS,
     BULLET_RADIUS,
     BULLET_TTL_SEC,
+    BUNKER_SIZE,
     BOX_HP,
     BOX_MASS,
     BOX_SIZE,
@@ -41,12 +42,12 @@ import {
     SWITCH_DELAY_MS,
     THIN_WALL_HP,
     THIN_WALL_SEGMENT_SIZE,
-    WALL_THICKNESS,
     WORLD_SIZE,
     clampViewRadius,
     explosionDamageAt
 } from '../shared/constants.ts';
 import {
+    borderWallShapes,
     bulletSpawnPoint,
     colliderFromRecord,
     collidersOverlap,
@@ -55,6 +56,7 @@ import {
     resolveCircle,
     segmentBoxT,
     segmentCircleT,
+    segmentShapeT,
     type ColliderShape
 } from '../shared/geometry.ts';
 import { MAP_DATA, type Point2D } from '../shared/mapData.ts';
@@ -151,7 +153,7 @@ export interface TimedCircleEffect {
 interface HitCandidate {
     targetId: string;
     t: number;
-    kind: 'box' | 'barrel' | 'oilTank' | 'thinWall' | 'player' | 'border';
+    kind: 'box' | 'bunker' | 'barrel' | 'oilTank' | 'thinWall' | 'player' | 'border';
     object?: WorldObject;
     player?: ServerPlayer;
 }
@@ -196,7 +198,7 @@ export class World {
         });
         this.worldSize = options.worldSize ?? WORLD_SIZE;
         this.rng = mulberry32(options.seed ?? 12345);
-        this.staticBorderShapes = createBorderShapes(this.worldSize);
+        this.staticBorderShapes = borderWallShapes(this.worldSize);
         this.loadInitialMap(options.mapSeed ?? 42);
     }
 
@@ -256,6 +258,14 @@ export class World {
                 label: template.id
             });
             health = OIL_TANK_HP;
+        } else if (template.type === 'bunker') {
+            body = Matter.Bodies.rectangle(template.x, template.y, BUNKER_SIZE, BUNKER_SIZE, {
+                ...common,
+                isStatic: true,
+                friction: 0.5,
+                label: template.id
+            });
+            health = Infinity;
         } else {
             body = Matter.Bodies.rectangle(template.x, template.y, THIN_WALL_SEGMENT_SIZE, THIN_WALL_SEGMENT_SIZE, {
                 ...common,
@@ -824,39 +834,8 @@ export class World {
     }
 
     private spotOccupied(template: SpawnTemplate, shapes: readonly ColliderShape[]): boolean {
-        const preview: ColliderShape =
-            template.type === 'thinWall'
-                ? {
-                      id: template.id,
-                      kind: 'box',
-                      x: template.x,
-                      y: template.y,
-                      halfW: THIN_WALL_SEGMENT_SIZE / 2,
-                      halfH: THIN_WALL_SEGMENT_SIZE / 2,
-                      angle: template.angle,
-                      r: 0
-                  }
-                : template.type === 'box'
-                  ? {
-                        id: template.id,
-                        kind: 'box',
-                        x: template.x,
-                        y: template.y,
-                        halfW: BOX_SIZE / 2,
-                        halfH: BOX_SIZE / 2,
-                        angle: template.angle,
-                        r: 0
-                    }
-                  : {
-                        id: template.id,
-                        kind: 'circle',
-                        x: template.x,
-                        y: template.y,
-                        halfW: 0,
-                        halfH: 0,
-                        angle: 0,
-                        r: template.type === 'barrel' ? BARREL_RADIUS : OIL_TANK_RADIUS
-                    };
+        const preview = colliderFromRecord(template);
+        if (!preview) return false;
         for (const shape of shapes) {
             if (shape.id.startsWith('border')) continue;
             if (collidersOverlap(preview, shape, 2)) return true;
@@ -873,18 +852,7 @@ export class World {
             const hits: HitCandidate[] = [];
 
             for (const wall of this.staticBorderShapes) {
-                const t = segmentBoxT(
-                    bullet.x,
-                    bullet.y,
-                    nx,
-                    ny,
-                    wall.x,
-                    wall.y,
-                    wall.halfW,
-                    wall.halfH,
-                    BULLET_RADIUS,
-                    0
-                );
+                const t = segmentShapeT(wall, bullet.x, bullet.y, nx, ny, BULLET_RADIUS);
                 if (t !== null) hits.push({ targetId: wall.id, t, kind: 'border' });
             }
 
@@ -924,7 +892,7 @@ export class World {
             hits.sort((a, b) => a.t - b.t || a.targetId.localeCompare(b.targetId));
 
             for (const hit of hits) {
-                if (hit.kind === 'border' || hit.kind === 'box') {
+                if (hit.kind === 'border' || hit.kind === 'box' || hit.kind === 'bunker') {
                     stopped = true;
                     break;
                 }
@@ -1022,7 +990,7 @@ export class World {
         });
 
         for (const obj of Array.from(this.worldObjects.values())) {
-            if (!obj.inWorld || obj.id === id) continue;
+            if (!obj.inWorld || obj.id === id || obj.type === 'bunker') continue;
             const dx = obj.body.position.x - center.x;
             const dy = obj.body.position.y - center.y;
             const dist = Math.hypot(dx, dy);
@@ -1188,17 +1156,6 @@ export class World {
     }
 }
 
-function createBorderShapes(worldSize: number): ColliderShape[] {
-    const half = worldSize / 2;
-    const t = WALL_THICKNESS;
-    return [
-        { id: 'border-left', kind: 'box', x: t / 2, y: half, halfW: t / 2, halfH: half, angle: 0, r: 0 },
-        { id: 'border-right', kind: 'box', x: worldSize - t / 2, y: half, halfW: t / 2, halfH: half, angle: 0, r: 0 },
-        { id: 'border-top', kind: 'box', x: half, y: t / 2, halfW: half, halfH: t / 2, angle: 0, r: 0 },
-        { id: 'border-bottom', kind: 'box', x: half, y: worldSize - t / 2, halfW: half, halfH: t / 2, angle: 0, r: 0 }
-    ];
-}
-
 function Body_setZeroVelocity(body: Matter.Body): void {
     Matter.Body.setVelocity(body, { x: 0, y: 0 });
     body.force.x = 0;
@@ -1215,6 +1172,9 @@ function intersectLocalShape(
 ): number | null {
     if (type === 'box') {
         return segmentBoxT(x0, y0, x1, y1, 0, 0, BOX_SIZE / 2, BOX_SIZE / 2, BULLET_RADIUS, bodyAngle);
+    }
+    if (type === 'bunker') {
+        return segmentBoxT(x0, y0, x1, y1, 0, 0, BUNKER_SIZE / 2, BUNKER_SIZE / 2, BULLET_RADIUS, bodyAngle);
     }
     if (type === 'thinWall') {
         return segmentBoxT(

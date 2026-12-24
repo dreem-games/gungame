@@ -2,8 +2,8 @@
 // Циклы прицеливания, поиска линии огня и пошагового опроса сервера последовательны по смыслу сценария.
 import type { Page } from '@playwright/test';
 
-import { WORLD_SIZE } from '../../shared/constants.ts';
-import { castRay, colliderFromState } from '../../shared/geometry.ts';
+import { PLAYER_RADIUS, WORLD_SIZE } from '../../shared/constants.ts';
+import { castRay, colliderFromState, resolveCircle } from '../../shared/geometry.ts';
 import type { ColliderShape } from '../../shared/geometry.ts';
 import { muzzlePosition } from '../../shared/geometry.ts';
 import type { ObjectState } from '../../shared/protocol.ts';
@@ -889,10 +889,16 @@ test('16. Взрывы бочек: звук и тряска камеры у бл
         for (const b of sortedBarrels.slice(0, 8)) {
             const pNow = await requireSelf(page);
             const baseAngle = Math.atan2(pNow.y - b.y, pNow.x - b.x);
+            const objsBefore = await getVisibleObjects(page);
+            const objShapesBefore = objsBefore
+                .map((o) => colliderFromState(o))
+                .filter((c): c is ColliderShape => c !== null);
             for (const off of radialOffsets) {
                 const ang = baseAngle + off;
                 const sx = Math.min(WORLD_SIZE - 240, Math.max(240, b.x + Math.cos(ang) * 470));
                 const sy = Math.min(WORLD_SIZE - 240, Math.max(240, b.y + Math.sin(ang) * 470));
+                const resSpot = resolveCircle(sx, sy, PLAYER_RADIUS, objShapesBefore, WORLD_SIZE);
+                if (Math.hypot(resSpot.x - sx, resSpot.y - sy) >= 2) continue;
                 try {
                     await moveToward(page, sx, sy, 65, 8_000);
                 } catch {
@@ -922,16 +928,26 @@ test('16. Взрывы бочек: звук и тряска камеры у бл
         const farRingRadius = 2620;
         type RingCandidate = { x: number; y: number; walk: number };
         const buildRing = async (): Promise<RingCandidate[]> => {
-            const objs = await getVisibleObjects(page);
+            const [objs, objs2] = await Promise.all([getVisibleObjects(page), getVisibleObjects(page2)]);
             const bNow = objs.find((o) => o.id === barrelId) ?? barrelFallbackPos;
+            const merged = new Map<string, ObjectState>();
+            for (const o of objs) merged.set(o.id, o);
+            for (const o of objs2) merged.set(o.id, o);
+            const objColliders: ColliderShape[] = [];
+            for (const o of merged.values()) {
+                const c = colliderFromState(o);
+                if (c) objColliders.push(c);
+            }
             const p2s = await requireSelf(page2);
             const out: RingCandidate[] = [];
-            for (let i = 0; i < 24; i++) {
-                const a = (i / 24) * Math.PI * 2;
+            for (let i = 0; i < 72; i++) {
+                const a = (i / 72) * Math.PI * 2;
                 const tx = Math.min(WORLD_SIZE - 240, Math.max(240, bNow.x + Math.cos(a) * farRingRadius));
                 const ty = Math.min(WORLD_SIZE - 240, Math.max(240, bNow.y + Math.sin(a) * farRingRadius));
                 const dCenter = Math.hypot(tx - bNow.x, ty - bNow.y);
                 if (dCenter < 2520 || dCenter > 2700) continue;
+                const res = resolveCircle(tx, ty, PLAYER_RADIUS, objColliders, WORLD_SIZE);
+                if (Math.hypot(res.x - tx, res.y - ty) >= 2) continue;
                 out.push({ x: tx, y: ty, walk: Math.hypot(tx - p2s.x, ty - p2s.y) });
             }
             return out.toSorted((a, b) => a.walk - b.walk);
@@ -940,7 +956,7 @@ test('16. Взрывы бочек: звук и тряска камеры у бл
         const candidates = await buildRing();
         expect(candidates.length).toBeGreaterThan(0);
         let farDistance = 0;
-        for (const c of candidates.slice(0, 6)) {
+        for (const c of candidates.slice(0, 10)) {
             try {
                 await moveToward(page2, c.x, c.y, 45, 6_000);
             } catch {

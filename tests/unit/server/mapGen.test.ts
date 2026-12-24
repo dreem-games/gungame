@@ -13,6 +13,9 @@ import { World } from '../../../server/World.ts';
 import {
     BARREL_RADIUS,
     BOX_SIZE,
+    BUNKER_SIZE,
+    DEFAULT_VIEW_RADIUS,
+    MAX_OBJECTS_PER_SNAPSHOT,
     OIL_TANK_RADIUS,
     PLAYER_RADIUS,
     THIN_WALL_SEGMENTS,
@@ -20,12 +23,24 @@ import {
     WALL_THICKNESS,
     WORLD_SIZE
 } from '../../../shared/constants.ts';
-import { borderWallShapes, collidersOverlap, makeBoxShape, makeCircleShape } from '../../../shared/geometry.ts';
+import {
+    borderWallShapes,
+    bulletSpawnPoint,
+    castRay,
+    colliderFromRecord,
+    colliderFromState,
+    collidersOverlap,
+    makeBoxShape,
+    makeCircleShape,
+    muzzlePosition,
+    resolveCircle
+} from '../../../shared/geometry.ts';
 import type { ColliderShape } from '../../../shared/geometry.ts';
 import { MAP_DATA, MIN_SPAWN_SEPARATION_PX } from '../../../shared/mapData.ts';
 
 function templateShapes(t: SpawnTemplate): ColliderShape[] {
     if (t.type === 'box') return [makeBoxShape(t.id, t.x, t.y, BOX_SIZE / 2, BOX_SIZE / 2, t.angle)];
+    if (t.type === 'bunker') return [makeBoxShape(t.id, t.x, t.y, BUNKER_SIZE / 2, BUNKER_SIZE / 2, t.angle)];
     if (t.type === 'barrel') return [makeCircleShape(t.id, t.x, t.y, BARREL_RADIUS)];
     if (t.type === 'oilTank') return [makeCircleShape(t.id, t.x, t.y, OIL_TANK_RADIUS)];
     return [makeBoxShape(t.id, t.x, t.y, THIN_WALL_SEGMENT_SIZE / 2, THIN_WALL_SEGMENT_SIZE / 2, t.angle)];
@@ -115,10 +130,10 @@ test('generateMap: ≥1000 seed (включая 0, 1, 0xFFFFFFFF) без пер�
     for (const seed of seeds) {
         const generated = generateMap(seed);
         const templates = generated.templates;
-        assert.equal(generated.nextObjectSeq, 100);
-        assert.equal(templates.length, 100); // 1 oilTank + 16 barrel + 75 box + 8 thinWall
+        assert.equal(generated.nextObjectSeq, 128);
+        assert.equal(templates.length, 128); // 1 oilTank + 16 barrel + 75 box + 8 thinWall + 28 bunker
 
-        const counts: Record<string, number> = { oilTank: 0, barrel: 0, box: 0, thinWall: 0 };
+        const counts: Record<string, number> = { oilTank: 0, barrel: 0, box: 0, thinWall: 0, bunker: 0 };
         const ids = new Set<string>();
         const shapes: ColliderShape[] = [];
         for (const t of templates) {
@@ -129,8 +144,8 @@ test('generateMap: ≥1000 seed (включая 0, 1, 0xFFFFFFFF) без пер�
             if (t.type !== 'thinWall') assert.equal(t.segmentIndex, null);
             for (const shape of templateShapes(t)) shapes.push(shape);
         }
-        assert.deepEqual(counts, { oilTank: 1, barrel: 16, box: 75, thinWall: 8 });
-        assert.equal(shapes.length, 100);
+        assert.deepEqual(counts, { oilTank: 1, barrel: 16, box: 75, thinWall: 8, bunker: 28 });
+        assert.equal(shapes.length, 128);
 
         for (let i = 0; i < shapes.length; i++) {
             const shape = shapes[i];
@@ -241,5 +256,341 @@ test('World.addPlayer 50 последовательных появлений: н
             );
         }
         spawnedPoints.push(pos);
+    }
+});
+
+// ---------------- Дополнительные проверки POI, срезов и гарантий E2E/load (Э3) ----------------
+
+function allTemplateShapes(templates: readonly SpawnTemplate[]): ColliderShape[] {
+    return templates.flatMap(templateShapes);
+}
+
+function allObjectColliders(templates: readonly SpawnTemplate[]): ColliderShape[] {
+    const out: ColliderShape[] = [];
+    for (const t of templates) {
+        const c = colliderFromRecord(t);
+        if (c) out.push(c);
+    }
+    return out;
+}
+
+function circleFreeOfShapes(x: number, y: number, radius: number, shapes: readonly ColliderShape[]): boolean {
+    const c = makeCircleShape('probe', x, y, radius);
+    for (const s of shapes) {
+        if (collidersOverlap(c, s, 0)) return false;
+    }
+    return true;
+}
+
+test('POI bunker: ровно 28 на разных seed, зазор между любыми двумя бункерами ≥200px, отступ от спавнов ≥560px', () => {
+    for (const seed of [0, 1, 7, 42, 123, 12345, 99999, 0xffffffff]) {
+        const { templates } = generateMap(seed);
+        const bunkers = templates.filter((t) => t.type === 'bunker');
+        assert.equal(bunkers.length, 28, `seed=${seed}: ожидается ровно 28 bunker`);
+        assert.equal(templates.length, 128);
+        assert.equal(bunkers.length, new Set(bunkers.map((b) => b.id)).size);
+
+        for (const b of bunkers) {
+            assert.equal(b.segmentIndex, null);
+            assert.equal(b.respawnMs, 0);
+            assert.equal(b.respawnMs, defaultRespawnMs('bunker'));
+            assert.ok(Number.isFinite(b.angle));
+            for (const s of MAP_DATA.spawns) {
+                assert.ok(Math.hypot(b.x - s.x, b.y - s.y) >= 560, `бункер ближе 560 к спавну на seed=${seed}`);
+            }
+        }
+        const bShapes = bunkers.map((t) => templateShapes(t)[0]);
+        for (let i = 0; i < bShapes.length; i++) {
+            for (let j = i + 1; j < bShapes.length; j++) {
+                assert.equal(
+                    collidersOverlap(bShapes[i], bShapes[j], 200),
+                    false,
+                    `бункеры ближе 200px на seed=${seed}`
+                );
+            }
+        }
+    }
+});
+
+test('Спавны: чистый коридор влево до x=215 (и полоса ±60) и окно вправо 300px для всех 8 спавнов на наборе seed', () => {
+    const borders = borderWallShapes();
+    assert.ok(215 > WALL_THICKNESS + PLAYER_RADIUS);
+
+    for (const seed of [42, 0, 1, 7, 77, 1234, 9999]) {
+        const { templates } = generateMap(seed);
+        const objShapes = allTemplateShapes(templates);
+        const allShapes = [...objShapes, ...borders];
+
+        for (const s of MAP_DATA.spawns) {
+            for (const yOff of [-60, -30, 0, 30, 60]) {
+                const y = s.y + yOff;
+                for (let x = 215; x <= s.x; x += 15) {
+                    const resolved = resolveCircle(x, y, PLAYER_RADIUS, [], WORLD_SIZE);
+                    assert.ok(
+                        Math.hypot(resolved.x - x, resolved.y - y) < 1e-6,
+                        `срез в коридоре влево seed=${seed} (${x},${y})`
+                    );
+                    assert.ok(
+                        circleFreeOfShapes(x, y, PLAYER_RADIUS, allShapes),
+                        `препятствие в коридоре влево seed=${seed} (${x},${y})`
+                    );
+                }
+                for (let x = s.x; x <= s.x + 300; x += 15) {
+                    assert.ok(
+                        circleFreeOfShapes(x, y, PLAYER_RADIUS, allShapes),
+                        `препятствие в окне вправо seed=${seed} (${x},${y})`
+                    );
+                }
+            }
+        }
+    }
+});
+
+interface BfsResult {
+    allSpawnsConnected: boolean;
+    leftPointsConnected: boolean;
+    mainShare: number;
+    totalPassable: number;
+}
+
+function bfsConnectivity(seed: number, step: number): BfsResult {
+    const { templates } = generateMap(seed);
+    const shapes = [...allTemplateShapes(templates), ...borderWallShapes()];
+    // Предрасчёт радиуса окружения каждого шейпа для дешёвого отсева по квадрату расстояния.
+    const reach = shapes.map((s) => {
+        const r = (s.kind === 'box' ? Math.hypot(s.halfW, s.halfH) : s.r) + PLAYER_RADIUS + 2;
+        return { s, r2: r * r };
+    });
+    const passablePoint = (x: number, y: number): boolean => {
+        const res = resolveCircle(x, y, PLAYER_RADIUS, [], WORLD_SIZE);
+        if (Math.hypot(res.x - x, res.y - y) >= 1) return false;
+        for (const item of reach) {
+            const dx = x - item.s.x;
+            const dy = y - item.s.y;
+            if (dx * dx + dy * dy < item.r2 && collidersOverlap(makeCircleShape('c', x, y, PLAYER_RADIUS), item.s, 0)) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    const minB = WALL_THICKNESS + PLAYER_RADIUS;
+    const maxB = WORLD_SIZE - WALL_THICKNESS - PLAYER_RADIUS;
+    const n = Math.floor((maxB - minB) / step) + 1;
+    const pass = new Uint8Array(n * n);
+    let totalPassable = 0;
+    for (let iy = 0; iy < n; iy++) {
+        for (let ix = 0; ix < n; ix++) {
+            const ok = passablePoint(minB + ix * step, minB + iy * step) ? 1 : 0;
+            pass[iy * n + ix] = ok;
+            totalPassable += ok;
+        }
+    }
+
+    const midCache = new Map<number, boolean>();
+    const midOk = (mx: number, my: number): boolean => {
+        const key = Math.round(mx * 8) * 1000000 + Math.round(my * 8);
+        let v = midCache.get(key);
+        if (v === undefined) {
+            v = passablePoint(mx, my);
+            midCache.set(key, v);
+        }
+        return v;
+    };
+
+    // 4-связная компонента (без диагонального прохода сквозь углы), ребро проходимо только при свободной середине.
+    const comp = new Int32Array(n * n).fill(-1);
+    const queue = new Int32Array(n * n);
+    let nComp = 0;
+    const sizes: number[] = [];
+    for (let start = 0; start < pass.length; start++) {
+        if (!pass[start] || comp[start] !== -1) continue;
+        const cid = nComp++;
+        let head = 0;
+        let tail = 0;
+        queue[tail++] = start;
+        comp[start] = cid;
+        while (head < tail) {
+            const cur = queue[head++];
+            const cx = cur % n;
+            const cy = (cur / n) | 0;
+            const x = minB + cx * step;
+            const y = minB + cy * step;
+            for (const [dx, dy] of [
+                [1, 0],
+                [-1, 0],
+                [0, 1],
+                [0, -1]
+            ]) {
+                const nx = cx + dx;
+                const ny = cy + dy;
+                if (nx < 0 || ny < 0 || nx >= n || ny >= n) continue;
+                const ni = ny * n + nx;
+                if (!pass[ni] || comp[ni] !== -1) continue;
+                if (!midOk(x + dx * step * 0.5, y + dy * step * 0.5)) continue;
+                comp[ni] = cid;
+                queue[tail++] = ni;
+            }
+        }
+        sizes.push(tail);
+    }
+
+    const nearestComp = (px: number, py: number): number => {
+        // Ближайший проходимый узел сетки в пределах шага, соединённый коротким прямым отрезком без препятствий.
+        const baseIx = Math.round((px - minB) / step);
+        const baseIy = Math.round((py - minB) / step);
+        for (let r = 0; r <= 2; r++) {
+            for (let dy = -r; dy <= r; dy++) {
+                for (let dx = -r; dx <= r; dx++) {
+                    const ix = baseIx + dx;
+                    const iy = baseIy + dy;
+                    if (ix < 0 || iy < 0 || ix >= n || iy >= n) continue;
+                    const i = iy * n + ix;
+                    if (!pass[i] || comp[i] === -1) continue;
+                    const gx = minB + ix * step;
+                    const gy = minB + iy * step;
+                    if (!passablePoint((px + gx) / 2, (py + gy) / 2)) continue;
+                    if (!passablePoint(px, py)) continue;
+                    return comp[i];
+                }
+            }
+        }
+        return -1;
+    };
+
+    const spawnCids = MAP_DATA.spawns.map((s) => nearestComp(s.x, s.y));
+    const allSpawnsConnected = spawnCids.every((c) => c !== -1 && c === spawnCids[0]);
+    const leftCids = MAP_DATA.spawns.map((s) => nearestComp(215, s.y));
+    const leftPointsConnected =
+        leftCids.every((c) => c !== -1 && c === spawnCids[0]) && MAP_DATA.spawns.every((s) => passablePoint(215, s.y));
+
+    return { allSpawnsConnected, leftPointsConnected, mainShare: sizes[spawnCids[0]] / totalPassable, totalPassable };
+}
+
+test('BFS связность: seed 42 все 8 спавнов и (215, spawn.y) в одной компоненте ≥90% ячеек (шаг 32), ещё 15 seed связны', () => {
+    const b42 = bfsConnectivity(42, 32);
+    assert.equal(b42.allSpawnsConnected, true, 'на seed=42 все 8 спавнов связаны');
+    assert.equal(b42.leftPointsConnected, true, 'на seed=42 точки (215, spawn.y) проходимы и связаны с каждым спавном');
+    assert.ok(
+        b42.mainShare >= 0.9,
+        `доля проходимых ячеек в главной компоненте ${(b42.mainShare * 100).toFixed(2)}% < 90%`
+    );
+
+    const seeds = [0, 1, 2, 3, 7, 11, 17, 23, 99, 123, 777, 1234, 5000, 12345, 99999];
+    let connectedCount = 0;
+    for (const seed of seeds) {
+        const r = bfsConnectivity(seed, 40);
+        if (r.allSpawnsConnected) connectedCount++;
+    }
+    assert.equal(connectedCount, 15, 'на всех 15 дополнительных seed все 8 спавнов в одной компоненте');
+});
+
+test('E2E №12/№17/№16/№15: видимость ящиков/объектов у спавнов, простреливаемая бочка и дуэльные кольца 330–410 на mapSeed=42', () => {
+    const { templates } = generateMap(42);
+    const objShapes = allTemplateShapes(templates);
+    const objColliders = allObjectColliders(templates);
+    const borders = borderWallShapes();
+
+    for (const s of MAP_DATA.spawns) {
+        const boxCount = templates.filter((t) => t.type === 'box' && Math.hypot(t.x - s.x, t.y - s.y) <= 1600).length;
+        assert.ok(boxCount >= 4, `у спавна (${s.x},${s.y}) меньше 4 box в 1600: ${boxCount}`);
+        const booCount = templates.filter(
+            (t) =>
+                (t.type === 'box' || t.type === 'barrel' || t.type === 'oilTank') &&
+                Math.hypot(t.x - s.x, t.y - s.y) <= 1800
+        ).length;
+        assert.ok(booCount >= 8, `у спавна меньше 8 box|barrel|oilTank в 1800: ${booCount}`);
+        for (const [ox, oy] of [
+            [150, 0],
+            [-150, 0],
+            [0, 150],
+            [0, -150]
+        ]) {
+            const c = templates.filter(
+                (t) =>
+                    (t.type === 'box' || t.type === 'barrel' || t.type === 'oilTank') &&
+                    Math.hypot(t.x - (s.x + ox), t.y - (s.y + oy)) <= 1800
+            ).length;
+            assert.ok(c >= 5, `после сдвига на 150px меньше 5 объектов для №17: ${c}`);
+        }
+
+        // Хотя бы одна простреливаемая бочка в пределах viewRadius (и 1800): позиция стрелка в 350–600 от бочки с чистым лучом.
+        let shootableBarrel = false;
+        const barrels = templates.filter(
+            (t) => t.type === 'barrel' && Math.hypot(t.x - s.x, t.y - s.y) <= Math.min(1800, DEFAULT_VIEW_RADIUS)
+        );
+        for (const b of barrels) {
+            for (let k = 0; k < 72 && !shootableBarrel; k++) {
+                const a = (k / 72) * Math.PI * 2;
+                for (const d of [350, 420, 500, 580]) {
+                    if (d < 350 || d > 600) continue;
+                    const sx = b.x + Math.cos(a) * d;
+                    const sy = b.y + Math.sin(a) * d;
+                    const res = resolveCircle(sx, sy, PLAYER_RADIUS, [], WORLD_SIZE);
+                    if (Math.hypot(res.x - sx, res.y - sy) > 1e-4) continue;
+                    if (!circleFreeOfShapes(sx, sy, PLAYER_RADIUS + 2, [...objShapes, ...borders])) continue;
+                    // Траектория реальной пули от дула (как bulletSpawnPoint + castRay в проверках E2E).
+                    const ang = Math.atan2(b.y - sy, b.x - sx);
+                    const start = bulletSpawnPoint(sx, sy, ang, objColliders);
+                    const dist = Math.max(0, Math.hypot(b.x - start.x, b.y - start.y) - 6);
+                    const blocking = objColliders.filter((c) => !start.ignoreIds.has(c.id));
+                    const ray = castRay(start.x, start.y, Math.cos(ang), Math.sin(ang), dist, blocking, 0);
+                    if (ray.hit !== null && ray.hit.id === b.id) {
+                        shootableBarrel = true;
+                        break;
+                    }
+                }
+            }
+        }
+        assert.equal(shootableBarrel, true, `у спавна (${s.x},${s.y}) есть простреливаемая бочка с дистанции 350–600`);
+
+        // Условие bringPlayersToClearLine (№15): чистая линия clearLine, dist и отсутствие barrel/oilTank в 540 от середины.
+        const clearLine = (px: number, py: number, tx: number, ty: number): boolean => {
+            const angle = Math.atan2(ty - py, tx - px);
+            const m = muzzlePosition(px, py, angle);
+            const dist = Math.hypot(tx - m.x, ty - m.y);
+            if (dist < 90) return false;
+            const hit = castRay(m.x, m.y, Math.cos(angle), Math.sin(angle), dist - 25, objColliders, 6);
+            return hit.hit === null;
+        };
+        let ringDirs = 0;
+        for (const ringR of [330, 410]) {
+            for (let k = 0; k < 36; k++) {
+                const angle = (k / 36) * Math.PI * 2;
+                const tx = Math.min(WORLD_SIZE - 400, Math.max(400, s.x + Math.cos(angle) * ringR));
+                const ty = Math.min(WORLD_SIZE - 400, Math.max(400, s.y + Math.sin(angle) * ringR));
+                if (!circleFreeOfShapes(tx, ty, PLAYER_RADIUS, [...objShapes, ...borders])) continue;
+                const midX = (s.x + tx) / 2;
+                const midY = (s.y + ty) / 2;
+                const blastNear = templates.some(
+                    (t) => (t.type === 'barrel' || t.type === 'oilTank') && Math.hypot(t.x - midX, t.y - midY) < 540
+                );
+                const dist = Math.hypot(s.x - tx, s.y - ty);
+                if (!blastNear && dist >= 140 && dist <= 430 && clearLine(s.x, s.y, tx, ty)) ringDirs++;
+            }
+        }
+        assert.ok(ringDirs >= 8, `направлений на кольцах 330–410 для №15 у спавна (${s.x},${s.y}): ${ringDirs} (< 8)`);
+    }
+});
+
+test('Плотность снапшота: не более 400 ObjectState в радиусе 2900 ни в одной точке сетки 256 (лимит MAX_OBJECTS_PER_SNAPSHOT)', () => {
+    const { templates } = generateMap(42);
+    let maxInRadius = 0;
+    for (let x = WALL_THICKNESS; x <= WORLD_SIZE - WALL_THICKNESS; x += 256) {
+        for (let y = WALL_THICKNESS; y <= WORLD_SIZE - WALL_THICKNESS; y += 256) {
+            const res = resolveCircle(x, y, PLAYER_RADIUS, [], WORLD_SIZE);
+            if (Math.hypot(res.x - x, res.y - y) > 1) continue;
+            let count = 0;
+            for (const t of templates) {
+                if (Math.hypot(t.x - x, t.y - y) <= 2900) count++;
+            }
+            maxInRadius = Math.max(maxInRadius, count);
+        }
+    }
+    assert.ok(maxInRadius < 400, `максимум объектов в радиусе 2900 = ${maxInRadius} (ожидаем < 400)`);
+    assert.ok(maxInRadius < MAX_OBJECTS_PER_SNAPSHOT);
+    // У всех шаблонов есть корректный ObjectState-коллайдер для физических типов.
+    for (const t of templates) {
+        assert.ok(colliderFromState({ id: t.id, type: t.type, x: t.x, y: t.y, rotation: t.angle }) !== null);
     }
 });

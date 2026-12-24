@@ -2,7 +2,10 @@ import {
     BARREL_LOCAL_X,
     BARREL_LOCAL_Y,
     BARREL_RADIUS,
+    BORDER_CUT_EXT,
+    BORDER_CUT_LEG,
     BOX_HALF,
+    BUNKER_SIZE,
     MUZZLE_IGNORE_RADIUS,
     OIL_TANK_RADIUS,
     PLAYER_RADIUS,
@@ -42,19 +45,66 @@ function circleShape(id: string, x: number, y: number, r: number): ColliderShape
     return { id, kind: 'circle', x, y, halfW: 0, halfH: 0, angle: 0, r };
 }
 
+const CUT_ANGLES = [(3 * Math.PI) / 4, (-3 * Math.PI) / 4, -Math.PI / 4, Math.PI / 4];
+const CUT_SIGNS: ReadonlyArray<readonly [number, number]> = [
+    [-1, -1],
+    [1, -1],
+    [1, 1],
+    [-1, 1]
+];
+
 export function borderWallShapes(worldSize: number = WORLD_SIZE): ColliderShape[] {
     const t = WALL_THICKNESS;
     const half = t / 2;
     const h = worldSize / 2;
-    return [
+    const out = [
         boxShape('border-left', half, h, half, h),
         boxShape('border-right', worldSize - half, h, half, h),
         boxShape('border-top', h, half, h, half),
         boxShape('border-bottom', h, worldSize - half, h, half)
     ];
+    const leg = Math.min(BORDER_CUT_LEG, (worldSize - 2 * t) * 0.12);
+    if (leg <= t) return out;
+    const halfW = (leg - t) / Math.SQRT2 + BORDER_CUT_EXT;
+    const mOff = (t + leg) / 2;
+    for (let i = 0; i < 4; i++) {
+        const angle = CUT_ANGLES[i];
+        const sx = CUT_SIGNS[i][0];
+        const sy = CUT_SIGNS[i][1];
+        const midX = sx < 0 ? mOff : worldSize - mOff;
+        const midY = sy < 0 ? mOff : worldSize - mOff;
+        // Локальная ось (-Y) направлена вдоль (sin angle, -cos angle) — к центру арены.
+        out.push(
+            boxShape(
+                `border-cut-${i}`,
+                midX - half * Math.sin(angle),
+                midY + half * Math.cos(angle),
+                halfW,
+                half,
+                angle
+            )
+        );
+    }
+    return out;
+}
+
+interface CutHalfPlane {
+    x: number;
+    y: number;
+    nx: number;
+    ny: number;
+    halfH: number;
+}
+
+function toCutHalfPlanes(shapes: readonly ColliderShape[]): CutHalfPlane[] {
+    return shapes
+        .filter((s) => s.angle !== 0)
+        .map((s) => ({ x: s.x, y: s.y, nx: Math.sin(s.angle), ny: -Math.cos(s.angle), halfH: s.halfH }));
 }
 
 const DEFAULT_BORDER_SHAPES = borderWallShapes();
+const DEFAULT_CUT_PLANES = toCutHalfPlanes(DEFAULT_BORDER_SHAPES);
+const CUT_PUSH_SLACK = 1e-7;
 
 export function makeBoxShape(id: string, x: number, y: number, halfW: number, halfH: number, angle = 0): ColliderShape {
     return boxShape(id, x, y, halfW, halfH, angle);
@@ -279,14 +329,24 @@ export function resolveCircle(
     let py = y;
     const minB = WALL_THICKNESS + radius;
     const maxB = worldSize - WALL_THICKNESS - radius;
+    const cuts = worldSize === WORLD_SIZE ? DEFAULT_CUT_PLANES : toCutHalfPlanes(borderWallShapes(worldSize));
     for (let pass = 0; pass < 4; pass++) {
         for (const s of shapes) {
+            if (s.id.startsWith('border')) continue;
             const next = pushOutOfCollider(px, py, radius, s);
             px = next.x;
             py = next.y;
         }
         px = Math.max(minB, Math.min(maxB, px));
         py = Math.max(minB, Math.min(maxB, py));
+        for (let i = 0; i < cuts.length; i++) {
+            const cut = cuts[i];
+            const pen = cut.halfH + radius + CUT_PUSH_SLACK - ((px - cut.x) * cut.nx + (py - cut.y) * cut.ny);
+            if (pen > 0) {
+                px += cut.nx * pen;
+                py += cut.ny * pen;
+            }
+        }
     }
     return { x: px, y: py };
 }
@@ -347,6 +407,8 @@ export function colliderFromState(o: {
     switch (o.type) {
         case 'box':
             return boxShape(o.id, o.x, o.y, BOX_HALF, BOX_HALF, o.rotation);
+        case 'bunker':
+            return boxShape(o.id, o.x, o.y, BUNKER_SIZE / 2, BUNKER_SIZE / 2, o.rotation);
         case 'thinWall':
             return boxShape(o.id, o.x, o.y, THIN_WALL_SEGMENT_SIZE / 2, THIN_WALL_SEGMENT_SIZE / 2, o.rotation);
         case 'barrel':

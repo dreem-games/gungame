@@ -202,7 +202,16 @@ function parseSelfState(v: unknown): SelfState | null {
     };
 }
 
-const OBJECT_TYPES = new Set<string>(['box', 'barrel', 'oilTank', 'thinWall', 'projectile', 'oilPuddle', 'scorch']);
+const OBJECT_TYPES = new Set<string>([
+    'box',
+    'bunker',
+    'barrel',
+    'oilTank',
+    'thinWall',
+    'projectile',
+    'oilPuddle',
+    'scorch'
+]);
 
 function parseObjectState(v: unknown): ObjectState | null {
     if (

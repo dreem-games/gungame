@@ -28,6 +28,10 @@ export const THIN_WALL_SEGMENTS = 8;
 export const THIN_WALL_SEGMENT_SIZE = 32;
 export const THIN_WALL_HP = 30;
 
+export const BUNKER_SIZE = 128;
+export const BORDER_CUT_LEG = 520;
+export const BORDER_CUT_EXT = 48;
+
 export const BULLET_RADIUS = 4;
 // Зона игнорирования у дула строго больше свипа BULLET_RADIUS, чтобы граница t=0 не убивала пулю в тик рождения.
 export const MUZZLE_IGNORE_RADIUS = BULLET_RADIUS + 1;

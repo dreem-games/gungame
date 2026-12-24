@@ -1,6 +1,7 @@
 import {
     BARREL_RADIUS,
     BOX_SIZE,
+    BUNKER_SIZE,
     DEFAULT_VIEW_RADIUS,
     OIL_TANK_RADIUS,
     PLAYER_RADIUS,
@@ -9,11 +10,17 @@ import {
     WALL_THICKNESS,
     WORLD_SIZE
 } from '../shared/constants.ts';
-import { collidersOverlap, makeBoxShape, makeCircleShape, type ColliderShape } from '../shared/geometry.ts';
+import {
+    borderWallShapes,
+    collidersOverlap,
+    makeBoxShape,
+    makeCircleShape,
+    type ColliderShape
+} from '../shared/geometry.ts';
 import { MAP_DATA, MIN_SPAWN_SEPARATION_PX, type Point2D } from '../shared/mapData.ts';
 import { mulberry32 } from '../shared/rng.ts';
 
-export type PhysicalObjectType = 'box' | 'barrel' | 'oilTank' | 'thinWall';
+export type PhysicalObjectType = 'box' | 'bunker' | 'barrel' | 'oilTank' | 'thinWall';
 
 export interface SpawnTemplate {
     id: string;
@@ -32,10 +39,117 @@ export interface GeneratedMap {
 
 const DEFAULT_RESPAWN_MS: Record<PhysicalObjectType, number> = {
     box: 0,
+    bunker: 0,
     barrel: 30_000,
     oilTank: 60_000,
     thinWall: 45_000
 };
+
+const FIXED_OIL_TANK: Point2D & { angle: number } = { x: 1680, y: 3950, angle: 0 };
+const OIL_CORRIDOR_HALF_LEN = 390;
+const OIL_CORRIDOR_OFFSET = 490;
+const OIL_CORRIDOR_HALF_H = 115;
+const OIL_SHOOTER_EXCL_R = 705;
+const SPAWN_BAND_CLEAR_HALF_Y = 235;
+const SPAWN_RING_CLEAR_R = 460;
+const BUNKER_SPAWN_MIN_DIST = 560;
+const OBJECT_PLACE_GAP = 32;
+const BORDER_PLACE_GAP = 12;
+
+const OIL_CORRIDORS: readonly ColliderShape[] = [
+    makeBoxShape(
+        'oil-corr-w',
+        FIXED_OIL_TANK.x - OIL_CORRIDOR_OFFSET,
+        FIXED_OIL_TANK.y,
+        OIL_CORRIDOR_HALF_LEN,
+        OIL_CORRIDOR_HALF_H
+    ),
+    makeBoxShape(
+        'oil-corr-e',
+        FIXED_OIL_TANK.x + OIL_CORRIDOR_OFFSET,
+        FIXED_OIL_TANK.y,
+        OIL_CORRIDOR_HALF_LEN,
+        OIL_CORRIDOR_HALF_H
+    )
+];
+const OIL_BARREL_EXCLUSIONS: readonly ColliderShape[] = [
+    makeCircleShape('oil-shoot-w', FIXED_OIL_TANK.x - 800, FIXED_OIL_TANK.y, OIL_SHOOTER_EXCL_R),
+    makeCircleShape('oil-shoot-e', FIXED_OIL_TANK.x + 800, FIXED_OIL_TANK.y, OIL_SHOOTER_EXCL_R)
+];
+
+const BUNKER_BASE_CLUSTERS: ReadonlyArray<{ cx: number; cy: number; alpha: number }> = [
+    { cx: 1150, cy: 500, alpha: -0.18 },
+    { cx: 2450, cy: 1750, alpha: -0.25 }
+];
+const BUNKER_CLUSTER_OFFSETS = [-368, 0, 368];
+
+function buildBunkerSpecs(): Array<{ x: number; y: number; angle: number }> {
+    const specs: Array<{ x: number; y: number; angle: number }> = [];
+    for (let k = 0; k < 4; k++) {
+        const phi = ((22.5 + 90 * k) * Math.PI) / 180;
+        specs.push({
+            x: Math.round(WORLD_SIZE / 2 + 1050 * Math.cos(phi)),
+            y: Math.round(WORLD_SIZE / 2 + 1050 * Math.sin(phi)),
+            angle: Math.PI / 4
+        });
+    }
+    const baseTriplets = BUNKER_BASE_CLUSTERS.map((cl) =>
+        BUNKER_CLUSTER_OFFSETS.map((s) => ({
+            x: cl.cx + s * Math.cos(cl.alpha),
+            y: cl.cy + s * Math.sin(cl.alpha),
+            angle: cl.alpha
+        }))
+    );
+    for (const sx of [1, -1]) {
+        for (const sy of [1, -1]) {
+            for (const trio of baseTriplets) {
+                for (const p of trio) {
+                    let a = p.angle;
+                    if (sx < 0) a = Math.PI - a;
+                    if (sy < 0) a = -a;
+                    specs.push({
+                        x: Math.round((sx > 0 ? p.x : WORLD_SIZE - p.x) * 10) / 10,
+                        y: Math.round((sy > 0 ? p.y : WORLD_SIZE - p.y) * 10) / 10,
+                        angle: a
+                    });
+                }
+            }
+        }
+    }
+    return specs;
+}
+
+const BOX_CAND_RINGS: ReadonlyArray<readonly [number, readonly number[]]> = [
+    [840, [36, 64, 116, 144, 216, 244, 296, 324]],
+    [960, [30, 58, 122, 150, 210, 238, 302, 330]],
+    [1060, [40, 70, 110, 140, 220, 250, 290, 320]]
+];
+const BARREL_CAND_ANGLES: ReadonlyArray<readonly [number, number]> = [
+    [48, 960],
+    [132, 960],
+    [312, 960],
+    [228, 960],
+    [36, 1050],
+    [144, 1050],
+    [324, 1050],
+    [216, 1050],
+    [62, 1100],
+    [118, 1100],
+    [298, 1100],
+    [242, 1100],
+    [55, 1200],
+    [125, 1200],
+    [305, 1200],
+    [235, 1200],
+    [70, 1150],
+    [110, 1150],
+    [290, 1150],
+    [250, 1150],
+    [42, 1300],
+    [138, 1300],
+    [318, 1300],
+    [222, 1300]
+];
 
 export function defaultRespawnMs(type: PhysicalObjectType): number {
     return DEFAULT_RESPAWN_MS[type];
@@ -61,6 +175,9 @@ function footprintShapes(spec: { type: PhysicalObjectType; x: number; y: number;
     if (spec.type === 'box') {
         return [makeBoxShape('fp', spec.x, spec.y, BOX_SIZE / 2, BOX_SIZE / 2, spec.angle)];
     }
+    if (spec.type === 'bunker') {
+        return [makeBoxShape('fp', spec.x, spec.y, BUNKER_SIZE / 2, BUNKER_SIZE / 2, spec.angle)];
+    }
     if (spec.type === 'barrel') {
         return [makeCircleShape('fp', spec.x, spec.y, BARREL_RADIUS)];
     }
@@ -72,7 +189,12 @@ function footprintShapes(spec: { type: PhysicalObjectType; x: number; y: number;
     );
 }
 
-function isFootprintClear(shapes: ColliderShape[], accepted: ColliderShape[], worldSize: number): boolean {
+function isFootprintClear(
+    shapes: ColliderShape[],
+    accepted: readonly ColliderShape[],
+    worldSize: number,
+    type: PhysicalObjectType
+): boolean {
     const margin = WALL_THICKNESS + 4;
     const centerX = worldSize / 2;
     const centerY = worldSize / 2;
@@ -89,13 +211,31 @@ function isFootprintClear(shapes: ColliderShape[], accepted: ColliderShape[], wo
         if (Math.hypot(shape.x - centerX, shape.y - centerY) < 300 + ext) {
             return false;
         }
+        if (type !== 'oilTank') {
+            for (const corridor of OIL_CORRIDORS) {
+                if (collidersOverlap(shape, corridor, BORDER_PLACE_GAP)) return false;
+            }
+        }
+        if (type === 'barrel') {
+            for (const excl of OIL_BARREL_EXCLUSIONS) {
+                if (collidersOverlap(shape, excl, 0)) return false;
+            }
+        }
         for (const spawn of MAP_DATA.spawns) {
-            if (Math.hypot(shape.x - spawn.x, shape.y - spawn.y) < ext + PLAYER_RADIUS + 120) {
+            const dist = Math.hypot(shape.x - spawn.x, shape.y - spawn.y);
+            if (dist < ext + PLAYER_RADIUS + 120 || dist < SPAWN_RING_CLEAR_R + ext) {
+                return false;
+            }
+            if (Math.abs(shape.y - spawn.y) < SPAWN_BAND_CLEAR_HALF_Y) {
+                return false;
+            }
+            if (type === 'bunker' && dist < BUNKER_SPAWN_MIN_DIST) {
                 return false;
             }
         }
         for (const other of accepted) {
-            if (collidersOverlap(shape, other, 12)) {
+            const gap = other.id.startsWith('border') ? BORDER_PLACE_GAP : OBJECT_PLACE_GAP;
+            if (collidersOverlap(shape, other, gap)) {
                 return false;
             }
         }
@@ -103,11 +243,75 @@ function isFootprintClear(shapes: ColliderShape[], accepted: ColliderShape[], wo
     return true;
 }
 
+function buildFixedPerimeterLayout(): {
+    bunkers: Array<{ x: number; y: number; angle: number }>;
+    boxes: Array<{ x: number; y: number; angle: number }>;
+    barrels: Array<{ x: number; y: number; angle: number }>;
+} {
+    const accepted = borderWallShapes(WORLD_SIZE);
+    const bunkers = buildBunkerSpecs();
+    for (const b of bunkers) {
+        accepted.push(...footprintShapes({ type: 'bunker', ...b }));
+    }
+    const boxes: Array<{ x: number; y: number; angle: number }> = [];
+    const boxOffsets: Array<[number, number]> = [];
+    for (let i = 0; i < 8; i++) {
+        for (const [r, angles] of BOX_CAND_RINGS) {
+            const a = (angles[i] * Math.PI) / 180;
+            boxOffsets.push([Math.round(r * Math.cos(a)), Math.round(r * Math.sin(a))]);
+        }
+    }
+    for (const spawn of MAP_DATA.spawns) {
+        let n = 0;
+        for (const [dx, dy] of boxOffsets) {
+            if (n >= 8) break;
+            const spec = { x: spawn.x + dx, y: spawn.y + dy, angle: 0 };
+            const shapes = footprintShapes({ type: 'box', ...spec });
+            if (!isFootprintClear(shapes, accepted, WORLD_SIZE, 'box')) continue;
+            boxes.push(spec);
+            accepted.push(...shapes);
+            n++;
+        }
+    }
+    const barrels: Array<{ x: number; y: number; angle: number }> = [];
+    for (const spawn of MAP_DATA.spawns) {
+        let n = 0;
+        for (const [deg, r] of BARREL_CAND_ANGLES) {
+            if (n >= 2) break;
+            const spec = {
+                x: Math.round(spawn.x + Math.cos((deg * Math.PI) / 180) * r),
+                y: Math.round(spawn.y + Math.sin((deg * Math.PI) / 180) * r),
+                angle: 0
+            };
+            const shapes = footprintShapes({ type: 'barrel', ...spec });
+            if (!isFootprintClear(shapes, accepted, WORLD_SIZE, 'barrel')) continue;
+            barrels.push(spec);
+            accepted.push(...shapes);
+            n++;
+        }
+    }
+    return { bunkers, boxes, barrels };
+}
+
+const FIXED_LAYOUT = buildFixedPerimeterLayout();
+
 export function generateMap(seed: number, worldSize: number = WORLD_SIZE): GeneratedMap {
     const rng = mulberry32(seed);
     const templates: SpawnTemplate[] = [];
-    const accepted: ColliderShape[] = [];
+    const accepted: ColliderShape[] = borderWallShapes(worldSize);
     let seq = 0;
+
+    const pushTemplate = (
+        type: PhysicalObjectType,
+        x: number,
+        y: number,
+        angle: number,
+        segmentIndex: number | null
+    ): void => {
+        seq++;
+        templates.push({ id: `${type}-${seq}`, type, x, y, angle, segmentIndex, respawnMs: defaultRespawnMs(type) });
+        accepted.push(...footprintShapes({ type, x, y, angle }));
+    };
 
     const place = (
         type: PhysicalObjectType,
@@ -118,33 +322,14 @@ export function generateMap(seed: number, worldSize: number = WORLD_SIZE): Gener
             for (let attempt = 0; attempt < 600; attempt++) {
                 const candidate = makeSpec();
                 const shapes = footprintShapes({ type, ...candidate });
-                if (!isFootprintClear(shapes, accepted, worldSize)) continue;
-                accepted.push(...shapes);
+                if (!isFootprintClear(shapes, accepted, worldSize, type)) continue;
                 if (type === 'thinWall') {
                     const positions = wallSegmentPositions(candidate.x, candidate.y, candidate.angle);
-                    positions.forEach((p, segmentIndex) => {
-                        seq++;
-                        templates.push({
-                            id: `thinWall-${seq}`,
-                            type: 'thinWall',
-                            x: p.x,
-                            y: p.y,
-                            angle: candidate.angle,
-                            segmentIndex,
-                            respawnMs: defaultRespawnMs('thinWall')
-                        });
-                    });
+                    positions.forEach((p, segmentIndex) =>
+                        pushTemplate('thinWall', p.x, p.y, candidate.angle, segmentIndex)
+                    );
                 } else {
-                    seq++;
-                    templates.push({
-                        id: `${type}-${seq}`,
-                        type,
-                        x: candidate.x,
-                        y: candidate.y,
-                        angle: candidate.angle,
-                        segmentIndex: null,
-                        respawnMs: defaultRespawnMs(type)
-                    });
+                    pushTemplate(type, candidate.x, candidate.y, candidate.angle, null);
                 }
                 break;
             }
@@ -159,9 +344,15 @@ export function generateMap(seed: number, worldSize: number = WORLD_SIZE): Gener
         };
     };
 
-    place('oilTank', 1, () => ({ ...randomPoint(OIL_TANK_RADIUS), angle: 0 }));
-    place('barrel', 16, () => ({ ...randomPoint(BARREL_RADIUS), angle: 0 }));
-    place('box', 75, () => ({ ...randomPoint(BOX_SIZE / 2), angle: Math.floor(rng() * 4) * (Math.PI / 2) }));
+    pushTemplate('oilTank', FIXED_OIL_TANK.x, FIXED_OIL_TANK.y, FIXED_OIL_TANK.angle, null);
+    for (const b of FIXED_LAYOUT.bunkers) pushTemplate('bunker', b.x, b.y, b.angle, null);
+    for (const b of FIXED_LAYOUT.barrels) pushTemplate('barrel', b.x, b.y, 0, null);
+    for (const b of FIXED_LAYOUT.boxes) pushTemplate('box', b.x, b.y, b.angle, null);
+
+    place('box', 75 - FIXED_LAYOUT.boxes.length, () => ({
+        ...randomPoint(BOX_SIZE / 2),
+        angle: Math.floor(rng() * 4) * (Math.PI / 2)
+    }));
     place('thinWall', 1, () => ({
         ...randomPoint(140),
         angle: rng() < 0.5 ? 0 : Math.PI / 2

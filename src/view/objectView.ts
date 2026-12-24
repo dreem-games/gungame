@@ -1,5 +1,7 @@
 import Phaser from 'phaser';
 
+import { BUNKER_SIZE } from '../../shared/constants.ts';
+import { borderWallShapes } from '../../shared/geometry.ts';
 import type { ObjectState } from '../../shared/protocol.ts';
 
 import { DEPTHS } from './depths.ts';
@@ -20,6 +22,7 @@ export type ObjectViewSpec = {
 
 export const OBJECT_VIEW: Record<ObjectState['type'], ObjectViewSpec> = {
     box: { kind: 'image', texture: 'level1', frame: 'box', displaySize: 128, depth: DEPTHS.worldObject },
+    bunker: { kind: 'image', texture: 'level1', frame: 'bunker', displaySize: BUNKER_SIZE, depth: DEPTHS.worldObject },
     barrel: { kind: 'image', texture: 'level1', frame: 'barrel', displaySize: 128, depth: DEPTHS.worldObject },
     oilTank: {
         kind: 'image',
@@ -57,14 +60,35 @@ export function drawArenaBackdrop(scene: Phaser.Scene, worldSize: number): void 
         .setAlpha(0.7)
         .setDepth(DEPTHS.groundNoise);
     const half = worldSize / 2;
-    const strips = [
-        [64, half, 128, worldSize],
-        [worldSize - 64, half, 128, worldSize],
-        [half, 64, worldSize, 128],
-        [half, worldSize - 64, worldSize, 128]
-    ];
-    for (const [x, y, w, h] of strips)
-        scene.add.tileSprite(x, y, w, h, 'level1', 'wall').setTileScale(0.5).setDepth(DEPTHS.perimeterWall);
+    const borders = borderWallShapes(worldSize);
+    const apronH = 512;
+    for (const s of borders) {
+        if (s.angle === 0) continue;
+        const nx = Math.sin(s.angle);
+        const ny = -Math.cos(s.angle);
+        const off = s.halfH - apronH / 2 - 16;
+        scene.add
+            .tileSprite(s.x + off * nx, s.y + off * ny, 768, apronH, 'level1', 'ground_concrete')
+            .setTileScale(0.5)
+            .setRotation(s.angle)
+            .setDepth(DEPTHS.groundDetail);
+    }
+    // Сначала наклонные срезы, затем 4 базовые полосы поверх их стыков.
+    for (const pass of [1, 0]) {
+        for (const s of borders) {
+            if ((s.angle === 0 ? 0 : 1) !== pass) continue;
+            const w = 2 * Math.max(s.halfW, s.halfH);
+            const h = 2 * Math.min(s.halfW, s.halfH);
+            const dx = half - s.x;
+            const dy = half - s.y;
+            const d = Math.hypot(dx, dy) || 1;
+            scene.add
+                .tileSprite(s.x, s.y, w, h, 'level1', 'wall_hazard')
+                .setTileScale(h / 256)
+                .setRotation(Math.atan2(dx / d, -dy / d))
+                .setDepth(DEPTHS.perimeterWall);
+        }
+    }
 }
 
 export type ObjectViewObject = Phaser.GameObjects.Image | Phaser.GameObjects.Arc;
