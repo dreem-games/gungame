@@ -29,7 +29,7 @@ interface ConvertAtlasExports {
 
 const require = createRequire(import.meta.url);
 const convert = require('../../../scripts/convert_atlas.js') as unknown as ConvertAtlasExports;
-const { evaluateAssetBudgets, INITIAL_JS_GZIP_MAX_BYTES } = budgetsModule;
+const { evaluateAssetBudgets, INITIAL_JS_GZIP_MAX_BYTES, PUBLIC_ASSETS_MAX_BYTES, DIST_MAX_BYTES } = budgetsModule;
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 
@@ -159,9 +159,14 @@ test('check_budgets.mjs: evaluateAssetBudgets ловит превышения л
     assert.equal(noJs.ok, false);
     assert.ok(noJs.failures.some((f: string) => f.includes('no JS bundles')));
 
+    assert.equal(PUBLIC_ASSETS_MAX_BYTES, 3 * 1024 * 1024);
+    assert.equal(DIST_MAX_BYTES, 5 * 1024 * 1024);
+    assert.equal(evaluateAssetBudgets({ ...validMetrics(), publicAssetsBytes: PUBLIC_ASSETS_MAX_BYTES }).ok, true);
+    assert.equal(evaluateAssetBudgets({ ...validMetrics(), distBytes: DIST_MAX_BYTES }).ok, true);
+
     const cases: Array<Partial<ReturnType<typeof validMetrics>>> = [
-        { publicAssetsBytes: 1.2 * 1024 * 1024 + 1 },
-        { distBytes: 2.5 * 1024 * 1024 + 1 },
+        { publicAssetsBytes: PUBLIC_ASSETS_MAX_BYTES + 1 },
+        { distBytes: DIST_MAX_BYTES + 1 },
         { soundDirBytes: 260 * 1024 + 1 },
         { gunsImageBytes: 30 * 1024 + 1 },
         { wavInDistCount: 1 },

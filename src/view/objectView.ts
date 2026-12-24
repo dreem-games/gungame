@@ -2,6 +2,8 @@ import Phaser from 'phaser';
 
 import type { ObjectState } from '../../shared/protocol.ts';
 
+import { DEPTHS } from './depths.ts';
+
 export const PROJECTILE_EXTRAPOLATION_MAX_MS = 66;
 export const THIN_WALL_TEXTURE_KEY = 'thin_wall_tex';
 
@@ -17,13 +19,20 @@ export type ObjectViewSpec = {
 };
 
 export const OBJECT_VIEW: Record<ObjectState['type'], ObjectViewSpec> = {
-    box: { kind: 'image', texture: 'level1', frame: 'box', displaySize: 128, depth: 1 },
-    barrel: { kind: 'image', texture: 'level1', frame: 'barrel', displaySize: 128, depth: 1 },
-    oilTank: { kind: 'image', texture: 'level1', frame: 'barrel', displaySize: 204.8, depth: 1, tint: 0x444444 },
-    thinWall: { kind: 'image', texture: THIN_WALL_TEXTURE_KEY, displaySize: 32, depth: 1 },
-    projectile: { kind: 'image', texture: 'projectiles', frame: 'bullet', depth: 2 },
-    oilPuddle: { kind: 'circle', color: 0x1a2b1a, alpha: 0.8, depth: 0.6 },
-    scorch: { kind: 'image', texture: 'scorch', displaySize: 700, depth: 0.5 }
+    box: { kind: 'image', texture: 'level1', frame: 'box', displaySize: 128, depth: DEPTHS.worldObject },
+    barrel: { kind: 'image', texture: 'level1', frame: 'barrel', displaySize: 128, depth: DEPTHS.worldObject },
+    oilTank: {
+        kind: 'image',
+        texture: 'level1',
+        frame: 'barrel',
+        displaySize: 204.8,
+        depth: DEPTHS.worldObject,
+        tint: 0x444444
+    },
+    thinWall: { kind: 'image', texture: THIN_WALL_TEXTURE_KEY, displaySize: 32, depth: DEPTHS.worldObject },
+    projectile: { kind: 'image', texture: 'projectiles', frame: 'bullet', depth: DEPTHS.heroAndProjectile },
+    oilPuddle: { kind: 'circle', color: 0x1a2b1a, alpha: 0.8, depth: DEPTHS.oilPuddle },
+    scorch: { kind: 'image', texture: 'scorch', displaySize: 700, depth: DEPTHS.scorch }
 };
 
 export function ensureThinWallTexture(scene: Phaser.Scene): void {
@@ -40,13 +49,13 @@ export function drawArenaBackdrop(scene: Phaser.Scene, worldSize: number): void 
     scene.add
         .tileSprite(worldSize / 2, worldSize / 2, worldSize * 2, worldSize * 2, 'level1', 'grass')
         .setTileScale(0.5)
-        .setDepth(-2);
+        .setDepth(DEPTHS.ground);
     scene.add
         .tileSprite(worldSize / 2, worldSize / 2, worldSize * 2, worldSize * 2, 'grass_noise')
         .setTileScale(4)
         .setBlendMode(Phaser.BlendModes.MULTIPLY)
         .setAlpha(0.7)
-        .setDepth(-1);
+        .setDepth(DEPTHS.groundNoise);
     const half = worldSize / 2;
     const strips = [
         [64, half, 128, worldSize],
@@ -55,7 +64,7 @@ export function drawArenaBackdrop(scene: Phaser.Scene, worldSize: number): void 
         [half, worldSize - 64, worldSize, 128]
     ];
     for (const [x, y, w, h] of strips)
-        scene.add.tileSprite(x, y, w, h, 'level1', 'wall').setTileScale(0.5).setDepth(0.8);
+        scene.add.tileSprite(x, y, w, h, 'level1', 'wall').setTileScale(0.5).setDepth(DEPTHS.perimeterWall);
 }
 
 export type ObjectViewObject = Phaser.GameObjects.Image | Phaser.GameObjects.Arc;

@@ -147,12 +147,14 @@ GameServer (server/GameServer.ts)
 - **Шрифт Orbitron:** объявлен в `src/style.css` через `@font-face` (`src: url('/assets/font/orbitron.ttf') format('truetype')`, `font-display: block`, начертания 400–900). Перед стартом `GameScene` `PreloadScene` ждёт `document.fonts.load('28px Orbitron')` через `Promise.race` с таймаутом 1500 мс (при таймауте или ошибке используется запасной шрифт `Orbitron, Arial, sans-serif`, загрузка игры не блокируется навечно).
 - **Ошибка ресурса (`loaderror`):** обработчик `this.load.on('loaderror', ...)` выставляет `loadFailed = true`. В `create()` `PreloadScene` **не запускает `GameScene`** (и не переходит к ней позже), а выводит на экран `Phaser.GameObjects.Text` с именем `loadErrorText`: «Ошибка загрузки ресурсов. Обновите страницу (F5).»
 
+Страница `level1` (2048×2048, 29 кадров: 4 прежних и 25 новых) собирается локально из PNG-исходников `tools/art-src/` командой `npm run pack:textures` (`scripts/pack_textures.mjs`): скрипт монтирует RGBA-страницу с протяжкой краёв в зазоры, кодирует `level1.webp` через `cwebp -q 88 -m 6 -sharp_yuv -alpha_q 100 -exact`, пишет `level1.atlas` и вызывает `generateAtlases` для `level1.json`. Проверка без записи и внешних утилит — `npm run pack:textures -- --check`. Скрипт `scripts/reencode_assets.sh` перекодирует из git-ревизии (по умолчанию `origin/web`, где должны лежать исходные WAV/PNG) только 7 звуков `.ogg` и 4 текстуры (`explosion`, `hero`, `projectiles` и `guns` в lossless WebP) и не перезаписывает `level1` старой версией из `origin/web`, а пересобирает его из `tools/art-src/` через `pack_textures.mjs`.
+
 Бюджеты ресурсов и бандла (`scripts/check_budgets.mjs`, запускается в `npm run check` после сборки):
 
 | Метрика (`check_budgets.mjs`)                                                   | Порог                                                      |
 | ------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| Суммарный размер файлов `public/assets` (`PUBLIC_ASSETS_MAX_BYTES`)             | ≤ **1.2 MiB** (в скрипте `1.2 * 1024 * 1024` байт)         |
-| Суммарный размер `dist` (`DIST_MAX_BYTES`)                                      | ≤ **2.5 MiB** (`2.5 * 1024 * 1024` байт)                   |
+| Суммарный размер файлов `public/assets` (`PUBLIC_ASSETS_MAX_BYTES`)             | ≤ **3 MiB** (в скрипте `3 * 1024 * 1024` байт)             |
+| Суммарный размер `dist` (`DIST_MAX_BYTES`)                                      | ≤ **5 MiB** (`5 * 1024 * 1024` байт)                       |
 | Суммарный размер файлов каталога звуков (`SOUNDS_MAX_BYTES`, 7 `.ogg`)          | ≤ **260 KiB** (`260 * 1024` байт)                          |
 | Размер мини-атласа иконок `public/assets/ui/guns.webp` (`GUNS_IMAGE_MAX_BYTES`) | ≤ **30 KiB** (`30 * 1024` байт)                            |
 | Сумма gzip (уровень 9) всех JS-файлов в `dist` (`INITIAL_JS_GZIP_MAX_BYTES`)    | ≤ **420 KiB** (`420 * 1024` байт), при числе JS-файлов ≥ 1 |

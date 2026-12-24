@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Перекодирование исходных ассетов из git-ревизии (по умолчанию origin/web) в OGG и lossless WebP.
+# Перекодирование из git-ревизии (по умолчанию origin/web) 7 OGG и 4 lossless WebP (explosion, hero, projectiles, guns).
+# Страница level1 больше не берётся из origin/web: она пересобирается из локальных PNG в tools/art-src/ через pack_textures.mjs.
 # Запускается вручную; в CI проверяется только синтаксис (`bash -n`).
 set -euo pipefail
 
-for tool in ffmpeg convert identify; do
+for tool in ffmpeg convert identify node cwebp; do
     if ! command -v "${tool}" >/dev/null 2>&1; then
-        echo "Required system tool not found: ${tool} (install ffmpeg and ImageMagick)" >&2
+        echo "Required system tool not found: ${tool} (install ffmpeg, ImageMagick, libwebp tools and Node.js)" >&2
         exit 1
     fi
 done
@@ -24,7 +25,7 @@ for name in "${sounds[@]}"; do
     test -s "public/assets/sound/${name}.ogg"
 done
 
-textures=(level1 explosion hero projectiles)
+textures=(explosion hero projectiles)
 for name in "${textures[@]}"; do
     git show "${src_ref}:public/assets/texture/${name}.png" > "${work_dir}/${name}.png"
     convert "${work_dir}/${name}.png" -define webp:lossless=true -define webp:exact=true "public/assets/texture/${name}.webp"
@@ -94,4 +95,6 @@ hero_atlas="tools/atlases/texture/hero.atlas"
 sed 's/^size: 256, 256$/size: 256, 443/' "${hero_atlas}" > "${work_dir}/atlas.tmp"
 mv "${work_dir}/atlas.tmp" "${hero_atlas}"
 
-echo "Re-encoded 7 OGG sounds and 5 lossless WebP textures from ${src_ref} (guns.webp: ${guns_bytes} bytes)."
+node scripts/pack_textures.mjs
+
+echo "Re-encoded 7 OGG sounds and 4 lossless WebP textures from ${src_ref}, plus level1 packed from tools/art-src (guns.webp: ${guns_bytes} bytes)."

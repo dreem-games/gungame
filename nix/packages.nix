@@ -15,6 +15,7 @@ let
       ../package-lock.json
       ../public
       ../scripts/convert_atlas.js
+      ../scripts/pack_textures.mjs
       ../scripts/check_budgets.mjs
       ../server
       ../shared

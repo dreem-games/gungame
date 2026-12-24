@@ -39,8 +39,9 @@ Top-down шутер в браузере с авторитетным мульти
 │   └── utils/NoiseGenerator.ts
 ├── tests/                   # unit/, integration/, load/, e2e/ (+ package.json type: module)
 ├── tools/atlases/           # исходники libGDX .atlas для конвертера
+├── tools/art-src/           # PNG-исходники кадров атласа level1
 ├── public/assets/           # раздаваемые ресурсы: .webp, .json атласов, .ogg, orbitron.ttf
-├── scripts/                 # convert_atlas.js, check_budgets.mjs, run_node_tests.mjs, релизные скрипты
+├── scripts/                 # convert_atlas.js, pack_textures.mjs, check_budgets.mjs, релизные скрипты
 ├── nix/                     # packages.nix и modules/gungame.nix
 └── docs/                    # architecture.md, decisions/ (5 ADR), play/, dev/, agents/
 ```
@@ -63,6 +64,7 @@ npm run test:load                       # нагрузочный тест (то�
 npm run test:release                    # тесты манифеста, публикации, релизного скрипта, cleanup
 npm run test:e2e                        # Playwright E2E (при системном Chrome задать PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH)
 node scripts/convert_atlas.js --check   # проверка воспроизводимости 5 JSON-атласов без записи
+npm run pack:textures -- --check         # проверка .atlas и размера level1.webp по tools/art-src без записи
 ```
 
 ## Параметры сервера и игровые константы
@@ -83,7 +85,7 @@ node scripts/convert_atlas.js --check   # проверка воспроизво�
 - **Столкновения пуль:** piercing (винтовка) проходит только сквозь `thinWall`, не более 1 попадания на сегмент благодаря `hitIds`; ящики, бочки, танки, границы и игроки останавливают пулю (кроме объектов мира, перекрывающих дуло в момент выстрела — их пуля игнорирует по `ignoreIds` из общего хелпера `muzzleIgnoreIds`; лазер указателя на клиенте получает тот же `muzzleIgnoreIds` и тоже проходит сквозь укрытие под дулом). Владелец пули иммунен к ней.
 - **Один писатель состояния на клиенте:** HP, стамина, патроны, перезарядка и смена оружия приходят только из серверного `self` снимка в `NetworkManager`. Событие `playerDamaged` вызывает только красную вспышку (`LocalHeroController.flashDamage`) и никогда не вычитает HP на клиенте.
 - **Сессии и токены:** `sessionToken` передаётся только в теле `hello` первым сообщением, хранится в `sessionStorage` под ключом `gungame.sessionToken` (через `shared/sessionEnv.ts`), никогда в URL и никогда в логах.
-- **Окружение и HUD:** карту генерирует сервер (`server/mapGen.ts`), `GameScene` только отображает снапшоты и события и чистит подписки на `SHUTDOWN`. События HUD между `GameScene` и `UIScene` идут через типизированные хелперы `src/core/events.ts` (`emitHudWeapon`, `emitHudHealth`, `emitHudStamina`, `emitHudProgress`, `emitUiOverlay`). Оверлеи текста считает `computeOverlayState` из `shared/overlayText.ts`.
+- **Окружение и HUD:** карту генерирует сервер (`server/mapGen.ts`), `GameScene` только отображает снапшоты и события и чистит подписки на `SHUTDOWN`. События HUD между `GameScene` и `UIScene` идут через типизированные хелперы `src/core/events.ts` (`emitHudWeapon`, `emitHudHealth`, `emitHudStamina`, `emitHudProgress`, `emitUiOverlay`). Оверлеи текста считает `computeOverlayState` из `shared/overlayText.ts`. Глубины слоёв мира задаются общей таблицей `DEPTHS` из `src/view/depths.ts`.
 - **Движение, предиктор и интерполятор:** общие функции `normalizeMove`, `stepStamina`, `computeMoveSpeedPxPerSec`, `turnTowards` лежат в `shared/movement.ts` и используются и сервером, и клиентским предиктором — расхождение моделей исключено по построению. `src/player/predictor.ts` и `src/core/interpolator.ts` — тонкие реэкспорты классов из `shared/predictor.ts` и `shared/interpolator.ts`.
 - **Ввод и команды клиента:** `src/core/InputManager.ts` собирает состояние клавиш, колеса, мыши и геймпада (мёртвая зона стиков 0.15, порог R2 0.4) и отдаёт фронты нажатий через `consumeDash`, `consumeReload`, `consumeConfirm`, `consumeWeaponDelta`. `GameScene.update` отправляет `input` каждые ~33 мс (и сразу при дэше), а `reload`, `switchWeapon`, `respawn` — отдельными сообщениями по фронту нажатия только при готовом соединении и живом герое (кроме `respawn`/`retryNow` по `consumeConfirm`).
 
@@ -113,10 +115,12 @@ node scripts/convert_atlas.js --check   # проверка воспроизво�
 
 ## Ассеты и ресурсы
 
-- Ресурсы правятся только в `public/assets/`. В `public/` и `dist/` не должно быть `.atlas` и `.wav` (проверяет `scripts/check_budgets.mjs`).
+- Ресурсы правятся только в `public/assets/` (исходники `level1` — в `tools/art-src/`). Лимиты размеров в `scripts/check_budgets.mjs`: `public/assets` ≤ 3 МиБ, `dist` ≤ 5 МиБ. В `public/` и `dist/` не должно быть `.atlas` и `.wav`.
 - Текстуры — `.webp` (4 атласа в `public/assets/texture/` и иконки `guns` в `public/assets/ui/`), звуки — 7 файлов `.ogg` в `public/assets/sound/` (ключи перечислены в `src/scenes/PreloadScene.ts`), шрифт Orbitron подключён в `src/style.css` через `@font-face` с путём `/assets/font/orbitron.ttf`.
 - Конвертер `scripts/convert_atlas.js` читает libGDX `.atlas` из `tools/atlases/` и генерирует все 5 `.json` атласов в `public/assets/` (включая `ui/guns`). JSON атласов руками не правятся.
-- При добавлении или правке `.atlas` обнови массив `ATLASES` в `scripts/convert_atlas.js`, выполни `node scripts/convert_atlas.js` и проверь `node scripts/convert_atlas.js --check`.
+- Атлас `level1` (29 кадров, страница 2048×2048) собирается командой `npm run pack:textures` через `scripts/pack_textures.mjs` из PNG в `tools/art-src/` (`convert` для RGBA и `cwebp` для `level1.webp`, затем `generateAtlases` пишет `level1.json`). Имена и размеры кадров фиксированы: новые кадры только дописываются в конец списка `FRAMES` без переноса старых. Проверка без записи и внешних утилит — `npm run pack:textures -- --check`.
+- `scripts/reencode_assets.sh` перекодирует из `origin/web` (нужны исходные WAV и PNG) 7 звуков и 4 текстуры без `level1`, а сам `level1` пересобирает из локальных `tools/art-src/` вызовом `node scripts/pack_textures.mjs` (больше не затирает `level1` старой страницей из `origin/web`).
+- При добавлении или правке остальных `.atlas` обнови массив `ATLASES` в `scripts/convert_atlas.js` (для `level1` состав кадров меняется только через `FRAMES` в `scripts/pack_textures.mjs`), выполни `node scripts/convert_atlas.js` и проверь `node scripts/convert_atlas.js --check`.
 
 ## CI, релизы и ветки
 

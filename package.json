@@ -13,6 +13,7 @@
         "format:check": "oxfmt --check .",
         "lint": "oxlint --deny-warnings .",
         "lint:fix": "oxlint --fix .",
+        "pack:textures": "node scripts/pack_textures.mjs",
         "preview": "vite preview",
         "server": "node server/main.ts",
         "test:e2e": "playwright test",
