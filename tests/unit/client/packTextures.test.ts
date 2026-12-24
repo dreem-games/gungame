@@ -101,7 +101,7 @@ function makeSyntheticWebp(fourcc: string, totalBytes: number, chunkSize: number
     return buf;
 }
 
-test('pack_textures.mjs: каталог FRAMES — ровно 35 кадров (29 кадров §4.2 + 2 кадра земли Э2) с фиксированными именами и размерами', () => {
+test('pack_textures.mjs: каталог FRAMES — ровно 35 кадров (29 кадров §4.2 + 2 кадра земли Э2 + 4 скина Э4) с фиксированными именами и размерами', () => {
     assert.equal(pack.FRAMES.length, 35);
     assert.deepEqual(
         pack.FRAMES.map((f) => f.name),

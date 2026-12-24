@@ -22,45 +22,42 @@ const SKINS: Partial<Record<ObjectState['type'], readonly string[]>> = {
     barrel: ['barrel', 'barrel_b', 'barrel_c']
 };
 
+const PUDDLE_FRAMES = ['puddle1', 'puddle2', 'puddle3'];
+
 export type ObjectViewSpec = {
-    kind: 'image' | 'circle';
     depth: number;
-    texture?: string;
-    frame?: string;
+    texture: string;
+    frame: string;
     displaySize?: number;
     tint?: number;
     alpha?: number;
-    color?: number;
 };
 
 export const OBJECT_VIEW: Record<ObjectState['type'], ObjectViewSpec> = {
-    box: { kind: 'image', texture: 'level1', frame: 'box', displaySize: BOX_SIZE, depth: DEPTHS.worldObject },
-    bunker: { kind: 'image', texture: 'level1', frame: 'bunker', displaySize: BUNKER_SIZE, depth: DEPTHS.worldObject },
+    box: { texture: 'level1', frame: 'box', displaySize: BOX_SIZE, depth: DEPTHS.worldObject },
+    bunker: { texture: 'level1', frame: 'bunker', displaySize: BUNKER_SIZE, depth: DEPTHS.worldObject },
     barrel: {
-        kind: 'image',
         texture: 'level1',
         frame: 'barrel',
         displaySize: BARREL_RADIUS * 2,
         depth: DEPTHS.worldObject
     },
     oilTank: {
-        kind: 'image',
         texture: 'level1',
         frame: 'oilTank',
         displaySize: OIL_TANK_RADIUS * 2,
         depth: DEPTHS.worldObject
     },
     thinWall: {
-        kind: 'image',
         texture: 'level1',
         frame: 'thinWall',
         displaySize: THIN_WALL_SEGMENT_SIZE,
         alpha: 1,
         depth: DEPTHS.worldObject
     },
-    projectile: { kind: 'image', texture: 'projectiles', frame: 'bullet', depth: DEPTHS.heroAndProjectile },
-    oilPuddle: { kind: 'circle', color: 0x1a2b1a, alpha: 0.8, depth: DEPTHS.oilPuddle },
-    scorch: { kind: 'image', texture: 'level1', frame: 'scorch', displaySize: SCORCH_RADIUS * 2, depth: DEPTHS.scorch }
+    projectile: { texture: 'projectiles', frame: 'bullet', depth: DEPTHS.heroAndProjectile },
+    oilPuddle: { texture: 'level1', frame: 'puddle1', alpha: 1, depth: DEPTHS.oilPuddle },
+    scorch: { texture: 'level1', frame: 'scorch', displaySize: SCORCH_RADIUS * 2, depth: DEPTHS.scorch }
 };
 
 export function drawArenaBackdrop(scene: Phaser.Scene, worldSize: number): void {
@@ -249,7 +246,7 @@ export function drawArenaBackdrop(scene: Phaser.Scene, worldSize: number): void 
         }
 }
 
-export type ObjectViewObject = Phaser.GameObjects.Image | Phaser.GameObjects.Arc;
+export type ObjectViewObject = Phaser.GameObjects.Image;
 
 export class ObjectViewSync {
     readonly views = new Map<string, ObjectViewObject>();
@@ -270,9 +267,14 @@ export class ObjectViewSync {
                 this.views.set(state.id, view);
             }
             const extra = state.type === 'projectile' ? extraSec : 0;
-            view.setPosition(state.x + state.vx * extra, state.y + state.vy * extra).setRotation(state.rotation);
-            if (state.type === 'scorch')
-                (view as Phaser.GameObjects.Image).setDisplaySize((state.radius ?? 350) * 2, (state.radius ?? 350) * 2);
+            view.setPosition(state.x + state.vx * extra, state.y + state.vy * extra);
+            if (state.type === 'oilPuddle') {
+                view.setRotation(state.rotation + (view.getData('rotOff') as number));
+                if (state.radius !== undefined) view.setScale((state.radius * 2) / view.frame.realWidth);
+            } else {
+                view.setRotation(state.rotation);
+                if (state.type === 'scorch') view.setDisplaySize((state.radius ?? 350) * 2, (state.radius ?? 350) * 2);
+            }
         }
         for (const [id, view] of this.views)
             if (!seen.has(id)) {
@@ -289,15 +291,24 @@ export class ObjectViewSync {
     private createView(state: ObjectState): ObjectViewObject {
         const spec = OBJECT_VIEW[state.type];
         const skins = SKINS[state.type];
-        const h = skins ? hashId(state.id) : 0;
-        const view: ObjectViewObject =
-            spec.kind === 'circle'
-                ? this.scene.add.circle(state.x, state.y, state.radius ?? 100, spec.color ?? 0x1a2b1a, spec.alpha ?? 1)
-                : this.scene.add.image(state.x, state.y, spec.texture ?? 'level1', skins ? skins[h % 3] : spec.frame);
-        if (skins && 'setFlip' in view) view.setFlip((h & 256) !== 0, (h & 512) !== 0);
-        if (spec.kind === 'image' && spec.displaySize !== undefined && state.type !== 'scorch')
+        const isPuddle = state.type === 'oilPuddle';
+        const h = skins || isPuddle ? hashId(state.id) : 0;
+        const view = this.scene.add.image(
+            state.x,
+            state.y,
+            spec.texture,
+            isPuddle ? PUDDLE_FRAMES[h % 3] : skins ? skins[h % 3] : spec.frame
+        );
+        if (skins) view.setFlip((h & 256) !== 0, (h & 512) !== 0);
+        if (isPuddle) {
+            const hp = Math.imul(h ^ (h >>> 16), 0x85ebca6b) >>> 0;
+            view.setFlip((hp & (1 << 20)) !== 0, (hp & (1 << 21)) !== 0);
+            view.setData('rotOff', (hp / 4294967296) * Math.PI * 2);
+            if (state.radius !== undefined) view.setScale((state.radius * 2) / view.frame.realWidth);
+        } else if (spec.displaySize !== undefined && state.type !== 'scorch') {
             view.setDisplaySize(spec.displaySize, spec.displaySize);
-        if (spec.tint !== undefined && 'setTint' in view) view.setTint(spec.tint);
+        }
+        if (spec.tint !== undefined) view.setTint(spec.tint);
         if (spec.alpha !== undefined) view.setAlpha(spec.alpha);
         return view.setDepth(spec.depth).setName(`object:${state.id}`).setData('objType', state.type);
     }
