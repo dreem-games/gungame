@@ -3,7 +3,7 @@ import {
     BARREL_LOCAL_Y,
     BARREL_RADIUS,
     BOX_HALF,
-    BULLET_RADIUS,
+    MUZZLE_IGNORE_RADIUS,
     OIL_TANK_RADIUS,
     PLAYER_RADIUS,
     THIN_WALL_SEGMENT_SIZE,
@@ -377,17 +377,20 @@ export function muzzlePosition(px: number, py: number, angle: number): Point {
     };
 }
 
-// Точка рождения пули S: перед препятствием на луче P→M, но не за его дальней гранью и не внутри стены.
-export function bulletSpawnPoint(px: number, py: number, aimAngle: number, shapes: readonly ColliderShape[]): Point {
+export type BulletSpawn = Point & { ignoreIds: Set<string> };
+
+// Пуля рождается в дуле без отката за укрытие; преграды, перекрывающие дуло в момент выстрела, пуля игнорирует.
+export function bulletSpawnPoint(
+    px: number,
+    py: number,
+    aimAngle: number,
+    shapes: readonly ColliderShape[]
+): BulletSpawn {
     const m = muzzlePosition(px, py, aimAngle);
-    const dx = m.x - px;
-    const dy = m.y - py;
-    const distPM = Math.hypot(dx, dy);
-    if (distPM < 1e-9) return m;
-    const ray = castRay(px, py, dx, dy, distPM, shapes, 0);
-    if (ray.hit !== null && ray.dist < distPM) {
-        const back = Math.max(0, ray.dist - BULLET_RADIUS - 0.5);
-        return { x: px + (dx / distPM) * back, y: py + (dy / distPM) * back };
+    const mCircle = makeCircleShape('bullet-muzzle', m.x, m.y, MUZZLE_IGNORE_RADIUS);
+    const ignoreIds = new Set<string>();
+    for (const shape of shapes) {
+        if (collidersOverlap(mCircle, shape)) ignoreIds.add(shape.id);
     }
-    return m;
+    return { ...m, ignoreIds };
 }

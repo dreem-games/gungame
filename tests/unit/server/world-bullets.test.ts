@@ -5,7 +5,10 @@ import Matter from 'matter-js';
 
 import type { World, WorldObject } from '../../../server/World.ts';
 import {
+    BARREL_RADIUS,
+    BOX_HALF,
     BULLET_RADIUS,
+    MUZZLE_IGNORE_RADIUS,
     OIL_TANK_HP,
     OIL_TANK_RADIUS,
     PLAYER_RADIUS,
@@ -15,6 +18,9 @@ import {
 import {
     bulletSpawnPoint,
     colliderFromState,
+    collidersOverlap,
+    makeBoxShape,
+    makeCircleShape,
     muzzlePosition,
     segmentBoxT,
     segmentCircleT
@@ -600,7 +606,7 @@ test('Ближняя слепая зона P0-3/P0-5: сетка 30..1000 шаг
     };
 
     // 1) thinWall 32×32 перед дулом вдоль луча M + d*dir: rifle сбрасывает HP сегмента во всех 3888 точках,
-    //    а точка спавна S из bulletSpawnPoint никогда не за ближней гранью стены.
+    //    а точка спавна S совпадает с дулом и не игнорирует стену впереди дула.
     const wall = world.spawnObject('thinWall', 5000, 5000, 0);
     let twChecked = 0;
     for (let d = 30; d <= 1000; d += 2) {
@@ -619,9 +625,8 @@ test('Ближняя слепая зона P0-3/P0-5: сетка 30..1000 шаг
             p.switchUntilMs = 0;
 
             const S = bulletSpawnPoint(3000, 3000, angle, world.nonPlayerObstacleShapes());
-            const sProjAlongAim = (S.x - 3000) * Math.cos(angle) + (S.y - 3000) * Math.sin(angle);
-            const mProjAlongAim = (m.x - 3000) * Math.cos(angle) + (m.y - 3000) * Math.sin(angle);
-            assert.ok(sProjAlongAim < mProjAlongAim + d - 16 + 1e-6, `S за ближней гранью при d=${d}`);
+            assert.ok(Math.hypot(S.x - m.x, S.y - m.y) < 1e-6, `S не в дуле при d=${d}`);
+            assert.equal(S.ignoreIds.has(wall.id), false, `Стена впереди дула попала в ignoreIds при d=${d}`);
 
             world.applyInput(
                 p,
@@ -652,62 +657,186 @@ test('Ближняя слепая зона P0-3/P0-5: сетка 30..1000 шаг
     }
     assert.equal(twChecked, 3888);
 
-    // 2) box и barrel на луче от центра P: ни одна пуля (даже rifle piercing) не пролетает сквозь ящик/бочку за дальнюю грань.
+    // 2) box и barrel на луче: не перекрывающие дуло и лежащие на траектории останавливают пулю; перекрывающие дуло или вне луча — нет.
     for (const type of ['box', 'barrel'] as const) {
         const obj = world.spawnObject(type, 5000, 5000);
         let checked = 0;
+        let overlappedCount = 0;
         for (let d = 30; d <= 1000; d += 2) {
             for (let k = 0; k < 8; k++) {
                 const angle = (k * Math.PI * 2) / 8;
                 const ux = Math.cos(angle);
                 const uy = Math.sin(angle);
+                const ox = 3000 + ux * d;
+                const oy = 3000 + uy * d;
+                // Промываем отложенные цепные взрывы и возрождаем стрелка после урон/отбрасывания прошлого взрыва.
+                revive(obj, 5500, 5500);
+                p.hp = 100;
+                p.isDead = false;
+                if (!p.inWorld) {
+                    Matter.Composite.add(world.engine.world, p.body);
+                    p.inWorld = true;
+                }
+                p.knockback = { x: 0, y: 0 };
+                world.projectiles.clear();
+                for (let f = 0; f < 8; f++) {
+                    clock += DT_MS;
+                    world.step(STEP_SECONDS, clock);
+                }
+                p.hp = 100;
+                p.isDead = false;
+                p.knockback = { x: 0, y: 0 };
                 Matter.Body.setPosition(p.body, { x: 3000, y: 3000 });
                 Matter.Body.setVelocity(p.body, { x: 0, y: 0 });
-                revive(obj, 3000 + ux * d, 3000 + uy * d);
+                revive(obj, ox, oy);
                 p.selectedWeapon = 'rifle';
                 p.ammoByWeapon.rifle = 5;
                 p.reloadUntilMs = 0;
                 p.nextFireAtMs = 0;
                 p.switchUntilMs = 0;
 
+                const S = bulletSpawnPoint(3000, 3000, angle, world.nonPlayerObstacleShapes());
+                const m = muzzlePosition(3000, 3000, angle);
+                assert.ok(Math.hypot(S.x - m.x, S.y - m.y) < 1e-6, 'S должен быть в дуле');
+                const rx = ox - S.x;
+                const ry = oy - S.y;
+                const mShape = makeCircleShape('muzzle', S.x, S.y, MUZZLE_IGNORE_RADIUS);
+                const oShape =
+                    type === 'box'
+                        ? makeBoxShape(obj.id, ox, oy, BOX_HALF, BOX_HALF, 0)
+                        : makeCircleShape(obj.id, ox, oy, BARREL_RADIUS);
+                const overlapped = collidersOverlap(mShape, oShape);
+                let tMax: number;
+                if (type === 'barrel') {
+                    const r = BARREL_RADIUS + BULLET_RADIUS;
+                    const b = rx * ux + ry * uy;
+                    const disc = b * b - (rx * rx + ry * ry - r * r);
+                    tMax = disc >= 0 ? b + Math.sqrt(disc) : -Infinity;
+                } else {
+                    const h = BOX_HALF + BULLET_RADIUS;
+                    let lo = -Infinity;
+                    let hi = Infinity;
+                    for (const [o, v] of [
+                        [S.x - ox, ux],
+                        [S.y - oy, uy]
+                    ]) {
+                        if (Math.abs(v) < 1e-12) {
+                            if (Math.abs(o) > h) {
+                                lo = Infinity;
+                                hi = -Infinity;
+                            }
+                        } else {
+                            let t1 = (-h - o) / v;
+                            let t2 = (h - o) / v;
+                            if (t1 > t2) [t1, t2] = [t2, t1];
+                            lo = Math.max(lo, t1);
+                            hi = Math.min(hi, t2);
+                        }
+                    }
+                    tMax = hi;
+                }
+                assert.equal(
+                    S.ignoreIds.has(obj.id),
+                    overlapped,
+                    `ignoreIds не совпадает с перекрытием дула: ${type} d=${d}`
+                );
+
+                const shotsBefore = world.shotsFired;
                 world.applyInput(
                     p,
                     baseInput({ seq: seq++, moveX: 0, moveY: 0, aimAngle: angle, running: false, trigger: true })
                 );
                 clock += DT_MS;
                 world.step(STEP_SECONDS, clock);
+                assert.equal(world.shotsFired, shotsBefore + 1, `Выстрел не сработал при d=${d}, angle=${angle}`);
                 world.applyInput(
                     p,
                     baseInput({ seq: seq++, moveX: 0, moveY: 0, aimAngle: angle, running: false, trigger: false })
                 );
 
-                let ok = false;
-                for (let t = 0; t < 25; t++) {
-                    if (type === 'barrel' && !world.worldObjects.has(obj.id)) {
-                        ok = true;
-                        break;
-                    }
-                    let passed = false;
+                const tracked = new Set([...world.projectiles.values()].map((b) => b.id));
+                let passed = false;
+                let bulletsGone = tracked.size === 0;
+                for (let t = 0; t < 40 && !passed && !bulletsGone; t++) {
+                    let alive = false;
                     for (const b of world.projectiles.values()) {
-                        if ((b.x - 3000) * ux + (b.y - 3000) * uy > d + 64) passed = true;
+                        if (!tracked.has(b.id)) continue;
+                        alive = true;
+                        if ((b.x - S.x) * ux + (b.y - S.y) * uy > tMax + 10) passed = true;
                     }
-                    if (passed) {
-                        ok = false;
-                        break;
-                    }
-                    if (world.projectiles.size === 0) {
-                        ok = true;
-                        break;
-                    }
+                    if (!alive && !passed) bulletsGone = true;
+                    if (passed || bulletsGone) break;
                     clock += DT_MS;
                     world.step(STEP_SECONDS, clock);
                 }
-                if (type === 'barrel' && !world.worldObjects.has(obj.id)) ok = true;
-                assert.equal(ok, true, `${type} пройден насквозь при d=${d}, angle=${angle}`);
+                assert.equal(
+                    bulletsGone,
+                    !passed,
+                    `${type} d=${d}, angle=${angle}: остаточные пули погашены iff пуля не прошла`
+                );
+                if (overlapped) {
+                    overlappedCount++;
+                    assert.equal(
+                        passed,
+                        true,
+                        `${type} d=${d}, angle=${angle}: объект в ignoreIds, пуля обязана пройти`
+                    );
+                    assert.equal(obj.inWorld, true, `${type} d=${d}: объект в ignoreIds должен остаться в мире`);
+                    assert.equal(
+                        obj.health,
+                        type === 'box' ? Infinity : 50,
+                        `${type} d=${d}: объект в ignoreIds не должен получать урон`
+                    );
+                } else if (type === 'barrel') {
+                    assert.equal(obj.inWorld, passed, `barrel d=${d}, angle=${angle}: бочка жива iff пуля прошла мимо`);
+                }
                 checked++;
                 world.projectiles.clear();
             }
         }
         assert.equal(checked, 3888);
+        assert.ok(overlappedCount > 100, `${type}: проверено перекрытий дула ${overlappedCount}`);
+    }
+});
+
+test('Стрельба из-за укрытия: пули не гаснут о ближнюю грань, игнорируют преграду под дулом и бьют цель за ней', () => {
+    for (const weaponId of ['rifle', 'assaultRifle'] as const) {
+        // А) Между центром стрелка и дулом стоит ящик, но дуло уже за его дальней гранью: раньше S откатывался за ближнюю грань.
+        const worldA = makeCleanWorld(7);
+        const shooterA = placePlayer(worldA, 'shooter', 3000, 3000); // muzzle y = 3036, x = 3170
+        const boxA = worldA.spawnObject('box', 3100, 3036, 0); // ящик [3036..3164] полностью под стволом, дуло за ним
+        const targetA = placePlayer(worldA, 'target', 3500, 3036);
+
+        shooterA.selectedWeapon = weaponId;
+        worldA.applyInput(shooterA, baseInput({ seq: 1, trigger: true, aimAngle: 0 }));
+        for (let i = 1; i <= 25; i++) worldA.step(STEP_SECONDS, 100 + i * DT_MS);
+        assert.ok(targetA.hp < 100, `${weaponId}: цель за ящиком должна получить урон, hp=${targetA.hp}`);
+        assert.equal(worldA.worldObjects.has(boxA.id), true);
+
+        // Б) Дуло перекрывает ящик (стрельба «поверх» коробки): пуля игнорирует этот ящик и попадает в цель.
+        const worldB = makeCleanWorld(7);
+        const shooterB = placePlayer(worldB, 'shooter', 3000, 3000);
+        const boxB = worldB.spawnObject('box', 3150, 3036, 0); // центр ящика ~ у дула
+        const targetB = placePlayer(worldB, 'target', 3600, 3036);
+
+        shooterB.selectedWeapon = weaponId;
+        worldB.applyInput(shooterB, baseInput({ seq: 1, trigger: true, aimAngle: 0 }));
+        for (let i = 1; i <= 25; i++) worldB.step(STEP_SECONDS, 100 + i * DT_MS);
+        assert.ok(
+            targetB.hp < 100,
+            `${weaponId}: пуля над перекрывающим дуло ящиком должна поразить цель, hp=${targetB.hp}`
+        );
+        assert.equal(worldB.worldObjects.has(boxB.id), true);
+
+        // В) Пробивающая пуля при перекрытии дула тонкой стеной игнорирует её по ignoreIds (не снимает даже HP стены).
+        const worldC = makeCleanWorld(7);
+        const shooterC = placePlayer(worldC, 'shooter', 3000, 3000);
+        const wallC = worldC.spawnObject('thinWall', 3170, 3036, 0);
+        const targetC = placePlayer(worldC, 'target', 3600, 3036);
+        shooterC.selectedWeapon = 'rifle';
+        worldC.applyInput(shooterC, baseInput({ seq: 1, trigger: true, aimAngle: 0 }));
+        for (let i = 1; i <= 25; i++) worldC.step(STEP_SECONDS, 100 + i * DT_MS);
+        assert.ok(targetC.hp < 100, `rifle: цель за перекрытой дулом стеной должна быть ранена, hp=${targetC.hp}`);
+        assert.equal(wallC.health, 30, 'Стена под дулом (ignoreIds) не должна получать урон');
     }
 });

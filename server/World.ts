@@ -137,6 +137,7 @@ export interface ServerProjectile {
     piercing: boolean;
     ttlSec: number;
     hitIds: Set<string>;
+    ignoreIds?: Set<string>;
 }
 
 export interface TimedCircleEffect {
@@ -653,7 +654,8 @@ export class World {
                 damage: spec.damage,
                 piercing: spec.piercing,
                 ttlSec: BULLET_TTL_SEC,
-                hitIds: new Set<string>()
+                hitIds: new Set<string>(),
+                ignoreIds: start.ignoreIds
             });
         }
 
@@ -888,6 +890,7 @@ export class World {
 
             for (const obj of this.worldObjects.values()) {
                 if (!obj.inWorld) continue;
+                if (bullet.ignoreIds?.has(obj.id)) continue;
                 if (bullet.piercing && obj.type === 'thinWall' && bullet.hitIds.has(obj.id)) continue;
                 const prev = prevPositions.get(obj.body.id) ?? obj.body.position;
                 const next = obj.body.position;

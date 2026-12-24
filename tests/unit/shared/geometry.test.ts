@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
     BARREL_RADIUS,
     BULLET_RADIUS,
+    MUZZLE_IGNORE_RADIUS,
     OIL_TANK_RADIUS,
     PLAYER_RADIUS,
     WALL_THICKNESS,
@@ -241,49 +242,31 @@ test('muzzlePosition: локальная точка (170, 36), инвариан�
     }
 });
 
-test('bulletSpawnPoint: сетка 30..1000 — S никогда внутри стены с BULLET_RADIUS и не за ближней гранью на P→M', () => {
-    const wallHalf = 16;
+test('bulletSpawnPoint: S всегда совпадает с дулом, ignoreIds содержит только преграды под дулом', () => {
     let checked = 0;
-    for (let d = 30; d <= 1000; d += 2) {
+    let overlapsFound = 0;
+    for (let d = 10; d <= 1000; d += 5) {
         for (let k = 0; k < 16; k++) {
             const angle = (k * 2 * Math.PI) / 16;
             const m = muzzlePosition(0, 0, angle);
             const pmLen = Math.hypot(m.x, m.y);
             const ux = m.x / pmLen;
             const uy = m.y / pmLen;
-            // Центр стены на прямой P→M на расстоянии d от игрока; стена осевая (0 или π/2).
-            const wx = ux * d;
-            const wy = uy * d;
             const wallAngle = k % 2 === 0 ? 0 : Math.PI / 2;
-            const wall = makeBoxShape('seg', wx, wy, wallHalf, wallHalf, wallAngle);
+            const wall = makeBoxShape('seg', ux * d, uy * d, 16, 16, wallAngle);
 
             const s = bulletSpawnPoint(0, 0, angle, [wall]);
-            assert.equal(
-                collidersOverlap(makeCircleShape('s', s.x, s.y, BULLET_RADIUS), wall, -0.5),
-                false,
-                `S inside wall at d=${d}, angle=${angle}`
-            );
-
-            const ray = castRay(0, 0, m.x, m.y, pmLen, [wall], 0);
-            if (ray.hit !== null && ray.dist < pmLen) {
-                // Ближайшая грань стены по оси P→M (минимум проекции четырёх углов OBB).
-                let nearFaceProj = Number.POSITIVE_INFINITY;
-                for (const cx of [-wallHalf, wallHalf]) {
-                    for (const cy of [-wallHalf, wallHalf]) {
-                        const rx = cx * Math.cos(wallAngle) - cy * Math.sin(wallAngle);
-                        const ry = cx * Math.sin(wallAngle) + cy * Math.cos(wallAngle);
-                        nearFaceProj = Math.min(nearFaceProj, (wx + rx) * ux + (wy + ry) * uy);
-                    }
-                }
-                const sProj = s.x * ux + s.y * uy;
-                assert.ok(sProj <= nearFaceProj + 1e-6, `S past near face: sProj=${sProj}, near=${nearFaceProj}`);
-            }
+            assert.equal(s.x, m.x);
+            assert.equal(s.y, m.y);
+            const expectedOverlap = collidersOverlap(makeCircleShape('m', m.x, m.y, MUZZLE_IGNORE_RADIUS), wall);
+            assert.equal(s.ignoreIds.has(wall.id), expectedOverlap);
+            if (expectedOverlap) overlapsFound++;
             checked++;
         }
     }
-    assert.equal(checked, 486 * 16);
+    assert.equal(checked, 199 * 16);
+    assert.ok(overlapsFound > 100);
 });
-
 test('playerCollider использует PLAYER_RADIUS для сетевой геометрии', () => {
     const c = playerCollider('p1', 10, 20);
     assert.equal(c.kind, 'circle');

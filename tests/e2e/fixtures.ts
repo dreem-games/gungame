@@ -660,7 +660,8 @@ export function traceShotObstacleId(
     const angle = Math.atan2(ty - py, tx - px);
     const start = bulletSpawnPoint(px, py, angle, shapes);
     const dist = Math.max(0, Math.hypot(tx - start.x, ty - start.y) - 6);
-    const ray = castRay(start.x, start.y, Math.cos(angle), Math.sin(angle), dist, shapes);
+    const blocking = shapes.filter((s) => !start.ignoreIds.has(s.id));
+    const ray = castRay(start.x, start.y, Math.cos(angle), Math.sin(angle), dist, blocking);
     return ray.hit ? ray.hit.id : null;
 }
 
