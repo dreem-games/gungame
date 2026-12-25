@@ -241,7 +241,7 @@ test('bunker останавливает пули shotgun/assaultRifle/rifle (д�
             // Деревянная стенка позади бункера: если бы пуля прошла бункер насквозь (особенно piercing rifle), она пробила бы её.
             const wallBehind = world.spawnObject('thinWall', 3500, by, 0, 0);
             const target = placePlayer(world, `target-${weaponId}-${bunkerAngle}`, 3750, by);
-            // Дуло ровно на линии y = by: muzzlePosition(px, py, 0) = (px + 170, py + 36) -> py = by - 36.
+            // Дуло ровно на линии y = by: muzzlePosition(px, py, 0).y = py + BARREL_LOCAL_Y -> py = by - BARREL_LOCAL_Y.
             const shooter = placePlayer(world, `shooter-${weaponId}-${bunkerAngle}`, 2650, by - BARREL_LOCAL_Y);
             shooter.selectedWeapon = weaponId;
             shooter.ammoByWeapon[weaponId] = 40;

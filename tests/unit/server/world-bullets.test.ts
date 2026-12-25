@@ -5,6 +5,8 @@ import Matter from 'matter-js';
 
 import type { World, WorldObject } from '../../../server/World.ts';
 import {
+    BARREL_LOCAL_X,
+    BARREL_LOCAL_Y,
     BARREL_RADIUS,
     BOX_HALF,
     BULLET_RADIUS,
@@ -321,7 +323,8 @@ test('barrel детонирует от ОДНОГО попадания любо�
     // Отдельно проверяем событие explosion и одиночный детонационный эффект от реального залпа дробовика в бочку.
     const world = makeCleanWorld(7);
     const shooter = placePlayer(world, 'shooter', 3000, 3000);
-    const barrel = world.spawnObject('barrel', 3300, muzzlePosition(3000, 3000, 0).y, 0);
+    const mShot = muzzlePosition(3000, 3000, 0);
+    const barrel = world.spawnObject('barrel', mShot.x + 130, mShot.y, 0);
     shooter.selectedWeapon = 'shotgun';
     shooter.ammoByWeapon.shotgun = 1;
     world.applyInput(shooter, baseInput({ seq: 1, trigger: true, aimAngle: 0 }));
@@ -411,8 +414,8 @@ test('Навстречу дэшеру (3000 px/s, 50px/тик): 200 фаз на 
         for (let i = 0; i < N; i++) {
             const shooter = placePlayer(world, `s${i}`, 2000, 3000);
             shooter.selectedWeapon = weaponId;
-            const mX = shooter.body.position.x + 170;
-            const mY = shooter.body.position.y + 36;
+            const mX = shooter.body.position.x + BARREL_LOCAL_X;
+            const mY = shooter.body.position.y + BARREL_LOCAL_Y;
             const startDist = 700 + (i * period) / N; // равномерные 200 фаз на весь период относительного шага
             const target = placePlayer(world, `t${i}`, mX + startDist, mY);
 
@@ -803,9 +806,11 @@ test('Стрельба из-за укрытия: пули не гаснут о �
     for (const weaponId of ['rifle', 'assaultRifle'] as const) {
         // А) Между центром стрелка и дулом стоит ящик, но дуло уже за его дальней гранью: раньше S откатывался за ближнюю грань.
         const worldA = makeCleanWorld(7);
-        const shooterA = placePlayer(worldA, 'shooter', 3000, 3000); // muzzle y = 3036, x = 3170
-        const boxA = worldA.spawnObject('box', 3100, 3036, 0); // ящик [3036..3164] полностью под стволом, дуло за ним
-        const targetA = placePlayer(worldA, 'target', 3500, 3036);
+        const shooterA = placePlayer(worldA, 'shooter', 3000, 3000);
+        const muzzleA = muzzlePosition(shooterA.body.position.x, shooterA.body.position.y, 0);
+        // Ящик между центром стрелка и дулом, его дальняя грань на 16 px позади дула (дуло уже за ящиком и вне зоны muzzleIgnoreIds).
+        const boxA = worldA.spawnObject('box', muzzleA.x - BOX_HALF - 16, muzzleA.y, 0);
+        const targetA = placePlayer(worldA, 'target', 3500, muzzleA.y);
 
         shooterA.selectedWeapon = weaponId;
         worldA.applyInput(shooterA, baseInput({ seq: 1, trigger: true, aimAngle: 0 }));
@@ -816,8 +821,9 @@ test('Стрельба из-за укрытия: пули не гаснут о �
         // Б) Дуло перекрывает ящик (стрельба «поверх» коробки): пуля игнорирует этот ящик и попадает в цель.
         const worldB = makeCleanWorld(7);
         const shooterB = placePlayer(worldB, 'shooter', 3000, 3000);
-        const boxB = worldB.spawnObject('box', 3150, 3036, 0); // центр ящика ~ у дула
-        const targetB = placePlayer(worldB, 'target', 3600, 3036);
+        const muzzleB = muzzlePosition(shooterB.body.position.x, shooterB.body.position.y, 0);
+        const boxB = worldB.spawnObject('box', muzzleB.x + 10, muzzleB.y, 0); // дуло перекрыто ящиком
+        const targetB = placePlayer(worldB, 'target', 3600, muzzleB.y);
 
         shooterB.selectedWeapon = weaponId;
         worldB.applyInput(shooterB, baseInput({ seq: 1, trigger: true, aimAngle: 0 }));
@@ -831,8 +837,9 @@ test('Стрельба из-за укрытия: пули не гаснут о �
         // В) Пробивающая пуля при перекрытии дула тонкой стеной игнорирует её по ignoreIds (не снимает даже HP стены).
         const worldC = makeCleanWorld(7);
         const shooterC = placePlayer(worldC, 'shooter', 3000, 3000);
-        const wallC = worldC.spawnObject('thinWall', 3170, 3036, 0);
-        const targetC = placePlayer(worldC, 'target', 3600, 3036);
+        const muzzleC = muzzlePosition(shooterC.body.position.x, shooterC.body.position.y, 0);
+        const wallC = worldC.spawnObject('thinWall', muzzleC.x, muzzleC.y, 0); // центр сегмента ровно у дула
+        const targetC = placePlayer(worldC, 'target', 3600, muzzleC.y);
         shooterC.selectedWeapon = 'rifle';
         worldC.applyInput(shooterC, baseInput({ seq: 1, trigger: true, aimAngle: 0 }));
         for (let i = 1; i <= 25; i++) worldC.step(STEP_SECONDS, 100 + i * DT_MS);

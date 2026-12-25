@@ -73,17 +73,17 @@ test('computeExplosionFeedback: d=0 даёт volume=1 и shake=0.008, offscreen 
 
 test('heroFrame: HERO_ORIGIN/HERO_DEAD_ORIGIN, computeHeroOrigin и стабильность мирового якоря', () => {
     const { HERO_ORIGIN, HERO_DEAD_ORIGIN, computeHeroOrigin } = heroFrame;
-    assert.ok(Math.abs(HERO_ORIGIN.x - 0.2) < 1e-15 && HERO_ORIGIN.y === 0.5);
+    assert.ok(Math.abs(HERO_ORIGIN.x - 95 / 212) < 1e-15 && HERO_ORIGIN.y === 0.5);
     assert.deepEqual(computeHeroOrigin(false), HERO_ORIGIN);
     assert.deepEqual(computeHeroOrigin(true), HERO_DEAD_ORIGIN);
 
-    assert.ok(Math.abs(HERO_ORIGIN.x * 212 - 42.4) < 1e-9 && Math.abs(HERO_ORIGIN.y * 152 - 76) < 1e-9);
+    assert.ok(Math.abs(HERO_ORIGIN.x * 212 - 95) < 1e-9 && Math.abs(HERO_ORIGIN.y * 152 - 76) < 1e-9);
     assert.ok(Math.abs(HERO_DEAD_ORIGIN.x * 256 - 46) < 1e-9 && Math.abs(HERO_DEAD_ORIGIN.y * 187 - 89) < 1e-9);
 
     // Мировая точка якоря (пиксель тела на спрайте) совпадает с (spriteX, spriteY) в обоих кадрах.
     const spritePos = { x: 777, y: 888 };
     const aliveAnchorWorld = {
-        x: spritePos.x + (42.4 - HERO_ORIGIN.x * 212),
+        x: spritePos.x + (95 - HERO_ORIGIN.x * 212),
         y: spritePos.y + (76 - HERO_ORIGIN.y * 152)
     };
     const deadAnchorWorld = {
@@ -94,7 +94,7 @@ test('heroFrame: HERO_ORIGIN/HERO_DEAD_ORIGIN, computeHeroOrigin и стабил
     assert.ok(Math.hypot(deadAnchorWorld.x - spritePos.x, deadAnchorWorld.y - spritePos.y) < 1e-9);
 
     const custom = computeHeroOrigin(false, { hero: { w: 424, h: 304 }, dead: { w: 512, h: 374 } });
-    assert.ok(Math.abs(custom.x - 0.1) < 1e-12 && Math.abs(custom.y - 0.25) < 1e-12);
+    assert.ok(Math.abs(custom.x - 95 / 424) < 1e-12 && Math.abs(custom.y - 0.25) < 1e-12);
     const customDead = computeHeroOrigin(true, { hero: { w: 424, h: 304 }, dead: { w: 512, h: 374 } });
     assert.ok(Math.abs(customDead.x - 46 / 512) < 1e-12 && Math.abs(customDead.y - 89 / 374) < 1e-12);
 });

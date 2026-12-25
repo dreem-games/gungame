@@ -36,7 +36,8 @@ export const BULLET_RADIUS = 4;
 // Зона игнорирования у дула строго больше свипа BULLET_RADIUS, чтобы граница t=0 не убивала пулю в тик рождения.
 export const MUZZLE_IGNORE_RADIUS = BULLET_RADIUS + 1;
 export const BULLET_TTL_SEC = 3;
-export const BARREL_LOCAL_X = 170;
+// Дуло относительно серверного центра игрока (= центра головы в кадре живого героя): кадр оружия держит дуло в (211, 112) при origin (95, 76).
+export const BARREL_LOCAL_X = 116;
 export const BARREL_LOCAL_Y = 36;
 
 export const WALK_SPEED = 300;

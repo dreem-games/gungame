@@ -83,6 +83,7 @@ function makeController() {
             },
             graphics: () => graphics
         },
+        textures: { exists: () => true },
         events: { once: () => {}, off: () => {} },
         time: { delayedCall: () => ({ remove: () => {} }) }
     };

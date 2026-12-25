@@ -29,6 +29,7 @@ import { InputManager } from '../core/InputManager.ts';
 import { NetworkManager } from '../core/NetworkManager.ts';
 import { computeOverlayState } from '../core/overlay.ts';
 import { pickDeadVariant, pickSkinVariant } from '../player/heroFrame.ts';
+import { createHeroLegSprites } from '../player/heroLegs.ts';
 import { LocalHeroController } from '../player/LocalHeroController.ts';
 import { applyRigPose, computeRigPose } from '../player/rigAnim.ts';
 import { HeroWalkAnimator, slideVelocity } from '../player/walkAnim.ts';
@@ -344,7 +345,15 @@ export class GameScene extends Phaser.Scene {
                 recoil: r.isDead ? 0 : (this.recoilByPlayer.get(r.id) ?? 0)
             });
             applyRigPose(
-                { base: sprite, weapon: rigLayers.weapon, armU: rigLayers.armU, armB: rigLayers.armB },
+                {
+                    base: sprite,
+                    weapon: rigLayers.weapon,
+                    armU: rigLayers.armU,
+                    armB: rigLayers.armB,
+                    gloves: rigLayers.gloves,
+                    legL: rigLayers.legL,
+                    legR: rigLayers.legR
+                },
                 {
                     x: r.x,
                     y: r.y,
@@ -375,9 +384,7 @@ export class GameScene extends Phaser.Scene {
                 this.recoilByPlayer.delete(id);
                 const extra = this.remoteRigLayers.get(id);
                 if (extra) {
-                    extra.weapon.destroy();
-                    extra.armU.destroy();
-                    extra.armB.destroy();
+                    destroyRemoteRigLayers(extra);
                     this.remoteRigLayers.delete(id);
                 }
             }
@@ -420,9 +427,7 @@ export class GameScene extends Phaser.Scene {
         this.localWalkAnim.reset();
         this.remoteWalkAnims.clear();
         for (const extra of this.remoteRigLayers.values()) {
-            extra.weapon.destroy();
-            extra.armU.destroy();
-            extra.armB.destroy();
+            destroyRemoteRigLayers(extra);
         }
         this.remoteRigLayers.clear();
         this.remoteWeaponIds.clear();
@@ -437,6 +442,9 @@ type RemoteRigLayers = {
     weapon: Phaser.GameObjects.Sprite;
     armU: Phaser.GameObjects.Sprite;
     armB: Phaser.GameObjects.Sprite;
+    gloves: Phaser.GameObjects.Sprite;
+    legL: Phaser.GameObjects.Sprite;
+    legR: Phaser.GameObjects.Sprite;
 };
 
 function createRemoteRigLayers(scene: Phaser.Scene, x: number, y: number): RemoteRigLayers {
@@ -455,5 +463,20 @@ function createRemoteRigLayers(scene: Phaser.Scene, x: number, y: number): Remot
         .setDepth(DEPTHS.heroArm)
         .setName('heroArm')
         .setVisible(false);
-    return { weapon, armU, armB };
+    const gloves = scene.add
+        .sprite(x, y, 'hero', 'hero_gloves')
+        .setDepth(DEPTHS.heroGlove)
+        .setName('heroGloves')
+        .setVisible(false);
+    const [legL, legR] = createHeroLegSprites(scene, x, y, 'heroLeg');
+    return { weapon, armU, armB, gloves, legL, legR };
+}
+
+function destroyRemoteRigLayers(extra: RemoteRigLayers): void {
+    extra.weapon.destroy();
+    extra.armU.destroy();
+    extra.armB.destroy();
+    extra.gloves.destroy();
+    extra.legL.destroy();
+    extra.legR.destroy();
 }

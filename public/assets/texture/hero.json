@@ -120,7 +120,7 @@
         "h": 152
       }
     },
-    "weapon_rifle": {
+    "hero_gloves": {
       "frame": {
         "x": 1818,
         "y": 384,
@@ -140,7 +140,7 @@
         "h": 152
       }
     },
-    "weapon_assaultRifle": {
+    "hero_gloves_m": {
       "frame": {
         "x": 2,
         "y": 575,
@@ -160,9 +160,49 @@
         "h": 152
       }
     },
-    "weapon_shotgun": {
+    "weapon_rifle": {
       "frame": {
         "x": 218,
+        "y": 575,
+        "w": 212,
+        "h": 152
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 212,
+        "h": 152
+      },
+      "sourceSize": {
+        "w": 212,
+        "h": 152
+      }
+    },
+    "weapon_assaultRifle": {
+      "frame": {
+        "x": 434,
+        "y": 575,
+        "w": 212,
+        "h": 152
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 212,
+        "h": 152
+      },
+      "sourceSize": {
+        "w": 212,
+        "h": 152
+      }
+    },
+    "weapon_shotgun": {
+      "frame": {
+        "x": 650,
         "y": 575,
         "w": 212,
         "h": 152

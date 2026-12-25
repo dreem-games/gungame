@@ -37,8 +37,8 @@ function makeSprite(name = 'hero'): FakeSprite {
     return s;
 }
 
-test('атлас hero.json содержит ровно 25 кадров рига: базы, 4 руки, 3 оружия и 16 смертей с точными размерами', () => {
-    const { DEAD_FRAMES, DEAD_FRAMES_MASKED, heroArmFrames, weaponFrameKey } = heroFrame;
+test('атлас hero.json содержит ровно 27 кадров рига: базы, 4 рукава, 2 перчатки, 3 оружия и 16 смертей с точными размерами', () => {
+    const { DEAD_FRAMES, DEAD_FRAMES_MASKED, heroArmFrames, heroGloveFrameKey, weaponFrameKey } = heroFrame;
     const json = JSON.parse(
         readFileSync(new URL('../../../public/assets/texture/hero.json', import.meta.url), 'utf8')
     ) as { frames: Record<string, { frame: { x: number; y: number; w: number; h: number } }> };
@@ -50,12 +50,14 @@ test('атлас hero.json содержит ровно 25 кадров рига:
         heroArmFrames(0).armB,
         heroArmFrames(1).armU,
         heroArmFrames(1).armB,
+        heroGloveFrameKey(0),
+        heroGloveFrameKey(1),
         ...WEAPON_IDS.map((id) => weaponFrameKey(id))
     ];
     const deadFrames = [...DEAD_FRAMES, ...DEAD_FRAMES_MASKED];
     const allExpected = [...livingFrames, ...deadFrames];
-    assert.equal(allExpected.length, 25);
-    assert.equal(new Set(allExpected).size, 25, 'все 25 имён кадров уникальны');
+    assert.equal(allExpected.length, 27);
+    assert.equal(new Set(allExpected).size, 27, 'все 27 имён кадров уникальны');
     assert.deepEqual(
         new Set(Object.keys(json.frames)),
         new Set(allExpected),

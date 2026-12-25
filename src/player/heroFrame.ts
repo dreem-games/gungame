@@ -4,7 +4,9 @@ export type FrameSize = { w: number; h: number };
 export type HeroFrameSizes = { hero: FrameSize; dead: FrameSize };
 
 const DEFAULT_SIZES: HeroFrameSizes = { hero: { w: 212, h: 152 }, dead: { w: 256, h: 187 } };
-export const HERO_ANCHOR_PX = { x: 42.4, y: 76 };
+// Центр купола шлема/балаклавы в кадре 212x152: origin живого спрайта = центр головы, он же ставится в серверную позицию pos,
+// поэтому герой вращается вокруг головы без орбиты рюкзака, а дуло (211, 112) лежит на (BARREL_LOCAL_X, BARREL_LOCAL_Y) от origin.
+export const HERO_ANCHOR_PX = { x: 95, y: 76 };
 const HERO_DEAD_ANCHOR_PX = { x: 46, y: 89 };
 
 export const DEAD_FRAME_COUNT = 8;
@@ -47,6 +49,10 @@ export function heroArmFrames(skinVariant: number): { armU: string; armB: string
     return skinVariant === 1
         ? { armU: 'hero_arm_u_m', armB: 'hero_arm_b_m' }
         : { armU: 'hero_arm_u', armB: 'hero_arm_b' };
+}
+
+export function heroGloveFrameKey(skinVariant: number): string {
+    return skinVariant === 1 ? 'hero_gloves_m' : 'hero_gloves';
 }
 
 export const HERO_ORIGIN = { x: HERO_ANCHOR_PX.x / DEFAULT_SIZES.hero.w, y: HERO_ANCHOR_PX.y / DEFAULT_SIZES.hero.h };

@@ -51,7 +51,7 @@ hero_arm_b_m
   offset: 0, 0
   index: -1
 
-weapon_rifle
+hero_gloves
   rotate: false
   xy: 1818, 384
   size: 212, 152
@@ -59,7 +59,7 @@ weapon_rifle
   offset: 0, 0
   index: -1
 
-weapon_assaultRifle
+hero_gloves_m
   rotate: false
   xy: 2, 575
   size: 212, 152
@@ -67,9 +67,25 @@ weapon_assaultRifle
   offset: 0, 0
   index: -1
 
-weapon_shotgun
+weapon_rifle
   rotate: false
   xy: 218, 575
+  size: 212, 152
+  orig: 212, 152
+  offset: 0, 0
+  index: -1
+
+weapon_assaultRifle
+  rotate: false
+  xy: 434, 575
+  size: 212, 152
+  orig: 212, 152
+  offset: 0, 0
+  index: -1
+
+weapon_shotgun
+  rotate: false
+  xy: 650, 575
   size: 212, 152
   orig: 212, 152
   offset: 0, 0

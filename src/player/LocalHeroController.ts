@@ -8,6 +8,7 @@ import type { WeaponId } from '../../shared/weapons.ts';
 import { DEPTHS } from '../view/depths.ts';
 
 import { HERO_ORIGIN } from './heroFrame.ts';
+import { createHeroLegSprites } from './heroLegs.ts';
 import { LocalHeroPredictor } from './predictor.ts';
 import { applyRigPose, IDLE_RIG_POSE } from './rigAnim.ts';
 import type { RigPose } from './rigAnim.ts';
@@ -24,6 +25,9 @@ export class LocalHeroController {
     readonly weaponSprite: Phaser.GameObjects.Sprite;
     readonly armU: Phaser.GameObjects.Sprite;
     readonly armB: Phaser.GameObjects.Sprite;
+    readonly gloves: Phaser.GameObjects.Sprite;
+    readonly legL: Phaser.GameObjects.Sprite;
+    readonly legR: Phaser.GameObjects.Sprite;
     readonly laser: Phaser.GameObjects.Graphics;
     readonly predictor = new LocalHeroPredictor();
     damageFlashCount = 0;
@@ -46,6 +50,14 @@ export class LocalHeroController {
             .setOrigin(HERO_ORIGIN.x, HERO_ORIGIN.y);
         this.armU = scene.add.sprite(x, y, 'hero', 'hero_arm_u').setDepth(DEPTHS.heroArm).setName('heroArm');
         this.armB = scene.add.sprite(x, y, 'hero', 'hero_arm_b').setDepth(DEPTHS.heroArm).setName('heroArm');
+        this.gloves = scene.add
+            .sprite(x, y, 'hero', 'hero_gloves')
+            .setDepth(DEPTHS.heroGlove)
+            .setName('heroGloves')
+            .setOrigin(HERO_ORIGIN.x, HERO_ORIGIN.y);
+        const [legL, legR] = createHeroLegSprites(scene, x, y, 'localHeroLeg');
+        this.legL = legL;
+        this.legR = legR;
         this.predictor.snapTo(x, y);
         this.laser = scene.add.graphics().setDepth(DEPTHS.laser);
         scene.events.once(Phaser.Scenes.Events.SHUTDOWN, this.destroy, this);
@@ -78,11 +90,11 @@ export class LocalHeroController {
     flashDamage(): void {
         if (this.destroyed) return;
         this.damageFlashCount += 1;
-        for (const part of [this.sprite, this.armU, this.armB]) if (part.visible) part.setTint(0xff3333);
+        for (const part of [this.sprite, this.armU, this.armB, this.gloves]) if (part.visible) part.setTint(0xff3333);
         this.damageTimer?.remove(false);
         this.damageTimer = this.scene.time.delayedCall(90, () => {
             if (this.destroyed) return;
-            for (const part of [this.sprite, this.armU, this.armB]) if (part.active) part.clearTint();
+            for (const part of [this.sprite, this.armU, this.armB, this.gloves]) if (part.active) part.clearTint();
         });
     }
 
@@ -101,7 +113,15 @@ export class LocalHeroController {
                 : this.predictor.renderAngle;
         const pose = frameOpts.rigPose ?? IDLE_RIG_POSE;
         applyRigPose(
-            { base: this.sprite, weapon: this.weaponSprite, armU: this.armU, armB: this.armB },
+            {
+                base: this.sprite,
+                weapon: this.weaponSprite,
+                armU: this.armU,
+                armB: this.armB,
+                gloves: this.gloves,
+                legL: this.legL,
+                legR: this.legR
+            },
             {
                 x: pos.x,
                 y: pos.y,
@@ -136,5 +156,8 @@ export class LocalHeroController {
         if (this.weaponSprite.active) this.weaponSprite.destroy();
         if (this.armU.active) this.armU.destroy();
         if (this.armB.active) this.armB.destroy();
+        if (this.gloves.active) this.gloves.destroy();
+        if (this.legL.active) this.legL.destroy();
+        if (this.legR.active) this.legR.destroy();
     }
 }

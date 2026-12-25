@@ -99,6 +99,7 @@ function makeController(px: number, py: number, angle: number) {
             sprite: (_x: number, _y: number, _key: string, frame: string) => makeSpriteMock(frame),
             graphics: () => graphics
         },
+        textures: { exists: () => true },
         events: { once: () => {} },
         time: { delayedCall: () => ({ remove: () => {} }) }
     };

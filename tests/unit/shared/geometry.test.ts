@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+    BARREL_LOCAL_X,
+    BARREL_LOCAL_Y,
     BARREL_RADIUS,
     BULLET_RADIUS,
     MUZZLE_IGNORE_RADIUS,
@@ -162,7 +164,7 @@ test('laserEndpoint с muzzleIgnoreIds: лазер из дула проходи�
     const farBox = makeBoxShape('box-far', 2600, 1000, 64, 64, 0);
     const shapes = [box, farBox];
 
-    // angle = 0: muzzle = (px + 170, py + 36). Ставим дуло на 4 px внутрь ближней грани ящика (x = 1936 + 4).
+    // angle = 0: смещение дула берётся из muzzlePosition(0, 0, angle). Ставим дуло на 4 px внутрь ближней грани ящика (x = 1936 + 4).
     const angle = 0;
     const mRef = muzzlePosition(0, 0, angle);
     const m = { x: 1940, y: 1000 };
@@ -264,10 +266,12 @@ test('resolveCircle: выталкивание из box, круга, углов �
     }
 });
 
-test('muzzlePosition: локальная точка (170, 36), инвариант радиуса и поворота на +π/2', () => {
+test('muzzlePosition: локальная точка (BARREL_LOCAL_X, BARREL_LOCAL_Y) = (116, 36), инвариант радиуса и поворота на +π/2', () => {
+    assert.equal(BARREL_LOCAL_X, 116);
+    assert.equal(BARREL_LOCAL_Y, 36);
     const p0 = muzzlePosition(100, 200, 0);
-    assert.deepEqual(p0, { x: 270, y: 236 });
-    const radius = Math.hypot(170, 36);
+    assert.deepEqual(p0, { x: 100 + BARREL_LOCAL_X, y: 200 + BARREL_LOCAL_Y });
+    const radius = Math.hypot(BARREL_LOCAL_X, BARREL_LOCAL_Y);
     for (let k = 0; k < 64; k++) {
         const angle = -Math.PI + (k * 2 * Math.PI) / 64;
         const m = muzzlePosition(100, 200, angle);
