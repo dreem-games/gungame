@@ -903,13 +903,17 @@ test('15. Урон, единый источник HP, смерть и респа
                 deadLegsVisible: gs
                     ? gs.children.list.filter((c) => c.name === 'localHeroLeg' && 'visible' in c && c.visible === true)
                           .length
-                    : -1
+                    : -1,
+                torsoScaleX: gs ? gs.localHero.sprite.scaleX : -1,
+                torsoScaleY: gs ? gs.localHero.sprite.scaleY : -1
             };
         }, p2Id);
         const dmgSummary = await readPlayerDamagedSummary(page2, p2Id);
         expect(dmgSummary.count).toBeGreaterThan(0);
         expect(flashInfo.damageFlashCount).toBeGreaterThan(0);
         expect(flashInfo.deadLegsVisible, 'У погибшего своего героя векторные ноги скрыты').toBe(0);
+        expect(flashInfo.torsoScaleX, 'Труп своего героя не дышит: scaleX = 1').toBe(1);
+        expect(flashInfo.torsoScaleY, 'Труп своего героя не дышит: scaleY = 1').toBe(1);
         expect(Math.abs(flashInfo.damageFlashCount - flashInfo.dmgEvents)).toBeLessThanOrEqual(2);
 
         const seqBefore = afterEarly.teleportSeq;

@@ -30,6 +30,7 @@ import { NetworkManager } from '../core/NetworkManager.ts';
 import { computeOverlayState } from '../core/overlay.ts';
 import { setHeroFrame } from '../player/heroFrame.ts';
 import { createHeroLegs, type HeroLegs, legMoveVelocity } from '../player/heroLegs.ts';
+import { IdleBreath } from '../player/idleBreath.ts';
 import { LocalHeroController } from '../player/LocalHeroController.ts';
 import { playServerEventsFeedback } from '../view/effects.ts';
 import { EffectsManager } from '../view/effectsManager.ts';
@@ -47,10 +48,11 @@ export class GameScene extends Phaser.Scene {
 
     readonly remoteSprites = new Map<string, Phaser.GameObjects.Sprite>();
     private localLegs: HeroLegs | null = null;
+    private localBreath = new IdleBreath();
     private readonly remoteLegs = new Map<string, HeroLegs>();
     private readonly prevMap = new Map<
         string,
-        { x: number; y: number; teleportSeq: number; amp: number; phase: number }
+        { x: number; y: number; teleportSeq: number; amp: number; phase: number; breath: IdleBreath }
     >();
     private readonly localPrev = { x: 0, y: 0, teleportSeq: -1, amp: 0, phase: 0 };
     private unsubscribeUiReady: (() => void) | null = null;
@@ -74,6 +76,7 @@ export class GameScene extends Phaser.Scene {
         this.lastOverlay = { text: '', visible: false };
         this.remoteSprites.clear();
         this.prevMap.clear();
+        this.localBreath = new IdleBreath();
         this.localPrev.teleportSeq = -1;
         this.localPrev.amp = 0;
         this.inputAccumMs = 0;
@@ -206,6 +209,12 @@ export class GameScene extends Phaser.Scene {
         lp.amp += ((enabled && speed > WALK_SPEED * 0.5 ? 0.025 : 0) - lp.amp) * Math.min(1, dtSec * 12);
         if (!enabled || dtSec <= 0 || lp.amp < 0.001) lp.amp = 0;
         if (lp.amp > 0) sp.setRotation(heroAngle + lp.amp * Math.sin(lp.phase));
+        const breathState = self?.isDead
+            ? 'dead'
+            : !enabled || Math.hypot(legVel.vx, legVel.vy) > WALK_SPEED * 0.1
+              ? 'move'
+              : 'idle';
+        sp.setScale(this.localBreath.update(dtSec, breathState));
         this.objectViewSync.sync(this.network.getVisibleObjects(), this.network.getSnapshotAgeMs());
         this.effects?.update(delta);
         this.syncRemotePlayers(delta);
@@ -282,7 +291,7 @@ export class GameScene extends Phaser.Scene {
             let sy = r.y;
             let prev = this.prevMap.get(r.id);
             if (!prev) {
-                prev = { x: r.x, y: r.y, teleportSeq: r.teleportSeq, amp: 0, phase: 0 };
+                prev = { x: r.x, y: r.y, teleportSeq: r.teleportSeq, amp: 0, phase: 0, breath: new IdleBreath() };
                 this.prevMap.set(r.id, prev);
             } else {
                 if (dtSec > 0 && !r.isDead && prev.teleportSeq === r.teleportSeq) {
@@ -317,6 +326,7 @@ export class GameScene extends Phaser.Scene {
                 .setRotation(r.rotation + wobble)
                 .setAlpha(1);
             setHeroFrame(sprite, r.isDead);
+            sprite.setScale(prev.breath.update(dtSec, r.isDead ? 'dead' : speed > WALK_SPEED * 0.1 ? 'move' : 'idle'));
             if (speed > RUN_SPEED + 100) {
                 for (let k = 2; k >= 0; k--) {
                     const t = k * 0.5;
