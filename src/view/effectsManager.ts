@@ -185,7 +185,7 @@ const P_SHELL: FxPreset = {
 const P_MUZZLE_GLOW: FxPreset = {
     ...P_GLOW,
     tint: 0xffb866,
-    alpha: 0.85,
+    alpha: 0.45,
     fadeIn: 0,
     fadeOut: 0.065,
     grow: 1.2
@@ -429,7 +429,7 @@ export class EffectsManager {
                 0.35 + rng() * 0.3
             );
         }
-        this.emit(P_MUZZLE_GLOW, x, y, 48 + WEAPONS[weaponId].flashRadius * 0.2, angle, 0, 0.08);
+        this.emit(P_MUZZLE_GLOW, x, y, 40 + WEAPONS[weaponId].flashRadius * 0.14, angle, 0, 0.09);
         const flight = angle - Math.PI / 2 + (rng() * 0.5 - 0.25);
         this.emit(P_SHELL, x - ca * 60, y - sa * 60, 17, flight, 130 + rng() * 110, 3 + rng());
     }

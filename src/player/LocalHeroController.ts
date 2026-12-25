@@ -59,20 +59,31 @@ export class LocalHeroController {
         });
     }
 
-    updateVisual(enabled: boolean, isDead: boolean, colliders: readonly ColliderShape[], showLaser: boolean): void {
+    updateVisual(
+        enabled: boolean,
+        isDead: boolean,
+        colliders: readonly ColliderShape[],
+        showLaser: boolean,
+        deadRotation?: number
+    ): number {
         const pos = this.predictor.visual();
-        this.sprite.setPosition(pos.x, pos.y).setRotation(this.predictor.renderAngle);
+        const angle =
+            isDead && deadRotation !== undefined && Number.isFinite(deadRotation)
+                ? deadRotation
+                : this.predictor.renderAngle;
+        this.sprite.setPosition(pos.x, pos.y).setRotation(angle);
         setHeroFrame(this.sprite, isDead);
 
         this.laser.clear();
         if (!enabled || isDead || !showLaser) {
             this.laser.setVisible(false);
-            return;
+            return angle;
         }
         const m = muzzlePosition(pos.x, pos.y, this.predictor.renderAngle);
         const end = laserEndpoint(m.x, m.y, this.predictor.renderAngle, 2400, colliders, muzzleIgnoreIds(m, colliders));
         this.laser.lineStyle(2, 0xff4444, 0.45).beginPath().moveTo(m.x, m.y).lineTo(end.x, end.y).strokePath();
         this.laser.setVisible(true);
+        return angle;
     }
 
     destroy(): void {

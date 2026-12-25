@@ -6,9 +6,19 @@ import type { ColliderShape } from '../../shared/geometry.ts';
 const FLASH_KEYS = ['flash_0', 'flash_1', 'flash_2', 'flash_3'] as const;
 const SIZE = 512;
 const HALF = SIZE / 2;
-const HALF_ANGLE = Math.PI / 4;
+const RAY_SPREAD = 0.78;
+const CONE_SPREAD = 0.62;
 const RAYS = 25;
-const FADE_MS = 150;
+const FADE_MS = 135;
+const CONE_STOPS: ReadonlyArray<readonly [number, number]> = [
+    [0, 0],
+    [0.2, 0.16],
+    [0.35, 0.58],
+    [0.5, 1],
+    [0.65, 0.58],
+    [0.8, 0.16],
+    [1, 0]
+];
 
 type FlashSlot = {
     texture: Phaser.Textures.CanvasTexture;
@@ -40,6 +50,7 @@ export class FlashManager {
                 .setOrigin(0.5, 0.5)
                 .setName('muzzleFlash')
                 .setDepth(10)
+                .setBlendMode('ADD')
                 .setVisible(false);
             this.slots.push({ texture, ctx: texture.context, sprite, dirty: false });
         }
@@ -64,35 +75,51 @@ export class FlashManager {
         ctx.beginPath();
         ctx.moveTo(HALF, HALF);
         for (let i = 0; i < RAYS; i++) {
-            const rayAngle = angle - HALF_ANGLE + (2 * HALF_ANGLE * i) / (RAYS - 1);
+            const rayAngle = angle - RAY_SPREAD + (2 * RAY_SPREAD * i) / (RAYS - 1);
             const hit = castRay(x, y, Math.cos(rayAngle), Math.sin(rayAngle), radius, occluders, 0);
             ctx.lineTo(HALF + (hit.x - x) * scale, HALF + (hit.y - y) * scale);
         }
         ctx.closePath();
         ctx.clip();
 
-        const gradient = ctx.createRadialGradient(HALF, HALF, 0, HALF, HALF, HALF);
-        gradient.addColorStop(0, 'rgba(255, 240, 180, 0.95)');
-        gradient.addColorStop(0.2, 'rgba(255, 180, 70, 0.8)');
-        gradient.addColorStop(0.55, 'rgba(255, 90, 20, 0.4)');
-        gradient.addColorStop(1, 'rgba(255, 40, 0, 0)');
-        ctx.fillStyle = gradient;
+        const glow = ctx.createRadialGradient(HALF, HALF, 0, HALF, HALF, HALF);
+        glow.addColorStop(0, 'rgba(255, 246, 214, 0.95)');
+        glow.addColorStop(0.2, 'rgba(255, 208, 120, 0.72)');
+        glow.addColorStop(0.42, 'rgba(255, 156, 58, 0.3)');
+        glow.addColorStop(0.62, 'rgba(255, 112, 32, 0)');
+        glow.addColorStop(1, 'rgba(255, 112, 32, 0)');
+        ctx.fillStyle = glow;
+        ctx.fillRect(0, 0, SIZE, SIZE);
+        ctx.restore();
+
+        // Мягкая коническая огибающая: гасит свет до 0 задолго до границ ray-полигона (HALF_ANGLE), оставляя тени стен.
+        ctx.save();
+        ctx.globalCompositeOperation = 'destination-in';
+        const cone = ctx.createConicGradient(angle - CONE_SPREAD, HALF, HALF);
+        const coneEnd = CONE_SPREAD / Math.PI;
+        for (const [t, a] of CONE_STOPS) cone.addColorStop(t * coneEnd, `rgba(0, 0, 0, ${a})`);
+        cone.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = cone;
         ctx.fillRect(0, 0, SIZE, SIZE);
         ctx.restore();
 
         this.scheduleRefresh(slot);
         this.scene.tweens.killTweensOf(slot.sprite);
+        const baseScale = (radius * 2) / SIZE;
         slot.sprite
             .setPosition(x, y)
             .setRotation(0)
-            .setDisplaySize(radius * 2, radius * 2)
-            .setAlpha(1)
+            .setScale(baseScale * 0.88)
+            .setAlpha(0.9)
             .setVisible(true)
             .setActive(true);
         this.scene.tweens.add({
             targets: slot.sprite,
             alpha: 0,
+            scaleX: baseScale * 1.06,
+            scaleY: baseScale * 1.06,
             duration: FADE_MS,
+            ease: 'Cubic.easeOut',
             onComplete: () => {
                 if (!this.destroyed) slot.sprite.setVisible(false).setActive(false);
             }

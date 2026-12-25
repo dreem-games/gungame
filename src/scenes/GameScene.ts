@@ -155,7 +155,13 @@ export class GameScene extends Phaser.Scene {
             });
         }
 
-        this.localHero.updateVisual(enabled, Boolean(self?.isDead), this.colliders, true);
+        const heroAngle = this.localHero.updateVisual(
+            enabled,
+            Boolean(self?.isDead),
+            this.colliders,
+            true,
+            self?.rotation
+        );
         const lp = this.localPrev;
         const sp = this.localHero.sprite;
         const dtSec = delta > 0 && delta <= 250 ? delta / 1000 : 0;
@@ -179,7 +185,7 @@ export class GameScene extends Phaser.Scene {
         lp.phase += speed * dtSec * 0.05;
         lp.amp += ((enabled && speed > WALK_SPEED * 0.5 ? 0.025 : 0) - lp.amp) * Math.min(1, dtSec * 12);
         if (!enabled || dtSec <= 0 || lp.amp < 0.001) lp.amp = 0;
-        if (lp.amp > 0) sp.setRotation(this.localHero.predictor.renderAngle + lp.amp * Math.sin(lp.phase));
+        if (lp.amp > 0) sp.setRotation(heroAngle + lp.amp * Math.sin(lp.phase));
         this.objectViewSync.sync(this.network.getVisibleObjects(), this.network.getSnapshotAgeMs());
         this.effects?.update(delta);
         this.syncRemotePlayers(delta);
