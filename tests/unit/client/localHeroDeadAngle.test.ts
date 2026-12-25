@@ -11,6 +11,51 @@ const { LocalHeroController } = await loadSrcModule<typeof import('../../../src/
     'src/player/LocalHeroController.ts'
 );
 
+const makeSpriteMock = (initialFrame: string) => {
+    const s = {
+        active: true,
+        visible: true,
+        scaleX: 1,
+        scaleY: 1,
+        x: 0,
+        y: 0,
+        rotation: 0,
+        frame: { name: initialFrame },
+        originX: 0.2,
+        originY: 0.5,
+        setFrame(name: string) {
+            s.frame = { name };
+            return s;
+        },
+        setOrigin(x: number, y: number) {
+            s.originX = x;
+            s.originY = y;
+            return s;
+        },
+        setPosition(x: number, y: number) {
+            s.x = x;
+            s.y = y;
+            return s;
+        },
+        setRotation(r: number) {
+            s.rotation = r;
+            return s;
+        },
+        setVisible(v: boolean) {
+            s.visible = v;
+            return s;
+        },
+        setTint: () => s,
+        clearTint: () => s,
+        setDepth: () => s,
+        setName: () => s,
+        destroy() {
+            s.active = false;
+        }
+    };
+    return s;
+};
+
 function makeController() {
     let laserVisible = false;
     const graphics = {
@@ -28,42 +73,16 @@ function makeController() {
         setDepth: () => graphics,
         destroy() {}
     };
-    const sprite = {
-        active: true,
-        x: 0,
-        y: 0,
-        rotation: 0,
-        frame: { name: 'hero' },
-        originX: 0.2,
-        originY: 0.5,
-        setFrame(name: string) {
-            sprite.frame = { name };
-            return sprite;
-        },
-        setOrigin(x: number, y: number) {
-            sprite.originX = x;
-            sprite.originY = y;
-            return sprite;
-        },
-        setPosition(x: number, y: number) {
-            sprite.x = x;
-            sprite.y = y;
-            return sprite;
-        },
-        setRotation(r: number) {
-            sprite.rotation = r;
-            return sprite;
-        },
-        setTint: () => sprite,
-        clearTint: () => sprite,
-        setDepth: () => sprite,
-        setName: () => sprite,
-        destroy() {
-            sprite.active = false;
-        }
-    };
+    const sprites: Array<ReturnType<typeof makeSpriteMock>> = [];
     const scene = {
-        add: { sprite: () => sprite, graphics: () => graphics },
+        add: {
+            sprite: (_x: number, _y: number, _key: string, frame: string) => {
+                const s = makeSpriteMock(frame);
+                sprites.push(s);
+                return s;
+            },
+            graphics: () => graphics
+        },
         events: { once: () => {}, off: () => {} },
         time: { delayedCall: () => ({ remove: () => {} }) }
     };
@@ -74,20 +93,22 @@ function makeController() {
     );
     return {
         ctrl,
-        sprite,
+        sprite: sprites[0],
+        extraSprites: sprites.slice(1),
         isLaserVisible: () => laserVisible,
         destroy: () => ctrl.destroy()
     };
 }
 
 test('мёртвый свой герой держит серверный deadRotation и кадр hero_dead при вращении renderAngle', () => {
-    const { ctrl, sprite, isLaserVisible, destroy } = makeController();
+    const { ctrl, sprite, extraSprites, isLaserVisible, destroy } = makeController();
     try {
         ctrl.predictor.renderAngle = 1.35;
         ctrl.updateVisual(false, true, [], true, -0.72);
         assert.equal(sprite.rotation, -0.72);
         assert.equal(sprite.frame.name, 'hero_dead');
         assert.equal(isLaserVisible(), false);
+        for (const part of extraSprites) assert.equal(part.visible, false, 'у трупа скрыты плечи и оружие рига');
 
         ctrl.predictor.renderAngle = -2.4;
         ctrl.updateVisual(true, true, [], true, -0.72);
@@ -100,7 +121,7 @@ test('мёртвый свой герой держит серверный deadRot
 });
 
 test('после возрождения угол снова берётся из predictor.renderAngle, а нечисловой deadRotation безопасен', () => {
-    const { ctrl, sprite, isLaserVisible, destroy } = makeController();
+    const { ctrl, sprite, extraSprites, isLaserVisible, destroy } = makeController();
     try {
         ctrl.predictor.renderAngle = 0.4;
         ctrl.updateVisual(false, true, [], true, 2.1);
@@ -111,6 +132,7 @@ test('после возрождения угол снова берётся из 
         assert.equal(sprite.rotation, 1.1);
         assert.equal(sprite.frame.name, 'hero');
         assert.equal(isLaserVisible(), true);
+        for (const part of extraSprites) assert.equal(part.visible, true, 'после респавна слои плеч и оружия видимы');
 
         ctrl.updateVisual(false, true, [], true, Number.NaN);
         assert.ok(Number.isFinite(sprite.rotation));

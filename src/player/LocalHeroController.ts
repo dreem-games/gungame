@@ -3,12 +3,27 @@ import Phaser from 'phaser';
 import { laserEndpoint, muzzleIgnoreIds, muzzlePosition } from '../../shared/geometry.ts';
 import type { ColliderShape } from '../../shared/geometry.ts';
 import type { SelfState } from '../../shared/protocol.ts';
+import { START_WEAPON } from '../../shared/weapons.ts';
+import type { WeaponId } from '../../shared/weapons.ts';
+import { DEPTHS } from '../view/depths.ts';
 
-import { setHeroFrame } from './heroFrame.ts';
+import { HERO_ORIGIN } from './heroFrame.ts';
 import { LocalHeroPredictor } from './predictor.ts';
+import { applyRigPose, IDLE_RIG_POSE } from './rigAnim.ts';
+import type { RigPose } from './rigAnim.ts';
+
+export type LocalRigFrameOptions = {
+    deadVariant?: number;
+    skinVariant?: number;
+    weaponId?: WeaponId;
+    rigPose?: Readonly<RigPose>;
+};
 
 export class LocalHeroController {
     readonly sprite: Phaser.GameObjects.Sprite;
+    readonly weaponSprite: Phaser.GameObjects.Sprite;
+    readonly armU: Phaser.GameObjects.Sprite;
+    readonly armB: Phaser.GameObjects.Sprite;
     readonly laser: Phaser.GameObjects.Graphics;
     readonly predictor = new LocalHeroPredictor();
     damageFlashCount = 0;
@@ -19,9 +34,20 @@ export class LocalHeroController {
 
     constructor(scene: Phaser.Scene, x: number, y: number) {
         this.scene = scene;
-        this.sprite = scene.add.sprite(x, y, 'hero', 'hero').setDepth(2).setName('localHero').setOrigin(0.2, 0.5);
+        this.sprite = scene.add
+            .sprite(x, y, 'hero', 'hero')
+            .setDepth(DEPTHS.heroAndProjectile)
+            .setName('localHero')
+            .setOrigin(HERO_ORIGIN.x, HERO_ORIGIN.y);
+        this.weaponSprite = scene.add
+            .sprite(x, y, 'hero', 'weapon_rifle')
+            .setDepth(DEPTHS.heroWeapon)
+            .setName('heroWeapon')
+            .setOrigin(HERO_ORIGIN.x, HERO_ORIGIN.y);
+        this.armU = scene.add.sprite(x, y, 'hero', 'hero_arm_u').setDepth(DEPTHS.heroArm).setName('heroArm');
+        this.armB = scene.add.sprite(x, y, 'hero', 'hero_arm_b').setDepth(DEPTHS.heroArm).setName('heroArm');
         this.predictor.snapTo(x, y);
-        this.laser = scene.add.graphics().setDepth(3);
+        this.laser = scene.add.graphics().setDepth(DEPTHS.laser);
         scene.events.once(Phaser.Scenes.Events.SHUTDOWN, this.destroy, this);
     }
 
@@ -52,10 +78,11 @@ export class LocalHeroController {
     flashDamage(): void {
         if (this.destroyed) return;
         this.damageFlashCount += 1;
-        this.sprite.setTint(0xff3333);
+        for (const part of [this.sprite, this.armU, this.armB]) if (part.visible) part.setTint(0xff3333);
         this.damageTimer?.remove(false);
         this.damageTimer = this.scene.time.delayedCall(90, () => {
-            if (!this.destroyed) this.sprite.clearTint();
+            if (this.destroyed) return;
+            for (const part of [this.sprite, this.armU, this.armB]) if (part.active) part.clearTint();
         });
     }
 
@@ -64,18 +91,31 @@ export class LocalHeroController {
         isDead: boolean,
         colliders: readonly ColliderShape[],
         showLaser: boolean,
-        deadRotation?: number
+        deadRotation?: number,
+        frameOpts: LocalRigFrameOptions = {}
     ): number {
         const pos = this.predictor.visual();
         const angle =
             isDead && deadRotation !== undefined && Number.isFinite(deadRotation)
                 ? deadRotation
                 : this.predictor.renderAngle;
-        this.sprite.setPosition(pos.x, pos.y).setRotation(angle);
-        setHeroFrame(this.sprite, isDead);
+        const pose = frameOpts.rigPose ?? IDLE_RIG_POSE;
+        applyRigPose(
+            { base: this.sprite, weapon: this.weaponSprite, armU: this.armU, armB: this.armB },
+            {
+                x: pos.x,
+                y: pos.y,
+                angle,
+                isDead,
+                deadVariant: frameOpts.deadVariant,
+                skinVariant: frameOpts.skinVariant ?? 0,
+                weaponId: frameOpts.weaponId ?? START_WEAPON,
+                pose
+            }
+        );
 
         this.laser.clear();
-        if (!enabled || isDead || !showLaser) {
+        if (!enabled || isDead || !showLaser || !pose.laserVisible) {
             this.laser.setVisible(false);
             return angle;
         }
@@ -93,5 +133,8 @@ export class LocalHeroController {
         this.damageTimer = null;
         if (this.laser.active) this.laser.destroy();
         if (this.sprite.active) this.sprite.destroy();
+        if (this.weaponSprite.active) this.weaponSprite.destroy();
+        if (this.armU.active) this.armU.destroy();
+        if (this.armB.active) this.armB.destroy();
     }
 }

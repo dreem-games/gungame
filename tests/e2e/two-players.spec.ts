@@ -1,5 +1,6 @@
 import { castRay, colliderFromState, muzzlePosition } from '../../shared/geometry.ts';
 import { WEAPONS } from '../../shared/weapons.ts';
+import { pickSkinVariant } from '../../src/player/heroFrame.ts';
 import type { GameScene } from '../../src/scenes/GameScene.ts';
 
 import {
@@ -157,7 +158,7 @@ test('6. Чужой выстрел слышен, даёт вспышку и сн
         expect(remoteInfo?.alpha).toBe(1);
         expect(remoteInfo?.isTinted).toBe(false);
         expect(remoteInfo?.tintTopLeft).toBe(0xffffff);
-        expect(remoteInfo?.frameName).toBe('hero');
+        expect(remoteInfo?.frameName).toBe(pickSkinVariant(p1Id) === 1 ? 'hero_m' : 'hero');
 
         await expect
             .poll(

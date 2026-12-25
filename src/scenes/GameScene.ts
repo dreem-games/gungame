@@ -9,13 +9,13 @@ import {
     OIL_SLOW_MULTIPLIER,
     RUN_SPEED,
     SWITCH_DELAY_MS,
-    WALK_SPEED,
     WORLD_SIZE
 } from '../../shared/constants.ts';
 import { colliderFromState } from '../../shared/geometry.ts';
 import type { ColliderShape } from '../../shared/geometry.ts';
 import type { SnapshotMessage } from '../../shared/protocol.ts';
-import { WEAPON_IDS, WEAPONS } from '../../shared/weapons.ts';
+import { START_WEAPON, WEAPON_IDS, WEAPONS } from '../../shared/weapons.ts';
+import type { WeaponId } from '../../shared/weapons.ts';
 import {
     emitHudHealth,
     emitHudProgress,
@@ -28,10 +28,11 @@ import { FlashManager } from '../core/FlashManager.ts';
 import { InputManager } from '../core/InputManager.ts';
 import { NetworkManager } from '../core/NetworkManager.ts';
 import { computeOverlayState } from '../core/overlay.ts';
-import { setHeroFrame } from '../player/heroFrame.ts';
-import { createHeroLegs, type HeroLegs, legMoveVelocity } from '../player/heroLegs.ts';
-import { IdleBreath } from '../player/idleBreath.ts';
+import { pickDeadVariant, pickSkinVariant } from '../player/heroFrame.ts';
 import { LocalHeroController } from '../player/LocalHeroController.ts';
+import { applyRigPose, computeRigPose } from '../player/rigAnim.ts';
+import { HeroWalkAnimator, slideVelocity } from '../player/walkAnim.ts';
+import { DEPTHS } from '../view/depths.ts';
 import { playServerEventsFeedback } from '../view/effects.ts';
 import { EffectsManager } from '../view/effectsManager.ts';
 import { drawArenaBackdrop, ObjectViewSync, type ObjectViewObject } from '../view/objectView.ts';
@@ -47,14 +48,13 @@ export class GameScene extends Phaser.Scene {
     effects!: EffectsManager;
 
     readonly remoteSprites = new Map<string, Phaser.GameObjects.Sprite>();
-    private localLegs: HeroLegs | null = null;
-    private localBreath = new IdleBreath();
-    private readonly remoteLegs = new Map<string, HeroLegs>();
-    private readonly prevMap = new Map<
-        string,
-        { x: number; y: number; teleportSeq: number; amp: number; phase: number; breath: IdleBreath }
-    >();
-    private readonly localPrev = { x: 0, y: 0, teleportSeq: -1, amp: 0, phase: 0 };
+    private readonly remoteRigLayers = new Map<string, RemoteRigLayers>();
+    private readonly remoteWeaponIds = new Map<string, WeaponId>();
+    private readonly recoilByPlayer = new Map<string, number>();
+    private localWalkAnim = new HeroWalkAnimator();
+    private readonly remoteWalkAnims = new Map<string, HeroWalkAnimator>();
+    private readonly prevMap = new Map<string, { x: number; y: number; teleportSeq: number }>();
+    private readonly localPrev = { x: 0, y: 0, teleportSeq: -1 };
     private unsubscribeUiReady: (() => void) | null = null;
     private colliders: ColliderShape[] = [];
     private inputAccumMs = 0;
@@ -75,10 +75,11 @@ export class GameScene extends Phaser.Scene {
         this.lastAmmoKey = '';
         this.lastOverlay = { text: '', visible: false };
         this.remoteSprites.clear();
+        this.remoteRigLayers.clear();
+        this.remoteWeaponIds.clear();
+        this.recoilByPlayer.clear();
         this.prevMap.clear();
-        this.localBreath = new IdleBreath();
         this.localPrev.teleportSeq = -1;
-        this.localPrev.amp = 0;
         this.inputAccumMs = 0;
         drawArenaBackdrop(this, WORLD_SIZE);
 
@@ -89,8 +90,8 @@ export class GameScene extends Phaser.Scene {
         if (!this.network) this.network = new NetworkManager({ viewRadius: DEFAULT_VIEW_RADIUS });
 
         this.localHero = new LocalHeroController(this, WORLD_SIZE / 2, WORLD_SIZE / 2);
-        this.clearHeroLegs();
-        this.localLegs = createHeroLegs(this, 'localHeroLeg');
+        this.localWalkAnim.reset();
+        this.remoteWalkAnims.clear();
         this.cameras.main
             .setBounds(0, 0, WORLD_SIZE, WORLD_SIZE)
             .setZoom(0.5)
@@ -163,22 +164,53 @@ export class GameScene extends Phaser.Scene {
             });
         }
 
-        const heroAngle = this.localHero.updateVisual(
-            enabled,
-            Boolean(self?.isDead),
-            this.colliders,
-            true,
-            self?.rotation
-        );
         const lp = this.localPrev;
-        const sp = this.localHero.sprite;
         const dtSec = delta > 0 && delta <= 250 ? delta / 1000 : 0;
         const seq = self?.teleportSeq ?? -1;
+        const isDead = Boolean(self?.isDead);
+        const localPlayerId = self?.id ?? this.network.playerId ?? '';
+        const localDeadVariant = pickDeadVariant(localPlayerId, seq);
         let speed = 0;
         if (enabled && self && dtSec > 0 && lp.teleportSeq === seq) {
             const v = Math.hypot(self.vx, self.vy);
             if (v <= MAX_VFX_SPEED) speed = v;
         }
+        const simPos = this.localHero.predictor.simPos;
+        const moveVel =
+            enabled && self && lp.teleportSeq === seq
+                ? slideVelocity(simPos.x, simPos.y, self.vx, self.vy, dtSec, this.colliders)
+                : { vx: 0, vy: 0 };
+        const walkStep = this.localWalkAnim.update(
+            this.localHero.predictor.renderAngle,
+            moveVel.vx,
+            moveVel.vy,
+            dtSec,
+            isDead,
+            seq
+        );
+        for (const [id, r] of this.recoilByPlayer) {
+            const next = r * Math.exp(-dtSec * 16);
+            if (next < 0.02) this.recoilByPlayer.delete(id);
+            else this.recoilByPlayer.set(id, next);
+        }
+        const weaponId = self?.weaponId ?? START_WEAPON;
+        const rigPose = computeRigPose({
+            gait: walkStep.gait,
+            phase: walkStep.phase,
+            speedNorm: walkStep.speedNorm,
+            isDead,
+            weaponId,
+            reloadRemainingMs: enabled && self ? self.reloadRemainingMs : 0,
+            switchRemainingMs: enabled && self ? self.switchRemainingMs : 0,
+            recoil: this.recoilByPlayer.get(localPlayerId) ?? 0
+        });
+        this.localHero.updateVisual(enabled, isDead, this.colliders, true, self?.rotation, {
+            deadVariant: localDeadVariant,
+            skinVariant: pickSkinVariant(localPlayerId),
+            weaponId,
+            rigPose
+        });
+        const sp = this.localHero.sprite;
         if (speed > RUN_SPEED + 100) {
             for (let k = 2; k >= 0; k--) {
                 const t = k * 0.5;
@@ -187,34 +219,9 @@ export class GameScene extends Phaser.Scene {
         } else {
             this.effects?.spawnHeroTrail(lp.x, lp.y, speed);
         }
-        const simPos = this.localHero.predictor.simPos;
-        const legVel =
-            enabled && self && lp.teleportSeq === seq
-                ? legMoveVelocity(simPos.x, simPos.y, self.vx, self.vy, dtSec, this.colliders)
-                : { vx: 0, vy: 0 };
-        this.localLegs?.update(
-            sp.x,
-            sp.y,
-            this.localHero.predictor.renderAngle,
-            legVel.vx,
-            legVel.vy,
-            dtSec,
-            Boolean(self?.isDead),
-            seq
-        );
         lp.x = sp.x;
         lp.y = sp.y;
         lp.teleportSeq = seq;
-        lp.phase += speed * dtSec * 0.05;
-        lp.amp += ((enabled && speed > WALK_SPEED * 0.5 ? 0.025 : 0) - lp.amp) * Math.min(1, dtSec * 12);
-        if (!enabled || dtSec <= 0 || lp.amp < 0.001) lp.amp = 0;
-        if (lp.amp > 0) sp.setRotation(heroAngle + lp.amp * Math.sin(lp.phase));
-        const breathState = self?.isDead
-            ? 'dead'
-            : !enabled || Math.hypot(legVel.vx, legVel.vy) > WALK_SPEED * 0.1
-              ? 'move'
-              : 'idle';
-        sp.setScale(this.localBreath.update(dtSec, breathState));
         this.objectViewSync.sync(this.network.getVisibleObjects(), this.network.getSnapshotAgeMs());
         this.effects?.update(delta);
         this.syncRemotePlayers(delta);
@@ -229,6 +236,12 @@ export class GameScene extends Phaser.Scene {
         }
         this.localHero.applyServerState(self, this.network.getSnapshotServerAgeMs());
         this.inputManager.syncWeaponId(self.weaponId);
+        for (const ev of msg.events) {
+            if (ev.type === 'playerShot') {
+                this.recoilByPlayer.set(ev.playerId, 1);
+                this.remoteWeaponIds.set(ev.playerId, ev.weaponId);
+            }
+        }
         const nextColliders: ColliderShape[] = [];
         for (const o of this.network.objects.values()) {
             const c = colliderFromState(o);
@@ -281,17 +294,22 @@ export class GameScene extends Phaser.Scene {
             seen.add(r.id);
             let sprite = this.remoteSprites.get(r.id);
             if (!sprite) {
-                sprite = this.add.sprite(r.x, r.y, 'hero', 'hero').setDepth(2).setAlpha(1);
+                sprite = this.add.sprite(r.x, r.y, 'hero', 'hero').setDepth(DEPTHS.heroAndProjectile).setAlpha(1);
                 this.remoteSprites.set(r.id, sprite);
             }
+            let rigLayers = this.remoteRigLayers.get(r.id);
+            if (!rigLayers) {
+                rigLayers = createRemoteRigLayers(this, r.x, r.y);
+                this.remoteRigLayers.set(r.id, rigLayers);
+            }
             let speed = 0;
-            let legVx = 0;
-            let legVy = 0;
+            let moveVx = 0;
+            let moveVy = 0;
             let sx = r.x;
             let sy = r.y;
             let prev = this.prevMap.get(r.id);
             if (!prev) {
-                prev = { x: r.x, y: r.y, teleportSeq: r.teleportSeq, amp: 0, phase: 0, breath: new IdleBreath() };
+                prev = { x: r.x, y: r.y, teleportSeq: r.teleportSeq };
                 this.prevMap.set(r.id, prev);
             } else {
                 if (dtSec > 0 && !r.isDead && prev.teleportSeq === r.teleportSeq) {
@@ -300,33 +318,44 @@ export class GameScene extends Phaser.Scene {
                     const v = Math.hypot(dx, dy) / dtSec;
                     if (v <= MAX_VFX_SPEED) {
                         speed = v;
-                        legVx = dx / dtSec;
-                        legVy = dy / dtSec;
+                        moveVx = dx / dtSec;
+                        moveVy = dy / dtSec;
                         sx = prev.x;
                         sy = prev.y;
                     }
                 }
             }
-            let legs = this.remoteLegs.get(r.id);
-            if (!legs) {
-                legs = createHeroLegs(this);
-                this.remoteLegs.set(r.id, legs);
+            let walkAnim = this.remoteWalkAnims.get(r.id);
+            if (!walkAnim) {
+                walkAnim = new HeroWalkAnimator();
+                this.remoteWalkAnims.set(r.id, walkAnim);
             }
-            legs.update(r.x, r.y, r.rotation, legVx, legVy, dtSec, r.isDead, r.teleportSeq);
-            if (r.isDead || dtSec <= 0) prev.amp = 0;
-            else prev.amp += ((speed > WALK_SPEED * 0.5 ? 0.03 : 0) - prev.amp) * Math.min(1, dtSec * 12);
-            if (prev.amp < 0.001 || r.isDead) prev.amp = 0;
-            prev.phase += speed * dtSec * 0.05;
-            const wobble = r.isDead ? 0 : prev.amp * Math.sin(prev.phase);
+            const walkStep = walkAnim.update(r.rotation, moveVx, moveVy, dtSec, r.isDead, r.teleportSeq);
             prev.x = r.x;
             prev.y = r.y;
             prev.teleportSeq = r.teleportSeq;
-            sprite
-                .setPosition(r.x, r.y)
-                .setRotation(r.rotation + wobble)
-                .setAlpha(1);
-            setHeroFrame(sprite, r.isDead);
-            sprite.setScale(prev.breath.update(dtSec, r.isDead ? 'dead' : speed > WALK_SPEED * 0.1 ? 'move' : 'idle'));
+            const remoteWid = this.remoteWeaponIds.get(r.id) ?? START_WEAPON;
+            const remotePose = computeRigPose({
+                gait: walkStep.gait,
+                phase: walkStep.phase,
+                speedNorm: walkStep.speedNorm,
+                isDead: r.isDead,
+                weaponId: remoteWid,
+                recoil: r.isDead ? 0 : (this.recoilByPlayer.get(r.id) ?? 0)
+            });
+            applyRigPose(
+                { base: sprite, weapon: rigLayers.weapon, armU: rigLayers.armU, armB: rigLayers.armB },
+                {
+                    x: r.x,
+                    y: r.y,
+                    angle: r.rotation,
+                    isDead: r.isDead,
+                    deadVariant: pickDeadVariant(r.id, r.teleportSeq),
+                    skinVariant: pickSkinVariant(r.id),
+                    weaponId: remoteWid,
+                    pose: remotePose
+                }
+            );
             if (speed > RUN_SPEED + 100) {
                 for (let k = 2; k >= 0; k--) {
                     const t = k * 0.5;
@@ -341,16 +370,17 @@ export class GameScene extends Phaser.Scene {
                 sprite.destroy();
                 this.remoteSprites.delete(id);
                 this.prevMap.delete(id);
-                this.remoteLegs.get(id)?.destroy();
-                this.remoteLegs.delete(id);
+                this.remoteWalkAnims.delete(id);
+                this.remoteWeaponIds.delete(id);
+                this.recoilByPlayer.delete(id);
+                const extra = this.remoteRigLayers.get(id);
+                if (extra) {
+                    extra.weapon.destroy();
+                    extra.armU.destroy();
+                    extra.armB.destroy();
+                    this.remoteRigLayers.delete(id);
+                }
             }
-    }
-
-    private clearHeroLegs(): void {
-        this.localLegs?.destroy();
-        this.localLegs = null;
-        for (const legs of this.remoteLegs.values()) legs.destroy();
-        this.remoteLegs.clear();
     }
 
     private pushHud(): void {
@@ -387,9 +417,43 @@ export class GameScene extends Phaser.Scene {
         this.objectViewSync.destroyAll();
         this.inputManager.destroy();
         this.localHero.destroy();
-        this.clearHeroLegs();
+        this.localWalkAnim.reset();
+        this.remoteWalkAnims.clear();
+        for (const extra of this.remoteRigLayers.values()) {
+            extra.weapon.destroy();
+            extra.armU.destroy();
+            extra.armB.destroy();
+        }
+        this.remoteRigLayers.clear();
+        this.remoteWeaponIds.clear();
+        this.recoilByPlayer.clear();
         this.remoteSprites.clear();
         this.prevMap.clear();
         this.effects?.destroy();
     }
+}
+
+type RemoteRigLayers = {
+    weapon: Phaser.GameObjects.Sprite;
+    armU: Phaser.GameObjects.Sprite;
+    armB: Phaser.GameObjects.Sprite;
+};
+
+function createRemoteRigLayers(scene: Phaser.Scene, x: number, y: number): RemoteRigLayers {
+    const weapon = scene.add
+        .sprite(x, y, 'hero', 'weapon_rifle')
+        .setDepth(DEPTHS.heroWeapon)
+        .setName('heroWeapon')
+        .setVisible(false);
+    const armU = scene.add
+        .sprite(x, y, 'hero', 'hero_arm_u')
+        .setDepth(DEPTHS.heroArm)
+        .setName('heroArm')
+        .setVisible(false);
+    const armB = scene.add
+        .sprite(x, y, 'hero', 'hero_arm_b')
+        .setDepth(DEPTHS.heroArm)
+        .setName('heroArm')
+        .setVisible(false);
+    return { weapon, armU, armB };
 }

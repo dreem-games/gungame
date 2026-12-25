@@ -9,10 +9,12 @@ export const DEPTHS = {
     perimeterWall: 0.8,
     worldObject: 1,
     objectShadowTop: 1.1,
+    shell: 1.5, // гильзы лежат на земле строго под корпусом героя (2), а не поверх тела
     fxDust: 1.6,
     fxTrail: 1.7,
-    heroLegs: 1.95,
     heroAndProjectile: 2,
+    heroWeapon: 2.02, // оружие поверх жилета, но под руками/перчатками
+    heroArm: 2.03, // плечи с перчатками обхватывают оружие сверху
     fxDebris: 2.6,
     laser: 3,
     fxHitSpark: 4.2,

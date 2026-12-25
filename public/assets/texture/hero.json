@@ -2,8 +2,168 @@
   "frames": {
     "hero": {
       "frame": {
-        "x": 1,
-        "y": 1,
+        "x": 522,
+        "y": 384,
+        "w": 212,
+        "h": 152
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 212,
+        "h": 152
+      },
+      "sourceSize": {
+        "w": 212,
+        "h": 152
+      }
+    },
+    "hero_m": {
+      "frame": {
+        "x": 738,
+        "y": 384,
+        "w": 212,
+        "h": 152
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 212,
+        "h": 152
+      },
+      "sourceSize": {
+        "w": 212,
+        "h": 152
+      }
+    },
+    "hero_arm_u": {
+      "frame": {
+        "x": 954,
+        "y": 384,
+        "w": 212,
+        "h": 152
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 212,
+        "h": 152
+      },
+      "sourceSize": {
+        "w": 212,
+        "h": 152
+      }
+    },
+    "hero_arm_b": {
+      "frame": {
+        "x": 1170,
+        "y": 384,
+        "w": 212,
+        "h": 152
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 212,
+        "h": 152
+      },
+      "sourceSize": {
+        "w": 212,
+        "h": 152
+      }
+    },
+    "hero_arm_u_m": {
+      "frame": {
+        "x": 1386,
+        "y": 384,
+        "w": 212,
+        "h": 152
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 212,
+        "h": 152
+      },
+      "sourceSize": {
+        "w": 212,
+        "h": 152
+      }
+    },
+    "hero_arm_b_m": {
+      "frame": {
+        "x": 1602,
+        "y": 384,
+        "w": 212,
+        "h": 152
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 212,
+        "h": 152
+      },
+      "sourceSize": {
+        "w": 212,
+        "h": 152
+      }
+    },
+    "weapon_rifle": {
+      "frame": {
+        "x": 1818,
+        "y": 384,
+        "w": 212,
+        "h": 152
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 212,
+        "h": 152
+      },
+      "sourceSize": {
+        "w": 212,
+        "h": 152
+      }
+    },
+    "weapon_assaultRifle": {
+      "frame": {
+        "x": 2,
+        "y": 575,
+        "w": 212,
+        "h": 152
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 212,
+        "h": 152
+      },
+      "sourceSize": {
+        "w": 212,
+        "h": 152
+      }
+    },
+    "weapon_shotgun": {
+      "frame": {
+        "x": 218,
+        "y": 575,
         "w": 212,
         "h": 152
       },
@@ -22,8 +182,308 @@
     },
     "hero_dead": {
       "frame": {
+        "x": 2,
+        "y": 2,
+        "w": 256,
+        "h": 187
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
         "x": 0,
-        "y": 256,
+        "y": 0,
+        "w": 256,
+        "h": 187
+      },
+      "sourceSize": {
+        "w": 256,
+        "h": 187
+      }
+    },
+    "hero_dead_1": {
+      "frame": {
+        "x": 262,
+        "y": 2,
+        "w": 256,
+        "h": 187
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 256,
+        "h": 187
+      },
+      "sourceSize": {
+        "w": 256,
+        "h": 187
+      }
+    },
+    "hero_dead_2": {
+      "frame": {
+        "x": 522,
+        "y": 2,
+        "w": 256,
+        "h": 187
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 256,
+        "h": 187
+      },
+      "sourceSize": {
+        "w": 256,
+        "h": 187
+      }
+    },
+    "hero_dead_3": {
+      "frame": {
+        "x": 782,
+        "y": 2,
+        "w": 256,
+        "h": 187
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 256,
+        "h": 187
+      },
+      "sourceSize": {
+        "w": 256,
+        "h": 187
+      }
+    },
+    "hero_dead_4": {
+      "frame": {
+        "x": 1042,
+        "y": 2,
+        "w": 256,
+        "h": 187
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 256,
+        "h": 187
+      },
+      "sourceSize": {
+        "w": 256,
+        "h": 187
+      }
+    },
+    "hero_dead_5": {
+      "frame": {
+        "x": 1302,
+        "y": 2,
+        "w": 256,
+        "h": 187
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 256,
+        "h": 187
+      },
+      "sourceSize": {
+        "w": 256,
+        "h": 187
+      }
+    },
+    "hero_dead_6": {
+      "frame": {
+        "x": 1562,
+        "y": 2,
+        "w": 256,
+        "h": 187
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 256,
+        "h": 187
+      },
+      "sourceSize": {
+        "w": 256,
+        "h": 187
+      }
+    },
+    "hero_dead_7": {
+      "frame": {
+        "x": 2,
+        "y": 193,
+        "w": 256,
+        "h": 187
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 256,
+        "h": 187
+      },
+      "sourceSize": {
+        "w": 256,
+        "h": 187
+      }
+    },
+    "hero_md0": {
+      "frame": {
+        "x": 262,
+        "y": 193,
+        "w": 256,
+        "h": 187
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 256,
+        "h": 187
+      },
+      "sourceSize": {
+        "w": 256,
+        "h": 187
+      }
+    },
+    "hero_md1": {
+      "frame": {
+        "x": 522,
+        "y": 193,
+        "w": 256,
+        "h": 187
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 256,
+        "h": 187
+      },
+      "sourceSize": {
+        "w": 256,
+        "h": 187
+      }
+    },
+    "hero_md2": {
+      "frame": {
+        "x": 782,
+        "y": 193,
+        "w": 256,
+        "h": 187
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 256,
+        "h": 187
+      },
+      "sourceSize": {
+        "w": 256,
+        "h": 187
+      }
+    },
+    "hero_md3": {
+      "frame": {
+        "x": 1042,
+        "y": 193,
+        "w": 256,
+        "h": 187
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 256,
+        "h": 187
+      },
+      "sourceSize": {
+        "w": 256,
+        "h": 187
+      }
+    },
+    "hero_md4": {
+      "frame": {
+        "x": 1302,
+        "y": 193,
+        "w": 256,
+        "h": 187
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 256,
+        "h": 187
+      },
+      "sourceSize": {
+        "w": 256,
+        "h": 187
+      }
+    },
+    "hero_md5": {
+      "frame": {
+        "x": 1562,
+        "y": 193,
+        "w": 256,
+        "h": 187
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 256,
+        "h": 187
+      },
+      "sourceSize": {
+        "w": 256,
+        "h": 187
+      }
+    },
+    "hero_md6": {
+      "frame": {
+        "x": 2,
+        "y": 384,
+        "w": 256,
+        "h": 187
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 256,
+        "h": 187
+      },
+      "sourceSize": {
+        "w": 256,
+        "h": 187
+      }
+    },
+    "hero_md7": {
+      "frame": {
+        "x": 262,
+        "y": 384,
         "w": 256,
         "h": 187
       },

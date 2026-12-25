@@ -8,6 +8,7 @@ import type { ColliderShape } from '../../shared/geometry.ts';
 import { muzzlePosition } from '../../shared/geometry.ts';
 import type { ObjectState } from '../../shared/protocol.ts';
 import { WEAPONS } from '../../shared/weapons.ts';
+import { DEAD_FRAMES, DEAD_FRAMES_MASKED, pickSkinVariant } from '../../src/player/heroFrame.ts';
 import type { GameScene } from '../../src/scenes/GameScene.ts';
 import type { UIScene } from '../../src/scenes/UIScene.ts';
 import { computeExplosionFeedback } from '../../src/view/effects.ts';
@@ -38,6 +39,26 @@ import {
 
 function angleDiffAbs(a: number, b: number): number {
     return Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+}
+
+function meanOf(xs: readonly number[]): number {
+    return xs.reduce((a, b) => a + b, 0) / xs.length;
+}
+
+function corrOf(a: readonly number[], b: readonly number[]): number {
+    const ma = meanOf(a);
+    const mb = meanOf(b);
+    let num = 0;
+    let da = 0;
+    let db = 0;
+    for (let i = 0; i < a.length; i++) {
+        const xa = a[i] - ma;
+        const xb = b[i] - mb;
+        num += xa * xb;
+        da += xa * xa;
+        db += xb * xb;
+    }
+    return num / Math.sqrt(da * db);
 }
 
 type ExplosionHit = { x: number; y: number; t: number; selfX: number; selfY: number };
@@ -160,9 +181,20 @@ async function switchAndWaitWeapon(page: Page, key: string, weaponId: string): P
         .poll(
             async () => {
                 const s = await readSelf(page);
-                return s?.weaponId === weaponId && s.switchRemainingMs === 0;
+                if (!(s?.weaponId === weaponId && s.switchRemainingMs === 0)) return false;
+                return page.evaluate((expectedWeaponFrame) => {
+                    const g = window.__GAME__;
+                    if (!g) return false;
+                    const lh = (g.scene.getScene('GameScene') as GameScene).localHero;
+                    return (
+                        lh.weaponSprite.frame.name === expectedWeaponFrame &&
+                        lh.weaponSprite.visible &&
+                        lh.weaponSprite.scaleX === 1 &&
+                        lh.weaponSprite.scaleY === 1
+                    );
+                }, `weapon_${weaponId}`);
             },
-            { timeout: 8000, message: `Переключение оружия на ${weaponId}` }
+            { timeout: 8000, message: `Переключение оружия на ${weaponId} и кадр слоя оружия` }
         )
         .toBe(true);
 }
@@ -215,54 +247,66 @@ test('13. Геймпад: прицел стиком у левого края к�
     await openAndWaitReady(page);
 
     try {
-        // Доводим героя к левому краю арены (серверный self.x < 300), чтобы камера уперлась в границу.
+        // Доводим героя к левому краю арены, чтобы проверить покой у стены и скольжение вдоль периметра.
         const start = await requireSelf(page);
+        const mySkin = pickSkinVariant(start.id);
+        const masked = mySkin === 1;
+        const idleFrameSelf = masked ? 'hero_m' : 'hero';
+
         await moveToward(page, 215, start.y, 35, 30_000);
         await expect.poll(async () => (await requireSelf(page)).x, { timeout: 5000 }).toBeLessThan(300);
 
-        // Упор своего героя в не-Matter периметр: сервер отдаёт желаемый self.vx, но ноги обязаны стоять, а не маршировать.
-        interface LegWallSample {
+        interface TorsoSample {
             selfX: number;
             selfY: number;
             selfVx: number;
-            lr: number;
-            fwd0: number;
-            fwd1: number;
-            legs: Array<[number, number, number]>;
+            legNodes: number;
+            heroFrame: string;
+            torsoRot: number;
+            armURot: number;
+            armBRot: number;
+            scaleOk: boolean;
+            layersVisible: boolean;
         }
-        const recordWallLegs = (ms: number): Promise<LegWallSample[]> =>
+        const recordTorso = (ms: number): Promise<TorsoSample[]> =>
             page.evaluate(
                 (durationMs) =>
-                    new Promise<LegWallSample[]>((resolve) => {
+                    new Promise<TorsoSample[]>((resolve) => {
                         const game = window.__GAME__;
                         if (!game) throw new Error('no __GAME__');
                         const gs = game.scene.getScene('GameScene') as GameScene;
-                        const out: LegWallSample[] = [];
+                        const out: TorsoSample[] = [];
                         const t0 = performance.now();
                         const tick = (): void => {
                             const self = gs.network.self;
-                            const imgs = gs.children.list.filter((c) => c.name === 'localHeroLeg');
-                            const sp = gs.localHero.sprite;
-                            if (self && imgs.length === 2) {
-                                const ca = Math.cos(gs.localHero.predictor.renderAngle);
-                                const sa = Math.sin(gs.localHero.predictor.renderAngle);
-                                const hipX = sp.x + ca * 40.05 - sa * 5.91;
-                                const hipY = sp.y + sa * 40.05 + ca * 5.91;
-                                const poses: Array<[number, number, number]> = imgs.map((c) => [
-                                    (c as unknown as { x: number }).x,
-                                    (c as unknown as { y: number }).y,
-                                    (c as unknown as { rotation: number }).rotation
-                                ]);
-                                const proj = (p: number[], idx: number): number =>
-                                    (p[0] - hipX) * Math.cos(poses[idx][2]) + (p[1] - hipY) * Math.sin(poses[idx][2]);
+                            const lh = gs.localHero;
+                            const legNodes = gs.children.list.filter(
+                                (c) => c.name === 'localHeroLeg' || c.name === 'heroLeg'
+                            ).length;
+                            const sp = lh.sprite;
+                            const w = lh.weaponSprite;
+                            const au = lh.armU;
+                            const ab = lh.armB;
+                            if (self) {
                                 out.push({
                                     selfX: self.x,
                                     selfY: self.y,
                                     selfVx: self.vx,
-                                    lr: poses[0][2],
-                                    fwd0: proj(poses[0], 0),
-                                    fwd1: proj(poses[1], 1),
-                                    legs: poses
+                                    legNodes,
+                                    heroFrame: String(sp.frame.name),
+                                    torsoRot: sp.rotation,
+                                    armURot: au.rotation - sp.rotation,
+                                    armBRot: ab.rotation - sp.rotation,
+                                    scaleOk:
+                                        sp.scaleX === 1 &&
+                                        sp.scaleY === 1 &&
+                                        w.scaleX === 1 &&
+                                        w.scaleY === 1 &&
+                                        au.scaleX === 1 &&
+                                        au.scaleY === 1 &&
+                                        ab.scaleX === 1 &&
+                                        ab.scaleY === 1,
+                                    layersVisible: w.visible && au.visible && ab.visible
                                 });
                             }
                             if (performance.now() - t0 < durationMs) requestAnimationFrame(tick);
@@ -272,18 +316,22 @@ test('13. Геймпад: прицел стиком у левого края к�
                     }),
                 ms
             );
-        const expectFrozenLegs = (rows: LegWallSample[], minMeanVx: number): void => {
+        const expectIdleTorso = (rows: TorsoSample[], minMeanVx: number): void => {
             expect(rows.length).toBeGreaterThanOrEqual(15);
             const meanVx = rows.reduce((acc, r) => acc + r.selfVx, 0) / rows.length;
             expect(meanVx, 'Сервер при упоре в периметр отдаёт желаемую скорость в стену').toBeLessThan(minMeanVx);
             const xs = rows.map((r) => r.selfX);
             expect(Math.max(...xs) - Math.min(...xs), 'Серверная позиция у стены стоит').toBeLessThan(0.5);
-            for (const key of ['lr', 'fwd0', 'fwd1'] as const) {
-                const vals = rows.map((r) => r[key]);
+            for (const r of rows) {
+                expect(r.legNodes, 'Отдельных ног в сцене нет вообще (никакой карусели ног)').toBe(0);
+                expect(r.heroFrame).toBe(idleFrameSelf);
+                expect(r.scaleOk).toBe(true);
+                expect(r.layersVisible).toBe(true);
                 expect(
-                    Math.max(...vals) - Math.min(...vals),
-                    `Нет шага на месте у стены (${key} размах = 0)`
-                ).toBeLessThan(1e-9);
+                    Math.abs(r.armURot),
+                    'При упоре в стену плечи стоят (без марша на месте и дыхания)'
+                ).toBeLessThan(1e-6);
+                expect(Math.abs(r.armBRot)).toBeLessThan(1e-6);
             }
         };
 
@@ -291,11 +339,11 @@ test('13. Геймпад: прицел стиком у левого края к�
             await page.keyboard.down('KeyA');
             await expect.poll(async () => (await requireSelf(page)).x, { timeout: 5000 }).toBeLessThanOrEqual(158.5);
             await waitBrowserMs(page, 450);
-            expectFrozenLegs(await recordWallLegs(700), -200);
+            expectIdleTorso(await recordTorso(700), -200);
 
             await page.keyboard.down('ShiftLeft');
             await waitBrowserMs(page, 450);
-            expectFrozenLegs(await recordWallLegs(650), -400);
+            expectIdleTorso(await recordTorso(650), -400);
             await page.keyboard.up('ShiftLeft');
             await page.keyboard.up('KeyA');
             await waitBrowserMs(page, 200);
@@ -304,7 +352,7 @@ test('13. Геймпад: прицел стиком у левого края к�
             await page.keyboard.down('KeyA');
             await page.keyboard.down('KeyW');
             await waitBrowserMs(page, 600);
-            const slideRows = await recordWallLegs(600);
+            const slideRows = await recordTorso(600);
             expect(slideRows.length).toBeGreaterThanOrEqual(15);
             expect(
                 yBeforeSlide - slideRows[slideRows.length - 1].selfY,
@@ -312,17 +360,149 @@ test('13. Геймпад: прицел стиком у левого края к�
             ).toBeGreaterThan(100);
             for (const r of slideRows) {
                 expect(r.selfX).toBeLessThan(164);
-                for (const leg of r.legs) {
-                    expect(Math.sin(leg[2]), 'При скольжении вверх носки смотрят вверх вдоль стены').toBeLessThan(
-                        -0.92
-                    );
-                    expect(Math.abs(Math.cos(leg[2])), 'Ноги не направлены внутрь стены').toBeLessThan(0.38);
-                }
+                expect(r.legNodes).toBe(0);
+                expect(r.heroFrame).toBe(idleFrameSelf);
+                expect(r.scaleOk).toBe(true);
+                expect(r.layersVisible).toBe(true);
             }
+            expect(
+                new Set(slideRows.map((r) => `${r.armURot.toFixed(3)}:${r.armBRot.toFixed(3)}`)).size,
+                'При скольжении вдоль стены процедурно двигаются плечи (не статичная поза)'
+            ).toBeGreaterThanOrEqual(4);
         } finally {
             await page.keyboard.up('KeyA');
             await page.keyboard.up('KeyW');
             await page.keyboard.up('ShiftLeft');
+        }
+        await waitBrowserMs(page, 300);
+
+        // 1) Покой + вращение прицела кругом: кадр покоя не меняется, scale строго 1, отдельных ног нет, торс крутится.
+        const screenHero = await page.evaluate(() => {
+            const game = window.__GAME__;
+            if (!game) throw new Error('no __GAME__');
+            const gs = game.scene.getScene('GameScene') as GameScene;
+            const cam = gs.cameras.main;
+            return {
+                x: (gs.localHero.sprite.x - cam.worldView.x) * cam.zoom,
+                y: (gs.localHero.sprite.y - cam.worldView.y) * cam.zoom
+            };
+        });
+        const vpForIdle = page.viewportSize() ?? { width: 1280, height: 720 };
+        const clampScreenX = (x: number): number => Math.max(12, Math.min(vpForIdle.width - 12, x));
+        const clampScreenY = (y: number): number => Math.max(12, Math.min(vpForIdle.height - 12, y));
+        await page.mouse.move(clampScreenX(screenHero.x + 160), clampScreenY(screenHero.y));
+        await waitBrowserMs(page, 150);
+        const idleSpinPromise = recordTorso(2200);
+        for (let i = 0; i <= 14; i++) {
+            const a = (i / 14) * Math.PI * 4; // два полных оборота курсора вокруг героя (в пределах вьюпорта)
+            await page.mouse.move(
+                clampScreenX(screenHero.x + Math.cos(a) * 200),
+                clampScreenY(screenHero.y + Math.sin(a) * 200)
+            );
+            await waitBrowserMs(page, 70);
+        }
+        const idleRows = await idleSpinPromise;
+        expect(idleRows.length).toBeGreaterThanOrEqual(10);
+        let aimTravel = 0;
+        for (let i = 0; i < idleRows.length; i++) {
+            const r = idleRows[i];
+            expect(r.legNodes).toBe(0);
+            expect(r.heroFrame).toBe(idleFrameSelf);
+            expect(r.scaleOk).toBe(true);
+            expect(r.layersVisible).toBe(true);
+            expect(Math.abs(r.armURot), 'В покое при вращении мыши плечи не качаются').toBeLessThan(1e-6);
+            expect(Math.abs(r.armBRot)).toBeLessThan(1e-6);
+            if (i > 0) aimTravel += angleDiffAbs(r.torsoRot, idleRows[i - 1].torsoRot);
+        }
+        expect(aimTravel, 'Контроль: торс при этом реально развернулся за курсором').toBeGreaterThan(4.0);
+
+        // 2) Вперёд, назад (пятится) и вбок — РАЗНЫЕ кадровые циклы плеч при scale=1 и без отдельных ног.
+        const runGait = async (
+            key: string,
+            aimDx: number,
+            aimDy: number,
+            holdMs: number
+        ): Promise<{ rows: TorsoSample[]; dx: number; dy: number }> => {
+            const before = await requireSelf(page);
+            await aimMouseAtWorld(page, before.x + aimDx, before.y + aimDy);
+            await waitBrowserMs(page, 280);
+            const s0 = await requireSelf(page);
+            await page.keyboard.down(key);
+            try {
+                await expect
+                    .poll(
+                        async () => {
+                            const s = await requireSelf(page);
+                            return Math.hypot(s.vx, s.vy);
+                        },
+                        { timeout: 3000 }
+                    )
+                    .toBeGreaterThan(50);
+                const rows = await recordTorso(holdMs);
+                const s1 = await requireSelf(page);
+                return { rows, dx: s1.x - s0.x, dy: s1.y - s0.y };
+            } finally {
+                await page.keyboard.up(key);
+                await waitBrowserMs(page, 200);
+            }
+        };
+
+        const fwdG = await runGait('KeyD', 450, 0, 950);
+        expect(fwdG.dx).toBeGreaterThan(80);
+        expect(fwdG.rows.length).toBeGreaterThanOrEqual(10);
+        const fwdU = fwdG.rows.map((r) => r.armURot);
+        const fwdB = fwdG.rows.map((r) => r.armBRot);
+        for (const r of fwdG.rows) {
+            expect(r.legNodes).toBe(0);
+            expect(r.heroFrame).toBe(idleFrameSelf);
+            expect(r.scaleOk).toBe(true);
+            expect(r.layersVisible).toBe(true);
+            expect(Math.cos(r.torsoRot)).toBeGreaterThan(0.95);
+        }
+        expect(corrOf(fwdU, fwdB), 'fwd: верхнее и нижнее плечи работают строго в противофазе').toBeLessThan(-0.8);
+        expect(Math.abs(meanOf(fwdU))).toBeLessThan(0.04);
+        expect(new Set(fwdU.map((v) => v.toFixed(3))).size).toBeGreaterThanOrEqual(6);
+
+        // Пятится: движение то же (KeyD -> вправо), но прицел влево — строго свой цикл backpedal, не fwd!
+        const backG = await runGait('KeyD', -450, 0, 950);
+        expect(backG.dx).toBeGreaterThan(80);
+        expect(backG.rows.length).toBeGreaterThanOrEqual(10);
+        const backU = backG.rows.map((r) => r.armURot);
+        const backB = backG.rows.map((r) => r.armBRot);
+        for (const r of backG.rows) {
+            expect(r.legNodes).toBe(0);
+            expect(r.heroFrame).toBe(idleFrameSelf);
+            expect(r.scaleOk).toBe(true);
+            expect(r.layersVisible).toBe(true);
+            expect(Math.cos(r.torsoRot)).toBeLessThan(-0.95);
+        }
+        expect(meanOf(backU), 'back: плечи поданы назад (отрицательное среднее угла плеча)').toBeLessThan(-0.08);
+        expect(meanOf(backB)).toBeLessThan(-0.06);
+        expect(corrOf(backU, backB)).toBeLessThan(0.5);
+
+        // Вбок: прицел вправо, движение вертикально к центру карты — свой цикл strafeUp/strafeDown.
+        const curForStrafe = await requireSelf(page);
+        const strafeDown = curForStrafe.y < WORLD_SIZE / 2;
+        const stG = await runGait(strafeDown ? 'KeyS' : 'KeyW', 450, 0, 950);
+        const expectDir = strafeDown ? 1 : -1;
+        expect(stG.dy * expectDir).toBeGreaterThan(70);
+        expect(stG.rows.length).toBeGreaterThanOrEqual(10);
+        const stU = stG.rows.map((r) => r.armURot);
+        const stB = stG.rows.map((r) => r.armBRot);
+        for (const r of stG.rows) {
+            expect(r.legNodes).toBe(0);
+            expect(r.heroFrame).toBe(idleFrameSelf);
+            expect(r.scaleOk).toBe(true);
+            expect(r.layersVisible).toBe(true);
+            expect(Math.cos(r.torsoRot)).toBeGreaterThan(0.95);
+        }
+        expect(corrOf(stU, stB), 'strafe: плечи идут согласованно в сторону шага').toBeGreaterThan(0.8);
+        if (strafeDown) {
+            expect(meanOf(stU)).toBeGreaterThan(0.016);
+            expect(meanOf(stB)).toBeGreaterThan(0.013);
+        } else {
+            expect(meanOf(stU)).toBeLessThan(-0.016);
+            expect(meanOf(stB)).toBeLessThan(-0.013);
         }
 
         // Мышь специально ставим вправо: правый стик должен иметь приоритет над курсором/камерой.
@@ -546,6 +726,8 @@ test('14. Авторитетный бой: быстрый первый выст�
                     allReloading: boolean;
                     barSeenVisible: boolean;
                     maxBarScale: number;
+                    laserHiddenInReload: boolean;
+                    weaponTiltSeen: boolean;
                     t0: number;
                     t1: number;
                 }>((resolve) => {
@@ -557,6 +739,8 @@ test('14. Авторитетный бой: быстрый первый выст�
                     let allReloading = true;
                     let barSeenVisible = false;
                     let maxBarScale = 0;
+                    let laserHiddenInReload = true;
+                    let weaponTiltSeen = false;
                     const timer = setInterval(() => {
                         const gs = game.scene.getScene('GameScene') as GameScene as GameScene;
                         const ui = game.scene.getScene('UIScene') as UIScene;
@@ -565,6 +749,14 @@ test('14. Авторитетный бой: быстрый первый выст�
                         if (self) {
                             if (self.ammo !== 0) allAmmoZero = false;
                             if (!(self.reloadRemainingMs > 0)) allReloading = false;
+                            else {
+                                if (gs.localHero.laser.visible) laserHiddenInReload = false;
+                                if (
+                                    Math.abs(gs.localHero.weaponSprite.rotation - gs.localHero.sprite.rotation) > 0.01
+                                ) {
+                                    weaponTiltSeen = true;
+                                }
+                            }
                         }
                         if (ui && ui.reloadBar.visible) barSeenVisible = true;
                         if (ui && ui.reloadBar.scaleX > maxBarScale) maxBarScale = ui.reloadBar.scaleX;
@@ -576,6 +768,8 @@ test('14. Авторитетный бой: быстрый первый выст�
                                 allReloading,
                                 barSeenVisible,
                                 maxBarScale,
+                                laserHiddenInReload,
+                                weaponTiltSeen,
                                 t0,
                                 t1: performance.now()
                             });
@@ -588,6 +782,13 @@ test('14. Авторитетный бой: быстрый первый выст�
         expect(reloadWindow.allReloading).toBe(true);
         expect(reloadWindow.barSeenVisible, 'Полоска reloadBar видна во время перезарядки').toBe(true);
         expect(reloadWindow.maxBarScale).toBeGreaterThan(0);
+        expect(
+            reloadWindow.laserHiddenInReload,
+            'Во время перезарядки лазер скрыт, чтобы не расходиться с наклонённым стволом'
+        ).toBe(true);
+        expect(reloadWindow.weaponTiltSeen, 'Во время перезарядки слой оружия реально анимируется (наклоняется)').toBe(
+            true
+        );
         const shotsInReloadWindow = (await readOwnShotTimes(page)).filter(
             (s) => s.playerId === initial.id && s.t >= reloadWindow.t0 && s.t <= reloadWindow.t1
         );
@@ -672,6 +873,39 @@ test('14. Авторитетный бой: быстрый первый выст�
             { timeout: 5000 }
         )
         .toBe(true);
+
+    // Гильзы рисуются строго ниже тела героя (depth 1.5 < торс 2).
+    const shellStart = await requireSelf(page);
+    await aimMouseAtWorld(page, shellStart.x + 400, shellStart.y);
+    if (shellStart.ammo === 0) {
+        await tapKey(page, 'KeyR');
+        await expect.poll(async () => (await requireSelf(page)).ammo, { timeout: 5000 }).toBeGreaterThan(0);
+    }
+    await page.mouse.down();
+    try {
+        await expect
+            .poll(async () => (await requireSelf(page)).ammo, { timeout: 5000 })
+            .toBeLessThan(shellStart.ammo || 30);
+    } finally {
+        await page.mouse.up();
+    }
+    const shellDepths = await page.evaluate(() => {
+        const game = window.__GAME__;
+        if (!game) throw new Error('no __GAME__');
+        const gs = game.scene.getScene('GameScene') as GameScene;
+        const heroDepth = gs.localHero.sprite.depth;
+        const depths: number[] = [];
+        for (const c of gs.children.list) {
+            const obj = c as unknown as { visible: boolean; active: boolean; depth: number; frame?: { name: string } };
+            if (obj.visible && obj.active && obj.frame?.name === 'shell') depths.push(obj.depth);
+        }
+        return { heroDepth, depths };
+    });
+    expect(shellDepths.depths.length, 'После выстрелов в сцене есть видимые гильзы').toBeGreaterThan(0);
+    for (const d of shellDepths.depths) {
+        expect(d).toBeLessThan(shellDepths.heroDepth);
+        expect(d).toBeLessThan(2);
+    }
 
     expectNoErrors(errors);
 });
@@ -851,18 +1085,30 @@ test('15. Урон, единый источник HP, смерть и респа
         expect(afterEarly.isDead, 'Сервер проигнорировал ранний respawn и игрок остался мёртв').toBe(true);
         expect(sentAfterEarly - early.sentCount).toBeGreaterThanOrEqual(1);
 
+        const p2Skin = pickSkinVariant(p2Id);
+        const p2DeadFrames: readonly string[] = p2Skin === 1 ? DEAD_FRAMES_MASKED : DEAD_FRAMES;
         await expect
             .poll(
                 async () =>
-                    page.evaluate((rid) => {
-                        const game = window.__GAME__;
-                        if (!game) return '';
-                        const sp = (game.scene.getScene('GameScene') as GameScene).remoteSprites.get(rid);
-                        return sp ? String(sp.frame.name) : '';
-                    }, p2Id),
+                    page.evaluate(
+                        ({ rid, frames }) => {
+                            const game = window.__GAME__;
+                            if (!game) return false;
+                            const sp = (game.scene.getScene('GameScene') as GameScene).remoteSprites.get(rid);
+                            return sp ? (frames as readonly string[]).includes(String(sp.frame.name)) : false;
+                        },
+                        { rid: p2Id, frames: p2DeadFrames }
+                    ),
                 { timeout: 5000 }
             )
-            .toBe('hero_dead');
+            .toBe(true);
+        const remoteCorpseFrame = await page.evaluate((rid) => {
+            const game = window.__GAME__;
+            if (!game) return '';
+            const sp = (game.scene.getScene('GameScene') as GameScene).remoteSprites.get(rid);
+            return sp ? String(sp.frame.name) : '';
+        }, p2Id);
+        expect(p2DeadFrames).toContain(remoteCorpseFrame);
         const overlayDeath = await readOverlay(page2);
         expect(Boolean(overlayDeath && overlayDeath.visible && overlayDeath.text.startsWith('Вы погибли'))).toBe(true);
 
@@ -901,19 +1147,31 @@ test('15. Урон, единый источник HP, смерть и респа
                 damageFlashCount: gs ? gs.localHero.damageFlashCount : 0,
                 dmgEvents,
                 deadLegsVisible: gs
-                    ? gs.children.list.filter((c) => c.name === 'localHeroLeg' && 'visible' in c && c.visible === true)
-                          .length
+                    ? gs.children.list.filter((c) => c.name === 'localHeroLeg' || c.name === 'heroLeg').length
                     : -1,
                 torsoScaleX: gs ? gs.localHero.sprite.scaleX : -1,
-                torsoScaleY: gs ? gs.localHero.sprite.scaleY : -1
+                torsoScaleY: gs ? gs.localHero.sprite.scaleY : -1,
+                ownCorpseFrame: gs ? String(gs.localHero.sprite.frame.name) : ''
             };
         }, p2Id);
         const dmgSummary = await readPlayerDamagedSummary(page2, p2Id);
         expect(dmgSummary.count).toBeGreaterThan(0);
         expect(flashInfo.damageFlashCount).toBeGreaterThan(0);
-        expect(flashInfo.deadLegsVisible, 'У погибшего своего героя векторные ноги скрыты').toBe(0);
-        expect(flashInfo.torsoScaleX, 'Труп своего героя не дышит: scaleX = 1').toBe(1);
-        expect(flashInfo.torsoScaleY, 'Труп своего героя не дышит: scaleY = 1').toBe(1);
+        expect(flashInfo.deadLegsVisible, 'В сцене вообще нет отдельных ног и у мёртвого героя').toBe(0);
+        expect(flashInfo.torsoScaleX, 'Труп своего героя не масштабируется: scaleX = 1').toBe(1);
+        expect(flashInfo.torsoScaleY, 'Труп своего героя не масштабируется: scaleY = 1').toBe(1);
+        expect(p2DeadFrames).toContain(flashInfo.ownCorpseFrame);
+        const remoteCorpseLater = await page.evaluate((rid) => {
+            const game = window.__GAME__;
+            if (!game) return '';
+            const sp = (game.scene.getScene('GameScene') as GameScene).remoteSprites.get(rid);
+            return sp ? String(sp.frame.name) : '';
+        }, p2Id);
+        expect(remoteCorpseLater, 'Выбранный кадр смерти стабилен, пока игрок мёртв').toBe(remoteCorpseFrame);
+        expect(
+            flashInfo.ownCorpseFrame,
+            'У погибшего и у наблюдателя один и тот же кадр смерти (по id и teleportSeq)'
+        ).toBe(remoteCorpseFrame);
         expect(Math.abs(flashInfo.damageFlashCount - flashInfo.dmgEvents)).toBeLessThanOrEqual(2);
 
         const seqBefore = afterEarly.teleportSeq;
@@ -928,6 +1186,14 @@ test('15. Урон, единый источник HP, смерть и респа
                 { polling: 30, timeout: 8000 }
             )
             .catch(() => undefined);
+
+        const deadLayersHidden = await page2.evaluate(() => {
+            const g = window.__GAME__;
+            if (!g) return false;
+            const lh = (g.scene.getScene('GameScene') as GameScene).localHero;
+            return !lh.armU.visible && !lh.armB.visible && !lh.weaponSprite.visible && lh.sprite.visible;
+        });
+        expect(deadLayersHidden, 'У мёртвого локального героя труп виден, а слои живых рук и оружия скрыты').toBe(true);
 
         await page2.keyboard.down('Enter');
         await waitBrowserMs(page2, 120);
@@ -959,7 +1225,7 @@ test('15. Урон, единый источник HP, смерть и респа
         expect(revived.id).toBe(p2Id);
         expect(revived.teleportSeq).toBeGreaterThan(seqBefore);
         expect(revived.welcomeCount).toBe(1);
-        expect(revived.frame).toBe('hero');
+        expect(revived.frame).toBe(p2Skin === 1 ? 'hero_m' : 'hero');
         expect(revived.laser).toBe(true);
         expect(revived.hpScale).toBe(1);
         await expect
@@ -969,14 +1235,51 @@ test('15. Урон, единый источник HP, смерть и респа
                         const game = window.__GAME__;
                         const gs = game ? (game.scene.getScene('GameScene') as GameScene) : null;
                         return gs
-                            ? gs.children.list.filter(
-                                  (c) => c.name === 'localHeroLeg' && 'visible' in c && c.visible === true
-                              ).length
+                            ? gs.children.list.filter((c) => c.name === 'localHeroLeg' || c.name === 'heroLeg').length
                             : -1;
                     }),
                 { timeout: 3000 }
             )
-            .toBe(2);
+            .toBe(0);
+        expect(
+            await page2.evaluate(() => {
+                const g = window.__GAME__;
+                return g ? (g.scene.getScene('GameScene') as GameScene).localHero.sprite.scaleX : -1;
+            })
+        ).toBe(1);
+        // Отдельных ног нет: при начале движения процедурно двигаются слои плеч при scale=1 и кадре базы своего скина.
+        const expectedAliveFrame = p2Skin === 1 ? 'hero_m' : 'hero';
+        await page2.keyboard.down('KeyD');
+        try {
+            await expect
+                .poll(
+                    async () =>
+                        page2.evaluate((aliveFrame) => {
+                            const game = window.__GAME__;
+                            const gs = game ? (game.scene.getScene('GameScene') as GameScene) : null;
+                            if (!gs) return false;
+                            const legNodes = gs.children.list.filter(
+                                (c) => c.name === 'localHeroLeg' || c.name === 'heroLeg'
+                            ).length;
+                            const lh = gs.localHero;
+                            return (
+                                legNodes === 0 &&
+                                String(lh.sprite.frame.name) === aliveFrame &&
+                                lh.armU.visible &&
+                                lh.armB.visible &&
+                                lh.weaponSprite.visible &&
+                                lh.armU.scaleX === 1 &&
+                                lh.armB.scaleX === 1 &&
+                                Math.abs(lh.armU.rotation - lh.sprite.rotation) > 0.01
+                            );
+                        }, expectedAliveFrame),
+                    { timeout: 5000 }
+                )
+                .toBe(true);
+        } finally {
+            await page2.keyboard.up('KeyD');
+            await waitBrowserMs(page2, 200);
+        }
         expect((await readWsTrace(page2)).closes).toEqual([]);
         await expect
             .poll(async () => {

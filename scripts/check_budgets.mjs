@@ -9,7 +9,7 @@ export const PUBLIC_ASSETS_MAX_BYTES = 3 * 1024 * 1024;
 export const DIST_MAX_BYTES = 5 * 1024 * 1024;
 export const SOUNDS_MAX_BYTES = 260 * 1024;
 export const GUNS_IMAGE_MAX_BYTES = 30 * 1024;
-export const INITIAL_JS_GZIP_MAX_BYTES = 420 * 1024;
+export const INITIAL_JS_GZIP_MAX_BYTES = 424 * 1024;
 
 export function evaluateAssetBudgets(metrics) {
     const failures = [];

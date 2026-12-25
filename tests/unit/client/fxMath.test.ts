@@ -416,6 +416,7 @@ test('Модель слота зоны 1: переход капля→splat на
         if (Math.abs(tMs + dtMs - 900) < 1e-6) alphaAt900 = alpha;
         assert.ok(pos.x >= -1000 && pos.x <= 1000 && Number.isFinite(pos.x), 'капля не улетает за разумный предел');
         assert.ok(DEPTHS.decorGoo < DEPTHS.oilPuddle, 'пятна жижи лежат строго ниже серверной лужи замедления');
+        assert.ok(DEPTHS.shell < DEPTHS.heroAndProjectile, 'гильзы рисуются строго под телом героя');
     };
 
     while (tMs < 12000) {

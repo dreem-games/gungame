@@ -15,6 +15,49 @@ interface LaserSegment {
     visible: boolean;
 }
 
+const makeSpriteMock = (initialFrame: string) => {
+    const s = {
+        active: true,
+        visible: true,
+        frame: { name: initialFrame },
+        originX: 0.2,
+        originY: 0.5,
+        setFrame(name: string) {
+            s.frame.name = name;
+            return s;
+        },
+        setOrigin(x: number, y: number) {
+            s.originX = x;
+            s.originY = y;
+            return s;
+        },
+        setPosition() {
+            return s;
+        },
+        setRotation() {
+            return s;
+        },
+        setVisible(v: boolean) {
+            s.visible = v;
+            return s;
+        },
+        setTint() {
+            return s;
+        },
+        clearTint() {
+            return s;
+        },
+        setDepth() {
+            return s;
+        },
+        setName() {
+            return s;
+        },
+        destroy() {}
+    };
+    return s;
+};
+
 function makeController(px: number, py: number, angle: number) {
     const segments: LaserSegment[] = [];
     let current: LaserSegment | null = null;
@@ -51,42 +94,11 @@ function makeController(px: number, py: number, angle: number) {
         },
         destroy() {}
     };
-    const sprite = {
-        active: true,
-        frame: { name: 'hero' },
-        originX: 0.2,
-        originY: 0.5,
-        setFrame(name: string) {
-            sprite.frame.name = name;
-            return sprite;
-        },
-        setOrigin(x: number, y: number) {
-            sprite.originX = x;
-            sprite.originY = y;
-            return sprite;
-        },
-        setPosition() {
-            return sprite;
-        },
-        setRotation() {
-            return sprite;
-        },
-        setTint() {
-            return sprite;
-        },
-        clearTint() {
-            return sprite;
-        },
-        setDepth() {
-            return sprite;
-        },
-        setName() {
-            return sprite;
-        },
-        destroy() {}
-    };
     const scene = {
-        add: { sprite: () => sprite, graphics: () => graphics },
+        add: {
+            sprite: (_x: number, _y: number, _key: string, frame: string) => makeSpriteMock(frame),
+            graphics: () => graphics
+        },
         events: { once: () => {} },
         time: { delayedCall: () => ({ remove: () => {} }) }
     };

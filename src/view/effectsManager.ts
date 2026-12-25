@@ -175,7 +175,7 @@ const P_SHOT_SMOKE: FxPreset = {
 const P_SHELL: FxPreset = {
     ...basePreset,
     frame: 'shell',
-    depth: DEPTHS.fxDebris,
+    depth: DEPTHS.shell,
     alpha: 1,
     fadeIn: 0,
     fadeOut: 0.9,

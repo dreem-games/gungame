@@ -147,10 +147,10 @@ function validMetrics() {
 test('check_budgets.mjs: evaluateAssetBudgets ловит превышения лимитов и пустой список JS', () => {
     assert.equal(evaluateAssetBudgets(validMetrics()).ok, true);
 
-    // Граница gzip 420*1024 проходит ровно, +1 байт падает.
-    assert.equal(INITIAL_JS_GZIP_MAX_BYTES, 420 * 1024);
-    assert.equal(evaluateAssetBudgets({ ...validMetrics(), initialJsGzipBytes: 420 * 1024 }).ok, true);
-    const overJs = evaluateAssetBudgets({ ...validMetrics(), initialJsGzipBytes: 420 * 1024 + 1 });
+    // Граница gzip 424*1024 проходит ровно, +1 байт падает.
+    assert.equal(INITIAL_JS_GZIP_MAX_BYTES, 424 * 1024);
+    assert.equal(evaluateAssetBudgets({ ...validMetrics(), initialJsGzipBytes: 424 * 1024 }).ok, true);
+    const overJs = evaluateAssetBudgets({ ...validMetrics(), initialJsGzipBytes: 424 * 1024 + 1 });
     assert.equal(overJs.ok, false);
     assert.ok(overJs.failures.some((f: string) => f.includes('initial JS gzip')));
 

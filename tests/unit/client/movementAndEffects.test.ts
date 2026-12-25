@@ -121,30 +121,30 @@ test('setHeroFrame: чинит origin при совпадающем frame.name, 
     };
 
     // Имя кадра уже 'hero', но origin неверный -> setFrame не нужен, setOrigin вызывается.
-    setHeroFrame(sprite, false);
+    setHeroFrame(sprite, { isDead: false });
     assert.equal(sprite.frameCalls.length, 0);
     assert.deepEqual(sprite.originCalls, [[HERO_ORIGIN.x, HERO_ORIGIN.y]]);
     assert.equal(sprite.originX, HERO_ORIGIN.x);
     assert.equal(sprite.originY, HERO_ORIGIN.y);
 
     // Повторный вызов без изменений — ни setFrame, ни setOrigin.
-    setHeroFrame(sprite, false);
+    setHeroFrame(sprite, { isDead: false });
     assert.equal(sprite.frameCalls.length, 0);
     assert.equal(sprite.originCalls.length, 1);
 
     // Смерть -> hero_dead + HERO_DEAD_ORIGIN.
-    setHeroFrame(sprite, true);
+    setHeroFrame(sprite, { isDead: true });
     assert.deepEqual(sprite.frameCalls, ['hero_dead']);
     assert.equal(sprite.originCalls.length, 2);
     assert.equal(sprite.originX, HERO_DEAD_ORIGIN.x);
     assert.equal(sprite.originY, HERO_DEAD_ORIGIN.y);
 
-    setHeroFrame(sprite, true);
+    setHeroFrame(sprite, { isDead: true });
     assert.equal(sprite.frameCalls.length, 1);
     assert.equal(sprite.originCalls.length, 2);
 
     // Обратно в живой кадр.
-    setHeroFrame(sprite, false);
+    setHeroFrame(sprite, { isDead: false });
     assert.deepEqual(sprite.frameCalls, ['hero_dead', 'hero']);
     assert.equal(sprite.originX, HERO_ORIGIN.x);
     assert.equal(sprite.originY, HERO_ORIGIN.y);
