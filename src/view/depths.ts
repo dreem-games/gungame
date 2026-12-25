@@ -11,6 +11,7 @@ export const DEPTHS = {
     objectShadowTop: 1.1,
     fxDust: 1.6,
     fxTrail: 1.7,
+    heroLegs: 1.95,
     heroAndProjectile: 2,
     fxDebris: 2.6,
     laser: 3,

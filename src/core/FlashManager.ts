@@ -92,7 +92,7 @@ export class FlashManager {
         ctx.fillRect(0, 0, SIZE, SIZE);
         ctx.restore();
 
-        // Мягкая коническая огибающая: гасит свет до 0 задолго до границ ray-полигона (HALF_ANGLE), оставляя тени стен.
+        // Мягкая коническая огибающая: гасит свет до 0 задолго до границ ray-полигона (RAY_SPREAD), оставляя тени стен.
         ctx.save();
         ctx.globalCompositeOperation = 'destination-in';
         const cone = ctx.createConicGradient(angle - CONE_SPREAD, HALF, HALF);

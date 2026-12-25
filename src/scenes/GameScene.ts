@@ -29,6 +29,7 @@ import { InputManager } from '../core/InputManager.ts';
 import { NetworkManager } from '../core/NetworkManager.ts';
 import { computeOverlayState } from '../core/overlay.ts';
 import { setHeroFrame } from '../player/heroFrame.ts';
+import { createHeroLegs, type HeroLegs, legMoveVelocity } from '../player/heroLegs.ts';
 import { LocalHeroController } from '../player/LocalHeroController.ts';
 import { playServerEventsFeedback } from '../view/effects.ts';
 import { EffectsManager } from '../view/effectsManager.ts';
@@ -45,6 +46,8 @@ export class GameScene extends Phaser.Scene {
     effects!: EffectsManager;
 
     readonly remoteSprites = new Map<string, Phaser.GameObjects.Sprite>();
+    private localLegs: HeroLegs | null = null;
+    private readonly remoteLegs = new Map<string, HeroLegs>();
     private readonly prevMap = new Map<
         string,
         { x: number; y: number; teleportSeq: number; amp: number; phase: number }
@@ -83,6 +86,8 @@ export class GameScene extends Phaser.Scene {
         if (!this.network) this.network = new NetworkManager({ viewRadius: DEFAULT_VIEW_RADIUS });
 
         this.localHero = new LocalHeroController(this, WORLD_SIZE / 2, WORLD_SIZE / 2);
+        this.clearHeroLegs();
+        this.localLegs = createHeroLegs(this, 'localHeroLeg');
         this.cameras.main
             .setBounds(0, 0, WORLD_SIZE, WORLD_SIZE)
             .setZoom(0.5)
@@ -179,6 +184,21 @@ export class GameScene extends Phaser.Scene {
         } else {
             this.effects?.spawnHeroTrail(lp.x, lp.y, speed);
         }
+        const simPos = this.localHero.predictor.simPos;
+        const legVel =
+            enabled && self && lp.teleportSeq === seq
+                ? legMoveVelocity(simPos.x, simPos.y, self.vx, self.vy, dtSec, this.colliders)
+                : { vx: 0, vy: 0 };
+        this.localLegs?.update(
+            sp.x,
+            sp.y,
+            this.localHero.predictor.renderAngle,
+            legVel.vx,
+            legVel.vy,
+            dtSec,
+            Boolean(self?.isDead),
+            seq
+        );
         lp.x = sp.x;
         lp.y = sp.y;
         lp.teleportSeq = seq;
@@ -256,6 +276,8 @@ export class GameScene extends Phaser.Scene {
                 this.remoteSprites.set(r.id, sprite);
             }
             let speed = 0;
+            let legVx = 0;
+            let legVy = 0;
             let sx = r.x;
             let sy = r.y;
             let prev = this.prevMap.get(r.id);
@@ -264,14 +286,24 @@ export class GameScene extends Phaser.Scene {
                 this.prevMap.set(r.id, prev);
             } else {
                 if (dtSec > 0 && !r.isDead && prev.teleportSeq === r.teleportSeq) {
-                    const v = Math.hypot(r.x - prev.x, r.y - prev.y) / dtSec;
+                    const dx = r.x - prev.x;
+                    const dy = r.y - prev.y;
+                    const v = Math.hypot(dx, dy) / dtSec;
                     if (v <= MAX_VFX_SPEED) {
                         speed = v;
+                        legVx = dx / dtSec;
+                        legVy = dy / dtSec;
                         sx = prev.x;
                         sy = prev.y;
                     }
                 }
             }
+            let legs = this.remoteLegs.get(r.id);
+            if (!legs) {
+                legs = createHeroLegs(this);
+                this.remoteLegs.set(r.id, legs);
+            }
+            legs.update(r.x, r.y, r.rotation, legVx, legVy, dtSec, r.isDead, r.teleportSeq);
             if (r.isDead || dtSec <= 0) prev.amp = 0;
             else prev.amp += ((speed > WALK_SPEED * 0.5 ? 0.03 : 0) - prev.amp) * Math.min(1, dtSec * 12);
             if (prev.amp < 0.001 || r.isDead) prev.amp = 0;
@@ -299,7 +331,16 @@ export class GameScene extends Phaser.Scene {
                 sprite.destroy();
                 this.remoteSprites.delete(id);
                 this.prevMap.delete(id);
+                this.remoteLegs.get(id)?.destroy();
+                this.remoteLegs.delete(id);
             }
+    }
+
+    private clearHeroLegs(): void {
+        this.localLegs?.destroy();
+        this.localLegs = null;
+        for (const legs of this.remoteLegs.values()) legs.destroy();
+        this.remoteLegs.clear();
     }
 
     private pushHud(): void {
@@ -336,6 +377,7 @@ export class GameScene extends Phaser.Scene {
         this.objectViewSync.destroyAll();
         this.inputManager.destroy();
         this.localHero.destroy();
+        this.clearHeroLegs();
         this.remoteSprites.clear();
         this.prevMap.clear();
         this.effects?.destroy();
