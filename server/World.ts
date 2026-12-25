@@ -5,6 +5,7 @@ import {
     BARREL_HP,
     BARREL_MASS,
     BARREL_RADIUS,
+    BARREL_RESPAWN_MIN_PLAYER_DIST,
     BLAST_DAMAGE_RADIUS,
     BLAST_KNOCKBACK_SPEED,
     BLAST_PUSH_RADIUS,
@@ -51,6 +52,7 @@ import {
     bulletSpawnPoint,
     colliderFromRecord,
     collidersOverlap,
+    makeBoxShape,
     makeCircleShape,
     muzzlePosition,
     resolveCircle,
@@ -768,6 +770,7 @@ export class World {
                 Matter.Body.setPosition(player.body, resolved);
             }
         }
+        this.constrainObjectsToArena();
 
         this.stepBullets(dtSeconds, time, prevPositions);
         this.processExplosions(time);
@@ -811,6 +814,62 @@ export class World {
         this.processRespawns(time);
     }
 
+    // Тела периметра не входят в Matter: возвращаем динамические объекты внутрь borderWallShapes и гасим скорость в стену.
+    private constrainObjectsToArena(): void {
+        for (const obj of this.worldObjects.values()) {
+            if (obj.body.isStatic) continue;
+            const px0 = obj.body.position.x;
+            const py0 = obj.body.position.y;
+            let px = px0;
+            let py = py0;
+            let vx = obj.body.velocity.x;
+            let vy = obj.body.velocity.y;
+            if (obj.type === 'box') {
+                for (let pass = 0; pass < 4; pass++) {
+                    for (const wall of this.staticBorderShapes) {
+                        const push = pushBoxOutOfWall(
+                            makeBoxShape(obj.id, px, py, BOX_SIZE / 2, BOX_SIZE / 2, obj.body.angle),
+                            wall
+                        );
+                        if (!push) continue;
+                        const len = Math.hypot(push.x, push.y);
+                        if (len <= 0) continue;
+                        const nx = push.x / len;
+                        const ny = push.y / len;
+                        px += push.x;
+                        py += push.y;
+                        const vn = vx * nx + vy * ny;
+                        if (vn < 0) {
+                            vx -= vn * nx;
+                            vy -= vn * ny;
+                        }
+                    }
+                }
+            } else if (obj.type === 'barrel' || obj.type === 'oilTank') {
+                const radius = obj.type === 'barrel' ? BARREL_RADIUS : OIL_TANK_RADIUS;
+                const res = resolveCircle(px, py, radius, [], this.worldSize);
+                px = res.x;
+                py = res.y;
+                const dx = px - px0;
+                const dy = py - py0;
+                const d = Math.hypot(dx, dy);
+                if (d > 1e-7) {
+                    const nx = dx / d;
+                    const ny = dy / d;
+                    const vn = vx * nx + vy * ny;
+                    if (vn < 0) {
+                        vx -= vn * nx;
+                        vy -= vn * ny;
+                    }
+                }
+            }
+            if (px !== px0 || py !== py0) {
+                Matter.Body.setPosition(obj.body, { x: px, y: py });
+                Matter.Body.setVelocity(obj.body, { x: vx, y: vy });
+            }
+        }
+    }
+
     private processRespawns(nowMs: number): void {
         if (this.respawning.size === 0) return;
         const activeShapes = this.physicalColliderShapes();
@@ -821,7 +880,12 @@ export class World {
 
         for (const [templateId, entry] of Array.from(this.respawning.entries())) {
             if (nowMs + EPS_MS < entry.respawnAtMs) continue;
-            const occupied = this.spotOccupied(entry.template, allShapes);
+            const tooCloseToPlayer =
+                entry.template.type === 'barrel' &&
+                playerShapes.some(
+                    (p) => Math.hypot(p.x - entry.template.x, p.y - entry.template.y) < BARREL_RESPAWN_MIN_PLAYER_DIST
+                );
+            const occupied = tooCloseToPlayer || this.spotOccupied(entry.template, allShapes);
             if (!occupied) {
                 this.respawning.delete(templateId);
                 if (!this.worldObjects.has(entry.template.id)) {
@@ -1154,6 +1218,40 @@ export class World {
         }
         return out;
     }
+}
+
+function pushBoxOutOfWall(box: ColliderShape, wall: ColliderShape): { x: number; y: number } | null {
+    if (wall.kind !== 'box') return null;
+    const bc = Math.cos(box.angle);
+    const bs = Math.sin(box.angle);
+    const wc = Math.cos(wall.angle);
+    const ws = Math.sin(wall.angle);
+    const dx = box.x - wall.x;
+    const dy = box.y - wall.y;
+    const axes: ReadonlyArray<readonly [number, number]> = [
+        [bc, bs],
+        [-bs, bc],
+        [wc, ws],
+        [-ws, wc]
+    ];
+    let minOverlap = Infinity;
+    let nx = 0;
+    let ny = 0;
+    for (const [ux, uy] of axes) {
+        const rb = box.halfW * Math.abs(bc * ux + bs * uy) + box.halfH * Math.abs(-bs * ux + bc * uy);
+        const rw = wall.halfW * Math.abs(wc * ux + ws * uy) + wall.halfH * Math.abs(-ws * ux + wc * uy);
+        const dist = dx * ux + dy * uy;
+        const overlap = rb + rw - Math.abs(dist);
+        if (overlap <= 0) return null;
+        if (overlap < minOverlap) {
+            minOverlap = overlap;
+            const sgn = dist >= 0 ? 1 : -1;
+            nx = ux * sgn;
+            ny = uy * sgn;
+        }
+    }
+    const len = minOverlap + 0.05;
+    return { x: nx * len, y: ny * len };
 }
 
 function Body_setZeroVelocity(body: Matter.Body): void {

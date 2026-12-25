@@ -8,8 +8,10 @@ import {
     BARREL_CHAIN_DELAY_MS,
     BARREL_HP,
     BARREL_RADIUS,
+    BARREL_RESPAWN_MIN_PLAYER_DIST,
     BARREL_RESPAWN_MS,
     BLAST_DAMAGE_RADIUS,
+    BOX_SIZE,
     KNOCKBACK_DECAY_PER_SEC,
     OIL_PUDDLE_CENTER_RADIUS,
     OIL_PUDDLE_RING_DIST,
@@ -22,9 +24,16 @@ import {
     STEP_SECONDS,
     THIN_WALL_HP,
     THIN_WALL_RESPAWN_MS,
+    WALL_THICKNESS,
     explosionDamageAt
 } from '../../../shared/constants.ts';
-import { collidersOverlap, makeBoxShape, makeCircleShape } from '../../../shared/geometry.ts';
+import {
+    borderWallShapes,
+    colliderFromRecord,
+    collidersOverlap,
+    makeBoxShape,
+    makeCircleShape
+} from '../../../shared/geometry.ts';
 
 import { baseInput, bodyInEngine, injectBullet, makeCleanWorld, placePlayer } from './worldTestUtils.ts';
 
@@ -194,10 +203,10 @@ test('Копоти и лужи: геометрия 9 луж (центр 420 + к
     assert.equal(world.scorches.get(scorchId)?.expiresAtMs, 100_000 + SCORCH_TTL_MS);
     assert.equal(world.scorches.get(scorchId)?.expiresAtMs, 100_000 + 60_000);
 
-    // Ждём респавна бочки на +30000 и взрываем повторно на t2 = 135000 (копоть ещё жива с первого раза).
-    const t2 = 135_000;
-    world.step(STEP_SECONDS, 130_000);
+    // Ждём респавна бочки на BARREL_RESPAWN_MS и взрываем повторно на t2, пока первая копоть ещё жива (50 с < TTL 60 с).
+    world.step(STEP_SECONDS, 100_000 + BARREL_RESPAWN_MS);
     assert.equal(world.worldObjects.has(barrel.id), true, 'бочка возродилась из шаблона');
+    const t2 = 100_000 + BARREL_RESPAWN_MS + 5_000;
     world.queueExplosion(barrel.id, t2);
     world.step(STEP_SECONDS, t2);
     assert.equal(world.scorches.size, 1, 'scorch хранится в Map по id и не плодит дубли');
@@ -387,9 +396,9 @@ test('Цепные взрывы не рекурсивны: 2 бочки отло
     }
 });
 
-test('Респавн объектов из spawnTemplates: точные границы 30000/45000/60000 мс, тот же id и полное состояние', () => {
+test('Респавн объектов из spawnTemplates: точные границы таймаутов, тот же id и полное состояние', () => {
     const world = makeCleanWorld(7);
-    assert.equal(BARREL_RESPAWN_MS, 30_000);
+    assert.equal(BARREL_RESPAWN_MS, 50_000);
     assert.equal(THIN_WALL_RESPAWN_MS, 45_000);
     assert.equal(OIL_TANK_RESPAWN_MS, 60_000);
 
@@ -418,33 +427,33 @@ test('Респавн объектов из spawnTemplates: точные гран
     assert.equal(world.spawnTemplates.filter((t) => t.id === barrel.id).length, 1);
     assert.equal(world.spawnTemplates.filter((t) => t.id === wall.id).length, 1);
 
-    // +29900: бочки всё ещё нет (остальные тоже).
-    world.step(STEP_SECONDS, t0 + 29_900);
+    // До истечения таймаута стены (45 с) нет ни одного из трёх объектов.
+    world.step(STEP_SECONDS, t0 + THIN_WALL_RESPAWN_MS - 100);
     assert.equal(world.worldObjects.has(barrel.id), false);
     assert.equal(world.worldObjects.has(wall.id), false);
     assert.equal(world.worldObjects.has(tank.id), false);
 
-    // +30000: бочка возрождается с тем же template id и полным здоровьем.
+    // На +45000 стена возрождается с тем же id и segmentIndex, бочка (50 с) и танк (60 с) ещё нет.
+    world.step(STEP_SECONDS, t0 + THIN_WALL_RESPAWN_MS);
+    const wallBack = world.worldObjects.get(wall.id);
+    assert.ok(wallBack !== undefined);
+    assert.equal(wallBack.health, THIN_WALL_HP);
+    assert.equal(wallBack.template.segmentIndex, 0);
+    assert.equal(world.worldObjects.has(barrel.id), false);
+    assert.equal(world.worldObjects.has(tank.id), false);
+
+    // На +49900 бочки ещё нет, на +50000 (BARREL_RESPAWN_MS) она возрождается в своей точке с полным HP, танка ещё нет.
+    world.step(STEP_SECONDS, t0 + BARREL_RESPAWN_MS - 100);
+    assert.equal(world.worldObjects.has(barrel.id), false);
     world.step(STEP_SECONDS, t0 + BARREL_RESPAWN_MS);
     const barrelBack = world.worldObjects.get(barrel.id);
-    assert.ok(barrelBack !== undefined, 'бочка на +30000 мс снова в activeObjects');
+    assert.ok(barrelBack !== undefined, 'бочка на BARREL_RESPAWN_MS снова в activeObjects');
     assert.equal(world.activeObjects.get(barrel.id), barrelBack);
     assert.equal(barrelBack.id, barrel.id);
     assert.equal(barrelBack.health, BARREL_HP);
     assert.equal(barrelBack.inWorld, true);
     assert.ok(Math.hypot(barrelBack.body.position.x - 2000, barrelBack.body.position.y - 2000) < 1e-6);
     assert.equal(world.respawning.has(barrel.id), false);
-    assert.equal(world.worldObjects.has(wall.id), false);
-    assert.equal(world.worldObjects.has(tank.id), false);
-
-    // +44900 нет сегмента, +45000 есть с тем же id и segmentIndex.
-    world.step(STEP_SECONDS, t0 + 44_900);
-    assert.equal(world.worldObjects.has(wall.id), false);
-    world.step(STEP_SECONDS, t0 + THIN_WALL_RESPAWN_MS);
-    const wallBack = world.worldObjects.get(wall.id);
-    assert.ok(wallBack !== undefined);
-    assert.equal(wallBack.health, THIN_WALL_HP);
-    assert.equal(wallBack.template.segmentIndex, 0);
     assert.equal(world.worldObjects.has(tank.id), false);
 
     // +59900 нет танка, +60000 танк есть с полным HP.
@@ -472,23 +481,23 @@ test('Респавн в занятое место (игрок или ящик н
     const stander = placePlayer(world, 'blocker', 2000, 2000);
     const coverBox = world.spawnObject('box', 4000, 2000);
 
-    world.step(STEP_SECONDS, t0 + 30_000);
+    world.step(STEP_SECONDS, t0 + BARREL_RESPAWN_MS);
     assert.equal(world.worldObjects.has(b1.id), false, 'бочка не появилась внутри игрока');
     assert.equal(world.worldObjects.has(b2.id), false, 'бочка не появилась внутри ящика');
-    assert.equal(world.respawning.get(b1.id)?.respawnAtMs, t0 + 31_000, 'перенос ровно на +1000 мс');
-    assert.equal(world.respawning.get(b2.id)?.respawnAtMs, t0 + 31_000);
+    assert.equal(world.respawning.get(b1.id)?.respawnAtMs, t0 + BARREL_RESPAWN_MS + 1000, 'перенос ровно на +1000 мс');
+    assert.equal(world.respawning.get(b2.id)?.respawnAtMs, t0 + BARREL_RESPAWN_MS + 1000);
 
-    // На +30900 повторной проверки ещё нет (следующая проверка запланирована на 31000).
-    world.step(STEP_SECONDS, t0 + 30_900);
+    // На +900 мс после срока повторной проверки ещё нет (следующая проверка ровно на +1000 мс).
+    world.step(STEP_SECONDS, t0 + BARREL_RESPAWN_MS + 900);
     assert.equal(world.worldObjects.has(b1.id), false);
-    assert.equal(world.respawning.get(b1.id)?.respawnAtMs, t0 + 31_000);
+    assert.equal(world.respawning.get(b1.id)?.respawnAtMs, t0 + BARREL_RESPAWN_MS + 1000);
 
-    // Освобождаем обе точки и шагаем ровно на +31000: обе бочки появляются без пересечений с чужими телами.
+    // Освобождаем обе точки и шагаем ровно на запланированный момент: обе бочки появляются без пересечений.
     Matter.Body.setPosition(stander.body, { x: 5500, y: 5500 });
     Matter.Body.setVelocity(stander.body, { x: 0, y: 0 });
     Matter.Body.setPosition(coverBox.body, { x: 5600, y: 4500 });
     Matter.Body.setVelocity(coverBox.body, { x: 0, y: 0 });
-    world.step(STEP_SECONDS, t0 + 31_000);
+    world.step(STEP_SECONDS, t0 + BARREL_RESPAWN_MS + 1000);
 
     assert.equal(world.worldObjects.has(b1.id), true);
     assert.equal(world.worldObjects.has(b2.id), true);
@@ -551,4 +560,154 @@ test('Монотонные id через nextObjectSeq, а не array.length; с
     // spawnObjectFromTemplate из существующего шаблона не дублирует запись в spawnTemplates.
     initial.spawnObjectFromTemplate(middleObj.template);
     assert.equal(initial.spawnTemplates.filter((t) => t.id === middleObj.template.id).length, 1);
+});
+
+function assertObjectsInsideBorderWalls(world: World, label: string): void {
+    const walls = borderWallShapes(world.worldSize);
+    for (const obj of world.worldObjects.values()) {
+        if (obj.type !== 'box' && obj.type !== 'barrel' && obj.type !== 'oilTank') continue;
+        const x = obj.body.position.x;
+        const y = obj.body.position.y;
+        assert.ok(Number.isFinite(x) && Number.isFinite(y), `${label}: конечные координаты ${obj.id}`);
+        assert.ok(
+            x >= WALL_THICKNESS - 1e-6 && x <= world.worldSize - WALL_THICKNESS + 1e-6,
+            `${label}: ${obj.id} x внутри стен`
+        );
+        assert.ok(
+            y >= WALL_THICKNESS - 1e-6 && y <= world.worldSize - WALL_THICKNESS + 1e-6,
+            `${label}: ${obj.id} y внутри стен`
+        );
+        const col = colliderFromRecord({ id: obj.id, type: obj.type, x, y, angle: obj.body.angle });
+        assert.ok(col !== null);
+        for (const wall of walls) {
+            assert.equal(
+                collidersOverlap(col, wall, -0.05),
+                false,
+                `${label}: ${obj.type} ${obj.id} пересекает ${wall.id} в (${x.toFixed(1)}, ${y.toFixed(1)})`
+            );
+        }
+    }
+}
+
+test('Возрождение бочки: минимальная дистанция от живого героя строго по порогу, мёртвые и офлайн не блокируют', () => {
+    const world = makeCleanWorld(7);
+    const b = world.spawnObject('barrel', 2000, 2000);
+    const t0 = 10_000;
+    world.queueExplosion(b.id, t0);
+    world.step(STEP_SECONDS, t0);
+    assert.equal(world.worldObjects.has(b.id), false);
+
+    // Герой в 1 px ближе порога (но не пересекается с коллайдером бочки) откладывает возрождение ровно на +1000 мс.
+    const near = placePlayer(world, 'near-dist', 2000 + BARREL_RESPAWN_MIN_PLAYER_DIST - 1, 2000);
+    assert.equal(
+        collidersOverlap(
+            makeCircleShape('p', near.body.position.x, near.body.position.y, PLAYER_RADIUS),
+            makeCircleShape('b', 2000, 2000, BARREL_RADIUS),
+            2
+        ),
+        false,
+        'герой не на точке шаблона: проверяется только радиус дистанции'
+    );
+    world.step(STEP_SECONDS, t0 + BARREL_RESPAWN_MS);
+    assert.equal(world.worldObjects.has(b.id), false, 'при дистанции < MIN_DIST бочка не появляется');
+    assert.equal(world.respawning.get(b.id)?.respawnAtMs, t0 + BARREL_RESPAWN_MS + 1000, 'перенос ровно на +1000 мс');
+
+    // Ровно на границе BARREL_RESPAWN_MIN_PLAYER_DIST условие «< порога» не срабатывает — бочка появляется в своей точке.
+    Matter.Body.setPosition(near.body, { x: 2000 + BARREL_RESPAWN_MIN_PLAYER_DIST, y: 2000 });
+    world.step(STEP_SECONDS, t0 + BARREL_RESPAWN_MS + 1000);
+    const back = world.worldObjects.get(b.id);
+    assert.ok(back !== undefined, 'на точной границе дистанции бочка возрождается');
+    assert.equal(back.health, BARREL_HP);
+    assert.ok(Math.hypot(back.body.position.x - 2000, back.body.position.y - 2000) < 1e-6);
+
+    // Мёртвый (тела в физике нет) и отключённый герои рядом с шаблоном не задерживают возрождение бочек.
+    const w2 = makeCleanWorld(7);
+    const bm = w2.spawnObject('barrel', 2000, 2000);
+    const bo = w2.spawnObject('barrel', 4000, 2000);
+    const tm = 20_000;
+    w2.queueExplosion(bm.id, tm);
+    w2.queueExplosion(bo.id, tm);
+    w2.step(STEP_SECONDS, tm);
+    const pm = placePlayer(w2, 'dead-near', 2000, 2000);
+    const po = placePlayer(w2, 'off-near', 4000, 2000);
+    w2.damagePlayer(pm, 1000, tm);
+    assert.equal(pm.isDead, true);
+    w2.setConnected(po, false);
+    w2.step(STEP_SECONDS, tm + BARREL_RESPAWN_MS);
+    assert.equal(w2.worldObjects.has(bm.id), true, 'мёртвый игрок не блокирует возрождение бочки');
+    assert.equal(w2.worldObjects.has(bo.id), true, 'отключённый игрок не блокирует возрождение бочки');
+});
+
+test('Кламп периметра объектов: сильный напор 60 px/тик и взрыв не выталкивают ящики/бочки сквозь стены и срезы', () => {
+    const world = makeCleanWorld(7);
+    const walls = borderWallShapes(world.worldSize);
+    const wSize = world.worldSize;
+    const boxHalfDiag = BOX_SIZE * Math.SQRT2 * 0.5;
+    // Четыре независимых участка: левая стена, правая стена, верхний левый срез и верхний правый срез.
+    const specs: Array<{ type: 'barrel' | 'box'; x: number; y: number; angle: number; nx: number; ny: number }> = [
+        { type: 'barrel', x: WALL_THICKNESS + BARREL_RADIUS + 4, y: 3000, angle: 0, nx: -1, ny: 0 },
+        { type: 'box', x: wSize - WALL_THICKNESS - boxHalfDiag - 4, y: 3300, angle: Math.PI / 4, nx: 1, ny: 0 },
+        { type: 'barrel', x: 0, y: 0, angle: 0, nx: 0, ny: 0 },
+        { type: 'box', x: 0, y: 0, angle: 0, nx: 0, ny: 0 }
+    ];
+    for (const [idx, cutId] of ['border-cut-0', 'border-cut-1'].entries()) {
+        const cut = walls.find((w) => w.id === cutId)!;
+        const cnx = Math.sin(cut.angle);
+        const cny = -Math.cos(cut.angle);
+        const reach = (idx === 0 ? BARREL_RADIUS : boxHalfDiag) + 4;
+        specs[2 + idx] = {
+            type: idx === 0 ? 'barrel' : 'box',
+            x: cut.x + cnx * (cut.halfH + reach),
+            y: cut.y + cny * (cut.halfH + reach),
+            angle: idx === 0 ? 0 : Math.PI / 4,
+            nx: -cnx,
+            ny: -cny
+        };
+    }
+
+    const targets = specs.map((s) => {
+        const obj = world.spawnObject(s.type, s.x, s.y, s.angle);
+        return { id: obj.id, outX: s.nx, outY: s.ny };
+    });
+    // Начальная проверка: все целевые объекты стоят внутри арены до взрывов.
+    assertObjectsInsideBorderWalls(world, 'init');
+
+    // По детонатору на 620 px внутрь от каждой цели (урон 0, но реальный импульс взрыва толкает цель в стену/срез).
+    const t0 = 50_000;
+    for (const s of specs) {
+        const det = world.spawnObject('barrel', s.x - s.nx * 620, s.y - s.ny * 620);
+        world.queueExplosion(det.id, t0 + DT_MS);
+    }
+
+    // На каждом тике проверяем отсутствие пересечений с периметром, а каждые 5 тиков снова нагнетаем скорость в стену.
+    for (let i = 1; i <= 150; i++) {
+        if (i % 5 === 0) {
+            for (const t of targets) {
+                const obj = world.worldObjects.get(t.id)!;
+                Matter.Body.setVelocity(obj.body, { x: t.outX * 60, y: t.outY * 60 });
+            }
+        }
+        world.step(STEP_SECONDS, t0 + i * DT_MS);
+        for (const t of targets) {
+            assert.equal(world.worldObjects.get(t.id)?.inWorld, true, `целевой ${t.id} не разрушен взрывом детонатора`);
+        }
+        assertObjectsInsideBorderWalls(world, `тик ${i}`);
+    }
+});
+
+test('Цепной подрыв всех 16 бочек на реальной карте не выталкивает ни один box/barrel/oilTank за периметр и срезы', () => {
+    const world = new World({ seed: 11, mapSeed: 42 });
+    const t0 = 10_000;
+    let barrels = 0;
+    for (const obj of world.worldObjects.values()) {
+        if (obj.type === 'barrel') {
+            world.queueExplosion(obj.id, t0);
+            barrels += 1;
+        }
+    }
+    assert.equal(barrels, 16);
+    for (let i = 1; i <= 240; i++) {
+        world.step(STEP_SECONDS, t0 + i * DT_MS);
+        assertObjectsInsideBorderWalls(world, `chain тик ${i}`);
+    }
 });

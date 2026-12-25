@@ -73,7 +73,9 @@ export const HEALTH_REGEN_INTERVAL_MS = 500;
 export const HEALTH_REGEN_AMOUNT = 5;
 export const HEALTH_MAX = 100;
 
-export const BARREL_RESPAWN_MS = 30_000;
+export const BARREL_RESPAWN_MS = 50_000;
+// Минимальная дистанция от центра живого героя до центра возрождаемой бочки (вне урона/отброса её взрыва, не «вплотную»).
+export const BARREL_RESPAWN_MIN_PLAYER_DIST = 800;
 export const THIN_WALL_RESPAWN_MS = 45_000;
 export const OIL_TANK_RESPAWN_MS = 60_000;
 export const SWITCH_DELAY_MS = 250;

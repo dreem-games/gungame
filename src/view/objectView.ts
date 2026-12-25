@@ -24,6 +24,44 @@ const SKINS: Partial<Record<ObjectState['type'], readonly string[]>> = {
 
 const PUDDLE_FRAMES = ['puddle1', 'puddle2', 'puddle3'];
 
+const OBJECTS_MIP_TEXTURE_KEY = 'level1-objects';
+const MIP_OBJECT_TYPES: ReadonlySet<ObjectState['type']> = new Set(['box', 'barrel', 'bunker', 'thinWall', 'oilTank']);
+
+// Отдельная текстура из того же HTMLImageElement с мипмапами для объектов; исходный level1 остаётся LINEAR без швов у TileSprite.
+function ensureObjectsMipTexture(scene: Phaser.Scene): string {
+    const manager = scene.textures;
+    if (manager.exists(OBJECTS_MIP_TEXTURE_KEY)) return OBJECTS_MIP_TEXTURE_KEY;
+    const srcTex = manager.get('level1');
+    const renderer = scene.game.renderer;
+    if (!(renderer instanceof Phaser.Renderer.WebGL.WebGLRenderer) || !srcTex || !srcTex.source[0]) return 'level1';
+    const img = srcTex.getSourceImage();
+    if (!(img instanceof HTMLImageElement)) return 'level1';
+    const tex = manager.addImage(OBJECTS_MIP_TEXTURE_KEY, img);
+    if (!tex) return 'level1';
+    for (const [name, f] of Object.entries(srcTex.frames)) {
+        if (name === '__BASE') continue;
+        const nf = tex.add(name, 0, f.cutX, f.cutY, f.cutWidth, f.cutHeight);
+        if (nf && (f.realWidth !== f.width || f.realHeight !== f.height || f.x !== 0 || f.y !== 0)) {
+            nf.setTrim(f.realWidth, f.realHeight, f.x, f.y, f.width, f.height);
+        }
+    }
+    const wrapper = tex.source[0]?.glTexture;
+    if (!wrapper) return 'level1';
+    const gl = renderer.gl;
+    wrapper.update(
+        wrapper.pixels ?? undefined,
+        wrapper.width,
+        wrapper.height,
+        wrapper.flipY,
+        wrapper.wrapS,
+        wrapper.wrapT,
+        gl.LINEAR_MIPMAP_LINEAR,
+        gl.LINEAR,
+        wrapper.format
+    );
+    return OBJECTS_MIP_TEXTURE_KEY;
+}
+
 export type ObjectViewSpec = {
     depth: number;
     texture: string;
@@ -293,10 +331,11 @@ export class ObjectViewSync {
         const skins = SKINS[state.type];
         const isPuddle = state.type === 'oilPuddle';
         const h = skins || isPuddle ? hashId(state.id) : 0;
+        const texture = MIP_OBJECT_TYPES.has(state.type) ? ensureObjectsMipTexture(this.scene) : spec.texture;
         const view = this.scene.add.image(
             state.x,
             state.y,
-            spec.texture,
+            texture,
             isPuddle ? PUDDLE_FRAMES[h % 3] : skins ? skins[h % 3] : spec.frame
         );
         if (skins) view.setFlip((h & 256) !== 0, (h & 512) !== 0);

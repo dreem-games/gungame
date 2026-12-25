@@ -1,5 +1,6 @@
 import {
     BARREL_RADIUS,
+    BARREL_RESPAWN_MS,
     BOX_SIZE,
     BUNKER_SIZE,
     DEFAULT_VIEW_RADIUS,
@@ -40,7 +41,7 @@ export interface GeneratedMap {
 const DEFAULT_RESPAWN_MS: Record<PhysicalObjectType, number> = {
     box: 0,
     bunker: 0,
-    barrel: 30_000,
+    barrel: BARREL_RESPAWN_MS,
     oilTank: 60_000,
     thinWall: 45_000
 };
