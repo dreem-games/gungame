@@ -3,9 +3,13 @@ import Phaser from 'phaser';
 import {
     BARREL_LOCAL_X,
     BARREL_LOCAL_Y,
+    BLAST_KNOCKBACK_SPEED,
+    DASH_SPEED,
     DEFAULT_VIEW_RADIUS,
     OIL_SLOW_MULTIPLIER,
+    RUN_SPEED,
     SWITCH_DELAY_MS,
+    WALK_SPEED,
     WORLD_SIZE
 } from '../../shared/constants.ts';
 import { colliderFromState } from '../../shared/geometry.ts';
@@ -30,6 +34,8 @@ import { playServerEventsFeedback } from '../view/effects.ts';
 import { EffectsManager } from '../view/effectsManager.ts';
 import { drawArenaBackdrop, ObjectViewSync, type ObjectViewObject } from '../view/objectView.ts';
 
+const MAX_VFX_SPEED = DASH_SPEED + BLAST_KNOCKBACK_SPEED;
+
 export class GameScene extends Phaser.Scene {
     network!: NetworkManager;
     localHero!: LocalHeroController;
@@ -39,6 +45,11 @@ export class GameScene extends Phaser.Scene {
     effects!: EffectsManager;
 
     readonly remoteSprites = new Map<string, Phaser.GameObjects.Sprite>();
+    private readonly prevMap = new Map<
+        string,
+        { x: number; y: number; teleportSeq: number; amp: number; phase: number }
+    >();
+    private readonly localPrev = { x: 0, y: 0, teleportSeq: -1, amp: 0, phase: 0 };
     private unsubscribeUiReady: (() => void) | null = null;
     private colliders: ColliderShape[] = [];
     private inputAccumMs = 0;
@@ -59,6 +70,9 @@ export class GameScene extends Phaser.Scene {
         this.lastAmmoKey = '';
         this.lastOverlay = { text: '', visible: false };
         this.remoteSprites.clear();
+        this.prevMap.clear();
+        this.localPrev.teleportSeq = -1;
+        this.localPrev.amp = 0;
         this.inputAccumMs = 0;
         drawArenaBackdrop(this, WORLD_SIZE);
 
@@ -142,9 +156,33 @@ export class GameScene extends Phaser.Scene {
         }
 
         this.localHero.updateVisual(enabled, Boolean(self?.isDead), this.colliders, true);
+        const lp = this.localPrev;
+        const sp = this.localHero.sprite;
+        const dtSec = delta > 0 && delta <= 250 ? delta / 1000 : 0;
+        const seq = self?.teleportSeq ?? -1;
+        let speed = 0;
+        if (enabled && self && dtSec > 0 && lp.teleportSeq === seq) {
+            const v = Math.hypot(self.vx, self.vy);
+            if (v <= MAX_VFX_SPEED) speed = v;
+        }
+        if (speed > RUN_SPEED + 100) {
+            for (let k = 2; k >= 0; k--) {
+                const t = k * 0.5;
+                this.effects?.spawnHeroTrail(lp.x + (sp.x - lp.x) * t, lp.y + (sp.y - lp.y) * t, speed);
+            }
+        } else {
+            this.effects?.spawnHeroTrail(lp.x, lp.y, speed);
+        }
+        lp.x = sp.x;
+        lp.y = sp.y;
+        lp.teleportSeq = seq;
+        lp.phase += speed * dtSec * 0.05;
+        lp.amp += ((enabled && speed > WALK_SPEED * 0.5 ? 0.025 : 0) - lp.amp) * Math.min(1, dtSec * 12);
+        if (!enabled || dtSec <= 0 || lp.amp < 0.001) lp.amp = 0;
+        if (lp.amp > 0) sp.setRotation(this.localHero.predictor.renderAngle + lp.amp * Math.sin(lp.phase));
         this.objectViewSync.sync(this.network.getVisibleObjects(), this.network.getSnapshotAgeMs());
         this.effects?.update(delta);
-        this.syncRemotePlayers();
+        this.syncRemotePlayers(delta);
         this.pushOverlay();
     }
 
@@ -200,9 +238,10 @@ export class GameScene extends Phaser.Scene {
         return Math.atan2(dy, dx) - Math.asin(BARREL_LOCAL_Y / Math.hypot(dx, dy));
     }
 
-    private syncRemotePlayers(): void {
+    private syncRemotePlayers(delta = 0): void {
         const remotes = this.network.getRemotePlayers(this.network.getNowMs());
         const seen = new Set<string>();
+        const dtSec = delta > 0 && delta <= 250 ? delta / 1000 : 0;
         for (const r of remotes) {
             seen.add(r.id);
             let sprite = this.remoteSprites.get(r.id);
@@ -210,13 +249,50 @@ export class GameScene extends Phaser.Scene {
                 sprite = this.add.sprite(r.x, r.y, 'hero', 'hero').setDepth(2).setAlpha(1);
                 this.remoteSprites.set(r.id, sprite);
             }
-            sprite.setPosition(r.x, r.y).setRotation(r.rotation).setAlpha(1);
+            let speed = 0;
+            let sx = r.x;
+            let sy = r.y;
+            let prev = this.prevMap.get(r.id);
+            if (!prev) {
+                prev = { x: r.x, y: r.y, teleportSeq: r.teleportSeq, amp: 0, phase: 0 };
+                this.prevMap.set(r.id, prev);
+            } else {
+                if (dtSec > 0 && !r.isDead && prev.teleportSeq === r.teleportSeq) {
+                    const v = Math.hypot(r.x - prev.x, r.y - prev.y) / dtSec;
+                    if (v <= MAX_VFX_SPEED) {
+                        speed = v;
+                        sx = prev.x;
+                        sy = prev.y;
+                    }
+                }
+            }
+            if (r.isDead || dtSec <= 0) prev.amp = 0;
+            else prev.amp += ((speed > WALK_SPEED * 0.5 ? 0.03 : 0) - prev.amp) * Math.min(1, dtSec * 12);
+            if (prev.amp < 0.001 || r.isDead) prev.amp = 0;
+            prev.phase += speed * dtSec * 0.05;
+            const wobble = r.isDead ? 0 : prev.amp * Math.sin(prev.phase);
+            prev.x = r.x;
+            prev.y = r.y;
+            prev.teleportSeq = r.teleportSeq;
+            sprite
+                .setPosition(r.x, r.y)
+                .setRotation(r.rotation + wobble)
+                .setAlpha(1);
             setHeroFrame(sprite, r.isDead);
+            if (speed > RUN_SPEED + 100) {
+                for (let k = 2; k >= 0; k--) {
+                    const t = k * 0.5;
+                    this.effects?.spawnHeroTrail(sx + (r.x - sx) * t, sy + (r.y - sy) * t, speed);
+                }
+            } else {
+                this.effects?.spawnHeroTrail(sx, sy, speed);
+            }
         }
         for (const [id, sprite] of this.remoteSprites)
             if (!seen.has(id)) {
                 sprite.destroy();
                 this.remoteSprites.delete(id);
+                this.prevMap.delete(id);
             }
     }
 
@@ -255,6 +331,7 @@ export class GameScene extends Phaser.Scene {
         this.inputManager.destroy();
         this.localHero.destroy();
         this.remoteSprites.clear();
+        this.prevMap.clear();
         this.effects?.destroy();
     }
 }
