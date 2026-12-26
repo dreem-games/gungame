@@ -730,7 +730,11 @@ export async function scenario17AssetsAndViews(page: Page, errors: string[], tra
                 'reload',
                 'empty_gun_shot',
                 'barrel_explosion',
-                'death'
+                'death',
+                'damage_1',
+                'damage_2',
+                'dash_1',
+                'dash_2'
             ];
             const atlasKeys = ['hero', 'level1', 'explosion', 'projectiles', 'guns'];
             const audioPresent = audioKeys.map((k) => game.cache.audio.exists(k));
@@ -755,7 +759,7 @@ export async function scenario17AssetsAndViews(page: Page, errors: string[], tra
             }
             return { audioPresent, atlasesPresent, checked, maxCenterError };
         });
-        expect(cacheCheck.audioPresent).toEqual([true, true, true, true, true, true, true]);
+        expect(cacheCheck.audioPresent).toEqual([true, true, true, true, true, true, true, true, true, true, true]);
         expect(cacheCheck.atlasesPresent).toEqual([true, true, true, true, true]);
         expect(cacheCheck.checked, 'В кадре есть спрайты box/barrel/oilTank для сверки центров').toBeGreaterThanOrEqual(
             5
@@ -779,6 +783,10 @@ export async function scenario17AssetsAndViews(page: Page, errors: string[], tra
     const uniqueOggPaths = new Set(oggResponses.map((r) => r.pathname));
     const expectedOggNames = [
         'barrel_explosion.ogg',
+        'damage_1.ogg',
+        'damage_2.ogg',
+        'dash_1.ogg',
+        'dash_2.ogg',
         'death.ogg',
         'empty_gun_shot.ogg',
         'reload.ogg',
@@ -787,7 +795,7 @@ export async function scenario17AssetsAndViews(page: Page, errors: string[], tra
         'smg_shot_sound.ogg'
     ];
 
-    expect(uniqueOggPaths.size, 'Ровно 7 уникальных звуковых URL загружены за сессию').toBe(7);
+    expect(uniqueOggPaths.size, 'Ровно 11 уникальных звуковых URL загружены за сессию').toBe(11);
     const names = [...uniqueOggPaths].map((p) => p.slice(p.lastIndexOf('/') + 1)).toSorted();
     expect(names).toEqual(expectedOggNames);
 
@@ -803,7 +811,7 @@ export async function scenario17AssetsAndViews(page: Page, errors: string[], tra
             expect(r.contentType).toContain('json');
         }
     }
-    expect(oggResponses.length).toBeGreaterThanOrEqual(7);
+    expect(oggResponses.length).toBeGreaterThanOrEqual(11);
 
     if (!dev) {
         expect(await page.evaluate(() => window.__GAME__ === undefined)).toBe(true);

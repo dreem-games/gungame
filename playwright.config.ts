@@ -58,6 +58,7 @@ export default defineConfig({
             url: `${devBaseURL}/`,
             reuseExistingServer: false,
             timeout: 60_000,
+            env: { GUNGAME_BOSSES: '0' },
             stdout: 'pipe',
             stderr: 'pipe'
         },
@@ -66,6 +67,7 @@ export default defineConfig({
             url: `${previewBaseURL}/`,
             reuseExistingServer: false,
             timeout: 180_000,
+            env: { GUNGAME_BOSSES: '0' },
             stdout: 'pipe',
             stderr: 'pipe'
         }

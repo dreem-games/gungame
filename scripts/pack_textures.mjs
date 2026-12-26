@@ -69,7 +69,8 @@ export const FRAMES = [
     { name: 'barrel_b', width: 224, height: 224, srcFile: 'tools/art-src/barrel_b.png' },
     { name: 'barrel_c', width: 224, height: 224, srcFile: 'tools/art-src/barrel_c.png' },
     { name: 'box_b', width: 224, height: 224, srcFile: 'tools/art-src/box_b.png' },
-    { name: 'box_c', width: 224, height: 224, srcFile: 'tools/art-src/box_c.png' }
+    { name: 'box_c', width: 224, height: 224, srcFile: 'tools/art-src/box_c.png' },
+    { name: 'boss', width: 310, height: 224, srcFile: 'tools/art-src/boss.png' }
 ];
 
 /**

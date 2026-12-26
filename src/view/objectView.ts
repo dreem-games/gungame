@@ -4,6 +4,7 @@ import {
     BARREL_RADIUS,
     BOX_SIZE,
     BUNKER_SIZE,
+    GRENADE_DISPLAY_HEIGHT,
     OIL_TANK_RADIUS,
     SCORCH_RADIUS,
     THIN_WALL_SEGMENT_SIZE
@@ -28,7 +29,7 @@ const OBJECTS_MIP_TEXTURE_KEY = 'level1-objects';
 const MIP_OBJECT_TYPES: ReadonlySet<ObjectState['type']> = new Set(['box', 'barrel', 'bunker', 'thinWall', 'oilTank']);
 
 // Отдельная текстура из того же HTMLImageElement с мипмапами для объектов; исходный level1 остаётся LINEAR.
-function ensureObjectsMipTexture(scene: Phaser.Scene): string {
+export function ensureObjectsMipTexture(scene: Phaser.Scene): string {
     const manager = scene.textures;
     if (manager.exists(OBJECTS_MIP_TEXTURE_KEY)) return OBJECTS_MIP_TEXTURE_KEY;
     const srcTex = manager.get('level1');
@@ -67,6 +68,7 @@ export type ObjectViewSpec = {
     texture: string;
     frame: string;
     displaySize?: number;
+    height?: number;
     tint?: number;
     alpha?: number;
 };
@@ -94,6 +96,12 @@ export const OBJECT_VIEW: Record<ObjectState['type'], ObjectViewSpec> = {
         depth: DEPTHS.worldObject
     },
     projectile: { texture: 'projectiles', frame: 'bullet', depth: DEPTHS.heroAndProjectile },
+    grenade: {
+        texture: 'projectiles',
+        frame: 'grenade',
+        height: GRENADE_DISPLAY_HEIGHT,
+        depth: DEPTHS.heroAndProjectile
+    },
     oilPuddle: { texture: 'level1', frame: 'puddle1', alpha: 1, depth: DEPTHS.oilPuddle },
     scorch: { texture: 'level1', frame: 'scorch', displaySize: SCORCH_RADIUS * 2, depth: DEPTHS.scorch }
 };
@@ -465,6 +473,8 @@ export class ObjectViewSync {
             view.setFlip((hp & (1 << 20)) !== 0, (hp & (1 << 21)) !== 0);
             view.setData('rotOff', (hp / 4294967296) * Math.PI * 2);
             if (state.radius !== undefined) view.setScale((state.radius * 2) / view.frame.realWidth);
+        } else if (spec.height !== undefined) {
+            view.setScale(spec.height / view.frame.realHeight);
         } else if (spec.displaySize !== undefined && state.type !== 'scorch') {
             view.setDisplaySize(spec.displaySize, spec.displaySize);
         }

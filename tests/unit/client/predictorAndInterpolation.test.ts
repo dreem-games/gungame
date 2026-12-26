@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+    DASH_COOLDOWN_MS,
+    DASH_STAMINA_COST,
     INTERPOLATION_HISTORY_MS,
     MAX_INTERP_SAMPLES,
     PLAYER_RADIUS,
@@ -152,6 +154,37 @@ test('LocalHeroPredictor: ageMs клампится в 0..100, мёртвый н�
     deadA.snapTo(1000, 1000);
     deadA.reconcile({ ...state, isDead: true, teleportSeq: 0 }, 100);
     assert.ok(Math.abs(deadA.simPos.x - (1000 + 20 * 0.35)) < 1e-9);
+});
+
+test('LocalHeroPredictor: advance возвращает dashStarted только при реальном старте дэша', () => {
+    const p = new Predictor({ x: 3000, y: 3000 }, 0);
+    assert.equal(
+        p.advance(1 / 60, { x: 0, y: 0 }, false, 0, [], WORLD_SIZE, false, true),
+        false,
+        'enabled=false без дэша'
+    );
+    assert.equal(p.advance(1 / 60, { x: 0, y: 0 }, false, 0, [], WORLD_SIZE, true, true), true, 'первый дэш стартует');
+    assert.equal(
+        p.advance(1 / 60, { x: 0, y: 0 }, false, 0, [], WORLD_SIZE, true, true),
+        false,
+        'в кулдауне повторно не стартует'
+    );
+    const cooldownTicks = Math.ceil(DASH_COOLDOWN_MS / (1000 / 60)) + 2;
+    for (let i = 0; i < cooldownTicks; i++) {
+        assert.equal(p.advance(1 / 60, { x: 0, y: 0 }, false, 0, [], WORLD_SIZE, true, false), false);
+    }
+    p.localStamina = DASH_STAMINA_COST - 1;
+    assert.equal(
+        p.advance(1 / 60, { x: 0, y: 0 }, false, 0, [], WORLD_SIZE, true, true),
+        false,
+        'мало стамины — дэша нет'
+    );
+    p.localStamina = DASH_STAMINA_COST;
+    assert.equal(
+        p.advance(1 / 60, { x: 0, y: 0 }, false, 0, [], WORLD_SIZE, true, true),
+        true,
+        'после кулдауна и с достаточной стаминой дэш снова стартует'
+    );
 });
 
 test('LocalHeroPredictor: столкновения с box 128x128, бочкой r=64 и стенами арены не дают провалиться центру', () => {

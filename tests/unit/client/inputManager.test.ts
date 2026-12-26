@@ -233,6 +233,59 @@ test('InputManager: R2 огонь по порогу 0.4 и мышь, B рыво�
     assert.equal(input.consumeWeaponDelta(0), null);
 });
 
+test('InputManager: G и LB (кнопка 4) дают зарядку по уровню и старт/бросок по фронтам удержания/отпускания', () => {
+    const pad = makePad();
+    const h = makeFakeScene();
+    const input = new InputManager(h.scene, () => [pad]);
+
+    input.update();
+    assert.equal(input.grenadeHeld, false);
+    assert.equal(input.consumeGrenadeStart(), false);
+    assert.equal(input.consumeGrenadeEnd(), false);
+
+    // Удержание G 20 кадров: один grenadeStart, ни одного grenadeEnd, grenadeHeld=true.
+    h.keys.G.isDown = true;
+    let starts = 0;
+    for (let frame = 0; frame < 20; frame++) {
+        input.update();
+        if (input.consumeGrenadeStart()) starts += 1;
+    }
+    assert.equal(starts, 1);
+    assert.equal(input.grenadeHeld, true);
+    assert.equal(input.consumeGrenadeEnd(), false);
+
+    // Пока G зажата, добавление LB не даёт лишних фронтов; отпускание G при зажатом LB тоже ещё не бросок.
+    pad.buttons[4] = makeButton(true, 1);
+    input.update();
+    assert.equal(input.consumeGrenadeStart(), false);
+    h.keys.G.isDown = false;
+    input.update();
+    assert.equal(input.grenadeHeld, true);
+    assert.equal(input.consumeGrenadeEnd(), false);
+
+    // Отпускание последней удерживающей кнопки — ровно один grenadeEnd и grenadeHeld=false.
+    pad.buttons[4] = makeButton(false, 0);
+    input.update();
+    assert.equal(input.grenadeHeld, false);
+    assert.equal(input.consumeGrenadeEnd(), true);
+    assert.equal(input.consumeGrenadeEnd(), false);
+    input.update();
+    assert.equal(input.consumeGrenadeEnd(), false);
+
+    // Самостоятельный фронт только по LB.
+    pad.buttons[4] = makeButton(true, 1);
+    input.update();
+    assert.equal(input.consumeGrenadeStart(), true);
+    pad.buttons[4] = makeButton(false, 0);
+    input.update();
+    assert.equal(input.consumeGrenadeEnd(), true);
+
+    h.keys.G.isDown = true;
+    input.update();
+    input.destroy();
+    assert.equal(input.grenadeHeld, false);
+});
+
 test('InputManager: A кнопка и Enter клавиша дают consumeConfirm() ровно один раз на нажатие', () => {
     const pad = makePad();
     const h = makeFakeScene();

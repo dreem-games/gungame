@@ -7,7 +7,11 @@ const AUDIO_KEYS = [
     'reload',
     'empty_gun_shot',
     'barrel_explosion',
-    'death'
+    'death',
+    'damage_1',
+    'damage_2',
+    'dash_1',
+    'dash_2'
 ] as const;
 
 export class PreloadScene extends Phaser.Scene {

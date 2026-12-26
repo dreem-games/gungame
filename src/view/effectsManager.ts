@@ -1,6 +1,6 @@
 import type Phaser from 'phaser';
 
-import { BLAST_KNOCKBACK_SPEED, DASH_SPEED, RUN_SPEED, WALK_SPEED } from '../../shared/constants.ts';
+import { BLAST_KNOCKBACK_SPEED, BOSS_ID, DASH_SPEED, RUN_SPEED, WALK_SPEED } from '../../shared/constants.ts';
 import type { GameEvent } from '../../shared/protocol.ts';
 import { mulberry32 } from '../../shared/rng.ts';
 import { WEAPONS } from '../../shared/weapons.ts';
@@ -296,7 +296,9 @@ export class EffectsManager {
             const dy = e.y - heroPos.y;
             const far = dx * dx + dy * dy > CULL_SQ;
             if (e.type === 'explosion') {
-                if (!far) this.spawnExplosionVisual(e.x, e.y, e.kind, e.radius);
+                // Взрыв робота — без нефтяной жижи бочки: общий арсенал кольца, свечения, искр, осколков и дыма.
+                const visualKind = e.id === BOSS_ID ? 'grenade' : e.kind;
+                if (!far) this.spawnExplosionVisual(e.x, e.y, visualKind, e.radius);
             } else if (e.type === 'playerShot') {
                 if (e.playerId === selfId || !far) this.spawnShotVisual(e.x, e.y, e.angle, e.weaponId);
             } else if (e.type === 'playerDamaged' && dx * dx + dy * dy <= 1800 * 1800) {
@@ -317,7 +319,7 @@ export class EffectsManager {
         }
     }
 
-    spawnExplosionVisual(x: number, y: number, kind: 'barrel' | 'oilTank', radius: number): void {
+    spawnExplosionVisual(x: number, y: number, kind: 'barrel' | 'oilTank' | 'grenade', radius: number): void {
         const oil = kind === 'oilTank';
         const rng = this.rng;
         this.emit(P_RING, x, y, (radius * RING_SIZE_K) / P_RING.grow, 0, 0, 0.32);
@@ -388,7 +390,7 @@ export class EffectsManager {
                 const s = this.emit(P_DROP_TANK, x, y, 32 * d.scale, a, d.speed, d.landSec);
                 s.k = d.k;
             }
-        } else {
+        } else if (kind === 'barrel') {
             // Жижа бочки: 3 стартовых крупных splat + 32 капли (долгая зона 1 сразу при выбросе), капля→splat на том же слоте.
             for (let i = 0; i < 3; i++) {
                 const a = (i / 3) * TAU + rng() * 1.2;

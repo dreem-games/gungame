@@ -21,9 +21,19 @@ export interface SelfState extends PlayerState {
     reloadRemainingMs: number;
     switchRemainingMs: number;
     respawnRemainingMs: number;
+    grenadeAmmo: number;
 }
 
-export type ObjectType = 'box' | 'bunker' | 'barrel' | 'oilTank' | 'thinWall' | 'projectile' | 'oilPuddle' | 'scorch';
+export type ObjectType =
+    | 'box'
+    | 'bunker'
+    | 'barrel'
+    | 'oilTank'
+    | 'thinWall'
+    | 'projectile'
+    | 'oilPuddle'
+    | 'scorch'
+    | 'grenade';
 
 export interface ObjectState {
     id: string;
@@ -56,7 +66,7 @@ export interface PlayerDamagedEvent {
 export interface ExplosionEvent {
     type: 'explosion';
     id: string;
-    kind: 'barrel' | 'oilTank';
+    kind: 'barrel' | 'oilTank' | 'grenade';
     x: number;
     y: number;
     radius: number;
@@ -79,7 +89,9 @@ export type ClientCommand =
       }
     | { type: 'reload' }
     | { type: 'switchWeapon'; weaponId: WeaponId }
-    | { type: 'respawn' };
+    | { type: 'respawn' }
+    | { type: 'grenadeStart' }
+    | { type: 'grenadeEnd' };
 
 export interface WelcomeMessage {
     v: typeof PROTOCOL_VERSION;

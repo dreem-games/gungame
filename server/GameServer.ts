@@ -43,6 +43,7 @@ export interface GameServerOptions {
     seed?: number;
     mapSeed?: number;
     heartbeatIntervalMs?: number;
+    bossCount?: 0 | 1;
 }
 
 export interface SessionEntry {
@@ -210,7 +211,8 @@ export class GameServer {
     private createWorld(): World {
         return new World({
             seed: this.opts.seed ?? 12345,
-            mapSeed: this.opts.mapSeed ?? 42
+            mapSeed: this.opts.mapSeed ?? 42,
+            bossCount: this.opts.bossCount ?? 0
         });
     }
 
@@ -555,6 +557,12 @@ export class GameServer {
                     break;
                 case 'respawn':
                     this.world.queueRespawn(player);
+                    break;
+                case 'grenadeStart':
+                    this.world.queueGrenadeStart(player);
+                    break;
+                case 'grenadeEnd':
+                    this.world.queueGrenadeEnd(player);
                     break;
             }
         } catch {

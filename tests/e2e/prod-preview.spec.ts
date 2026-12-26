@@ -41,7 +41,7 @@ test('12 (prod). Мусор в протоколе не валит prod-клие�
     expect(await page.evaluate(() => window.__GAME__ === undefined)).toBe(true);
 });
 
-test('17 (prod). Сетевые загрузки ассетов prod: 7 ogg, 0 wav/atlas, все 200 и верный MIME', async ({
+test('17 (prod). Сетевые загрузки ассетов prod: 11 ogg, 0 wav/atlas, все 200 и верный MIME', async ({
     page,
     errors,
     traffic

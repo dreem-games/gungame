@@ -3,20 +3,26 @@ import Phaser from 'phaser';
 import {
     BARREL_LOCAL_X,
     BARREL_LOCAL_Y,
+    BOSS_ID,
     BLAST_KNOCKBACK_SPEED,
     DASH_SPEED,
     DEFAULT_VIEW_RADIUS,
+    GRENADE_BLAST_RADIUS,
+    GRENADE_CHARGE_FULL_MS,
     OIL_SLOW_MULTIPLIER,
     RUN_SPEED,
     SWITCH_DELAY_MS,
-    WORLD_SIZE
+    WORLD_SIZE,
+    grenadeFreeTravelPx,
+    grenadeThrowSpeedPxPerSec
 } from '../../shared/constants.ts';
-import { colliderFromState } from '../../shared/geometry.ts';
+import { colliderFromState, muzzlePosition } from '../../shared/geometry.ts';
 import type { ColliderShape } from '../../shared/geometry.ts';
-import type { SnapshotMessage } from '../../shared/protocol.ts';
+import type { GameEvent, PlayerShotEvent, SnapshotMessage } from '../../shared/protocol.ts';
 import { START_WEAPON, WEAPON_IDS, WEAPONS } from '../../shared/weapons.ts';
 import type { WeaponId } from '../../shared/weapons.ts';
 import {
+    emitHudGrenades,
     emitHudHealth,
     emitHudProgress,
     emitHudStamina,
@@ -33,8 +39,16 @@ import { createHeroLegSprites } from '../player/heroLegs.ts';
 import { LocalHeroController } from '../player/LocalHeroController.ts';
 import { applyRigPose, computeRigPose } from '../player/rigAnim.ts';
 import { HeroWalkAnimator, slideVelocity } from '../player/walkAnim.ts';
+import { BossView } from '../view/bossView.ts';
 import { DEPTHS } from '../view/depths.ts';
-import { playServerEventsFeedback } from '../view/effects.ts';
+import {
+    playServerEventsFeedback,
+    stepDamageSound,
+    stepDeathSounds,
+    stepReloadSound,
+    type DeathSoundState,
+    type ReloadSoundState
+} from '../view/effects.ts';
 import { EffectsManager } from '../view/effectsManager.ts';
 import { drawArenaBackdrop, ObjectViewSync, type ObjectViewObject } from '../view/objectView.ts';
 
@@ -62,6 +76,12 @@ export class GameScene extends Phaser.Scene {
     private lastPlayerId: string | null = null;
     private lastOverlay = { text: '', visible: false };
     private lastAmmoKey = '';
+    private reloadSoundState: ReloadSoundState | null = null;
+    private deathSoundState: DeathSoundState | null = null;
+    private lastDamageSoundAtMs = Number.NEGATIVE_INFINITY;
+    private grenadeGraphics: Phaser.GameObjects.Graphics | null = null;
+    private grenadeChargeMs = 0;
+    private bossView: BossView | null = null;
 
     get objectViews(): Map<string, ObjectViewObject> {
         return this.objectViewSync.views;
@@ -74,6 +94,11 @@ export class GameScene extends Phaser.Scene {
     create(): void {
         this.lastPlayerId = null;
         this.lastAmmoKey = '';
+        this.reloadSoundState = null;
+        this.deathSoundState = null;
+        this.lastDamageSoundAtMs = Number.NEGATIVE_INFINITY;
+        this.grenadeChargeMs = 0;
+        this.bossView = null;
         this.lastOverlay = { text: '', visible: false };
         this.remoteSprites.clear();
         this.remoteRigLayers.clear();
@@ -85,6 +110,7 @@ export class GameScene extends Phaser.Scene {
         drawArenaBackdrop(this, WORLD_SIZE);
 
         this.objectViewSync = new ObjectViewSync(this);
+        this.grenadeGraphics = this.add.graphics().setDepth(DEPTHS.laser);
         this.effects = new EffectsManager(this);
         this.inputManager = new InputManager(this);
         this.flashManager = new FlashManager(this, () => this.colliders);
@@ -117,9 +143,15 @@ export class GameScene extends Phaser.Scene {
 
         const self = this.network.self;
         const ready = this.network.isReady();
+        if (!ready && this.reloadSoundState?.playing) {
+            this.sound.removeByKey('reload');
+            this.reloadSoundState.playing = false;
+        }
         const enabled = ready && self !== null && !self.isDead;
         const dashEdge = this.inputManager.consumeDash();
         const reloadEdge = this.inputManager.consumeReload();
+        const grenadeStartEdge = this.inputManager.consumeGrenadeStart();
+        const grenadeEndEdge = this.inputManager.consumeGrenadeEnd();
         const weaponDelta = this.inputManager.consumeWeaponDelta(this.inputManager.getSelectedSlot());
 
         if (this.inputManager.consumeConfirm()) {
@@ -127,6 +159,13 @@ export class GameScene extends Phaser.Scene {
             else if (self?.isDead) this.network.sendRespawn();
         }
         if (enabled && reloadEdge) this.network.sendReload();
+        if (enabled && grenadeStartEdge && self && self.grenadeAmmo > 0) this.network.sendGrenadeStart();
+        if (enabled && grenadeEndEdge) this.network.sendGrenadeEnd();
+        if (enabled && self && self.grenadeAmmo > 0 && this.inputManager.grenadeHeld) {
+            this.grenadeChargeMs += delta > 0 ? delta : 0;
+        } else {
+            this.grenadeChargeMs = 0;
+        }
         if (enabled && weaponDelta !== null && self) {
             const cur = WEAPON_IDS.indexOf(self.weaponId);
             const next =
@@ -140,7 +179,7 @@ export class GameScene extends Phaser.Scene {
         for (const o of this.network.objects.values())
             if (o.type === 'oilPuddle' && Math.hypot(o.x - visual.x, o.y - visual.y) <= (o.radius ?? 0)) slowed = true;
         this.localHero.applyPendingReconcile();
-        this.localHero.predictor.advance(
+        const dashStarted = this.localHero.predictor.advance(
             delta / 1000,
             { x: enabled ? this.inputManager.moveX : 0, y: enabled ? this.inputManager.moveY : 0 },
             enabled && this.inputManager.running,
@@ -151,6 +190,8 @@ export class GameScene extends Phaser.Scene {
             enabled && dashEdge,
             slowed ? OIL_SLOW_MULTIPLIER : 1
         );
+        if (dashStarted) this.sound.play(Math.random() < 0.5 ? 'dash_1' : 'dash_2');
+        this.updateGrenadeIndicator(enabled && Boolean(self && self.grenadeAmmo > 0 && this.inputManager.grenadeHeld));
 
         this.inputAccumMs += delta;
         if (this.inputAccumMs >= 33 || (enabled && dashEdge)) {
@@ -238,7 +279,7 @@ export class GameScene extends Phaser.Scene {
         this.localHero.applyServerState(self, this.network.getSnapshotServerAgeMs());
         this.inputManager.syncWeaponId(self.weaponId);
         for (const ev of msg.events) {
-            if (ev.type === 'playerShot') {
+            if (ev.type === 'playerShot' && ev.playerId !== BOSS_ID) {
                 this.recoilByPlayer.set(ev.playerId, 1);
                 this.remoteWeaponIds.set(ev.playerId, ev.weaponId);
             }
@@ -258,20 +299,73 @@ export class GameScene extends Phaser.Scene {
             switchRemainingMs: self.switchRemainingMs,
             switchTotalMs: SWITCH_DELAY_MS
         });
-        const ammoKey = `${self.weaponId}:${self.ammo}`;
+        const reloadSound = stepReloadSound(this.reloadSoundState, self, this.network.isReady(), msg.baseline);
+        this.reloadSoundState = reloadSound.state;
+        if (reloadSound.stop || reloadSound.play) this.sound.removeByKey('reload');
+        if (reloadSound.play) this.sound.play('reload');
+
+        const heroPos = this.localHero.predictor.visual();
+        const deathSound = stepDeathSounds(
+            this.deathSoundState ?? { selfDead: null, remoteDead: new Map<string, boolean>() },
+            self.id,
+            self.isDead,
+            msg.players,
+            msg.removedPlayers,
+            msg.baseline,
+            heroPos
+        );
+        this.deathSoundState = deathSound.state;
+        if (deathSound.volume > 0) this.sound.play('death', { volume: deathSound.volume });
+        const damageSound = stepDamageSound(
+            this.lastDamageSoundAtMs,
+            this.time.now,
+            msg.events,
+            heroPos,
+            this.network.playerId,
+            self.isDead
+        );
+        this.lastDamageSoundAtMs = damageSound.lastPlayedAtMs;
+        if (damageSound.play) {
+            this.sound.play(Math.random() < 0.5 ? 'damage_1' : 'damage_2', { volume: damageSound.volume });
+        }
+
+        const ammoKey = `${self.weaponId}:${self.ammo}:${self.grenadeAmmo}`;
         if (ammoKey !== this.lastAmmoKey) {
             this.lastAmmoKey = ammoKey;
             this.pushHud();
         }
+        // Выстрелы босса проигрываются с задержкой INTERP_DELAY_MS внутри BossView под интерполированное тело.
+        const immediateEvents: GameEvent[] = [];
+        const bossShots: PlayerShotEvent[] = [];
+        for (const ev of msg.events) {
+            if (ev.type === 'playerShot' && ev.playerId === BOSS_ID) bossShots.push(ev);
+            else immediateEvents.push(ev);
+        }
+        const heroVisual = this.localHero.predictor.visual();
         playServerEventsFeedback(
             this,
-            msg.events,
-            this.localHero.predictor.visual(),
+            immediateEvents,
+            heroVisual,
             this.network.playerId,
             this.flashManager,
             () => this.localHero.flashDamage(),
             this.effects
         );
+        if (bossShots.length > 0) {
+            // performance.now() идёт и при остановленном RAF в фоновой вкладке — часы очереди не замирают.
+            if (this.bossView) this.bossView.queueShots(bossShots, performance.now());
+            else {
+                playServerEventsFeedback(
+                    this,
+                    bossShots,
+                    heroVisual,
+                    this.network.playerId,
+                    this.flashManager,
+                    () => this.localHero.flashDamage(),
+                    this.effects
+                );
+            }
+        }
         this.pushOverlay();
     }
 
@@ -289,9 +383,26 @@ export class GameScene extends Phaser.Scene {
 
     private syncRemotePlayers(delta = 0): void {
         const remotes = this.network.getRemotePlayers(this.network.getNowMs());
+        const bossState = remotes.find((r) => r.id === BOSS_ID);
+        if (bossState && !bossState.isDead) {
+            if (!this.bossView) {
+                this.bossView = new BossView(this, {
+                    flashManager: this.flashManager,
+                    effects: this.effects,
+                    getHeroPos: () => this.localHero.predictor.visual(),
+                    getSelfId: () => this.network.playerId
+                });
+            }
+            this.bossView.update(bossState, performance.now());
+        } else if (this.bossView) {
+            this.bossView.destroy();
+            this.bossView = null;
+        }
+
         const seen = new Set<string>();
         const dtSec = delta > 0 && delta <= 250 ? delta / 1000 : 0;
         for (const r of remotes) {
+            if (r.id === BOSS_ID) continue;
             seen.add(r.id);
             let sprite = this.remoteSprites.get(r.id);
             if (!sprite) {
@@ -390,6 +501,26 @@ export class GameScene extends Phaser.Scene {
             }
     }
 
+    private updateGrenadeIndicator(show: boolean): void {
+        const g = this.grenadeGraphics;
+        if (!g) return;
+        g.clear();
+        if (!show) return;
+        const pos = this.localHero.predictor.visual();
+        const angle = this.localHero.predictor.renderAngle;
+        const start = muzzlePosition(pos.x, pos.y, angle);
+        const speed = grenadeThrowSpeedPxPerSec(this.grenadeChargeMs / GRENADE_CHARGE_FULL_MS);
+        const travel = grenadeFreeTravelPx(speed);
+        const tx = start.x + Math.cos(angle) * travel;
+        const ty = start.y + Math.sin(angle) * travel;
+        g.fillStyle(0xff6633, 0.1);
+        g.fillCircle(tx, ty, GRENADE_BLAST_RADIUS);
+        g.lineStyle(2, 0xff7744, 0.55);
+        g.strokeCircle(tx, ty, GRENADE_BLAST_RADIUS);
+        g.lineStyle(2, 0xa0e86a, 0.75);
+        g.lineBetween(start.x, start.y, tx, ty);
+    }
+
     private pushHud(): void {
         const self = this.network.self;
         if (!self) return;
@@ -400,6 +531,7 @@ export class GameScene extends Phaser.Scene {
         });
         emitHudHealth(this.game, { hp: self.hp });
         emitHudStamina(this.game, { stamina: self.stamina });
+        emitHudGrenades(this.game, { grenadeAmmo: self.grenadeAmmo });
     }
 
     private pushOverlay(): void {
@@ -417,6 +549,14 @@ export class GameScene extends Phaser.Scene {
     }
 
     private cleanupScene(): void {
+        this.bossView?.destroy();
+        this.bossView = null;
+        if (this.reloadSoundState?.playing) this.sound.removeByKey('reload');
+        this.reloadSoundState = null;
+        this.deathSoundState = null;
+        this.grenadeGraphics?.destroy();
+        this.grenadeGraphics = null;
+        this.grenadeChargeMs = 0;
         this.unsubscribeUiReady?.();
         this.unsubscribeUiReady = null;
         this.network.onSnapshot = undefined;

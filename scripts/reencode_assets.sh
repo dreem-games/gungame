@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Перекодирование из git-ревизии (по умолчанию origin/web) 7 OGG и 4 lossless WebP (explosion, hero, projectiles, guns).
-# Страница level1 больше не берётся из origin/web: она пересобирается из локальных PNG в tools/art-src/ через pack_textures.mjs.
+# Перекодирование из git-ревизии (по умолчанию origin/web) 11 OGG и 3 lossless WebP (explosion, hero, projectiles).
+# level1 пересобирается из tools/art-src/, а guns — из tools/guns-src/ (оба не берутся из origin/web).
 # Запускается вручную; в CI проверяется только синтаксис (`bash -n`).
 set -euo pipefail
 
@@ -18,14 +18,14 @@ cleanup() {
 }
 trap cleanup EXIT
 
-sounds=(rifle_shot_sound smg_shot_sound shotgun_shot_sound reload empty_gun_shot barrel_explosion death)
+sounds=(rifle_shot_sound smg_shot_sound shotgun_shot_sound reload empty_gun_shot barrel_explosion death damage_1 damage_2 dash_1 dash_2)
 for name in "${sounds[@]}"; do
     git show "${src_ref}:public/assets/sound/${name}.wav" > "${work_dir}/${name}.wav"
     ffmpeg -loglevel error -y -i "${work_dir}/${name}.wav" -c:a libvorbis -q:a 5 "public/assets/sound/${name}.ogg"
     test -s "public/assets/sound/${name}.ogg"
 done
 
-textures=(explosion hero projectiles)
+textures=(explosion hero projectiles) # guns пересобирается ниже из локальных tools/guns-src/*.png
 for name in "${textures[@]}"; do
     git show "${src_ref}:public/assets/texture/${name}.png" > "${work_dir}/${name}.png"
     convert "${work_dir}/${name}.png" -define webp:lossless=true -define webp:exact=true "public/assets/texture/${name}.webp"
@@ -40,16 +40,16 @@ for name in "${textures[@]}"; do
     cmp "${work_dir}/${name}.src.rgba" "${work_dir}/${name}.out.rgba"
 done
 
-git show "${src_ref}:public/assets/ui/guns.png" > "${work_dir}/guns-src.png"
-convert "${work_dir}/guns-src.png" -crop 932x262+1+595 +repage -resize '200x80' "${work_dir}/rifle.png"
-convert "${work_dir}/guns-src.png" -crop 633x293+1+1 +repage -resize '200x80' "${work_dir}/smg.png"
-convert "${work_dir}/guns-src.png" -crop 882x297+1+296 +repage -resize '200x80' "${work_dir}/shotgun.png"
-convert -size 256x256 xc:none "${work_dir}/canvas.png"
+# Иконки guns — высокодетальные боковые рендеры (512 px ширина, исходники tools/guns-src/*.png).
+cp tools/guns-src/rifle.png "${work_dir}/rifle.png"
+cp tools/guns-src/smg.png "${work_dir}/smg.png"
+cp tools/guns-src/shotgun.png "${work_dir}/shotgun.png"
+convert -size 1024x1024 xc:none "${work_dir}/canvas.png"
 cat > tools/atlases/ui/guns.atlas <<'EOF'
 guns.webp
-size: 256, 256
+size: 1024, 1024
 format: RGBA8888
-filter: Nearest, Nearest
+filter: Linear, Linear
 repeat: none
 EOF
 
@@ -72,8 +72,10 @@ EOF
 }
 
 place_icon rifle 1 1
-place_icon smg 1 86
-place_icon shotgun 1 171
+smg_y=$(( 1 + $(identify -format '%h' "${work_dir}/rifle.png") + 8 ))
+place_icon smg 1 "${smg_y}"
+shotgun_y=$(( smg_y + $(identify -format '%h' "${work_dir}/smg.png") + 8 ))
+place_icon shotgun 1 "${shotgun_y}"
 
 convert "${work_dir}/canvas.png" -define webp:lossless=true -define webp:exact=true public/assets/ui/guns.webp
 convert "${work_dir}/canvas.png" rgba:- > "${work_dir}/guns.src.rgba"
@@ -81,10 +83,11 @@ convert public/assets/ui/guns.webp rgba:- > "${work_dir}/guns.out.rgba"
 cmp "${work_dir}/guns.src.rgba" "${work_dir}/guns.out.rgba"
 
 guns_bytes="$(wc -c < public/assets/ui/guns.webp | tr -d ' ')"
-if (( guns_bytes > 30 * 1024 )); then
-    echo "guns.webp exceeds 30 KiB budget: ${guns_bytes} bytes" >&2
+if (( guns_bytes > 128 * 1024 )); then
+    echo "guns.webp exceeds 128 KiB budget: ${guns_bytes} bytes" >&2
     exit 1
 fi
+node scripts/convert_atlas.js guns
 
 for name in "${textures[@]}"; do
     atlas="tools/atlases/texture/${name}.atlas"
@@ -97,4 +100,4 @@ mv "${work_dir}/atlas.tmp" "${hero_atlas}"
 
 node scripts/pack_textures.mjs
 
-echo "Re-encoded 7 OGG sounds and 4 lossless WebP textures from ${src_ref}, plus level1 packed from tools/art-src (guns.webp: ${guns_bytes} bytes)."
+echo "Re-encoded 11 OGG sounds and 3 lossless WebP textures from ${src_ref}, plus level1 from tools/art-src and guns from tools/guns-src (guns.webp: ${guns_bytes} bytes)."

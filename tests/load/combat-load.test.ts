@@ -90,7 +90,14 @@ type Bot = {
 async function startServerProcess(): Promise<ServerProc> {
     const child = spawn(process.execPath, ['server/main.ts'], {
         cwd: process.cwd(),
-        env: { ...process.env, HOST: '127.0.0.1', PORT: '0', GAME_SERVER_METRICS_LOG: '1', ALLOWED_ORIGINS: '' },
+        env: {
+            ...process.env,
+            HOST: '127.0.0.1',
+            PORT: '0',
+            GAME_SERVER_METRICS_LOG: '1',
+            ALLOWED_ORIGINS: '',
+            GUNGAME_BOSSES: '0'
+        },
         stdio: ['pipe', 'pipe', 'pipe']
     });
     child.stderr.resume();

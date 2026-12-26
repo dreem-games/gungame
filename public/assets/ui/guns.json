@@ -4,60 +4,60 @@
       "frame": {
         "x": 1,
         "y": 1,
-        "w": 200,
-        "h": 56
+        "w": 512,
+        "h": 223
       },
       "rotated": false,
       "trimmed": true,
       "spriteSourceSize": {
         "x": 0,
         "y": 0,
-        "w": 200,
-        "h": 56
+        "w": 512,
+        "h": 223
       },
       "sourceSize": {
-        "w": 200,
-        "h": 56
+        "w": 512,
+        "h": 223
       }
     },
     "smg": {
       "frame": {
         "x": 1,
-        "y": 86,
-        "w": 173,
-        "h": 80
+        "y": 232,
+        "w": 512,
+        "h": 318
       },
       "rotated": false,
       "trimmed": true,
       "spriteSourceSize": {
         "x": 0,
         "y": 0,
-        "w": 173,
-        "h": 80
+        "w": 512,
+        "h": 318
       },
       "sourceSize": {
-        "w": 173,
-        "h": 80
+        "w": 512,
+        "h": 318
       }
     },
     "shotgun": {
       "frame": {
         "x": 1,
-        "y": 171,
-        "w": 200,
-        "h": 67
+        "y": 558,
+        "w": 512,
+        "h": 233
       },
       "rotated": false,
       "trimmed": true,
       "spriteSourceSize": {
         "x": 0,
         "y": 0,
-        "w": 200,
-        "h": 67
+        "w": 512,
+        "h": 233
       },
       "sourceSize": {
-        "w": 200,
-        "h": 67
+        "w": 512,
+        "h": 233
       }
     }
   }

@@ -23,6 +23,7 @@ function selfAt(x: number, y: number, patch: Partial<SelfState> = {}): SelfState
         reloadRemainingMs: 0,
         switchRemainingMs: 0,
         respawnRemainingMs: 0,
+        grenadeAmmo: 2,
         ...patch
     };
 }
@@ -107,6 +108,9 @@ test('GameScene.handleSnapshot: colliders берутся из объединён
         inputManager: { syncWeaponId() {} },
         game: { events: { emit: (name: string) => emitted.push(name) } },
         flashManager: {},
+        sound: { play: () => true, removeByKey: () => 0 },
+        time: { now: 1000 },
+        lastDamageSoundAtMs: Number.NEGATIVE_INFINITY,
         lastPlayerId: 'p1',
         lastAmmoKey: '',
         lastOverlay: { text: '', visible: false }

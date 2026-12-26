@@ -1,8 +1,8 @@
 import type Phaser from 'phaser';
 
 import { DEFAULT_VIEW_RADIUS } from '../../shared/constants.ts';
-import type { GameEvent } from '../../shared/protocol.ts';
-import { WEAPONS } from '../../shared/weapons.ts';
+import type { GameEvent, PlayerState, SelfState } from '../../shared/protocol.ts';
+import { WEAPONS, type WeaponId } from '../../shared/weapons.ts';
 import type { FlashManager } from '../core/FlashManager.ts';
 
 import type { EffectsManager } from './effectsManager.ts';
@@ -11,6 +11,7 @@ export const SHOT_AUDIBLE_RADIUS = 2200;
 export const EXPLOSION_AUDIBLE_RADIUS = 2500;
 export const EXPLOSION_SHAKE_RADIUS = 1800;
 export const MIN_PLAY_VOLUME = 0.05;
+export const DAMAGE_SOUND_INTERVAL_MS = 200;
 
 export type ExplosionFeedback = { play: boolean; volume: number; shakeIntensity: number; shakeMs: number };
 
@@ -63,9 +64,130 @@ export function playServerEventsFeedback(
             );
             if (fb.play) scene.sound.play('barrel_explosion', { volume: fb.volume });
             if (fb.shakeIntensity > 0) scene.cameras.main.shake(fb.shakeMs, fb.shakeIntensity);
-        } else if (event.id === selfId) {
+        } else if (event.type === 'playerDamaged' && event.id === selfId) {
             onSelfDamaged();
         }
     }
     effects?.handleEvents(events, heroPos, selfId);
+}
+
+export function computeDamageSoundVolume(
+    events: readonly GameEvent[],
+    heroPos: { x: number; y: number },
+    selfId: string | null,
+    interestRadius = DEFAULT_VIEW_RADIUS
+): number {
+    let best = 0;
+    for (const event of events) {
+        if (event.type !== 'playerDamaged') continue;
+        const volume =
+            event.id === selfId
+                ? 1
+                : computeShotVolume(Math.hypot(event.x - heroPos.x, event.y - heroPos.y), interestRadius);
+        if (volume > best) best = volume;
+    }
+    return best;
+}
+
+// Дробь/AR дают пачку playerDamaged в один снимок: звучит не больше одного клипа урона и не чаще интервала.
+export function stepDamageSound(
+    lastPlayedAtMs: number,
+    nowMs: number,
+    events: readonly GameEvent[],
+    heroPos: { x: number; y: number },
+    selfId: string | null,
+    selfDead: boolean
+): { play: boolean; volume: number; lastPlayedAtMs: number } {
+    if (selfDead) return { play: false, volume: 0, lastPlayedAtMs };
+    const volume = computeDamageSoundVolume(events, heroPos, selfId);
+    if (volume <= 0 || nowMs - lastPlayedAtMs < DAMAGE_SOUND_INTERVAL_MS) {
+        return { play: false, volume: 0, lastPlayedAtMs };
+    }
+    return { play: true, volume, lastPlayedAtMs: nowMs };
+}
+
+export interface DeathSoundState {
+    selfDead: boolean | null;
+    remoteDead: Map<string, boolean>;
+}
+
+// Смерть звучит один раз на переход isDead false→true (не на каждом снимке смерти и не догоняюще на baseline).
+export function stepDeathSounds(
+    prev: DeathSoundState,
+    selfId: string,
+    selfDead: boolean,
+    players: readonly PlayerState[],
+    removedIds: readonly string[],
+    baseline: boolean,
+    heroPos: { x: number; y: number }
+): { state: DeathSoundState; volume: number } {
+    if (baseline || prev.selfDead === null) {
+        const remoteDead = new Map<string, boolean>();
+        for (const p of players) if (p.id !== selfId) remoteDead.set(p.id, p.isDead);
+        return { state: { selfDead, remoteDead }, volume: 0 };
+    }
+    let volume = !prev.selfDead && selfDead ? 1 : 0;
+    const remoteDead = new Map(prev.remoteDead);
+    for (const id of removedIds) remoteDead.delete(id);
+    for (const p of players) {
+        if (p.id === selfId) continue;
+        const wasDead = remoteDead.get(p.id);
+        remoteDead.set(p.id, p.isDead);
+        if (wasDead === false && p.isDead) {
+            const v = computeShotVolume(Math.hypot(p.x - heroPos.x, p.y - heroPos.y), DEFAULT_VIEW_RADIUS);
+            if (v > volume) volume = v;
+        }
+    }
+    return { state: { selfDead, remoteDead }, volume };
+}
+
+export interface ReloadSoundState {
+    playerId: string;
+    weaponId: WeaponId;
+    teleportSeq: number;
+    reloadRemainingMs: number;
+    playing: boolean;
+}
+
+// Звук стартует только по подтверждённой сервером перезарядке; reload.ogg (2.76 с) доигрывает финал сам.
+export function stepReloadSound(
+    prev: ReloadSoundState | null,
+    self: SelfState,
+    ready: boolean,
+    baseline: boolean
+): { state: ReloadSoundState; play: boolean; stop: boolean } {
+    const state: ReloadSoundState = {
+        playerId: self.id,
+        weaponId: self.weaponId,
+        teleportSeq: self.teleportSeq,
+        reloadRemainingMs: self.reloadRemainingMs,
+        playing: false
+    };
+    if (!prev || prev.playerId !== self.id || baseline || !ready) {
+        return { state, play: false, stop: prev?.playing ?? false };
+    }
+    const sameCycle =
+        !self.isDead &&
+        self.teleportSeq === prev.teleportSeq &&
+        self.weaponId === prev.weaponId &&
+        self.reloadRemainingMs > 0 &&
+        prev.reloadRemainingMs > 0 &&
+        self.reloadRemainingMs <= prev.reloadRemainingMs;
+    if (sameCycle) {
+        state.playing = prev.playing;
+        return { state, play: false, stop: false };
+    }
+    const start =
+        !self.isDead &&
+        self.reloadRemainingMs > 0 &&
+        (prev.reloadRemainingMs === 0 ||
+            self.reloadRemainingMs > prev.reloadRemainingMs ||
+            self.weaponId !== prev.weaponId);
+    if (start) {
+        state.playing = true;
+        return { state, play: true, stop: prev.playing };
+    }
+    const cancelled =
+        prev.playing && (self.isDead || self.teleportSeq !== prev.teleportSeq || self.weaponId !== prev.weaponId);
+    return { state, play: false, stop: cancelled };
 }

@@ -29,7 +29,13 @@ interface ConvertAtlasExports {
 
 const require = createRequire(import.meta.url);
 const convert = require('../../../scripts/convert_atlas.js') as unknown as ConvertAtlasExports;
-const { evaluateAssetBudgets, INITIAL_JS_GZIP_MAX_BYTES, PUBLIC_ASSETS_MAX_BYTES, DIST_MAX_BYTES } = budgetsModule;
+const {
+    evaluateAssetBudgets,
+    INITIAL_JS_GZIP_MAX_BYTES,
+    PUBLIC_ASSETS_MAX_BYTES,
+    DIST_MAX_BYTES,
+    GUNS_IMAGE_MAX_BYTES
+} = budgetsModule;
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 
@@ -147,10 +153,10 @@ function validMetrics() {
 test('check_budgets.mjs: evaluateAssetBudgets ловит превышения лимитов и пустой список JS', () => {
     assert.equal(evaluateAssetBudgets(validMetrics()).ok, true);
 
-    // Граница gzip 424*1024 проходит ровно, +1 байт падает.
-    assert.equal(INITIAL_JS_GZIP_MAX_BYTES, 424 * 1024);
-    assert.equal(evaluateAssetBudgets({ ...validMetrics(), initialJsGzipBytes: 424 * 1024 }).ok, true);
-    const overJs = evaluateAssetBudgets({ ...validMetrics(), initialJsGzipBytes: 424 * 1024 + 1 });
+    // Граница gzip 1024*1024 проходит ровно, +1 байт падает.
+    assert.equal(INITIAL_JS_GZIP_MAX_BYTES, 1024 * 1024);
+    assert.equal(evaluateAssetBudgets({ ...validMetrics(), initialJsGzipBytes: 1024 * 1024 }).ok, true);
+    const overJs = evaluateAssetBudgets({ ...validMetrics(), initialJsGzipBytes: 1024 * 1024 + 1 });
     assert.equal(overJs.ok, false);
     assert.ok(overJs.failures.some((f: string) => f.includes('initial JS gzip')));
 
@@ -163,12 +169,14 @@ test('check_budgets.mjs: evaluateAssetBudgets ловит превышения л
     assert.equal(DIST_MAX_BYTES, 5 * 1024 * 1024);
     assert.equal(evaluateAssetBudgets({ ...validMetrics(), publicAssetsBytes: PUBLIC_ASSETS_MAX_BYTES }).ok, true);
     assert.equal(evaluateAssetBudgets({ ...validMetrics(), distBytes: DIST_MAX_BYTES }).ok, true);
+    assert.equal(GUNS_IMAGE_MAX_BYTES, 128 * 1024);
+    assert.equal(evaluateAssetBudgets({ ...validMetrics(), gunsImageBytes: GUNS_IMAGE_MAX_BYTES }).ok, true);
 
     const cases: Array<Partial<ReturnType<typeof validMetrics>>> = [
         { publicAssetsBytes: PUBLIC_ASSETS_MAX_BYTES + 1 },
         { distBytes: DIST_MAX_BYTES + 1 },
         { soundDirBytes: 260 * 1024 + 1 },
-        { gunsImageBytes: 30 * 1024 + 1 },
+        { gunsImageBytes: GUNS_IMAGE_MAX_BYTES + 1 },
         { wavInDistCount: 1 },
         { atlasInDistCount: 2 }
     ];

@@ -24,7 +24,7 @@ const require = createRequire(import.meta.url);
 const convert = require('../../../scripts/convert_atlas.js') as unknown as ConvertAtlasExports;
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 
-const EXPECTED_SIZES: Record<string, number> = {
+const EXPECTED_SIZES: Record<string, number | readonly [number, number]> = {
     barrel: 256,
     box: 256,
     grass: 256,
@@ -59,7 +59,8 @@ const EXPECTED_SIZES: Record<string, number> = {
     barrel_b: 224,
     barrel_c: 224,
     box_b: 224,
-    box_c: 224
+    box_c: 224,
+    boss: [310, 224]
 };
 
 function assertNoOverlapWithGap(
@@ -101,16 +102,23 @@ function makeSyntheticWebp(fourcc: string, totalBytes: number, chunkSize: number
     return buf;
 }
 
-test('pack_textures.mjs: каталог FRAMES — ровно 35 кадров (29 кадров §4.2 + 2 кадра земли Э2 + 4 скина Э4) с фиксированными именами и размерами', () => {
-    assert.equal(pack.FRAMES.length, 35);
+test('pack_textures.mjs: каталог FRAMES — 36 кадров (35 прежних + босс) с фиксированными именами и размерами', () => {
+    assert.equal(pack.FRAMES.length, 36);
     assert.deepEqual(
         pack.FRAMES.map((f) => f.name),
         Object.keys(EXPECTED_SIZES),
-        'первые 4 старых кадра, затем 25 новых в порядке каталога'
+        'первые 4 старых кадра, затем 25 новых, 2 земли Э2, 4 скина Э4 и босс в конце'
     );
     for (const f of pack.FRAMES) {
-        assert.equal(f.width, EXPECTED_SIZES[f.name], `неожиданная ширина ${f.name}`);
-        assert.equal(f.height, EXPECTED_SIZES[f.name], `неожиданная высота ${f.name}`);
+        const expected = EXPECTED_SIZES[f.name];
+        if (typeof expected === 'number') {
+            assert.equal(f.width, expected, `неожиданная ширина ${f.name}`);
+            assert.equal(f.height, expected, `неожиданная высота ${f.name}`);
+        } else {
+            assert.ok(expected);
+            assert.equal(f.width, expected[0], `неожиданная ширина ${f.name}`);
+            assert.equal(f.height, expected[1], `неожиданная высота ${f.name}`);
+        }
         assert.equal(f.srcFile, `tools/art-src/${f.name}.png`);
         assert.ok(!f.name.includes(':') && !/\s/.test(f.name));
     }
@@ -120,6 +128,7 @@ test('pack_textures.mjs: каталог FRAMES — ровно 35 кадров (2
         [...histogram.entries()].toSorted((a, b) => b[0] - a[0]),
         [
             [512, 8],
+            [310, 1],
             [256, 17],
             [224, 4],
             [128, 2],
@@ -139,7 +148,8 @@ test('pack_textures.mjs: computeAtlasLayout детерминирован, без
     const second = pack.computeAtlasLayout(pack.FRAMES);
     assert.notEqual(first, second);
     assert.deepEqual(first, second);
-    assert.equal(first.length, 35);
+    assert.equal(first.length, 36);
+    assert.deepEqual(first[35], { name: 'boss', x: 4, y: 1820, width: 310, height: 224 });
     assertNoOverlapWithGap(first, pack.ATLAS_GAP, pack.ATLAS_WIDTH, pack.ATLAS_HEIGHT, pack.ATLAS_PAD);
 
     // Каждый префикс раскладки совпадает с полной раскладкой в тех же координатах xy.
@@ -276,7 +286,7 @@ test('pack_textures: закоммиченные level1.atlas, level1.webp и lev
     assert.deepEqual(
         fs.readdirSync(srcDir).toSorted(),
         pack.FRAMES.map((f) => `${f.name}.png`).toSorted(),
-        'в tools/art-src лежат ровно 35 плоских PNG исходников'
+        'в tools/art-src лежат ровно 36 плоских PNG исходников'
     );
 
     const check = pack.checkPackedLevel1(repoRoot);
@@ -299,7 +309,7 @@ test('pack_textures: закоммиченные level1.atlas, level1.webp и lev
     assert.deepEqual(
         Object.keys(frames).toSorted(),
         pack.FRAMES.map((f) => f.name).toSorted(),
-        'в level1.json ровно 35 ожидаемых имён без суффиксов _0'
+        'в level1.json ровно 36 ожидаемых имён без суффиксов _0'
     );
 
     const fromAtlas = convert.convertAtlasContent(atlasText).frames;
@@ -354,4 +364,44 @@ test('pack_textures: у всех 5 атласов из ATLASES размер ст
             `${entry.key}: ${webpRel} размеры не совпадают с ${entry.atlas}`
         );
     }
+});
+
+test('атлас guns: высокодетальные боковые иконки 512 px из tools/guns-src с Linear-фильтром и без наложений', () => {
+    const atlasRel = 'tools/atlases/ui/guns.atlas';
+    const atlasText = fs.readFileSync(path.join(repoRoot, atlasRel), 'utf8');
+    assert.ok(atlasText.includes('filter: Linear, Linear'), 'guns.atlas использует сглаживающий Linear-фильтр');
+    const { frames } = convert.convertAtlasContent(atlasText);
+    assert.deepEqual(Object.keys(frames), ['rifle', 'smg', 'shotgun']);
+
+    const srcMap: Record<string, string> = {
+        rifle: 'tools/guns-src/rifle.png',
+        smg: 'tools/guns-src/smg.png',
+        shotgun: 'tools/guns-src/shotgun.png'
+    };
+    const srcJson = JSON.parse(fs.readFileSync(path.join(repoRoot, 'public/assets/ui/guns.json'), 'utf8')) as {
+        frames: Record<string, AtlasFrameEntry>;
+    };
+    const boxes: Array<{ x: number; y: number; w: number; h: number }> = [];
+    for (const [key, srcRel] of Object.entries(srcMap)) {
+        const f = frames[key];
+        assert.ok(f, `кадр ${key} есть в guns.atlas`);
+        assert.equal(f.frame.w, 512, `${key}: иконка шириной 512 px (не старый пиксельный мини-кадр)`);
+        assert.equal(f.rotated, false);
+        assert.deepEqual(f.sourceSize, { w: f.frame.w, h: f.frame.h });
+        assert.deepEqual(f.spriteSourceSize, { x: 0, y: 0, w: f.frame.w, h: f.frame.h });
+        assert.ok(f.frame.x >= 1 && f.frame.y >= 1 && f.frame.x + f.frame.w < 1024 && f.frame.y + f.frame.h < 1024);
+        for (const b of boxes) {
+            const overlapX: number = Math.min(f.frame.x + f.frame.w, b.x + b.w) - Math.max(f.frame.x, b.x);
+            const overlapY: number = Math.min(f.frame.y + f.frame.h, b.y + b.h) - Math.max(f.frame.y, b.y);
+            assert.ok(overlapX <= -4 || overlapY <= -4, `${key} пересекается с соседним кадром`);
+        }
+        boxes.push(f.frame);
+
+        assert.deepEqual(srcJson.frames[key], f, `guns.json[${key}] синхронен с guns.atlas`);
+        const srcDims = pack.readPngSize(fs.readFileSync(path.join(repoRoot, srcRel)));
+        assert.deepEqual(srcDims, { width: f.frame.w, height: f.frame.h }, srcRel);
+    }
+
+    const dims = pack.webpSize(fs.readFileSync(path.join(repoRoot, 'public/assets/ui/guns.webp')));
+    assert.deepEqual(dims, { width: 1024, height: 1024 });
 });

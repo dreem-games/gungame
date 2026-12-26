@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { MAX_OBJECTS_PER_SNAPSHOT } from '../../../shared/constants.ts';
+import { GRENADE_AMMO_COUNT, MAX_OBJECTS_PER_SNAPSHOT } from '../../../shared/constants.ts';
 import { PROTOCOL_VERSION } from '../../../shared/protocol.ts';
 import { mulberry32 } from '../../../shared/rng.ts';
 import {
@@ -43,6 +43,7 @@ function validSelf(patch: Record<string, unknown> = {}): Record<string, unknown>
         reloadRemainingMs: 0,
         switchRemainingMs: 0,
         respawnRemainingMs: 0,
+        grenadeAmmo: 2,
         ...patch
     };
 }
@@ -153,7 +154,7 @@ test('parseClientCommand: отклоняет не-объекты, неизвес
     ]) {
         assert.deepEqual(parseClientCommand(raw), { ok: false, reason: 'invalid' }, `raw=${String(raw)}`);
     }
-    for (const type of ['hello', 'input', 'reload', 'switchWeapon', 'respawn']) {
+    for (const type of ['hello', 'input', 'reload', 'switchWeapon', 'respawn', 'grenadeStart', 'grenadeEnd']) {
         for (const v of [undefined, 2, 4, 3.5, '3', NaN, null]) {
             const res = parseClientCommand({ type, v, weaponId: 'rifle' });
             assert.deepEqual(res, { ok: false, reason: 'unsupported-version' }, `type=${type}, v=${String(v)}`);
@@ -257,6 +258,14 @@ test('parseClientCommand: switchWeapon/reload/respawn/hello валидируют
     assert.deepEqual(parseClientCommand({ v: 3, type: 'reload', extra: 1 }), { ok: true, command: { type: 'reload' } });
     assert.deepEqual(parseClientCommand({ v: 3, type: 'respawn' }), { ok: true, command: { type: 'respawn' } });
     assert.deepEqual(parseClientCommand({ v: 3, type: 'hello' }), { ok: true, command: { type: 'hello' } });
+    for (const type of ['grenadeStart', 'grenadeEnd']) {
+        assert.deepEqual(
+            parseClientCommand({ v: 3, type, power: 999, x: 1, y: 2, angle: 9 }),
+            { ok: true, command: { type } },
+            `${type} принимает только v/type и срезает клиентские силу и координаты`
+        );
+        assert.deepEqual(parseClientCommand({ v: 2, type }), { ok: false, reason: 'unsupported-version' });
+    }
 
     for (const token of ['a', 'AbC_09-', 'x'.repeat(64)]) {
         const r = parseClientCommand({ v: 3, type: 'hello', sessionToken: token });
@@ -338,6 +347,8 @@ test('parseServerMessage: self проверяет ammo против maxAmmo ка
     }
     const noReload = validSelf();
     delete noReload.reloadRemainingMs;
+    const noGrenades = validSelf();
+    delete noGrenades.grenadeAmmo;
     const badSelfPatches: Array<Record<string, unknown>> = [
         { hp: 101 },
         { hp: -1 },
@@ -349,19 +360,27 @@ test('parseServerMessage: self проверяет ammo против maxAmmo ка
         { stamina: -0.1 },
         { reloadRemainingMs: -1 },
         { switchRemainingMs: -1 },
-        { respawnRemainingMs: NaN }
+        { respawnRemainingMs: NaN },
+        { grenadeAmmo: -1 },
+        { grenadeAmmo: GRENADE_AMMO_COUNT + 1 },
+        { grenadeAmmo: 1.5 }
     ];
     for (const patch of badSelfPatches) {
         assert.equal(parseServerMessage(validSnapshot({ self: validSelf(patch) })), null, JSON.stringify(patch));
     }
     assert.equal(parseServerMessage(validSnapshot({ self: noReload })), null);
+    assert.equal(parseServerMessage(validSnapshot({ self: noGrenades })), null);
+    for (let n = 0; n <= GRENADE_AMMO_COUNT; n++) {
+        assert.notEqual(parseServerMessage(validSnapshot({ self: validSelf({ grenadeAmmo: n }) })), null);
+    }
 });
 
-test('parseServerMessage: принимает ровно 3 типа GameEvent и отклоняет чужие/Infinity', () => {
+test('parseServerMessage: принимает 3 типа GameEvent (explosion barrel/oilTank/grenade) и отклоняет чужие/Infinity', () => {
     const goodEvents = [
         { type: 'playerShot', playerId: 'p1', weaponId: 'shotgun', x: 1, y: 2, angle: 0.3 },
         { type: 'playerDamaged', id: 'p1', damage: 10, x: 1, y: 2 },
-        { type: 'explosion', id: 'b1', kind: 'oilTank', x: 5, y: 6, radius: 500 }
+        { type: 'explosion', id: 'b1', kind: 'oilTank', x: 5, y: 6, radius: 500 },
+        { type: 'explosion', id: 'g1', kind: 'grenade', x: 7, y: 8, radius: 400 }
     ];
     assert.ok(parseServerMessage(validSnapshot({ events: goodEvents })) !== null);
 
@@ -465,7 +484,7 @@ test('parseServerMessage: лишние поля срезаются и не те�
     assert.equal('extraTop' in parsed, false);
     assert.equal('hack' in parsed.self, false);
     assert.equal('admin' in parsed.self, false);
-    assert.equal(Object.keys(parsed.self).length, 15);
+    assert.equal(Object.keys(parsed.self).length, 16);
     assert.equal(parsed.self.x, 555);
     assert.equal(parsed.players.length, 1);
     assert.equal(Object.keys(parsed.players[0]).length, 9);
@@ -536,4 +555,20 @@ test('parseServerMessage: границы координат, скоростей,
         ),
         null
     );
+});
+
+test('parseServerMessage: ObjectState type grenade принимается без radius и с валидными полями', () => {
+    const base = { id: 'g1', type: 'grenade', x: 3000, y: 3000, vx: 120, vy: -40, rotation: 0.7 };
+    const parsed = parseServerMessage(validSnapshot({ objects: [base, { ...base, radius: 16 }] }));
+    assert.ok(parsed !== null && parsed.type === 'snapshot');
+    assert.equal(parsed.objects.length, 2);
+    assert.equal(parsed.objects[0].type, 'grenade');
+    assert.equal('radius' in parsed.objects[0], false);
+    for (const bad of [
+        { ...base, vx: Infinity },
+        { ...base, id: '' },
+        { ...base, type: 'grenade2' }
+    ]) {
+        assert.equal(parseServerMessage(validSnapshot({ objects: [bad] })), null);
+    }
 });

@@ -50,14 +50,15 @@ export class LocalHeroPredictor {
         enabled: boolean,
         dashHint = false,
         slowMultiplier = 1
-    ): void {
+    ): boolean {
         const dt = Math.min(Math.max(dtRaw, 0), 0.05);
         this.renderAngle = turnTowards(this.renderAngle, aimTargetAngle, MAX_TURN_RAD_PER_SEC * dt);
-        if (!enabled) return;
+        if (!enabled) return false;
 
         this.simTimeMs += dt * 1000;
         const move = normalizeMove(moveInput.x, moveInput.y);
         const moving = Math.hypot(move.x, move.y) > 1e-6;
+        let dashStarted = false;
         if (dashHint && this.simTimeMs >= this.dashReadyAtMs && this.localStamina >= DASH_STAMINA_COST) {
             this.dashUntilMs = this.simTimeMs + DASH_DURATION_MS;
             this.dashReadyAtMs = this.simTimeMs + DASH_COOLDOWN_MS;
@@ -65,6 +66,7 @@ export class LocalHeroPredictor {
             this.dashDir = moving
                 ? { x: move.x, y: move.y }
                 : { x: Math.cos(this.renderAngle), y: Math.sin(this.renderAngle) };
+            dashStarted = true;
         }
 
         const isDashing = this.simTimeMs < this.dashUntilMs;
@@ -92,6 +94,7 @@ export class LocalHeroPredictor {
         this.renderOffset.y *= decay;
         if (Math.abs(this.renderOffset.x) < 1e-4) this.renderOffset.x = 0;
         if (Math.abs(this.renderOffset.y) < 1e-4) this.renderOffset.y = 0;
+        return dashStarted;
     }
 
     reconcile(serverSelf: ReconcileState, ageMs: number): void {

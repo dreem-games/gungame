@@ -248,3 +248,10 @@ box_c
   orig: 224, 224
   offset: 0, 0
   index: -1
+boss
+  rotate: false
+  xy: 4, 1820
+  size: 310, 224
+  orig: 310, 224
+  offset: 0, 0
+  index: -1

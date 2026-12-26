@@ -1,6 +1,9 @@
 import {
     BARREL_RADIUS,
     BARREL_RESPAWN_MS,
+    BOSS_RADIUS,
+    BOSS_RESPAWN_MIN_DIST,
+    BOSS_SPAWN_CLEARANCE,
     BOX_SIZE,
     BUNKER_SIZE,
     DEFAULT_VIEW_RADIUS,
@@ -408,6 +411,56 @@ export function chooseSpawn(
         }
     }
     return best ? { x: best.x, y: best.y } : { x: worldSize / 2, y: worldSize / 2 };
+}
+
+// Точка появления босса: свободная от укрытий и срезов и максимально далёкая от живых игроков.
+export function chooseBossSpawn(
+    spawns: readonly Point2D[],
+    players: readonly Point2D[],
+    obstacles: readonly ColliderShape[],
+    worldSize: number = WORLD_SIZE,
+    rng?: () => number,
+    minPlayerDist: number = BOSS_RESPAWN_MIN_DIST
+): Point2D {
+    const clearRadius = BOSS_RADIUS + BOSS_SPAWN_CLEARANCE;
+    const candidates: Point2D[] = [...spawns];
+    const step = BOSS_RADIUS * 8;
+    const minB = WALL_THICKNESS + clearRadius;
+    const maxB = worldSize - WALL_THICKNESS - clearRadius;
+    for (let x = minB; x <= maxB; x += step) {
+        for (let y = minB; y <= maxB; y += step) {
+            candidates.push({ x, y });
+        }
+    }
+
+    const free: { p: Point2D; minDist: number }[] = [];
+    for (const p of candidates) {
+        if (p.x < minB || p.y < minB || p.x > maxB || p.y > maxB) continue;
+        if (!isSpawnAreaFree(p.x, p.y, clearRadius, obstacles, worldSize)) continue;
+        let minDist = Number.POSITIVE_INFINITY;
+        for (const player of players) {
+            const d = Math.hypot(p.x - player.x, p.y - player.y);
+            if (d < minDist) minDist = d;
+        }
+        if (!Number.isFinite(minDist)) minDist = worldSize * 2;
+        free.push({ p, minDist });
+    }
+
+    const farPool = free.filter((c) => c.minDist >= minPlayerDist);
+    const nonOverlapPool = free.filter((c) => c.minDist >= BOSS_RADIUS * 2);
+    const pool = farPool.length > 0 ? farPool : nonOverlapPool.length > 0 ? nonOverlapPool : free;
+    if (pool.length === 0) return { x: worldSize / 2, y: worldSize / 2 };
+
+    let best = pool[0];
+    let bestScore = -Infinity;
+    for (const entry of pool) {
+        const score = Math.min(entry.minDist, worldSize * 2) + (rng ? rng() * 0.5 : 0);
+        if (score > bestScore) {
+            bestScore = score;
+            best = entry;
+        }
+    }
+    return { x: best.p.x, y: best.p.y };
 }
 
 export { DEFAULT_VIEW_RADIUS };

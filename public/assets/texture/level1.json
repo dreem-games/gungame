@@ -699,6 +699,26 @@
         "w": 224,
         "h": 224
       }
+    },
+    "boss": {
+      "frame": {
+        "x": 4,
+        "y": 1820,
+        "w": 310,
+        "h": 224
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 310,
+        "h": 224
+      },
+      "sourceSize": {
+        "w": 310,
+        "h": 224
+      }
     }
   }
 }

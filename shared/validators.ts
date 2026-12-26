@@ -1,4 +1,4 @@
-import { MAX_OBJECTS_PER_SNAPSHOT, WORLD_SIZE } from './constants.ts';
+import { GRENADE_AMMO_COUNT, MAX_OBJECTS_PER_SNAPSHOT, WORLD_SIZE } from './constants.ts';
 import { canonicalAngle, normalizeMove } from './movement.ts';
 import {
     PROTOCOL_VERSION,
@@ -59,7 +59,15 @@ function isTokenString(v: unknown): v is string {
     return typeof v === 'string' && v.length >= 1 && v.length <= 64 && /^[A-Za-z0-9_-]+$/.test(v);
 }
 
-const KNOWN_CLIENT_TYPES = new Set(['hello', 'input', 'reload', 'switchWeapon', 'respawn']);
+const KNOWN_CLIENT_TYPES = new Set([
+    'hello',
+    'input',
+    'reload',
+    'switchWeapon',
+    'respawn',
+    'grenadeStart',
+    'grenadeEnd'
+]);
 
 export function parseClientCommand(raw: unknown): ClientParseResult {
     if (!isRecord(raw) || typeof raw.type !== 'string') return { ok: false, reason: 'invalid' };
@@ -129,6 +137,10 @@ export function parseClientCommand(raw: unknown): ClientParseResult {
                 : { ok: false, reason: 'invalid' };
         case 'respawn':
             return { ok: true, command: { type: 'respawn' } };
+        case 'grenadeStart':
+            return { ok: true, command: { type: 'grenadeStart' } };
+        case 'grenadeEnd':
+            return { ok: true, command: { type: 'grenadeEnd' } };
         default:
             return { ok: false, reason: 'invalid' };
     }
@@ -187,7 +199,10 @@ function parseSelfState(v: unknown): SelfState | null {
         (v.ammo as number) > spec.maxAmmo ||
         !isNonNegFinite(v.reloadRemainingMs) ||
         !isNonNegFinite(v.switchRemainingMs) ||
-        !isNonNegFinite(v.respawnRemainingMs)
+        !isNonNegFinite(v.respawnRemainingMs) ||
+        !Number.isSafeInteger(v.grenadeAmmo) ||
+        (v.grenadeAmmo as number) < 0 ||
+        (v.grenadeAmmo as number) > GRENADE_AMMO_COUNT
     ) {
         return null;
     }
@@ -198,7 +213,8 @@ function parseSelfState(v: unknown): SelfState | null {
         ammo: v.ammo as number,
         reloadRemainingMs: v.reloadRemainingMs,
         switchRemainingMs: v.switchRemainingMs,
-        respawnRemainingMs: v.respawnRemainingMs
+        respawnRemainingMs: v.respawnRemainingMs,
+        grenadeAmmo: v.grenadeAmmo as number
     };
 }
 
@@ -210,7 +226,8 @@ const OBJECT_TYPES = new Set<string>([
     'thinWall',
     'projectile',
     'oilPuddle',
-    'scorch'
+    'scorch',
+    'grenade'
 ]);
 
 function parseObjectState(v: unknown): ObjectState | null {
@@ -263,7 +280,7 @@ function parseGameEvent(v: unknown): GameEvent | null {
     if (v.type === 'explosion') {
         if (
             !isIdString(v.id) ||
-            (v.kind !== 'barrel' && v.kind !== 'oilTank') ||
+            (v.kind !== 'barrel' && v.kind !== 'oilTank' && v.kind !== 'grenade') ||
             !isCoord(v.x) ||
             !isCoord(v.y) ||
             !isFiniteNumber(v.radius) ||

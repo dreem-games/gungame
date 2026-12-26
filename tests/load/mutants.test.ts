@@ -158,7 +158,8 @@ test('M-B: snapshot with players:[] is caught by delta and central visibility bu
         ammo: 5,
         reloadRemainingMs: 0,
         switchRemainingMs: 0,
-        respawnRemainingMs: 0
+        respawnRemainingMs: 0,
+        grenadeAmmo: 2
     };
     const other = { id: 'other', x: 3100, y: 3072, vx: 0, vy: 0, rotation: 0, hp: 100, isDead: false, teleportSeq: 0 };
     const input = {

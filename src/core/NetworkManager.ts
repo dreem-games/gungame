@@ -256,6 +256,8 @@ export class NetworkManager {
     }
 
     sendReload = (): boolean => this.isReady() && this.sendJson({ v: PROTOCOL_VERSION, type: 'reload' });
+    sendGrenadeStart = (): boolean => this.isReady() && this.sendJson({ v: PROTOCOL_VERSION, type: 'grenadeStart' });
+    sendGrenadeEnd = (): boolean => this.isReady() && this.sendJson({ v: PROTOCOL_VERSION, type: 'grenadeEnd' });
     sendRespawn = (): boolean => this.isReady() && this.sendJson({ v: PROTOCOL_VERSION, type: 'respawn' });
     sendSwitchWeapon = (weaponId: WeaponId): boolean =>
         this.isReady() &&

@@ -3,7 +3,9 @@ import test from 'node:test';
 
 import type Phaser from 'phaser';
 
+import type { GameEvent, PlayerState, SelfState } from '../../../shared/protocol.ts';
 import type { HudProgressPayload, HudWeaponPayload } from '../../../src/core/events.ts';
+import type { ReloadSoundState } from '../../../src/view/effects.ts';
 
 import { loadSrcModule } from './srcModuleLoader.ts';
 
@@ -69,6 +71,184 @@ test('computeExplosionFeedback: d=0 даёт volume=1 и shake=0.008, offscreen 
     assert.equal(quiet.volume, 0);
     // Узкий interestRadius также ограничивает воспроизведение.
     assert.equal(computeExplosionFeedback(1200, true, 1000).play, false);
+});
+
+function makeReloadSoundSelf(patch: Partial<SelfState> = {}): SelfState {
+    return {
+        id: 'p1',
+        x: 100,
+        y: 100,
+        vx: 0,
+        vy: 0,
+        rotation: 0,
+        hp: 100,
+        isDead: false,
+        teleportSeq: 0,
+        stamina: 100,
+        weaponId: 'rifle',
+        ammo: 4,
+        reloadRemainingMs: 0,
+        switchRemainingMs: 0,
+        respawnRemainingMs: 0,
+        grenadeAmmo: 2,
+        ...patch
+    };
+}
+
+test('stepReloadSound: серверный старт/цикл/рестарт shotgun/отмена/смерть/офлайн/baseline без фантомов', () => {
+    const { stepReloadSound } = effects;
+    let prev: ReloadSoundState | null = null;
+    // Первый снапшот и baseline с уже идущей перезарядкой не включают догоняющий звук.
+    let r = stepReloadSound(prev, makeReloadSoundSelf({ reloadRemainingMs: 2000 }), true, true);
+    assert.deepEqual([r.play, r.stop], [false, false]);
+    prev = r.state;
+    r = stepReloadSound(prev, makeReloadSoundSelf({ reloadRemainingMs: 1900 }), true, false);
+    assert.deepEqual([r.play, r.stop], [false, false], 'после baseline звук из середины цикла сам не стартует');
+
+    // Новый цикл после нуля: 0 -> 2700 -> 2667 -> 0 (естественный конец без обрезки клипа).
+    prev = null;
+    r = stepReloadSound(prev, makeReloadSoundSelf(), true, true);
+    prev = r.state;
+    r = stepReloadSound(prev, makeReloadSoundSelf({ reloadRemainingMs: 2700 }), true, false);
+    assert.deepEqual([r.play, r.stop], [true, false]);
+    prev = r.state;
+    for (const ms of [2600, 1500, 20]) {
+        r = stepReloadSound(prev, makeReloadSoundSelf({ reloadRemainingMs: ms }), true, false);
+        assert.deepEqual([r.play, r.stop, r.state.playing], [false, false, true]);
+        prev = r.state;
+    }
+    r = stepReloadSound(prev, makeReloadSoundSelf({ reloadRemainingMs: 0, ammo: 5 }), true, false);
+    assert.deepEqual([r.play, r.stop, r.state.playing], [false, false, false], 'финальный хвост клипа не обрезается');
+    prev = r.state;
+    r = stepReloadSound(prev, makeReloadSoundSelf({ reloadRemainingMs: 0, ammo: 5 }), true, false);
+    assert.deepEqual([r.play, r.stop], [false, false]);
+    prev = r.state;
+
+    // Shotgun с зажатым триггером перезапускает цикл без промежуточного 0 (остаток вырос).
+    r = stepReloadSound(prev, makeReloadSoundSelf({ weaponId: 'shotgun', reloadRemainingMs: 12 }), true, false);
+    assert.equal(r.play, true);
+    prev = r.state;
+    r = stepReloadSound(prev, makeReloadSoundSelf({ weaponId: 'shotgun', reloadRemainingMs: 2683 }), true, false);
+    assert.deepEqual([r.play, r.stop], [true, true], 'рестарт цикла заменяет старый клип новым');
+    prev = r.state;
+
+    // Отмена сменой оружия на полный слот и смерть останавливают звук один раз.
+    r = stepReloadSound(prev, makeReloadSoundSelf({ weaponId: 'rifle', reloadRemainingMs: 0, ammo: 4 }), true, false);
+    assert.deepEqual([r.play, r.stop, r.state.playing], [false, true, false]);
+    prev = r.state;
+
+    r = stepReloadSound(prev, makeReloadSoundSelf({ reloadRemainingMs: 2500 }), true, false);
+    prev = r.state;
+    r = stepReloadSound(prev, makeReloadSoundSelf({ reloadRemainingMs: 0, isDead: true, hp: 0 }), true, false);
+    assert.deepEqual([r.play, r.stop], [false, true]);
+    prev = r.state;
+    r = stepReloadSound(prev, makeReloadSoundSelf({ reloadRemainingMs: 0, isDead: true, hp: 0 }), true, false);
+    assert.deepEqual([r.play, r.stop], [false, false], 'повторные кадры смерти не шлют лишний stop');
+
+    // Потеря связи гасит активный клип; офлайн-кадр без ready не запускает его заново.
+    r = stepReloadSound(prev, makeReloadSoundSelf({ reloadRemainingMs: 2500, teleportSeq: 1 }), true, false);
+    prev = r.state;
+    r = stepReloadSound(prev, makeReloadSoundSelf({ reloadRemainingMs: 2500, teleportSeq: 1 }), false, false);
+    assert.deepEqual([r.play, r.stop], [false, true]);
+    prev = r.state;
+    r = stepReloadSound(prev, makeReloadSoundSelf({ reloadRemainingMs: 2450, teleportSeq: 1 }), true, false);
+    assert.deepEqual([r.play, r.stop], [false, false]);
+
+    // Чужой/новый id сессии не тащит звук от старого героя.
+    r = stepReloadSound(
+        { ...prev, playing: true },
+        makeReloadSoundSelf({ id: 'p2', reloadRemainingMs: 2000 }),
+        true,
+        false
+    );
+    assert.deepEqual([r.play, r.stop], [false, true]);
+});
+
+function makeSoundPlayer(id: string, isDead: boolean, x = 0, y = 0): PlayerState {
+    return { id, x, y, vx: 0, vy: 0, rotation: 0, hp: isDead ? 0 : 100, isDead, teleportSeq: 0 };
+}
+
+function makeDamageEvent(id: string, x: number, y: number): GameEvent {
+    return { type: 'playerDamaged', id, damage: 10, x, y };
+}
+
+test('Звуки урона: свой урон volume=1, чужой по дистанции, throttle интервала и молчание мёртвого', () => {
+    const { computeDamageSoundVolume, stepDamageSound, DAMAGE_SOUND_INTERVAL_MS } = effects;
+    const heroPos = { x: 1000, y: 1000 };
+    const dmg = makeDamageEvent;
+
+    assert.equal(computeDamageSoundVolume([], heroPos, 'me'), 0);
+    assert.equal(computeDamageSoundVolume([dmg('me', 9000, 9000)], heroPos, 'me'), 1, 'свой урон всегда volume=1');
+    const farOther = dmg('enemy', 1000 + 2000, 1000);
+    assert.ok(computeDamageSoundVolume([farOther], heroPos, 'me') > 0);
+    assert.ok(computeDamageSoundVolume([farOther], heroPos, 'me') < 1);
+    assert.equal(
+        computeDamageSoundVolume([dmg('enemy', 1000 + 2200, 1000)], heroPos, 'me'),
+        0,
+        'дальний чужой урон вне радиуса слышимости молчит'
+    );
+    assert.equal(
+        computeDamageSoundVolume([farOther, dmg('me', 500, 500)], heroPos, 'me'),
+        1,
+        'при пачке событий побеждает громкость своего урона'
+    );
+
+    const manySelf = Array.from({ length: 20 }, () => dmg('me', heroPos.x, heroPos.y));
+    let r = stepDamageSound(Number.NEGATIVE_INFINITY, 1000, manySelf, heroPos, 'me', false);
+    assert.deepEqual(r, { play: true, volume: 1, lastPlayedAtMs: 1000 }, 'залп дроби из 20 попаданий даёт 1 звук');
+    for (let t = 1010; t < 1000 + DAMAGE_SOUND_INTERVAL_MS; t += 10) {
+        const next = stepDamageSound(r.lastPlayedAtMs, t, manySelf, heroPos, 'me', false);
+        assert.equal(next.play, false, `в окне throttle (${t}) повторный звук урона подавлен`);
+        assert.equal(next.lastPlayedAtMs, 1000);
+    }
+    r = stepDamageSound(r.lastPlayedAtMs, 1000 + DAMAGE_SOUND_INTERVAL_MS, manySelf, heroPos, 'me', false);
+    assert.equal(r.play, true, 'после интервала throttle звук снова разрешён');
+    const dead = stepDamageSound(r.lastPlayedAtMs, 5000, manySelf, heroPos, 'me', true);
+    assert.deepEqual(dead, { play: false, volume: 0, lastPlayedAtMs: r.lastPlayedAtMs }, 'мёртвый урон-звук не играет');
+});
+
+test('Звуки смерти: один раз на переход в смерть, соседние по дистанции, без догоняния на baseline/появлении трупа', () => {
+    const { stepDeathSounds, computeShotVolume } = effects;
+    const heroPos = { x: 1000, y: 1000 };
+    const deadEnemy = makeSoundPlayer('e1', true, 1300, 1000);
+
+    // Первый снапшот и baseline синхронизируют состояние молча (уже мёртвые не озвучиваются).
+    let prev = { selfDead: null as boolean | null, remoteDead: new Map<string, boolean>() };
+    let r = stepDeathSounds(prev, 'me', true, [deadEnemy], [], true, heroPos);
+    assert.equal(r.volume, 0);
+    assert.equal(r.state.selfDead, true);
+    assert.equal(r.state.remoteDead.get('e1'), true);
+
+    // Респавн своего героя без baseline, затем новая смерть -> volume=1 ровно один раз.
+    r = stepDeathSounds(r.state, 'me', false, [], [], false, heroPos);
+    assert.equal(r.volume, 0);
+    r = stepDeathSounds(r.state, 'me', true, [], [], false, heroPos);
+    assert.equal(r.volume, 1);
+    for (let i = 0; i < 20; i++) {
+        const next = stepDeathSounds(r.state, 'me', true, [], [], false, heroPos);
+        assert.equal(next.volume, 0);
+        r = next;
+    }
+
+    // Уже мёртвый игрок вошёл в поле зрения вне baseline (wasDead === undefined) — звука нет.
+    r = stepDeathSounds(r.state, 'me', true, [deadEnemy], [], false, heroPos);
+    assert.equal(r.volume, 0, 'появление уже мёртвого в снапшоте не вызывает звук смерти');
+    // Удаление игрока из снимка чистит карту.
+    r = stepDeathSounds(r.state, 'me', true, [], ['e1'], false, heroPos);
+    assert.equal(r.state.remoteDead.has('e1'), false);
+
+    // Живой враг рядом умирает -> слышно с громкостью по дистанции; дальний (>2100 px) — нет.
+    prev = r.state;
+    const e2 = makeSoundPlayer('e2', false, 1300, 1000);
+    r = stepDeathSounds(prev, 'me', true, [e2], [], false, heroPos);
+    assert.equal(r.volume, 0);
+    r = stepDeathSounds(r.state, 'me', true, [makeSoundPlayer('e2', true, 1300, 1000)], [], false, heroPos);
+    assert.ok(Math.abs(r.volume - computeShotVolume(300, 2715)) < 1e-12);
+
+    prev = r.state;
+    r = stepDeathSounds(prev, 'me', true, [makeSoundPlayer('e3', false, 3300, 1000)], [], false, heroPos);
+    r = stepDeathSounds(r.state, 'me', true, [makeSoundPlayer('e3', true, 3300, 1000)], [], false, heroPos);
+    assert.equal(r.volume, 0, 'смерть далёкого игрока вне радиуса слышимости не озвучивается');
 });
 
 test('heroFrame: HERO_ORIGIN/HERO_DEAD_ORIGIN, computeHeroOrigin и стабильность мирового якоря', () => {
@@ -229,6 +409,7 @@ test('events.ts: HUD-события эмитятся по типизирован
         events.HUD_EVENTS.hudHealth,
         events.HUD_EVENTS.hudStamina,
         events.HUD_EVENTS.hudProgress,
+        events.HUD_EVENTS.hudGrenades,
         events.HUD_EVENTS.uiOverlay,
         events.HUD_EVENTS.uiReady
     ];
@@ -239,10 +420,11 @@ test('events.ts: HUD-события эмитятся по типизирован
     events.emitHudHealth(game, { hp: 75 });
     events.emitHudStamina(game, { stamina: 40 });
     events.emitHudProgress(game, progress);
+    events.emitHudGrenades(game, { grenadeAmmo: 2 });
     events.emitUiOverlay(game, { text: 'test', visible: true });
     events.emitUiReady(game);
 
     assert.deepEqual(namesSeen, names);
-    assert.equal(emitted.length, 7);
+    assert.equal(emitted.length, 8);
     assert.equal(emitted[0].name, events.HUD_EVENTS.hudWeapon);
 });

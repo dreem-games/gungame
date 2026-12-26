@@ -2,7 +2,7 @@
 // Циклы прицеливания, поиска линии огня и пошагового опроса сервера последовательны по смыслу сценария.
 import type { Page } from '@playwright/test';
 
-import { PLAYER_RADIUS, WORLD_SIZE } from '../../shared/constants.ts';
+import { GRENADE_AMMO_COUNT, PLAYER_RADIUS, WORLD_SIZE } from '../../shared/constants.ts';
 import { castRay, colliderFromState, resolveCircle } from '../../shared/geometry.ts';
 import type { ColliderShape } from '../../shared/geometry.ts';
 import { muzzlePosition } from '../../shared/geometry.ts';
@@ -767,6 +767,44 @@ test('14. Авторитетный бой: быстрый первый выст�
     const initial = await openAndWaitReady(page);
     expect(initial.weaponId).toBe('rifle');
     expect(initial.ammo).toBe(WEAPONS.rifle.maxAmmo);
+    await installSoundSpy(page);
+    await page.evaluate(() => {
+        const game = window.__GAME__;
+        if (!game) throw new Error('no __GAME__');
+        const w = window as unknown as { reloadSoundStops?: number };
+        w['reloadSoundStops'] = 0;
+        const orig = game.sound.removeByKey.bind(game.sound);
+        game.sound.removeByKey = (key: string): number => {
+            const removed = orig(key);
+            if (key === 'reload' && removed > 0) w['reloadSoundStops'] = (w['reloadSoundStops'] ?? 0) + removed;
+            return removed;
+        };
+    });
+    const reloadStops = (): Promise<number> =>
+        page.evaluate(() => (window as unknown as { reloadSoundStops?: number })['reloadSoundStops'] ?? 0);
+    const reloadSoundCount = async (): Promise<number> =>
+        (await readSoundCalls(page)).filter((c) => c.key === 'reload').length;
+
+    // Полный магазин: сервер отклоняет reload — звук перезарядки не звучит.
+    await tapKey(page, 'KeyR');
+    await waitBrowserMs(page, 300);
+    expect(await reloadSoundCount(), 'R на полном магазине не даёт звука перезарядки').toBe(0);
+
+    // Ручная перезарядка неполного rifle: сервер подтверждает старт, звук звучит ровно один раз.
+    await aimMouseAtWorld(page, initial.x + 400, initial.y);
+    await page.mouse.down();
+    try {
+        await expect.poll(async () => (await requireSelf(page)).ammo, { timeout: 4000 }).toBe(initial.ammo - 1);
+    } finally {
+        await page.mouse.up();
+    }
+    await tapKey(page, 'KeyR');
+    await expect.poll(async () => (await requireSelf(page)).reloadRemainingMs, { timeout: 3000 }).toBeGreaterThan(0);
+    await expect.poll(reloadSoundCount, { timeout: 2000 }).toBe(1);
+    await tapKey(page, 'KeyR');
+    await waitBrowserMs(page, 200);
+    expect(await reloadSoundCount(), 'Повторный R во время перезарядки не перезапускает звук').toBe(1);
+    const stopsBeforeManualCancel = await reloadStops();
 
     // 1) Первый выстрел сразу после клика (< 1 с от события mousedown в браузере): сервер принимает и уменьшает ammo на 1.
     await page.mouse.move(900, 360);
@@ -798,8 +836,11 @@ test('14. Авторитетный бой: быстрый первый выст�
     expect(clickPerf, 'Событие mousedown доставлено на страницу').toBeGreaterThan(0);
     expect(ownShotsAfterFirst[0].t - clickPerf, 'Первый выстрел после события клика < 1 с').toBeLessThan(1000);
 
-    // 2) Клавиша 2 → assaultRifle (24 патрона), иконка и текст патронов соответствуют self.
+    // 2) Клавиша 2 → assaultRifle (24 патрона), отменяет идущий reload rifle и обрывает его звук.
     await switchAndWaitWeapon(page, 'Digit2', 'assaultRifle');
+    await expect
+        .poll(reloadStops, { timeout: 2000, message: 'Смена оружия обрывает звук отменённой перезарядки' })
+        .toBeGreaterThan(stopsBeforeManualCancel);
     await expect
         .poll(
             async () => {
@@ -908,6 +949,10 @@ test('14. Авторитетный бой: быстрый первый выст�
         await page.mouse.up();
     }
 
+    const arReloadSounds = await reloadSoundCount();
+    expect(arReloadSounds, 'Автоперезарядка AR добавила ровно один звук перезарядки').toBe(2);
+    const stopsBeforeNaturalEnd = await reloadStops();
+
     await expect
         .poll(
             async () => {
@@ -917,6 +962,8 @@ test('14. Авторитетный бой: быстрый первый выст�
             { timeout: 6000, message: 'По окончании перезарядки сервер вернул maxAmmo = 24' }
         )
         .toBe(true);
+    expect(await reloadSoundCount(), 'За всю автоперезарядку AR сыграл ровно один клип').toBe(2);
+    expect(await reloadStops(), 'Естественное завершение не обрезает звук принудительно').toBe(stopsBeforeNaturalEnd);
     await expect
         .poll(
             async () => {
@@ -968,6 +1015,8 @@ test('14. Авторитетный бой: быстрый первый выст�
         .toBe(true);
     const rifleAfterSwitch = await requireSelf(page);
     expect(rifleAfterSwitch.ammo).toBeLessThan(WEAPONS.rifle.maxAmmo);
+    await expect.poll(reloadSoundCount, { timeout: 2000 }).toBe(3);
+    await expect.poll(reloadStops, { timeout: 2000 }).toBeGreaterThan(stopsBeforeNaturalEnd);
     await expect
         .poll(
             async () => {
@@ -1083,6 +1132,7 @@ test('15. Урон, единый источник HP, смерть и респа
     const page2 = second.page;
     try {
         await Promise.all([openAndWaitReady(page), openAndWaitReady(page2)]);
+        await Promise.all([installSoundSpy(page), installSoundSpy(page2)]);
         const p2Id = (await requireSelf(page2)).id;
         expect((await requireSelf(page)).id).not.toBe(p2Id);
 
@@ -1194,6 +1244,23 @@ test('15. Урон, единый источник HP, смерть и респа
         expect(early.rem, 'На момент раннего Enter серверный cooldown ещё идёт').toBeGreaterThan(250);
         expect(afterEarly.isDead, 'Сервер проигнорировал ранний respawn и игрок остался мёртв').toBe(true);
         expect(sentAfterEarly - early.sentCount).toBeGreaterThanOrEqual(1);
+
+        // Звук урона звучит жертве в полной громкости, а звук смерти — ровно один раз на смерть.
+        const victimCalls = (await readSoundCalls(page2)).filter(
+            (c) => c.key === 'death' || c.key === 'damage_1' || c.key === 'damage_2'
+        );
+        const ownDeathSounds = victimCalls.filter((c) => c.key === 'death');
+        const ownDamageSounds = victimCalls.filter((c) => c.key !== 'death');
+        expect(ownDeathSounds.length, 'При смерти свой звук death проигрался ровно 1 раз').toBe(1);
+        expect(ownDamageSounds.length, 'При получении урона играют damage_1 или damage_2').toBeGreaterThan(0);
+        expect(
+            ownDamageSounds.every((c) => c.volume === 1),
+            'Свой урон звучит с volume = 1'
+        ).toBe(true);
+        const shooterDeathSounds = (await readSoundCalls(page)).filter((c) => c.key === 'death');
+        expect(shooterDeathSounds.length, 'Стрелок в 430 px слышит смерть ближнего противника').toBeGreaterThanOrEqual(
+            1
+        );
 
         const p2Skin = pickSkinVariant(p2Id);
         const p2DeadFrames: readonly string[] = p2Skin === 1 ? DEAD_FRAMES_MASKED : DEAD_FRAMES;
@@ -1407,6 +1474,8 @@ test('15. Урон, единый источник HP, смерть и респа
                 return Boolean(ov && !ov.visible);
             })
             .toBe(true);
+        const deathCallsAfterRevive = (await readSoundCalls(page2)).filter((c) => c.key === 'death');
+        expect(deathCallsAfterRevive.length, 'После возрождения звук смерти не повторяется без новой смерти').toBe(1);
         expectNoErrors(errors);
         expectNoErrors(second.errors);
     } finally {
@@ -1620,4 +1689,175 @@ test('16. Взрывы бочек: звук и тряска камеры у бл
     } finally {
         await second.context.close();
     }
+});
+
+test('19. Гранаты: G и LB бросают по зарядке, HUD из self.grenadeAmmo, спрайт grenade и взрыв по фитилю', async ({
+    page,
+    context,
+    errors
+}) => {
+    test.setTimeout(90_000);
+    await context.addInitScript(() => {
+        interface PadButtonMock {
+            pressed: boolean;
+            value: number;
+            touched: boolean;
+        }
+        interface PadMock {
+            id: string;
+            index: number;
+            connected: boolean;
+            mapping: string;
+            timestamp: number;
+            axes: number[];
+            buttons: PadButtonMock[];
+            vibrationActuator: null;
+        }
+        const buttons: PadButtonMock[] = [];
+        for (let i = 0; i < 17; i++) buttons.push({ pressed: false, value: 0, touched: false });
+        const pad: PadMock = {
+            id: 'E2E Standard Gamepad',
+            index: 0,
+            connected: true,
+            mapping: 'standard',
+            timestamp: performance.now(),
+            axes: [0, 0, 0, 0],
+            buttons,
+            vibrationActuator: null
+        };
+        (window as unknown as { padState?: PadMock })['padState'] = pad;
+        Object.defineProperty(navigator, 'getGamepads', {
+            configurable: true,
+            writable: true,
+            value: (): PadMock[] => {
+                pad.timestamp = performance.now();
+                return [pad];
+            }
+        });
+    });
+
+    const initial = await openAndWaitReady(page);
+    expect(initial.grenadeAmmo).toBe(GRENADE_AMMO_COUNT);
+    await installSoundSpy(page);
+
+    const readGrenadeHud = (): Promise<{ text: string; iconFrame: string; iconTexture: string; iconAlpha: number }> =>
+        page.evaluate(() => {
+            const game = window.__GAME__;
+            if (!game) throw new Error('no __GAME__');
+            const ui = game.scene.getScene('UIScene') as UIScene;
+            return {
+                text: ui.grenadeText.text,
+                iconFrame: String(ui.grenadeIcon.frame.name),
+                iconTexture: ui.grenadeIcon.texture.key,
+                iconAlpha: ui.grenadeIcon.alpha
+            };
+        });
+    await expect.poll(async () => (await readGrenadeHud()).text, { timeout: 5000 }).toBe('2');
+    const hud0 = await readGrenadeHud();
+    expect(hud0.iconFrame).toBe('grenade');
+    expect(hud0.iconTexture).toBe('projectiles');
+
+    const wsCount = async (type: string): Promise<number> =>
+        (await readWsTrace(page)).sent.filter((m) => m.type === type).length;
+    expect(await wsCount('grenadeStart')).toBe(0);
+
+    // 1) Удержание G: уходит ровно 1 grenadeStart, граната ещё НЕ брошена.
+    const s0 = await requireSelf(page);
+    await aimMouseAtWorld(page, s0.x + 500, s0.y + 120);
+    await page.keyboard.down('KeyG');
+    await expect.poll(() => wsCount('grenadeStart'), { timeout: 3000 }).toBe(1);
+    await waitBrowserMs(page, 350);
+    expect(await wsCount('grenadeEnd')).toBe(0);
+    expect((await requireSelf(page)).grenadeAmmo).toBe(2);
+
+    // 2) Отпускание G: ровно 1 grenadeEnd, списание только по серверному self, HUD и спрайт обновляются.
+    await page.keyboard.up('KeyG');
+    await expect.poll(() => wsCount('grenadeEnd'), { timeout: 3000 }).toBe(1);
+    await expect.poll(async () => (await requireSelf(page)).grenadeAmmo, { timeout: 3000 }).toBe(1);
+    await expect.poll(async () => (await readGrenadeHud()).text, { timeout: 3000 }).toBe('1');
+
+    const readFirstGrenadeView = (): Promise<{
+        id: string;
+        frame: string;
+        texture: string;
+        scaleX: number;
+        scaleY: number;
+    } | null> =>
+        page.evaluate(() => {
+            const game = window.__GAME__;
+            if (!game) throw new Error('no __GAME__');
+            const gs = game.scene.getScene('GameScene') as GameScene;
+            for (const [id, view] of gs.objectViews) {
+                if (view.getData('objType') !== 'grenade') continue;
+                return {
+                    id,
+                    frame: String(view.frame.name),
+                    texture: view.texture.key,
+                    scaleX: view.scaleX,
+                    scaleY: view.scaleY
+                };
+            }
+            return null;
+        });
+    await expect.poll(readFirstGrenadeView, { timeout: 3000 }).not.toBeNull();
+    const gv = await readFirstGrenadeView();
+    expect(gv).not.toBeNull();
+    if (!gv) throw new Error('grenade view missing');
+    expect(gv.frame).toBe('grenade');
+    expect(gv.texture).toBe('projectiles');
+    expect(Math.abs(gv.scaleX - gv.scaleY), 'Пропорции кадра гранаты не искажены в квадрат').toBeLessThan(1e-6);
+
+    // 3) Взрыв по фитилю: граната исчезает из objectViews, в снимках пришло событие explosion kind='grenade', звук взрыва сыграл.
+    await expect
+        .poll(
+            async () =>
+                page.evaluate((grenadeId) => {
+                    const game = window.__GAME__;
+                    if (!game) return true;
+                    const gs = game.scene.getScene('GameScene') as GameScene;
+                    return gs.objectViews.has(grenadeId);
+                }, gv.id),
+            { timeout: 6000 }
+        )
+        .toBe(false);
+    const traceAfterBoom = await readWsTrace(page);
+    const grenadeBoomEvents = traceAfterBoom.received.filter((m) => {
+        if (!Array.isArray(m.events)) return false;
+        const events = m.events as Array<{ type?: unknown; kind?: unknown }>;
+        return events.some((e) => e.type === 'explosion' && e.kind === 'grenade');
+    });
+    expect(grenadeBoomEvents.length, 'По WS пришло серверное событие explosion kind=grenade').toBeGreaterThanOrEqual(1);
+    const boomSounds = (await readSoundCalls(page)).filter((c) => c.key === 'barrel_explosion');
+    expect(
+        boomSounds.length,
+        'Взрыв гранаты проиграл звук barrel_explosion через playServerEventsFeedback'
+    ).toBeGreaterThanOrEqual(1);
+    expect((await requireSelf(page)).grenadeAmmo).toBe(1);
+
+    // 4) Вторая граната бросается кнопкой геймпада LB (индекс 4): удержание → отпускание → ammo 0 и приглушённая иконка.
+    const setLb = (down: boolean): Promise<void> =>
+        page.evaluate((isDown) => {
+            const w = window as unknown as { padState?: { buttons: Array<{ pressed: boolean; value: number }> } };
+            const pad = w['padState'];
+            if (!pad) throw new Error('no padState');
+            pad.buttons[4].pressed = isDown;
+            pad.buttons[4].value = isDown ? 1 : 0;
+        }, down);
+
+    await setLb(true);
+    await expect.poll(() => wsCount('grenadeStart'), { timeout: 3000 }).toBe(2);
+    await waitBrowserMs(page, 250);
+    expect(await wsCount('grenadeEnd'), 'LB удерживается — grenadeEnd ещё не уходит').toBe(1);
+    await setLb(false);
+    await expect.poll(() => wsCount('grenadeEnd'), { timeout: 3000 }).toBe(2);
+    await expect.poll(async () => (await requireSelf(page)).grenadeAmmo, { timeout: 3000 }).toBe(0);
+    await expect.poll(async () => (await readGrenadeHud()).text, { timeout: 3000 }).toBe('0');
+    await expect.poll(async () => (await readGrenadeHud()).iconAlpha, { timeout: 3000 }).toBeLessThan(1);
+
+    // 5) При нуле гранат клиент не отправляет новые grenadeStart, счётчик не уходит в минус.
+    await tapKey(page, 'KeyG');
+    await waitBrowserMs(page, 300);
+    expect(await wsCount('grenadeStart'), 'При grenadeAmmo=0 клиент не шлёт grenadeStart').toBe(2);
+    expect((await requireSelf(page)).grenadeAmmo).toBe(0);
+    expectNoErrors(errors);
 });

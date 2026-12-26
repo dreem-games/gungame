@@ -26,6 +26,7 @@ function makeSelf(patch: Partial<SelfState> = {}): SelfState {
         reloadRemainingMs: 0,
         switchRemainingMs: 0,
         respawnRemainingMs: 0,
+        grenadeAmmo: 2,
         ...patch
     };
 }

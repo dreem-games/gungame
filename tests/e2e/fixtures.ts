@@ -224,6 +224,7 @@ export function isSelfStateLike(value: unknown): value is SelfState {
         typeof v.reloadRemainingMs === 'number' &&
         typeof v.switchRemainingMs === 'number' &&
         typeof v.respawnRemainingMs === 'number' &&
+        typeof v.grenadeAmmo === 'number' &&
         typeof v.teleportSeq === 'number' &&
         typeof v.isDead === 'boolean'
     );

@@ -127,6 +127,7 @@ function makeSelf(id = 'p1', patch: Partial<SelfState> = {}): SelfState {
         reloadRemainingMs: 0,
         switchRemainingMs: 0,
         respawnRemainingMs: 0,
+        grenadeAmmo: 2,
         ...patch
     };
 }
@@ -225,6 +226,8 @@ test('NetworkManager: старт в connecting, isReady=false до welcome, ко
     assert.equal(nm.sendReload(), false);
     assert.equal(nm.sendSwitchWeapon('rifle'), false);
     assert.equal(nm.sendRespawn(), false);
+    assert.equal(nm.sendGrenadeStart(), false);
+    assert.equal(nm.sendGrenadeEnd(), false);
     assert.equal(s.sent.length, 1, 'до welcome отправлен только hello');
 
     // Снапшот до welcome тоже игнорируется.
@@ -245,6 +248,11 @@ test('NetworkManager: старт в connecting, isReady=false до welcome, ко
     assert.equal(nm.sendSwitchWeapon('shotgun'), true);
     assert.equal(nm.sendSwitchWeapon('laser' as WeaponId), false);
     assert.equal(nm.sendRespawn(), true);
+    assert.equal(nm.sendGrenadeStart(), true);
+    assert.equal(nm.sendGrenadeEnd(), true);
+    assert.equal(sentCountOfType(s, 'grenadeStart'), 1);
+    assert.equal(sentCountOfType(s, 'grenadeEnd'), 1);
+    assert.deepEqual(s.lastSentJson(), { v: 3, type: 'grenadeEnd' });
     assert.equal(timers.pendingCount(), 0);
 
     for (const url of createdUrls) {

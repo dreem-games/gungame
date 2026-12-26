@@ -9,6 +9,15 @@ import {
     BLAST_DAMAGE_RADIUS,
     BLAST_KNOCKBACK_SPEED,
     BLAST_PUSH_RADIUS,
+    BOSS_BULLET_DAMAGE,
+    BOSS_BULLET_RANGE,
+    BOSS_BULLET_SPEED,
+    BOSS_ID,
+    BOSS_KNOCKBACK_FACTOR,
+    BOSS_MASS,
+    BOSS_MAX_HP,
+    BOSS_RADIUS,
+    BOSS_RESPAWN_MS,
     BULLET_RADIUS,
     BULLET_TTL_SEC,
     BUNKER_SIZE,
@@ -20,6 +29,18 @@ import {
     DASH_STAMINA_COST,
     DEFAULT_VIEW_RADIUS,
     EXPLOSION_VISUAL_RADIUS,
+    GRENADE_AMMO_COUNT,
+    GRENADE_ARM_MS,
+    GRENADE_BLAST_RADIUS,
+    GRENADE_CHAIN_DELAY_MS,
+    GRENADE_CHARGE_FULL_MS,
+    GRENADE_COOLDOWN_MS,
+    GRENADE_FUSE_MS,
+    GRENADE_PUSH_RADIUS,
+    GRENADE_RADIUS,
+    GRENADE_RESTITUTION,
+    GRENADE_SPIN_RAD_PER_SEC,
+    GRENADE_STOP_MS,
     HEALTH_REGEN_AMOUNT,
     HEALTH_REGEN_DELAY_MS,
     HEALTH_REGEN_INTERVAL_MS,
@@ -43,9 +64,11 @@ import {
     SWITCH_DELAY_MS,
     THIN_WALL_HP,
     THIN_WALL_SEGMENT_SIZE,
+    TICK_HZ,
     WORLD_SIZE,
     clampViewRadius,
-    explosionDamageAt
+    explosionDamageAt,
+    grenadeThrowSpeedPxPerSec
 } from '../shared/constants.ts';
 import {
     borderWallShapes,
@@ -54,7 +77,9 @@ import {
     collidersOverlap,
     makeBoxShape,
     makeCircleShape,
+    muzzleIgnoreIds,
     muzzlePosition,
+    playerCollider,
     resolveCircle,
     segmentBoxT,
     segmentCircleT,
@@ -73,7 +98,22 @@ import type { GameEvent, ObjectState, ObjectType, PlayerState, SelfState } from 
 import { mulberry32 } from '../shared/rng.ts';
 import { START_WEAPON, WEAPONS, sampleSpreadRad, type WeaponId } from '../shared/weapons.ts';
 
-import { chooseSpawn, defaultRespawnMs, generateMap, type PhysicalObjectType, type SpawnTemplate } from './mapGen.ts';
+import {
+    createBossAiState,
+    retargetBossOnHit,
+    stepBossAi,
+    type BossAiState,
+    type BossShotIntent,
+    type BossTargetState
+} from './bossAi.ts';
+import {
+    chooseBossSpawn,
+    chooseSpawn,
+    defaultRespawnMs,
+    generateMap,
+    type PhysicalObjectType,
+    type SpawnTemplate
+} from './mapGen.ts';
 
 const EPS_MS = 1e-4;
 
@@ -117,6 +157,29 @@ export interface ServerPlayer {
     wantReload: boolean;
     wantRespawn: boolean;
     wantWeapon: WeaponId | null;
+    grenadeAmmo: number;
+    grenadeCharging: boolean;
+    grenadeChargeStartMs: number;
+    grenadeReadyAtMs: number;
+    wantGrenadeStart: boolean;
+    wantGrenadeEnd: boolean;
+}
+
+export interface ServerGrenade {
+    id: string;
+    ownerId: string;
+    x: number;
+    y: number;
+    prevX: number;
+    prevY: number;
+    vx: number;
+    vy: number;
+    rotation: number;
+    decel: number;
+    bornAtMs: number;
+    stopAtMs: number;
+    explodeAtMs: number;
+    ignoreIds?: Set<string>;
 }
 
 export interface WorldObject {
@@ -152,12 +215,26 @@ export interface TimedCircleEffect {
     expiresAtMs: number;
 }
 
+export interface ServerBoss {
+    id: string;
+    body: Matter.Body;
+    hp: number;
+    inWorld: boolean;
+    everSpawned: boolean;
+    lifeSeq: number;
+    teleportSeq: number;
+    respawnAtMs: number;
+    knockback: Point2D;
+    ai: BossAiState;
+}
+
 interface HitCandidate {
     targetId: string;
     t: number;
-    kind: 'box' | 'bunker' | 'barrel' | 'oilTank' | 'thinWall' | 'player' | 'border';
+    kind: 'box' | 'bunker' | 'barrel' | 'oilTank' | 'thinWall' | 'player' | 'border' | 'grenade' | 'boss';
     object?: WorldObject;
     player?: ServerPlayer;
+    boss?: ServerBoss;
 }
 
 function r1(value: number): number {
@@ -168,6 +245,7 @@ export interface WorldOptions {
     seed?: number;
     mapSeed?: number;
     worldSize?: number;
+    bossCount?: 0 | 1;
 }
 
 export class World {
@@ -177,18 +255,23 @@ export class World {
     tick = 0;
     lastNowMs = 0;
     players = new Map<string, ServerPlayer>();
+    boss: ServerBoss | null = null;
     readonly worldObjects = new Map<string, WorldObject>();
     readonly spawnTemplates: SpawnTemplate[] = [];
     readonly respawning = new Map<string, { template: SpawnTemplate; respawnAtMs: number }>();
     readonly puddles = new Map<string, TimedCircleEffect>();
     readonly scorches = new Map<string, TimedCircleEffect>();
     readonly projectiles = new Map<string, ServerProjectile>();
+    readonly grenades = new Map<string, ServerGrenade>();
     nextObjectSeq = 0;
     nextProjectileSeq = 0;
+    nextGrenadeSeq = 0;
     shotsFired = 0;
     private events: GameEvent[] = [];
     private readonly explosionQueue: { barrelId: string; explodeAtMs: number }[] = [];
     private readonly scheduledExplosionIds = new Set<string>();
+    private readonly grenadeExplosionQueue: { id: string; explodeAtMs: number }[] = [];
+    private readonly scheduledGrenadeIds = new Set<string>();
     private readonly ruptureQueue = new Set<string>();
     private readonly staticBorderShapes: ColliderShape[];
 
@@ -202,6 +285,7 @@ export class World {
         this.rng = mulberry32(options.seed ?? 12345);
         this.staticBorderShapes = borderWallShapes(this.worldSize);
         this.loadInitialMap(options.mapSeed ?? 42);
+        if ((options.bossCount ?? 0) > 0) this.boss = this.createBossRecord();
     }
 
     get activeObjects(): Map<string, WorldObject> {
@@ -389,7 +473,13 @@ export class World {
             corpseRotation: 0,
             wantReload: false,
             wantRespawn: false,
-            wantWeapon: null
+            wantWeapon: null,
+            grenadeAmmo: GRENADE_AMMO_COUNT,
+            grenadeCharging: false,
+            grenadeChargeStartMs: 0,
+            grenadeReadyAtMs: 0,
+            wantGrenadeStart: false,
+            wantGrenadeEnd: false
         };
         this.players.set(id, player);
         if (options.connected === false) this.setConnected(player, false);
@@ -402,6 +492,9 @@ export class World {
             if (other !== self && other.connected && !other.isDead && other.inWorld) {
                 enemyPositions.push({ x: other.body.position.x, y: other.body.position.y });
             }
+        }
+        if (this.boss && this.boss.inWorld) {
+            enemyPositions.push({ x: this.boss.body.position.x, y: this.boss.body.position.y });
         }
         return chooseSpawn(this.spawnSpots(), enemyPositions, this.physicalColliderShapes(), this.worldSize, this.rng);
     }
@@ -425,6 +518,9 @@ export class World {
             player.wantReload = false;
             player.wantRespawn = false;
             player.wantWeapon = null;
+            player.grenadeCharging = false;
+            player.wantGrenadeStart = false;
+            player.wantGrenadeEnd = false;
             player.input.moveX = 0;
             player.input.moveY = 0;
             player.input.running = false;
@@ -481,6 +577,14 @@ export class World {
         if (player.connected) player.wantRespawn = true;
     }
 
+    queueGrenadeStart(player: ServerPlayer): void {
+        if (player.connected && !player.isDead) player.wantGrenadeStart = true;
+    }
+
+    queueGrenadeEnd(player: ServerPlayer): void {
+        if (player.connected) player.wantGrenadeEnd = true;
+    }
+
     damagePlayer(player: ServerPlayer, damage: number, nowMs: number = this.lastNowMs): void {
         if (!player.connected || player.isDead || !player.inWorld || damage <= 0) return;
         player.hp = Math.max(0, player.hp - damage);
@@ -511,6 +615,9 @@ export class World {
         player.reloadForWeapon = null;
         player.wantReload = false;
         player.wantWeapon = null;
+        player.grenadeCharging = false;
+        player.wantGrenadeStart = false;
+        player.wantGrenadeEnd = false;
         player.input.moveX = 0;
         player.input.moveY = 0;
         player.input.running = false;
@@ -520,6 +627,193 @@ export class World {
             Matter.Composite.remove(this.engine.world, player.body);
             player.inWorld = false;
         }
+    }
+
+    damageBoss(damage: number, nowMs: number = this.lastNowMs): void {
+        const boss = this.boss;
+        if (!boss || !boss.inWorld || boss.hp <= 0 || damage <= 0) return;
+        boss.hp = Math.max(0, boss.hp - damage);
+        if (boss.hp <= 0) this.killBoss(nowMs);
+    }
+
+    private createBossRecord(): ServerBoss {
+        const body = Matter.Bodies.circle(0, 0, BOSS_RADIUS, {
+            mass: BOSS_MASS,
+            frictionAir: 0,
+            friction: 0,
+            frictionStatic: 0,
+            restitution: 0,
+            inertia: Number.POSITIVE_INFINITY,
+            label: BOSS_ID
+        });
+        return {
+            id: BOSS_ID,
+            body,
+            hp: BOSS_MAX_HP,
+            inWorld: false,
+            everSpawned: false,
+            lifeSeq: 0,
+            teleportSeq: 0,
+            respawnAtMs: 0,
+            knockback: { x: 0, y: 0 },
+            ai: createBossAiState(0)
+        };
+    }
+
+    private collectBossTargets(): BossTargetState[] {
+        const targets: BossTargetState[] = [];
+        for (const p of this.players.values()) {
+            if (p.connected && !p.isDead && p.inWorld) {
+                targets.push({
+                    id: p.id,
+                    x: p.body.position.x,
+                    y: p.body.position.y,
+                    vx: p.body.velocity.x * TICK_HZ,
+                    vy: p.body.velocity.y * TICK_HZ
+                });
+            }
+        }
+        return targets;
+    }
+
+    private spawnBossBody(nowMs: number): void {
+        const boss = this.boss;
+        if (!boss || boss.inWorld) return;
+        const obstacles = this.physicalColliderShapes();
+        const players = this.collectBossTargets().map((t) => ({ x: t.x, y: t.y }));
+        const point = chooseBossSpawn(this.spawnSpots(), players, obstacles, this.worldSize, this.rng);
+        const safe = resolveCircle(point.x, point.y, BOSS_RADIUS, [], this.worldSize);
+        Matter.Body.setPosition(boss.body, { x: safe.x, y: safe.y });
+        Matter.Body.setVelocity(boss.body, { x: 0, y: 0 });
+        boss.body.force.x = 0;
+        boss.body.force.y = 0;
+        Matter.Body.setAngle(boss.body, 0);
+        Matter.Composite.add(this.engine.world, boss.body);
+        boss.inWorld = true;
+        boss.everSpawned = true;
+        boss.hp = BOSS_MAX_HP;
+        boss.knockback = { x: 0, y: 0 };
+        boss.teleportSeq += 1;
+        boss.respawnAtMs = 0;
+        boss.ai = createBossAiState(nowMs);
+    }
+
+    private stepBoss(dtSeconds: number, nowMs: number): void {
+        const boss = this.boss;
+        if (!boss) return;
+        if (!boss.inWorld) {
+            if (!boss.everSpawned || nowMs + EPS_MS >= boss.respawnAtMs) this.spawnBossBody(nowMs);
+            return;
+        }
+        const decision = stepBossAi(boss.ai, {
+            x: boss.body.position.x,
+            y: boss.body.position.y,
+            rotation: boss.body.angle,
+            nowMs,
+            dtSeconds,
+            worldSize: this.worldSize,
+            obstacles: this.physicalColliderShapes(),
+            targets: this.collectBossTargets(),
+            rng: this.rng
+        });
+        Matter.Body.setVelocity(boss.body, {
+            x: (decision.vx + boss.knockback.x) / TICK_HZ,
+            y: (decision.vy + boss.knockback.y) / TICK_HZ
+        });
+        Matter.Body.setAngle(boss.body, decision.rotation);
+        if (decision.shot) this.fireBossProjectile(decision.shot);
+    }
+
+    private fireBossProjectile(shot: BossShotIntent): void {
+        this.nextProjectileSeq += 1;
+        const id = `s${this.nextProjectileSeq}`;
+        this.projectiles.set(id, {
+            id,
+            ownerId: BOSS_ID,
+            weaponId: 'assaultRifle',
+            x: shot.x,
+            y: shot.y,
+            dirX: shot.dirX,
+            dirY: shot.dirY,
+            speedPxPerSec: BOSS_BULLET_SPEED,
+            damage: BOSS_BULLET_DAMAGE,
+            piercing: false,
+            ttlSec: Math.min(BULLET_TTL_SEC, BOSS_BULLET_RANGE / BOSS_BULLET_SPEED),
+            hitIds: new Set<string>()
+        });
+        this.shotsFired += 1;
+        this.events.push({
+            type: 'playerShot',
+            playerId: BOSS_ID,
+            weaponId: 'assaultRifle',
+            x: r1(shot.x),
+            y: r1(shot.y),
+            angle: shot.angle
+        });
+    }
+
+    private killBoss(nowMs: number): void {
+        const boss = this.boss;
+        if (!boss || !boss.inWorld) return;
+        const center = { x: boss.body.position.x, y: boss.body.position.y };
+        boss.hp = 0;
+        boss.inWorld = false;
+        boss.lifeSeq += 1;
+        boss.respawnAtMs = nowMs + BOSS_RESPAWN_MS;
+        boss.knockback = { x: 0, y: 0 };
+        Matter.Body.setVelocity(boss.body, { x: 0, y: 0 });
+        Matter.Composite.remove(this.engine.world, boss.body);
+
+        const scorchId = `scorch-boss-${boss.lifeSeq}`;
+        this.scorches.set(scorchId, {
+            id: scorchId,
+            x: center.x,
+            y: center.y,
+            radius: SCORCH_RADIUS,
+            expiresAtMs: nowMs + SCORCH_TTL_MS
+        });
+        this.events.push({
+            type: 'explosion',
+            id: BOSS_ID,
+            kind: 'barrel',
+            x: r1(center.x),
+            y: r1(center.y),
+            radius: EXPLOSION_VISUAL_RADIUS
+        });
+        this.applyBlast(center, BOSS_ID, nowMs);
+    }
+
+    private applyBlastToBoss(center: Point2D, blastRadius: number, pushRadius: number, nowMs: number): void {
+        const boss = this.boss;
+        if (!boss || !boss.inWorld || boss.hp <= 0) return;
+        const dx = boss.body.position.x - center.x;
+        const dy = boss.body.position.y - center.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < pushRadius) {
+            const ux = dist > 1e-6 ? dx / dist : 1;
+            const uy = dist > 1e-6 ? dy / dist : 0;
+            const knock = BLAST_KNOCKBACK_SPEED * (1 - dist / pushRadius) * BOSS_KNOCKBACK_FACTOR;
+            boss.knockback.x += ux * knock;
+            boss.knockback.y += uy * knock;
+        }
+        if (dist < blastRadius) {
+            const dmg = explosionDamageAt(dist, blastRadius);
+            if (dmg > 0) this.damageBoss(dmg, nowMs);
+        }
+    }
+
+    private buildBossState(boss: ServerBoss): PlayerState {
+        return {
+            id: BOSS_ID,
+            x: r1(boss.body.position.x),
+            y: r1(boss.body.position.y),
+            vx: Math.round(boss.body.velocity.x * TICK_HZ),
+            vy: Math.round(boss.body.velocity.y * TICK_HZ),
+            rotation: Math.round(boss.body.angle * 1000) / 1000,
+            hp: Math.max(1, Math.ceil((boss.hp * 100) / BOSS_MAX_HP)),
+            isDead: false,
+            teleportSeq: boss.teleportSeq
+        };
     }
 
     physicalColliderShapes(): ColliderShape[] {
@@ -572,6 +866,27 @@ export class World {
                 this.respawnPlayer(player, nowMs);
             }
         }
+        if (player.wantGrenadeStart) {
+            player.wantGrenadeStart = false;
+            if (
+                !player.isDead &&
+                player.grenadeAmmo > 0 &&
+                !player.grenadeCharging &&
+                nowMs + EPS_MS >= player.grenadeReadyAtMs
+            ) {
+                player.grenadeCharging = true;
+                player.grenadeChargeStartMs = nowMs;
+            }
+        }
+        if (player.wantGrenadeEnd) {
+            player.wantGrenadeEnd = false;
+            if (player.grenadeCharging) {
+                player.grenadeCharging = false;
+                if (!player.isDead && player.connected && player.grenadeAmmo > 0) {
+                    this.throwGrenade(player, nowMs);
+                }
+            }
+        }
     }
 
     private startReloadIfNeeded(player: ServerPlayer, nowMs: number, manual: boolean): void {
@@ -622,6 +937,11 @@ export class World {
         player.dashQueued = false;
         player.lastDamageAtMs = -Infinity;
         player.nextRegenAtMs = Number.POSITIVE_INFINITY;
+        player.grenadeAmmo = GRENADE_AMMO_COUNT;
+        player.grenadeCharging = false;
+        player.grenadeReadyAtMs = nowMs;
+        player.wantGrenadeStart = false;
+        player.wantGrenadeEnd = false;
     }
 
     private updatePlayerWeapons(player: ServerPlayer, nowMs: number): void {
@@ -748,6 +1068,10 @@ export class World {
             this.updatePlayerMotion(player, dtSeconds, time);
             prevPositions.set(player.body.id, { x: player.body.position.x, y: player.body.position.y });
         }
+        this.stepBoss(dtSeconds, time);
+        if (this.boss && this.boss.inWorld) {
+            prevPositions.set(this.boss.body.id, { x: this.boss.body.position.x, y: this.boss.body.position.y });
+        }
         for (const obj of this.worldObjects.values()) {
             if (obj.inWorld) {
                 prevPositions.set(obj.body.id, { x: obj.body.position.x, y: obj.body.position.y });
@@ -770,10 +1094,19 @@ export class World {
                 Matter.Body.setPosition(player.body, resolved);
             }
         }
+        if (this.boss && this.boss.inWorld) {
+            const bossPos = this.boss.body.position;
+            const resolved = resolveCircle(bossPos.x, bossPos.y, BOSS_RADIUS, [], this.worldSize);
+            if (resolved.x !== bossPos.x || resolved.y !== bossPos.y) {
+                Matter.Body.setPosition(this.boss.body, resolved);
+            }
+        }
         this.constrainObjectsToArena();
 
+        this.stepGrenades(dtSeconds, time);
         this.stepBullets(dtSeconds, time, prevPositions);
         this.processExplosions(time);
+        this.processGrenadeExplosions(time);
 
         for (const obj of Array.from(this.worldObjects.values())) {
             if (obj.type === 'oilTank' && obj.health <= 0) this.ruptureQueue.add(obj.id);
@@ -801,6 +1134,14 @@ export class World {
                     player.hp = Math.min(100, player.hp + HEALTH_REGEN_AMOUNT);
                     player.nextRegenAtMs += HEALTH_REGEN_INTERVAL_MS;
                 }
+            }
+        }
+        if (this.boss && this.boss.inWorld) {
+            this.boss.knockback.x *= decay;
+            this.boss.knockback.y *= decay;
+            if (Math.hypot(this.boss.knockback.x, this.boss.knockback.y) < 5) {
+                this.boss.knockback.x = 0;
+                this.boss.knockback.y = 0;
             }
         }
 
@@ -877,6 +1218,9 @@ export class World {
             .filter((p) => p.connected && !p.isDead && p.inWorld)
             .map((p) => makeCircleShape(`player:${p.id}`, p.body.position.x, p.body.position.y, PLAYER_RADIUS));
         const allShapes = [...activeShapes, ...playerShapes];
+        if (this.boss && this.boss.inWorld) {
+            allShapes.push(makeCircleShape(BOSS_ID, this.boss.body.position.x, this.boss.body.position.y, BOSS_RADIUS));
+        }
 
         for (const [templateId, entry] of Array.from(this.respawning.entries())) {
             if (nowMs + EPS_MS < entry.respawnAtMs) continue;
@@ -905,6 +1249,96 @@ export class World {
             if (collidersOverlap(preview, shape, 2)) return true;
         }
         return false;
+    }
+
+    private throwGrenade(player: ServerPlayer, nowMs: number): void {
+        const px = player.body.position.x;
+        const py = player.body.position.y;
+        const angle = player.input.aimAngle;
+        const power = Math.min(1, Math.max(0, (nowMs - player.grenadeChargeStartMs) / GRENADE_CHARGE_FULL_MS));
+        const speed = grenadeThrowSpeedPxPerSec(power);
+        const muzzle = muzzlePosition(px, py, angle);
+        const shapes = this.physicalColliderShapes();
+        // Как у пули: рождение в дуле, укрытия под дулом игнорируются; контур (border) resolveCircle не отключает.
+        const ignoreIds = muzzleIgnoreIds(muzzle, shapes);
+        const pos = resolveCircle(
+            muzzle.x,
+            muzzle.y,
+            GRENADE_RADIUS,
+            shapes.filter((s) => !ignoreIds.has(s.id)),
+            this.worldSize
+        );
+        this.nextGrenadeSeq += 1;
+        const id = `g${this.nextGrenadeSeq}`;
+        this.grenades.set(id, {
+            id,
+            ownerId: player.id,
+            x: pos.x,
+            y: pos.y,
+            prevX: pos.x,
+            prevY: pos.y,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed,
+            rotation: angle,
+            decel: speed / (GRENADE_STOP_MS / 1000),
+            bornAtMs: nowMs,
+            stopAtMs: nowMs + GRENADE_STOP_MS,
+            explodeAtMs: nowMs + GRENADE_FUSE_MS,
+            ignoreIds
+        });
+        player.grenadeAmmo -= 1;
+        player.grenadeReadyAtMs = nowMs + GRENADE_COOLDOWN_MS;
+    }
+
+    private stepGrenades(dtSeconds: number, nowMs: number): void {
+        if (this.grenades.size === 0) return;
+        const shapes = this.physicalColliderShapes();
+        for (const player of this.players.values()) {
+            if (player.connected && !player.isDead && player.inWorld) {
+                shapes.push(playerCollider(player.id, player.body.position.x, player.body.position.y));
+            }
+        }
+        if (this.boss && this.boss.inWorld) {
+            shapes.push(makeCircleShape(BOSS_ID, this.boss.body.position.x, this.boss.body.position.y, BOSS_RADIUS));
+        }
+        for (const g of Array.from(this.grenades.values())) {
+            if (!this.grenades.has(g.id)) continue;
+            if (nowMs + EPS_MS >= g.explodeAtMs) {
+                this.explodeGrenade(g.id, nowMs);
+                continue;
+            }
+            g.prevX = g.x;
+            g.prevY = g.y;
+            const speed = Math.hypot(g.vx, g.vy);
+            const nextSpeed = nowMs + EPS_MS >= g.stopAtMs ? 0 : Math.max(0, speed - g.decel * dtSeconds);
+            if (speed > 1e-6 && nextSpeed > 0) {
+                const k = nextSpeed / speed;
+                g.vx *= k;
+                g.vy *= k;
+            } else {
+                g.vx = 0;
+                g.vy = 0;
+            }
+            const nx = g.x + g.vx * dtSeconds;
+            const ny = g.y + g.vy * dtSeconds;
+            const solidShapes = g.ignoreIds?.size ? shapes.filter((s) => !g.ignoreIds?.has(s.id)) : shapes;
+            const res = resolveCircle(nx, ny, GRENADE_RADIUS, solidShapes, this.worldSize);
+            const dx = res.x - nx;
+            const dy = res.y - ny;
+            const pushLen = Math.hypot(dx, dy);
+            if (pushLen > 1e-7) {
+                const ux = dx / pushLen;
+                const uy = dy / pushLen;
+                const vn = g.vx * ux + g.vy * uy;
+                if (vn < 0) {
+                    g.vx -= (1 + GRENADE_RESTITUTION) * vn * ux;
+                    g.vy -= (1 + GRENADE_RESTITUTION) * vn * uy;
+                }
+            }
+            g.x = res.x;
+            g.y = res.y;
+            if (g.vx !== 0 || g.vy !== 0) g.rotation += GRENADE_SPIN_RAD_PER_SEC * dtSeconds;
+        }
     }
 
     private stepBullets(dtSeconds: number, nowMs: number, prevPositions: Map<number, { x: number; y: number }>): void {
@@ -953,9 +1387,44 @@ export class World {
                 if (t !== null) hits.push({ targetId: player.id, t, kind: 'player', player });
             }
 
+            if (this.boss && this.boss.inWorld && bullet.ownerId !== BOSS_ID) {
+                const boss = this.boss;
+                const prev = prevPositions.get(boss.body.id) ?? boss.body.position;
+                const next = boss.body.position;
+                const t = segmentCircleT(
+                    bullet.x - prev.x,
+                    bullet.y - prev.y,
+                    nx - next.x,
+                    ny - next.y,
+                    0,
+                    0,
+                    BOSS_RADIUS + BULLET_RADIUS
+                );
+                if (t !== null) hits.push({ targetId: boss.id, t, kind: 'boss', boss });
+            }
+
+            for (const g of this.grenades.values()) {
+                if (nowMs - g.bornAtMs < GRENADE_ARM_MS) continue;
+                const t = segmentCircleT(
+                    bullet.x - g.prevX,
+                    bullet.y - g.prevY,
+                    nx - g.x,
+                    ny - g.y,
+                    0,
+                    0,
+                    GRENADE_RADIUS + BULLET_RADIUS
+                );
+                if (t !== null) hits.push({ targetId: g.id, t, kind: 'grenade' });
+            }
+
             hits.sort((a, b) => a.t - b.t || a.targetId.localeCompare(b.targetId));
 
             for (const hit of hits) {
+                if (hit.kind === 'grenade') {
+                    this.explodeGrenade(hit.targetId, nowMs);
+                    stopped = true;
+                    break;
+                }
                 if (hit.kind === 'border' || hit.kind === 'box' || hit.kind === 'bunker') {
                     stopped = true;
                     break;
@@ -979,6 +1448,25 @@ export class World {
                     const target = hit.player;
                     if (target.isDead || !target.connected || target.id === bullet.ownerId) continue;
                     this.damagePlayer(target, bullet.damage, nowMs);
+                    stopped = true;
+                    break;
+                }
+                if (hit.kind === 'boss' && hit.boss) {
+                    const target = hit.boss;
+                    if (!target.inWorld || target.hp <= 0 || bullet.ownerId === BOSS_ID) continue;
+                    this.damageBoss(bullet.damage, nowMs);
+                    if (target.inWorld) {
+                        retargetBossOnHit(
+                            target.ai,
+                            nowMs,
+                            target.body.position.x,
+                            target.body.position.y,
+                            bullet.dirX,
+                            bullet.dirY,
+                            bullet.ownerId,
+                            this.collectBossTargets()
+                        );
+                    }
                     stopped = true;
                     break;
                 }
@@ -1033,6 +1521,101 @@ export class World {
         }
     }
 
+    private queueGrenadeDetonation(id: string, explodeAtMs: number): void {
+        if (this.scheduledGrenadeIds.has(id) || !this.grenades.has(id)) return;
+        this.scheduledGrenadeIds.add(id);
+        this.grenadeExplosionQueue.push({ id, explodeAtMs });
+    }
+
+    private processGrenadeExplosions(nowMs: number): void {
+        if (this.grenadeExplosionQueue.length === 0) return;
+        const due: string[] = [];
+        for (let i = this.grenadeExplosionQueue.length - 1; i >= 0; i--) {
+            const entry = this.grenadeExplosionQueue[i];
+            if (entry.explodeAtMs <= nowMs + EPS_MS) {
+                this.grenadeExplosionQueue.splice(i, 1);
+                if (!this.scheduledGrenadeIds.has(entry.id)) continue;
+                this.scheduledGrenadeIds.delete(entry.id);
+                if (this.grenades.has(entry.id)) due.push(entry.id);
+            }
+        }
+        due.sort();
+        for (const id of due) this.explodeGrenade(id, nowMs);
+    }
+
+    private explodeGrenade(id: string, nowMs: number): void {
+        const grenade = this.grenades.get(id);
+        if (!grenade) return;
+        // Удаляем до любых цепочек и урона: одна граната взрывается ровно один раз даже от залпа дроби.
+        this.grenades.delete(id);
+        this.scheduledGrenadeIds.delete(id);
+        const center = { x: grenade.x, y: grenade.y };
+        this.events.push({
+            type: 'explosion',
+            id,
+            kind: 'grenade',
+            x: r1(center.x),
+            y: r1(center.y),
+            radius: GRENADE_BLAST_RADIUS
+        });
+
+        for (const obj of Array.from(this.worldObjects.values())) {
+            if (!obj.inWorld || obj.type === 'bunker') continue;
+            const dx = obj.body.position.x - center.x;
+            const dy = obj.body.position.y - center.y;
+            const dist = Math.hypot(dx, dy);
+            if (obj.type !== 'thinWall' && dist < GRENADE_PUSH_RADIUS) {
+                const ux = dist > 1e-6 ? dx / dist : 1;
+                const uy = dist > 1e-6 ? dy / dist : 0;
+                const pushSpeed = (BLAST_KNOCKBACK_SPEED * (1 - dist / GRENADE_PUSH_RADIUS)) / 60;
+                const vx = Math.max(-40, Math.min(40, obj.body.velocity.x + ux * pushSpeed));
+                const vy = Math.max(-40, Math.min(40, obj.body.velocity.y + uy * pushSpeed));
+                Matter.Body.setVelocity(obj.body, { x: vx, y: vy });
+            }
+            if (dist < GRENADE_BLAST_RADIUS) {
+                const dmg = explosionDamageAt(dist, GRENADE_BLAST_RADIUS);
+                if (dmg > 0) {
+                    obj.health -= dmg;
+                    if (obj.health <= 0) {
+                        if (obj.type === 'thinWall') {
+                            this.destroyObjectWithRespawn(obj, nowMs);
+                        } else if (obj.type === 'oilTank') {
+                            this.ruptureQueue.add(obj.id);
+                        }
+                    }
+                }
+                if (obj.type === 'barrel') {
+                    this.queueExplosion(obj.id, nowMs + BARREL_CHAIN_DELAY_MS);
+                }
+            }
+        }
+
+        for (const player of Array.from(this.players.values())) {
+            if (!player.connected || player.isDead || !player.inWorld) continue;
+            const dx = player.body.position.x - center.x;
+            const dy = player.body.position.y - center.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist < GRENADE_PUSH_RADIUS) {
+                const ux = dist > 1e-6 ? dx / dist : 1;
+                const uy = dist > 1e-6 ? dy / dist : 0;
+                const knock = BLAST_KNOCKBACK_SPEED * (1 - dist / GRENADE_PUSH_RADIUS);
+                player.knockback.x += ux * knock;
+                player.knockback.y += uy * knock;
+            }
+            if (dist < GRENADE_BLAST_RADIUS) {
+                const dmg = explosionDamageAt(dist, GRENADE_BLAST_RADIUS);
+                if (dmg > 0) this.damagePlayer(player, dmg, nowMs);
+            }
+        }
+
+        for (const other of this.grenades.values()) {
+            if (Math.hypot(other.x - center.x, other.y - center.y) < GRENADE_BLAST_RADIUS) {
+                this.queueGrenadeDetonation(other.id, nowMs + GRENADE_CHAIN_DELAY_MS);
+            }
+        }
+        this.applyBlastToBoss(center, GRENADE_BLAST_RADIUS, GRENADE_PUSH_RADIUS, nowMs);
+    }
+
     private explodeBarrel(barrel: WorldObject, nowMs: number): void {
         const center = { x: barrel.body.position.x, y: barrel.body.position.y };
         const id = barrel.id;
@@ -1053,8 +1636,13 @@ export class World {
             radius: EXPLOSION_VISUAL_RADIUS
         });
 
+        this.applyBlast(center, id, nowMs);
+    }
+
+    // Общая поражающая волна бочки и смерти босса: отброс и урон объектам/игрокам, цепи бочек и гранат, урон живому боссу.
+    private applyBlast(center: Point2D, sourceId: string, nowMs: number): void {
         for (const obj of Array.from(this.worldObjects.values())) {
-            if (!obj.inWorld || obj.id === id || obj.type === 'bunker') continue;
+            if (!obj.inWorld || obj.id === sourceId || obj.type === 'bunker') continue;
             const dx = obj.body.position.x - center.x;
             const dy = obj.body.position.y - center.y;
             const dist = Math.hypot(dx, dy);
@@ -1101,6 +1689,12 @@ export class World {
                 if (dmg > 0) this.damagePlayer(player, dmg, nowMs);
             }
         }
+        for (const g of this.grenades.values()) {
+            if (Math.hypot(g.x - center.x, g.y - center.y) < BLAST_DAMAGE_RADIUS) {
+                this.queueGrenadeDetonation(g.id, nowMs + GRENADE_CHAIN_DELAY_MS);
+            }
+        }
+        this.applyBlastToBoss(center, BLAST_DAMAGE_RADIUS, BLAST_PUSH_RADIUS, nowMs);
     }
 
     private ruptureOilTank(tank: WorldObject, nowMs: number): void {
@@ -1156,7 +1750,9 @@ export class World {
             ammo: player.ammoByWeapon[player.selectedWeapon],
             reloadRemainingMs: player.reloadUntilMs > nowMs ? Math.round(player.reloadUntilMs - nowMs) : 0,
             switchRemainingMs: player.switchUntilMs > nowMs ? Math.round(player.switchUntilMs - nowMs) : 0,
-            respawnRemainingMs: player.isDead && player.respawnAtMs > nowMs ? Math.round(player.respawnAtMs - nowMs) : 0
+            respawnRemainingMs:
+                player.isDead && player.respawnAtMs > nowMs ? Math.round(player.respawnAtMs - nowMs) : 0,
+            grenadeAmmo: player.grenadeAmmo
         };
     }
 
@@ -1165,6 +1761,7 @@ export class World {
         for (const player of this.players.values()) {
             if (player.connected) out.push(this.buildPlayerState(player));
         }
+        if (this.boss && this.boss.inWorld && this.boss.hp > 0) out.push(this.buildBossState(this.boss));
         return out;
     }
 
@@ -1190,6 +1787,17 @@ export class World {
                 vx: Math.round(bullet.dirX * bullet.speedPxPerSec),
                 vy: Math.round(bullet.dirY * bullet.speedPxPerSec),
                 rotation: r1(Math.atan2(bullet.dirY, bullet.dirX))
+            });
+        }
+        for (const g of this.grenades.values()) {
+            out.push({
+                id: g.id,
+                type: 'grenade',
+                x: r1(g.x),
+                y: r1(g.y),
+                vx: Math.round(g.vx),
+                vy: Math.round(g.vy),
+                rotation: Math.round(g.rotation * 1000) / 1000
             });
         }
         for (const puddle of this.puddles.values()) {

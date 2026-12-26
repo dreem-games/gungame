@@ -13,7 +13,7 @@ import {
 } from './fixtures.ts';
 import { scenario17AssetsAndViews } from './sharedScenarios.ts';
 
-test('17. Полный цикл ассетов: 7 ogg, 0 wav/atlas, кэш звуков/атласов и центры спрайтов объектов', async ({
+test('17. Полный цикл ассетов: 11 ogg, 0 wav/atlas, кэш звуков/атласов и центры спрайтов объектов', async ({
     page,
     errors,
     traffic
@@ -165,6 +165,7 @@ test('18в. 50 быстрых рестартов GameScene с muzzle flash: не
         'hudHealth',
         'hudStamina',
         'hudProgress',
+        'hudGrenades',
         'uiOverlay',
         'uiReady'
     ];

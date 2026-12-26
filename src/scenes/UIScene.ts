@@ -3,6 +3,7 @@ import Phaser from 'phaser';
 import { SWITCH_DELAY_MS, DASH_STAMINA_COST, STAMINA_MAX } from '../../shared/constants.ts';
 import { WEAPONS } from '../../shared/weapons.ts';
 import {
+    onHudGrenades,
     onHudHealth,
     onHudProgress,
     onHudStamina,
@@ -22,6 +23,8 @@ export class UIScene extends Phaser.Scene {
     healthBar!: Phaser.GameObjects.Rectangle;
     staminaBar!: Phaser.GameObjects.Rectangle;
     reloadBar!: Phaser.GameObjects.Rectangle;
+    grenadeIcon!: Phaser.GameObjects.Image;
+    grenadeText!: Phaser.GameObjects.Text;
     overlayBg!: Phaser.GameObjects.Rectangle;
     overlayText!: Phaser.GameObjects.Text;
 
@@ -57,6 +60,11 @@ export class UIScene extends Phaser.Scene {
             .setScale(0, 1)
             .setVisible(false);
 
+        this.add.rectangle(cx, top + 162, 96, 32, 0x000000, 0.35).setOrigin(0, 0.5);
+        this.grenadeIcon = this.add.image(cx + 20, top + 162, 'projectiles', 'grenade').setName('grenadeIcon');
+        this.grenadeIcon.setScale(26 / this.grenadeIcon.frame.realHeight);
+        this.grenadeText = this.add.text(cx + 40, top + 149, '2', { ...FONT, fontSize: '22px' }).setName('grenadeText');
+
         const cxS = this.scale.width / 2,
             cyS = this.scale.height / 2;
         this.overlayBg = this.add
@@ -91,6 +99,11 @@ export class UIScene extends Phaser.Scene {
             onHudProgress(this.game, (p) => {
                 this.progress = p;
                 this.progressReceivedAt = performance.now();
+            }),
+            onHudGrenades(this.game, (p) => {
+                const text = String(p.grenadeAmmo);
+                if (this.grenadeText.text !== text) this.grenadeText.setText(text);
+                this.grenadeIcon.setAlpha(p.grenadeAmmo > 0 ? 1 : 0.4);
             }),
             onUiOverlay(this.game, (p) => {
                 if (this.overlayText.text !== p.text) this.overlayText.setText(p.text);

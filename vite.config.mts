@@ -14,6 +14,7 @@ export function gameWs(options: { allowedOrigins?: string[] } = {}): Plugin {
         const instance = createGameServer({
             server: httpServer,
             embedded: true,
+            bossCount: process.env.GUNGAME_BOSSES === '0' ? 0 : 1,
             ...(options.allowedOrigins !== undefined ? { allowedOrigins: options.allowedOrigins } : {})
         });
         instances.set(httpServer, instance);
