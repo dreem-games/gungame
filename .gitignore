@@ -8,6 +8,7 @@ playwright-report/
 blob-report/
 release-artifacts/
 incoming/
+tmp/
 result
 result-*
 .env
