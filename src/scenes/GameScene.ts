@@ -32,7 +32,7 @@ import {
 } from '../core/events.ts';
 import { FlashManager } from '../core/FlashManager.ts';
 import { InputManager } from '../core/InputManager.ts';
-import { NetworkManager } from '../core/NetworkManager.ts';
+import { NetworkManager, type RemotePlayerViewState } from '../core/NetworkManager.ts';
 import { computeOverlayState } from '../core/overlay.ts';
 import { pickDeadVariant, pickSkinVariant } from '../player/heroFrame.ts';
 import { createHeroLegSprites } from '../player/heroLegs.ts';
@@ -50,6 +50,7 @@ import {
     type ReloadSoundState
 } from '../view/effects.ts';
 import { EffectsManager } from '../view/effectsManager.ts';
+import { MusicSynth } from '../view/musicSynth.ts';
 import { drawArenaBackdrop, ObjectViewSync, type ObjectViewObject } from '../view/objectView.ts';
 
 const MAX_VFX_SPEED = DASH_SPEED + BLAST_KNOCKBACK_SPEED;
@@ -82,6 +83,7 @@ export class GameScene extends Phaser.Scene {
     private grenadeGraphics: Phaser.GameObjects.Graphics | null = null;
     private grenadeChargeMs = 0;
     private bossView: BossView | null = null;
+    private music: MusicSynth | null = null;
 
     get objectViews(): Map<string, ObjectViewObject> {
         return this.objectViewSync.views;
@@ -112,6 +114,7 @@ export class GameScene extends Phaser.Scene {
         this.objectViewSync = new ObjectViewSync(this);
         this.grenadeGraphics = this.add.graphics().setDepth(DEPTHS.laser);
         this.effects = new EffectsManager(this);
+        this.music = MusicSynth.create(this.sound);
         this.inputManager = new InputManager(this);
         this.flashManager = new FlashManager(this, () => this.colliders);
         if (!this.network) this.network = new NetworkManager({ viewRadius: DEFAULT_VIEW_RADIUS });
@@ -266,7 +269,18 @@ export class GameScene extends Phaser.Scene {
         lp.teleportSeq = seq;
         this.objectViewSync.sync(this.network.getVisibleObjects(), this.network.getSnapshotAgeMs());
         this.effects?.update(delta);
-        this.syncRemotePlayers(delta);
+        const remotes = this.syncRemotePlayers(delta);
+        this.music?.update({
+            deltaMs: delta,
+            self,
+            ready,
+            speed,
+            running: enabled && this.inputManager.running,
+            trigger: enabled && this.inputManager.trigger,
+            dashStarted,
+            remotes,
+            heroPos: { x: sp.x, y: sp.y }
+        });
         this.pushOverlay();
     }
 
@@ -305,6 +319,7 @@ export class GameScene extends Phaser.Scene {
         if (reloadSound.play) this.sound.play('reload');
 
         const heroPos = this.localHero.predictor.visual();
+        this.music?.handleSnapshot(msg, heroPos, this.network.isReady());
         const deathSound = stepDeathSounds(
             this.deathSoundState ?? { selfDead: null, remoteDead: new Map<string, boolean>() },
             self.id,
@@ -381,7 +396,7 @@ export class GameScene extends Phaser.Scene {
         return Math.atan2(dy, dx) - Math.asin(BARREL_LOCAL_Y / Math.hypot(dx, dy));
     }
 
-    private syncRemotePlayers(delta = 0): void {
+    private syncRemotePlayers(delta = 0): RemotePlayerViewState[] {
         const remotes = this.network.getRemotePlayers(this.network.getNowMs());
         const bossState = remotes.find((r) => r.id === BOSS_ID);
         if (bossState && !bossState.isDead) {
@@ -499,6 +514,7 @@ export class GameScene extends Phaser.Scene {
                     this.remoteRigLayers.delete(id);
                 }
             }
+        return remotes;
     }
 
     private updateGrenadeIndicator(show: boolean): void {
@@ -549,6 +565,8 @@ export class GameScene extends Phaser.Scene {
     }
 
     private cleanupScene(): void {
+        this.music?.destroy();
+        this.music = null;
         this.bossView?.destroy();
         this.bossView = null;
         if (this.reloadSoundState?.playing) this.sound.removeByKey('reload');
