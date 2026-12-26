@@ -53,6 +53,9 @@ export function gameWs(options: { allowedOrigins?: string[] } = {}): Plugin {
 
 export default defineConfig({
     plugins: [gameWs()],
+    define: {
+        'import.meta.env.VITE_ASSET_VERSION': JSON.stringify(Date.now().toString(36))
+    },
     build: {
         chunkSizeWarningLimit: 1400,
         rolldownOptions: {

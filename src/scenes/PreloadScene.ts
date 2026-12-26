@@ -25,11 +25,13 @@ export class PreloadScene extends Phaser.Scene {
         this.loadFailed = false;
         this.load.on('loaderror', () => (this.loadFailed = true));
         const base = import.meta.env.BASE_URL.endsWith('/') ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`;
+        // Сброс HTTP-кэша статики из public/ при новом билде: имена файлов там без хеша.
+        const v = `?v=${import.meta.env.VITE_ASSET_VERSION}`;
         for (const key of ['hero', 'level1', 'explosion', 'projectiles']) {
-            this.load.atlas(key, `${base}assets/texture/${key}.webp`, `${base}assets/texture/${key}.json`);
+            this.load.atlas(key, `${base}assets/texture/${key}.webp${v}`, `${base}assets/texture/${key}.json${v}`);
         }
-        this.load.atlas('guns', `${base}assets/ui/guns.webp`, `${base}assets/ui/guns.json`);
-        for (const key of AUDIO_KEYS) this.load.audio(key, `${base}assets/sound/${key}.ogg`);
+        this.load.atlas('guns', `${base}assets/ui/guns.webp${v}`, `${base}assets/ui/guns.json${v}`);
+        for (const key of AUDIO_KEYS) this.load.audio(key, `${base}assets/sound/${key}.ogg${v}`);
     }
 
     create(): void {
