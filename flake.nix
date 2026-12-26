@@ -46,13 +46,11 @@
           };
           svc = nixos.config.systemd.services.gungame-server;
           execStart = svc.serviceConfig.ExecStart;
-          execText = lib.concatStringsSep " " (if builtins.isList execStart then execStart else [ execStart ]);
         in
         packages
         // {
           nixos-module =
-            assert lib.hasInfix "/bin/gungame-server" execText;
-            assert lib.hasInfix packages.gungame-server.outPath execText;
+            assert execStart == "${packages.gungame-server}/bin/gungame-server";
             assert svc.serviceConfig.WorkingDirectory == "${packages.gungame-server}/lib/gungame";
             assert svc.environment.NODE_ENV == "production";
             assert svc.serviceConfig.Restart == "on-failure";
