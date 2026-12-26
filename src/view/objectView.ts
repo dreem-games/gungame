@@ -27,7 +27,7 @@ const PUDDLE_FRAMES = ['puddle1', 'puddle2', 'puddle3'];
 const OBJECTS_MIP_TEXTURE_KEY = 'level1-objects';
 const MIP_OBJECT_TYPES: ReadonlySet<ObjectState['type']> = new Set(['box', 'barrel', 'bunker', 'thinWall', 'oilTank']);
 
-// Отдельная текстура из того же HTMLImageElement с мипмапами для объектов; исходный level1 остаётся LINEAR без швов у TileSprite.
+// Отдельная текстура из того же HTMLImageElement с мипмапами для объектов; исходный level1 остаётся LINEAR.
 function ensureObjectsMipTexture(scene: Phaser.Scene): string {
     const manager = scene.textures;
     if (manager.exists(OBJECTS_MIP_TEXTURE_KEY)) return OBJECTS_MIP_TEXTURE_KEY;
@@ -98,6 +98,28 @@ export const OBJECT_VIEW: Record<ObjectState['type'], ObjectViewSpec> = {
     scorch: { texture: 'level1', frame: 'scorch', displaySize: SCORCH_RADIUS * 2, depth: DEPTHS.scorch }
 };
 
+// Статический бэкдроп выпекается один раз на две CanvasTexture (разрешение 0.5 под зум камеры 0.5), а в DisplayList
+// лежат только 2 Image: иначе ~80 перекрывающихся TileSprite и ~290 Image душат программный рендер (SwiftShader в CI).
+const GROUND_BAKE_KEY = 'arena-ground-baked';
+const PERIMETER_BAKE_KEY = 'arena-perimeter-baked';
+const BACKDROP_BAKE_SCALE = 0.5;
+
+function bakeBackdropTexture(
+    scene: Phaser.Scene,
+    key: string,
+    sizePx: number,
+    paint: (ctx: CanvasRenderingContext2D) => void
+): string {
+    if (scene.textures.exists(key)) return key;
+    const tex = scene.textures.createCanvas(key, sizePx, sizePx);
+    if (!tex) throw new Error(`Failed to create canvas texture ${key}`);
+    tex.context.imageSmoothingEnabled = true;
+    tex.context.imageSmoothingQuality = 'high';
+    paint(tex.context);
+    tex.refresh();
+    return key;
+}
+
 export function drawArenaBackdrop(scene: Phaser.Scene, worldSize: number): void {
     const half = worldSize / 2;
     const k = worldSize / 6144;
@@ -108,8 +130,40 @@ export function drawArenaBackdrop(scene: Phaser.Scene, worldSize: number): void 
     const dG = DEPTHS.ground;
     const dD = DEPTHS.groundDetail;
     const walls = borderWallShapes(worldSize);
+    const sizePx = Math.max(1, Math.round(worldSize * BACKDROP_BAKE_SCALE));
+    const atlas = scene.textures.get('level1');
+    const atlasImg = atlas.getSourceImage();
+    if (!(atlasImg instanceof HTMLImageElement)) throw new Error('level1 image required for arena backdrop');
 
-    // Единая фабрика TileSprite для земли, кромок, плит, отмосток и стен (NORMAL blend — дефолт Phaser, body == null).
+    // Кадры земли нетримованные и неповёрнутые (проверено по level1.json): тинт = multiply + восстановление альфы.
+    const tileCache = new Map<string, HTMLCanvasElement>();
+    const frameCanvas = (f: string, tint?: number): HTMLCanvasElement => {
+        const cacheKey = tint === undefined ? f : `${f}:${tint}`;
+        const cached = tileCache.get(cacheKey);
+        if (cached) return cached;
+        const frame = atlas.get(f);
+        const c = document.createElement('canvas');
+        c.width = frame.cutWidth;
+        c.height = frame.cutHeight;
+        const cctx = c.getContext('2d');
+        if (!cctx) throw new Error('2D canvas context unavailable');
+        cctx.drawImage(atlasImg, frame.cutX, frame.cutY, frame.cutWidth, frame.cutHeight, 0, 0, c.width, c.height);
+        if (tint !== undefined) {
+            cctx.globalCompositeOperation = 'multiply';
+            cctx.fillStyle = `#${tint.toString(16).padStart(6, '0')}`;
+            cctx.fillRect(0, 0, c.width, c.height);
+            cctx.globalCompositeOperation = 'destination-in';
+            cctx.drawImage(atlasImg, frame.cutX, frame.cutY, frame.cutWidth, frame.cutHeight, 0, 0, c.width, c.height);
+            cctx.globalCompositeOperation = 'source-over';
+        }
+        tileCache.set(cacheKey, c);
+        return c;
+    };
+
+    type PaintCmd = { depth: number; draw: (ctx: CanvasRenderingContext2D) => void };
+    const cmds: PaintCmd[] = [];
+
+    // Тайловый слой в локальных осях прямоугольника (как TileSprite: UV (0,0) в левом верхнем углу, tileScale, поворот).
     const ts = (
         x: number,
         y: number,
@@ -120,7 +174,58 @@ export function drawArenaBackdrop(scene: Phaser.Scene, worldSize: number): void 
         sy = sx,
         rot = 0,
         depth: number = dG
-    ) => scene.add.tileSprite(x, y, w, h, 'level1', f).setTileScale(sx, sy).setRotation(rot).setDepth(depth);
+    ): { setTint(color: number): void } => {
+        let tint: number | undefined;
+        cmds.push({
+            depth,
+            draw: (ctx) => {
+                ctx.save();
+                ctx.translate(x, y);
+                ctx.rotate(rot);
+                ctx.beginPath();
+                ctx.rect(-w / 2, -h / 2, w, h);
+                ctx.clip();
+                const pat = ctx.createPattern(frameCanvas(f, tint), 'repeat');
+                if (pat) {
+                    pat.setTransform(new DOMMatrix([sx, 0, 0, sy, -w / 2, -h / 2]));
+                    ctx.fillStyle = pat;
+                    ctx.fillRect(-w / 2, -h / 2, w, h);
+                }
+                ctx.restore();
+            }
+        });
+        return {
+            setTint(color: number): void {
+                tint = color;
+            }
+        };
+    };
+
+    const pushSprite = (
+        f: string,
+        x: number,
+        y: number,
+        w: number,
+        h: number,
+        rot: number,
+        alpha: number,
+        flipX: boolean,
+        depth: number,
+        tint?: number
+    ): void => {
+        cmds.push({
+            depth,
+            draw: (ctx) => {
+                ctx.save();
+                ctx.translate(x, y);
+                ctx.rotate(rot);
+                if (flipX) ctx.scale(-1, 1);
+                ctx.globalAlpha = alpha;
+                ctx.drawImage(frameCanvas(f, tint), -w / 2, -h / 2, w, h);
+                ctx.restore();
+            }
+        });
+    };
 
     const pts: number[] = [];
     // Сухие декали на DEPTHS.groundDetail (ниже scorch 0.3 и oilPuddle 0.7): радиус круга + 18 px от внутренних граней стен.
@@ -136,14 +241,9 @@ export function drawArenaBackdrop(scene: Phaser.Scene, worldSize: number): void 
                 return;
         }
         for (let i = 0; i < pts.length; i += 2) if (Math.hypot(pts[i] - x, pts[i + 1] - y) < 108) return;
-        const m = scene.add
-            .image(x, y, 'level1', f)
-            .setScale(s, sy)
-            .setRotation(rot)
-            .setAlpha(tr ? 0.86 : 0.94)
-            .setDepth(dD);
-        if (tr) m.setTint(0x9e9e9e);
-        if (rng() < 0.5) m.setFlipX(true);
+        const flipX = rng() < 0.5;
+        const fw = atlas.get(f).cutWidth;
+        pushSprite(f, x, y, fw * s, fw * sy, rot, tr ? 0.86 : 0.94, flipX, dD, tr ? 0x9e9e9e : undefined);
         pts.push(x, y);
     };
 
@@ -231,27 +331,31 @@ export function drawArenaBackdrop(scene: Phaser.Scene, worldSize: number): void 
         ).setTint(0xd4d4d4);
     }
 
-    // Мягкие макро-пятна тона ground_wear на groundNoise (выше земли, ниже декалей; Y земли остаётся 57–84 — не масло).
+    // Мягкие макро-пятна тона ground_wear на groundNoise (выше земли и декалей; Y земли остаётся 57–84 — не масло).
     const tints = [0x645d4e, 0x423d2f, 0x5c5942, 0x3e3b2d];
     for (let i = 0; i < 20; i++) {
-        scene.add
-            .image(R(220 * k, worldSize - 220 * k), R(220 * k, worldSize - 220 * k), 'level1', 'ground_wear')
-            .setScale(R(3.4, 5.4))
-            .setRotation(rng() * 6.28)
-            .setTint(tints[i % 4])
-            .setAlpha(0.45)
-            .setDepth(DEPTHS.groundNoise);
+        const wx = R(220 * k, worldSize - 220 * k),
+            wy = R(220 * k, worldSize - 220 * k);
+        const ws = R(3.4, 5.4),
+            wrot = rng() * 6.28;
+        pushSprite('ground_wear', wx, wy, 256 * ws, 256 * ws, wrot, 0.45, false, DEPTHS.groundNoise, tints[i % 4]);
     }
 
     // Внешние модульные блоки в угловых клиньях внешнего пояса: на groundDetail, ниже копоти, луж и стен периметра.
     for (const sx of [-1, 1])
         for (const sy of [-1, 1]) {
             for (const o of [-34, 0, 34])
-                scene.add
-                    .image(half + sx * (2866 + o) * k, half + sy * (2866 - o) * k, 'level1', 'bunker')
-                    .setDisplaySize(46 * k, 46 * k)
-                    .setRotation(P4)
-                    .setDepth(DEPTHS.groundDetail);
+                pushSprite(
+                    'bunker',
+                    half + sx * (2866 + o) * k,
+                    half + sy * (2866 - o) * k,
+                    46 * k,
+                    46 * k,
+                    P4,
+                    1,
+                    false,
+                    dD
+                );
         }
 
     // Следы шин на магистралях и разреженный детерминированный рассып сухих декалей (≥ 108 px между центрами).
@@ -282,6 +386,23 @@ export function drawArenaBackdrop(scene: Phaser.Scene, worldSize: number): void 
                 DEPTHS.perimeterWall
             );
         }
+
+    // Стабильная сортировка по depth сохраняет порядок наложения слоёв внутри одной текстуры.
+    cmds.sort((a, b) => a.depth - b.depth);
+    const runRange = (ctx: CanvasRenderingContext2D, lo: number, hi: number): void => {
+        ctx.save();
+        ctx.scale(BACKDROP_BAKE_SCALE, BACKDROP_BAKE_SCALE);
+        for (const c of cmds) if (c.depth >= lo && c.depth <= hi) c.draw(ctx);
+        ctx.restore();
+    };
+    const groundKey = bakeBackdropTexture(scene, GROUND_BAKE_KEY, sizePx, (ctx) =>
+        runRange(ctx, -Infinity, DEPTHS.groundNoise)
+    );
+    const perimeterKey = bakeBackdropTexture(scene, PERIMETER_BAKE_KEY, sizePx, (ctx) =>
+        runRange(ctx, DEPTHS.perimeterWall, Infinity)
+    );
+    scene.add.image(half, half, groundKey).setDisplaySize(worldSize, worldSize).setDepth(dG);
+    scene.add.image(half, half, perimeterKey).setDisplaySize(worldSize, worldSize).setDepth(DEPTHS.perimeterWall);
 }
 
 export type ObjectViewObject = Phaser.GameObjects.Image;

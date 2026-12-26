@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 
+import { isSoftwareWebGLRenderer, probeWebGLRendererName } from './core/rendererType';
 import { BootScene } from './scenes/BootScene';
 import { GameScene } from './scenes/GameScene';
 import { PreloadScene } from './scenes/PreloadScene';
@@ -12,8 +13,12 @@ declare global {
     }
 }
 
+// На реальном GPU остаёмся на WebGL; на программном WebGL (SwiftShader в CI, llvmpipe) рисуем через Canvas2D.
+const glName = probeWebGLRendererName(() => document.createElement('canvas'));
+const rendererType = glName !== null && isSoftwareWebGLRenderer(glName) ? Phaser.CANVAS : Phaser.AUTO;
+
 const config: Phaser.Types.Core.GameConfig = {
-    type: Phaser.AUTO,
+    type: rendererType,
     parent: 'game-container',
     width: window.innerWidth,
     height: window.innerHeight,
