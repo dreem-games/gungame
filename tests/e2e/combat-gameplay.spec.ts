@@ -565,8 +565,8 @@ test('13. Геймпад: прицел стиком у левого края к�
             'back: стопа в пятится-цикле никогда не выносится вперёд за линию бедра (не тот цикл, что fwd)'
         ).toBeLessThan(0.01);
         expect(Math.min(...backFootOff), 'back: стопа реально шагает назад за линию бедра').toBeLessThan(-4);
-        expect(meanOf(backU), 'back: плечи поданы назад (отрицательное среднее угла плеча)').toBeLessThan(-0.08);
-        expect(meanOf(backB)).toBeLessThan(-0.06);
+        expect(meanOf(backU), 'back: плечи поданы назад (отрицательное среднее угла плеча)').toBeLessThan(-0.018);
+        expect(meanOf(backB)).toBeLessThan(-0.012);
         expect(corrOf(backU, backB)).toBeLessThan(0.5);
 
         // Вбок: прицел вправо, движение вертикально к центру карты — свой цикл strafeUp/strafeDown.
@@ -588,6 +588,13 @@ test('13. Геймпад: прицел стиком у левого края к�
             expect(angleDiffAbs(r.torsoRot, r.renderAngle)).toBeLessThan(0.04);
         }
         const stLyL = stG.rows.map((r) => r.lyL);
+        expect(
+            corrOf(
+                stLyL,
+                stG.rows.map((r) => r.lyR)
+            ),
+            'При боковом шаге стопы чередуются'
+        ).toBeLessThan(-0.8);
         const stLxL = stG.rows.map((r) => r.lxL);
         const stdDev = (xs: number[]): number => {
             const m = meanOf(xs);

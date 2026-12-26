@@ -17,9 +17,9 @@ const FRAME_W = 212;
 const FRAME_H = 152;
 const TAU = Math.PI * 2;
 
-// Суставы плеч в координатах кадра 212x152 (общие для двух скинов; совпадают с точками суставов нарезчика слоёв).
-export const ARM_PIVOT_U_PX = { x: 122.2313, y: 46.5434 };
-export const ARM_PIVOT_B_PX = { x: 58.6586, y: 101.6904 };
+// Центры швов манжет на слое перчаток, общие для обоих скинов.
+export const ARM_PIVOT_U_PX = { x: 155, y: 99 };
+export const ARM_PIVOT_B_PX = { x: 110, y: 113 };
 export const ARM_U_ORIGIN = { x: ARM_PIVOT_U_PX.x / FRAME_W, y: ARM_PIVOT_U_PX.y / FRAME_H };
 export const ARM_B_ORIGIN = { x: ARM_PIVOT_B_PX.x / FRAME_W, y: ARM_PIVOT_B_PX.y / FRAME_H };
 
@@ -112,39 +112,33 @@ export function computeRigPose(input: RigPoseInput): RigPose {
         const sn = Math.sin(ph);
         const cs = Math.cos(ph);
         if (input.gait === 'fwd') {
-            armURot = 0.075 * s * sn;
-            armBRot = -0.075 * s * sn;
-            torsoTwist = 0.035 * s * sn;
-            legLFwd = 16 * s * sn;
-            legRFwd = -16 * s * sn;
+            armURot = 0.018 * s * sn;
+            armBRot = -armURot;
+            torsoTwist = 0.018 * s * sn;
+            legLFwd = 32 * s * sn;
+            legRFwd = -legLFwd;
+            legLLat = -4 * s * Math.max(0, cs);
+            legRLat = 4 * s * Math.max(0, -cs);
         } else if (input.gait === 'back') {
-            armURot = -0.11 * s + 0.025 * s * sn;
-            armBRot = -0.09 * s + 0.025 * s * cs;
-            torsoTwist = -0.03 * s * cs;
-            // Пятится: обе стопы поданы назад (отрицательное среднее), с замедленным переступом без прямой противофазы fwd.
-            legLFwd = (-10 + 9 * Math.sin(ph + 0.2)) * s;
-            legRFwd = (-10 + 9 * Math.sin(ph + 1.9)) * s;
-        } else if (input.gait === 'strafeUp') {
-            armURot = -0.035 * s + 0.065 * s * sn;
-            armBRot = -0.03 * s + 0.06 * s * Math.sin(ph - 0.35);
-            torsoTwist = -0.03 * s;
-            legLFwd = 4 * s * sn;
-            legRFwd = -3.5 * s * sn;
-            legLLat = (-8 + 10 * sn) * s;
-            legRLat = (-8 + 9.5 * Math.sin(ph + 0.3)) * s;
-        } else if (input.gait === 'strafeDown') {
-            armURot = 0.035 * s + 0.065 * s * sn;
-            armBRot = 0.03 * s + 0.06 * s * Math.sin(ph - 0.35);
-            torsoTwist = 0.03 * s;
-            legLFwd = -4 * s * sn;
-            legRFwd = 3.5 * s * sn;
-            legLLat = (8 + 10 * sn) * s;
-            legRLat = (8 + 9.5 * Math.sin(ph + 0.3)) * s;
+            armURot = (-0.028 + 0.008 * sn) * s;
+            armBRot = (-0.022 + 0.008 * cs) * s;
+            torsoTwist = -0.018 * s * cs;
+            legLFwd = (-17 - 17 * sn) * s;
+            legRFwd = (-17 + 17 * sn) * s;
+            legLLat = -3 * s * Math.max(0, cs);
+            legRLat = 3 * s * Math.max(0, -cs);
+        } else {
+            const dir = input.gait === 'strafeUp' ? -1 : 1;
+            armURot = (dir * 0.021 + 0.012 * sn) * s;
+            armBRot = (dir * 0.018 + 0.012 * Math.sin(ph - 0.35)) * s;
+            torsoTwist = dir * 0.012 * s;
+            // Переносимая стопа описывает дугу, пока опорная уходит под корпус.
+            legLFwd = 6 * s * Math.max(0, cs);
+            legRFwd = 6 * s * Math.max(0, -cs);
+            legLLat = dir * (7 + 13 * sn) * s;
+            legRLat = dir * (7 - 13 * sn) * s;
         }
     }
-    // Отдача чуть двигает рукава у плеча, но не сдвигает перчатки относительно ствола.
-    armURot -= recoil * 0.02;
-    armBRot -= recoil * 0.02;
 
     let weaponTilt = 0;
     let weaponBack = recoil * (wid === 'shotgun' ? 5 : wid === 'rifle' ? 4 : 2.2);
@@ -153,17 +147,15 @@ export function computeRigPose(input: RigPoseInput): RigPose {
     if (switchRatio > 0) {
         const env = Math.sin(Math.PI * (1 - switchRatio));
         weaponTilt = 0.22 * env;
-        weaponBack += 6 * env;
-        weaponDown = 5 * env;
+        weaponBack += 2 * env;
+        weaponDown = env;
         laserVisible = false;
     } else if (reloadRatio > 0) {
         const progress = 1 - reloadRatio;
         const env = Math.sin(Math.PI * progress);
         weaponTilt = (0.18 + 0.02 * Math.sin(TAU * 2 * progress)) * env;
-        weaponBack += 3 * env;
-        weaponDown = 3.5 * env;
-        armURot += 0.05 * env;
-        armBRot += 0.04 * env;
+        weaponBack += 2 * env;
+        weaponDown = env;
         laserVisible = false;
     }
     return {
@@ -243,14 +235,16 @@ export function applyRigPose(layers: RigLayers, opts: ApplyRigOptions): void {
     const angle = Number.isFinite(opts.angle) ? opts.angle : 0;
     const twist = Number.isFinite(pose.torsoTwist) ? pose.torsoTwist : 0;
     const bodyAngle = angle + twist;
+    const tilt = fin(pose.weaponTilt);
+    const wRot = angle + tilt;
 
     base.setVisible(true);
-    base.setPosition(opts.x, opts.y).setRotation(bodyAngle);
+    // Плечи следуют за оружием частично, оставляя кистям небольшой доворот.
+    base.setPosition(opts.x, opts.y).setRotation(bodyAngle + tilt * 0.85);
 
     // Оружие вращается за прицелом (angle), а не за мелкой скруткой торса: лазер и ствол не расходятся.
     const wLocalX = -fin(pose.weaponBack);
     const wLocalY = fin(pose.weaponDown);
-    const wRot = angle + fin(pose.weaponTilt);
     const ca = Math.cos(angle);
     const sa = Math.sin(angle);
     const wx = opts.x + ca * wLocalX - sa * wLocalY;
@@ -267,9 +261,9 @@ export function applyRigPose(layers: RigLayers, opts: ApplyRigOptions): void {
     gloves.setVisible(true);
     gloves.setPosition(wx, wy).setRotation(wRot);
 
-    // Суставы плеч едут вместе с повёрнутым торсом (поэтому скрутка жилета не открывает шов у плеча), рукава слегка вращаются под перчатками.
-    const cb = Math.cos(bodyAngle);
-    const sb = Math.sin(bodyAngle);
+    // Манжеты следуют за перчатками даже при отдаче и наклоне оружия.
+    const cw = Math.cos(wRot);
+    const sw = Math.sin(wRot);
     const uLocalX = ARM_PIVOT_U_PX.x - HERO_ANCHOR_PX.x;
     const uLocalY = ARM_PIVOT_U_PX.y - HERO_ANCHOR_PX.y;
     const bLocalX = ARM_PIVOT_B_PX.x - HERO_ANCHOR_PX.x;
@@ -279,19 +273,20 @@ export function applyRigPose(layers: RigLayers, opts: ApplyRigOptions): void {
     setFrameIfNeeded(armU, armKeys.armU);
     setOriginIfNeeded(armU, ARM_U_ORIGIN.x, ARM_U_ORIGIN.y);
     armU.setVisible(true);
-    armU.setPosition(opts.x + cb * uLocalX - sb * uLocalY, opts.y + sb * uLocalX + cb * uLocalY).setRotation(
-        bodyAngle + fin(pose.armURot)
+    armU.setPosition(wx + cw * uLocalX - sw * uLocalY, wy + sw * uLocalX + cw * uLocalY).setRotation(
+        wRot + twist + fin(pose.armURot)
     );
 
     setFrameIfNeeded(armB, armKeys.armB);
     setOriginIfNeeded(armB, ARM_B_ORIGIN.x, ARM_B_ORIGIN.y);
     armB.setVisible(true);
-    armB.setPosition(opts.x + cb * bLocalX - sb * bLocalY, opts.y + sb * bLocalX + cb * bLocalY).setRotation(
-        bodyAngle + fin(pose.armBRot)
+    armB.setPosition(wx + cw * bLocalX - sw * bLocalY, wy + sw * bLocalX + cw * bLocalY).setRotation(
+        wRot + twist + fin(pose.armBRot)
     );
 
-    // Ноги жёстко привязаны к углу корпуса bodyAngle (+ постоянный небольшой разворот стоп ±LEG_SPLAY): никакой карусели 360° относительно тела.
-    // Ход задаётся только смещением стоп в локальных координатах корпуса (fwd вдоль взгляда, lat вбок).
+    // Наклон оружия при перезарядке не разворачивает стопы.
+    const cb = Math.cos(bodyAngle);
+    const sb = Math.sin(bodyAngle);
     const lxL = LEG_HIP_LOCAL_X + fin(pose.legLFwd);
     const lyL = LEG_HIP_LOCAL_Y - LEG_HIP_HALF + fin(pose.legLLat);
     const lxR = LEG_HIP_LOCAL_X + fin(pose.legRFwd);
@@ -299,9 +294,9 @@ export function applyRigPose(layers: RigLayers, opts: ApplyRigOptions): void {
 
     setOriginIfNeeded(legL, LEG_ORIGIN_X, LEG_ORIGIN_Y);
     legL.setVisible(true);
-    legL.setPosition(opts.x + cb * lxL - sb * lyL, opts.y + sb * lxL + cb * lyL).setRotation(bodyAngle - LEG_SPLAY);
+    legL.setPosition(opts.x + cb * lxL - sb * lyL, opts.y + sb * lxL + cb * lyL).setRotation(bodyAngle + LEG_SPLAY);
 
     setOriginIfNeeded(legR, LEG_ORIGIN_X, LEG_ORIGIN_Y);
     legR.setVisible(true);
-    legR.setPosition(opts.x + cb * lxR - sb * lyR, opts.y + sb * lxR + cb * lyR).setRotation(bodyAngle + LEG_SPLAY);
+    legR.setPosition(opts.x + cb * lxR - sb * lyR, opts.y + sb * lxR + cb * lyR).setRotation(bodyAngle - LEG_SPLAY);
 }

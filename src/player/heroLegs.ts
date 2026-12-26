@@ -6,16 +6,15 @@ import { DEPTHS } from '../view/depths.ts';
 export const LEG_TEXTURE_KEY = 'hero-leg';
 export const LEG_W = 68;
 export const LEG_H = 28;
-// Origin спрайта ноги — точка бедренного сустава в текстуре (пиксель 9, 14).
+// Шаг задаётся от пятки (9, 14); брючина уходит под корпус.
 export const LEG_ORIGIN_X = 9 / LEG_W;
 export const LEG_ORIGIN_Y = 0.5;
 
-// Посадка бёдер относительно центра головы (origin живого кадра (95, 76)) в локальных осях корпуса:
-// ноги под торсом на DEPTHS.heroLegs и направлены вместе с корпусом (bodyAngle), поэтому торс не крутится относительно ног.
-export const LEG_HIP_LOCAL_X = -44;
-export const LEG_HIP_LOCAL_Y = 4;
-export const LEG_HIP_HALF = 40;
-export const LEG_SPLAY = 0.25;
+// Стойка относительно центра головы в локальных осях корпуса.
+export const LEG_HIP_LOCAL_X = -45;
+export const LEG_HIP_LOCAL_Y = -1;
+export const LEG_HIP_HALF = 29;
+export const LEG_SPLAY = 0.24;
 
 export function ensureHeroLegTexture(scene: Phaser.Scene): void {
     if (scene.textures.exists(LEG_TEXTURE_KEY)) return;
@@ -34,41 +33,22 @@ export function ensureHeroLegTexture(scene: Phaser.Scene): void {
     };
 
     // Брючина от бедра к голеностопу с мягким бликом ткани.
-    box(2, 5, 44, 18, 7, '#47533b', '#1b2117');
+    box(18, 2, 48, 24, 11, '#514f42', '#1b1b18');
     ctx.beginPath();
-    ctx.moveTo(8, 10);
-    ctx.lineTo(43, 10);
-    ctx.strokeStyle = '#5f6e4f';
+    ctx.moveTo(32, 10);
+    ctx.lineTo(57, 10);
+    ctx.strokeStyle = '#716e5d';
     ctx.lineWidth = 2;
     ctx.stroke();
 
     // Наколенник.
-    box(30, 6, 10, 16, 3, '#373e46', '#181c22');
+    box(39, 4, 14, 20, 6, '#373731', '#181816');
 
     // Берец с носом вперёд (+X в локальных осях корпуса).
-    ctx.beginPath();
-    ctx.moveTo(44, 6);
-    ctx.lineTo(57, 6);
-    ctx.lineTo(63, 10);
-    ctx.lineTo(64, 14);
-    ctx.lineTo(63, 18);
-    ctx.lineTo(57, 22);
-    ctx.lineTo(44, 22);
-    ctx.closePath();
-    ctx.fillStyle = '#272c35';
-    ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = '#101318';
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.moveTo(55, 9);
-    ctx.lineTo(61, 11);
-    ctx.lineTo(61, 17);
-    ctx.lineTo(55, 19);
-    ctx.strokeStyle = '#646f80';
-    ctx.lineWidth = 2;
-    ctx.stroke();
+    box(1, 4, 31, 20, 9, '#202126', '#101114');
+    box(17, 6, 13, 16, 6, '#393a3d', '#16171b');
+    ctx.fillStyle = '#535458';
+    for (const x of [7, 11, 15]) ctx.fillRect(x, 9, 2, 10);
 
     texture.refresh();
 }

@@ -201,7 +201,7 @@ test('computeRigPose: перчатки не входят в параметры �
 
     assert.ok(corrOf(fwd.u, fwd.b) < -0.99, 'fwd: плечи в противофазе');
     assert.ok(Math.abs(meanOf(fwd.u)) < 1e-12 && Math.abs(meanOf(fwd.b)) < 1e-12);
-    assert.ok(meanOf(back.u) < -0.09 && meanOf(back.b) < -0.07, 'back: плечи поданы назад');
+    assert.ok(meanOf(back.u) < -0.018 && meanOf(back.b) < -0.012, 'back: плечи поданы назад');
     assert.ok(corrOf(back.u, back.b) < 0.5);
     assert.ok(
         meanOf(su.u) < -0.02 && meanOf(sd.u) > 0.02 && corrOf(sd.u, sd.b) > 0.85,
@@ -228,8 +228,9 @@ test('computeRigPose: ноги различают fwd / back / strafeUp / strafe
         'ход назад отличается от хода вперёд по среднему смещению ног'
     );
 
-    assert.ok(meanOf(su.ll) < -6 && meanOf(su.rl) < -6 && corrOf(su.ll, su.rl) > 0.9, 'strafeUp: боковой шаг вверх');
-    assert.ok(meanOf(sd.ll) > 6 && meanOf(sd.rl) > 6 && corrOf(sd.ll, sd.rl) > 0.9, 'strafeDown: боковой шаг вниз');
+    assert.ok(corrOf(back.lf, back.rf) < -0.99, 'back: стопы чередуются');
+    assert.ok(meanOf(su.ll) < -6 && meanOf(su.rl) < -6 && corrOf(su.ll, su.rl) < -0.99, 'strafeUp: боковой шаг вверх');
+    assert.ok(meanOf(sd.ll) > 6 && meanOf(sd.rl) > 6 && corrOf(sd.ll, sd.rl) < -0.99, 'strafeDown: боковой шаг вниз');
     assert.ok(
         stdOf(su.ll) > stdOf(su.lf) && stdOf(sd.rl) > stdOf(sd.rf),
         'при шаге вбок боковая качка ног сильнее продольной'
@@ -355,7 +356,9 @@ test('applyRigPose: вращение от центра головы, дуло = 
                     speedNorm: 1,
                     isDead: false,
                     weaponId: 'shotgun',
-                    recoil: k % 3 === 0 ? 0.8 : 0
+                    recoil: k % 3 === 0 ? 1 : 0,
+                    switchRemainingMs: k % 3 === 1 ? SWITCH_DELAY_MS / 2 : 0,
+                    reloadRemainingMs: k % 3 === 2 ? WEAPONS.shotgun.reloadMs / 2 : 0
                 });
                 applyRigPose(rig, {
                     x: 500,
@@ -369,19 +372,25 @@ test('applyRigPose: вращение от центра головы, дуло = 
                 assert.equal(rig.gloves.x, rig.weapon.x);
                 assert.equal(rig.gloves.y, rig.weapon.y);
                 assert.equal(rig.gloves.rotation, rig.weapon.rotation);
-                assert.ok(Math.abs(angleDiffAbs(rig.legL.rotation, rig.base.rotation) - LEG_SPLAY) < 1e-12);
-                assert.ok(Math.abs(angleDiffAbs(rig.legR.rotation, rig.base.rotation) - LEG_SPLAY) < 1e-12);
+                const stance = 0.4 + pose.torsoTwist;
+                assert.ok(Math.abs(angleDiffAbs(rig.legL.rotation, stance) - LEG_SPLAY) < 1e-12);
+                assert.ok(Math.abs(angleDiffAbs(rig.legR.rotation, stance) - LEG_SPLAY) < 1e-12);
                 assert.equal(rig.weapon.frame.name, 'weapon_shotgun');
                 for (const l of allLayers(rig)) {
                     assert.equal(l.scaleCalls, 0, 'setScale не вызывается ни у одного слоя');
                     assert.deepEqual([l.scaleX, l.scaleY], [1, 1]);
                     assert.equal(l.visible, true);
                 }
-                // Плечевые суставы на повёрнутом торсе и на рукаве совпадают:
-                const puBase = worldPointOfPixel(rig.base, ARM_PIVOT_U_PX.x, ARM_PIVOT_U_PX.y, 212, 152);
-                assert.ok(Math.hypot(puBase.x - rig.armU.x, puBase.y - rig.armU.y) < 1e-9);
-                const pbBase = worldPointOfPixel(rig.base, ARM_PIVOT_B_PX.x, ARM_PIVOT_B_PX.y, 212, 152);
-                assert.ok(Math.hypot(pbBase.x - rig.armB.x, pbBase.y - rig.armB.y) < 1e-9);
+                for (const [arm, cuff, x, y] of [
+                    [rig.armU, ARM_PIVOT_U_PX, 122, 47],
+                    [rig.armB, ARM_PIVOT_B_PX, 59, 102]
+                ] as const) {
+                    const wrist = worldPointOfPixel(rig.gloves, cuff.x, cuff.y, 212, 152);
+                    assert.ok(Math.hypot(wrist.x - arm.x, wrist.y - arm.y) < 1e-9, 'манжета остаётся на перчатке');
+                    const shoulder = worldPointOfPixel(rig.base, x, y, 212, 152);
+                    const sleeve = worldPointOfPixel(arm, x, y, 212, 152);
+                    assert.ok(Math.hypot(shoulder.x - sleeve.x, shoulder.y - sleeve.y) < 8, 'рукав прилегает к плечу');
+                }
                 assert.ok(
                     Math.abs(rig.armU.originX - ARM_U_ORIGIN.x) < 1e-12 &&
                         Math.abs(rig.armB.originX - ARM_B_ORIGIN.x) < 1e-12
