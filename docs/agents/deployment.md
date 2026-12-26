@@ -41,9 +41,9 @@
     - `workflow_run`: `workflows: ['CI']`, `types: [completed]`, `branches: ['web']`, и дополнительно условие на джобу `if` (`build`): `${{ github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push') }}` — сборка после CI идёт только для **успешного** CI, вызванного событием **push** в `web` (не после PR-синтетики и не после упавшего CI);
     - `push` тегов `'v*.*.*'` (шаблон фильтра GitHub — дополнительно проверяется строгим SemVer regex в шаге и скрипте);
     - `workflow_dispatch` с входами:
-        - `commit_sha` (string, required, без дефолта — «Полный SHA коммита с зелёным CI из ветки web»);
+        - `commit_sha` (string, required, без дефолта — «Полный SHA коммита с зелёным CI»);
         - `ref_type` (choice `branch` или `tag`, required, default `branch`);
-        - `ref_name` (string, required, default `web` — `web` для ветки или SemVer тег `vX.Y.Z`).
+        - `ref_name` (string, required, default `web` — имя ветки или SemVer тег `vX.Y.Z`).
 - **Права и очередь:** `permissions: { contents: read, checks: read }`; `concurrency.group: gungame-build-<head_sha или sha>` с `cancel-in-progress: false` — уже начатая сборка коммита не обрывается новым коммитом.
 - **Шаги джобы `build` (одна джоба `Build x86_64-linux artifact`):**
     1. `Resolve release metadata` выбирает источник значений и проверяет `commit_sha =~ ^[0-9a-f]{40}$`:
@@ -51,9 +51,9 @@
         - `push` тега → `commit_sha = github.sha`, `ref_type = tag`, `ref_name = github.ref_name`;
         - `workflow_dispatch` → `commit_sha`, `ref_type`, `ref_name` из `inputs`.
     2. Checkout по `ref: <commit_sha>` с `fetch-depth: 0` и `fetch-tags: false`.
-    3. `Verify commit ancestry on web and green CI`:
-        - `git fetch --no-tags origin web:refs/remotes/origin/web`;
-        - `git merge-base --is-ancestor "$COMMIT_SHA" refs/remotes/origin/web` (коммит обязан быть предком `origin/web`);
+    3. `Verify source ancestry and green CI`:
+        - checkout с полной историей включает удалённые ветки;
+        - `git merge-base --is-ancestor` проверяет принадлежность коммита указанной ветке (для тегов — `origin/web`);
         - `node scripts/verify_release_manifest.mjs --check-ci "$COMMIT_SHA"` (проверяет через `gh api` `check-runs` зелёные `Quality` и `Nix packages`);
         - для `ref_type == "tag"` дополнительно: строгий regex `^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`, `git fetch --no-tags origin "refs/tags/$REF_NAME:refs/tags/$REF_NAME"`, сверка `git rev-list -n 1` тега с `COMMIT_SHA` (тег указывает ровно на этот коммит).
     4. Установка Nix (`cachix/install-nix-action`, SHA-пин) и запуск `bash scripts/build_nix_release.sh release-artifacts` с env `GUNGAME_COMMIT_SHA`, `GUNGAME_REF_TYPE`, `GUNGAME_REF_NAME` (скрипт повторно проверяет `HEAD == commit_sha`, чистоту дерева включая untracked файлы, предка deployment-baseline, допустимость `ref_type`/`ref_name`, совпадение тега с коммитом и `system == x86_64-linux`).
@@ -74,9 +74,9 @@
         - `manifest` содержит **ровно** ожидаемый набор из 7 ключей (`commitSha`, `outputs`, `projectId`, `refName`, `refType`, `schemaVersion`, `system` — лишний ключ с инъекцией отклоняется);
         - `schemaVersion === 2`, `projectId === 'gungame'`, `system === 'x86_64-linux'`;
         - `commitSha` — 40 строчных hex и строго равен `EXPECTED_SHA` (`workflow_run.head_sha`);
-        - `refType` равен `branch` или `tag`; для `branch` — `refName === 'web'` (подмена ветки на чужую не пройдёт); для `tag` — `refName` соответствует строгому `SEMVER_TAG_RE`;
+        - `refType` равен `branch` или `tag`; для `branch` — корректное имя ветки Git; для `tag` — `refName` соответствует строгому `SEMVER_TAG_RE`;
         - `outputs` содержит ровно ключи `frontend` и `backend`, оба значения проходят regex путей Nix store `/nix/store/<32 nix-base32 символа>-<допустимые символы>`;
-        - `commitSha` является предком `refs/remotes/origin/web` (`isCommitOnWeb` через `git merge-base --is-ancestor`), а коммит наследует deployment-baseline (`BASELINE_SHA` — предок `commitSha`);
+        - `commitSha` входит в историю указанной ветки (для тегов — `origin/web`) и наследует deployment-baseline;
         - на коммите зелёные обязательные проверки `Quality` и `Nix packages` (`verifyRequiredChecks` через `gh api repos/<repo>/commits/<sha>/check-runs?per_page=100`): среди всех check-run с данным именем выбирается **самый последний по максимальному `id`** (защита от повторных запусков re-run, где старый failed не должен перекрывать новый success — и наоборот), и у каждого обязательного имени должно быть `status === 'completed'` и `conclusion === 'success'`.
     5. `Publish verified release` — вычисляет `ref_type` и `ref_name` из уже проверенного `manifest.json` каталога артефакта и вызывает `bash scripts/publish_nix_release.sh` из checkout `web` с env `COMMIT_SHA`, `REF_TYPE`, `REF_NAME` и ранее выставленными `ASSET`/`CHECKSUM`/`GITHUB_REPOSITORY`.
 
@@ -122,14 +122,14 @@
 
 - `schemaVersion` — целое число `2` (`schemaVersion: 2`); `projectId` — строка `"gungame"`.
 - `commitSha` — полный 40-символьный lowercase hex коммита.
-- `refType` — только `"branch"` или `"tag"`; `refName` — `"web"` при `refType == "branch"`, либо строгий SemVer `vMAJOR.MINOR.PATCH` при `refType == "tag"`.
+- `refType` — только `"branch"` или `"tag"`; `refName` — имя ветки Git при `refType == "branch"`, либо строгий SemVer `vMAJOR.MINOR.PATCH` при `refType == "tag"`.
 - `system` — `"x86_64-linux"` (релизные workflow собирают и проверяют только эту систему, даже если flake умеет собирать пакеты и для `aarch64-linux`).
 - `outputs` — объект ровно с ключами `frontend` и `backend`, значения — абсолютные пути `/nix/store/...`.
 
 Потребитель (внешний контроллер или человек вручную) **обязан** до импорта binary cache и активации проверить:
 
 1. SHA-256 архива по `.sha256` и поля `manifest.json` (сверив внешний манифест с `./manifest.json` внутри архива).
-2. Что `commitSha` является потомком deployment-baseline `75dc118083ad0ac017837c68df1c76ccafa5845c` и предком доверенной ветки `origin/web` (коммит прошёл PR в `web` и CI), а тег релиза соответствует `refType`/`refName`/`commitSha` (ветка `web` ↔ `gungame-build-<commitSha>`; SemVer ↔ имя тега и коммит тега равен `commitSha`).
+2. Коммит наследует deployment-baseline `75dc118083ad0ac017837c68df1c76ccafa5845c` и входит в историю указанной ветки. Для SemVer требуется коммит из `origin/web`, на который указывает тег.
 3. Что на этом `commitSha` последние check-runs `Quality` и `Nix packages` зелёные (при использовании релизов, уже проверенных `Publish release artifact`, это гарантировано на стороне публикации, но перепроверка потребителем не лишняя).
 4. Импорт кеша в `/nix/store` выполнять штатными средствами Nix (`nix copy --from file://<распакованный cache> <storePaths>` или `nix-store --import`/`--restore` для narinfo/nar кеша — на целевом хосте должен быть Nix с доступом к записи в `/nix/store`), не распаковывая store-пути в произвольный каталог вручную.
 5. Значения из HTTP-запросов, манифеста или тегов нельзя вставлять в shell-команды строковой конкатенацией — только проверенные параметры, сверенные с regex.
@@ -151,7 +151,7 @@ bash -n scripts/build_nix_release.sh scripts/publish_nix_release.sh
 Что покрывают тесты `npm run test:release` (входят в `npm run check` и джобу `Quality`):
 
 - `scripts/test_publish_release.mjs` — моки `gh`: создание черновика, идемпотентность полного опубликованного immutable релиза, отказ ремонтировать неполный опубликованный immutable релиз (exit 65), защита чужого человеческого черновика (в журнале моков нет `release upload` и `release edit --draft=false`, код выхода ненулевой), восстановление своего бот-черновика `github-actions[bot]`.
-- `scripts/test_verify_release_manifest.mjs` — чистые проверки схемы и ключей манифеста, `projectId`, `system`, ветки только `web`, строгого SemVer (отказ `v0.1`, `v0.1-dev`), совпадения `commitSha` и ancestry, regex `/nix/store/...`, байтового равенства внутреннего/внешнего манифеста, хеша sha256, а также `verifyRequiredChecks` (все зелёные, падение `Quality`, отсутствие `Nix packages`, выбор последнего run по максимальному `id` при повторных прогонах).
+- `scripts/test_verify_release_manifest.mjs` — чистые проверки схемы и ключей манифеста, `projectId`, `system`, имени ветки и принадлежности коммита, строгого SemVer (отказ `v0.1`, `v0.1-dev`), совпадения `commitSha` и ancestry, regex `/nix/store/...`, байтового равенства внутреннего/внешнего манифеста, хеша sha256, а также `verifyRequiredChecks` (все зелёные, падение `Quality`, отсутствие `Nix packages`, выбор последнего run по максимальному `id` при повторных прогонах).
 - `scripts/test_build_script.mjs` — реальный запуск `scripts/build_nix_release.sh` во временном git-репозитории с заглушкой `nix` в `PATH`: чистое дерево доходит до заглушки `nix`, грязное дерево или untracked-файл в исходниках падают **до вызова `nix`**.
 - `scripts/test_cleanup_build_releases.mjs` — dry-run по умолчанию без вызова удаления, фильтр строгого `gungame-build-[0-9a-f]{40}`, защита черновиков, SemVer и молодых релизов (< 30 дней), защита последних 5, явный `--execute` только для разрешённых кандидатов.
 
@@ -179,7 +179,7 @@ actionlint   # установлен в devenv.nix; проверяет синта
 - [x] Пин всех GitHub Actions по проверенным 40-символьным SHA с комментарием версии во всех workflow (`ci.yml`, `build-release.yml`, `publish-release.yml`, `cleanup-build-releases.yml`).
 - [x] Цепочка сборки только после зелёного CI: `build-release.yml` запускается от `workflow_run` успешного `CI` на `web` (push), от тегов `'v*.*.*'` и ручного `workflow_dispatch` с проверкой ancestor `origin/web` и зелёных `Quality`/`Nix packages` по max `id`; права сборки только read (`contents: read`, `checks: read`).
 - [x] Проверка чистоты git-дерева (включая untracked файлы) и совпадения `HEAD == GUNGAME_COMMIT_SHA` в `scripts/build_nix_release.sh` до запуска `nix build`, плюс проверка deployment-baseline `75dc118...` и строгого формата ветки `web` / SemVer-тега с совпадением тега и коммита.
-- [x] Тестируемый `scripts/verify_release_manifest.mjs` (чистые функции `verifyManifest` и `verifyRequiredChecks` + CLI): точный набор ключей схемы 2, `projectId`, `system`, ветка `web`, SemVer, SHA-256, потоковое сравнение inner/outer `manifest.json` через `tar -xOzf` без распаковки на диск, предок `origin/web` и baseline, последние по `id` зелёные `Quality` и `Nix packages` — покрыто юнит-кейсами в `npm run test:release`.
+- [x] Тестируемый `scripts/verify_release_manifest.mjs` (функции `verifyManifest` и `verifyRequiredChecks` + CLI): точный набор ключей схемы 2, `projectId`, `system`, ветка `web`, SemVer, SHA-256, потоковое сравнение inner/outer `manifest.json` через `tar -xOzf` без распаковки на диск, предок `origin/web` и baseline, последние по `id` зелёные `Quality` и `Nix packages` — покрыто юнит-кейсами в `npm run test:release`.
 - [x] Разделение доверенной публикации из checkout `web` и недоверенного скачанного артефакта в `publish-release.yml` (`gh run download` с проверкой ровно одной директории `gungame-release-<head_sha>`, `concurrency` по `head_sha` с `cancel-in-progress: false`, `retention-days: 7` и `compression-level: 0` на артефакте сборки).
 - [x] Защита immutable-релизов и черновиков в `scripts/publish_nix_release.sh`: схема draft → `upload --clobber` → `edit --draft=false`, идемпотентность полного опубликованного релиза, отказ чинить неполный immutable релиз, проверка `author.login == "github-actions[bot]"` перед восстановлением черновика — покрыто тестами `scripts/test_publish_release.mjs`.
 - [x] Безопасная очистка старых build-релизов по умолчанию в dry-run: `scripts/cleanup_build_releases.mjs` и `cleanup-build-releases.yml` (только `workflow_dispatch`, вход `dry_run` default `true`, без `schedule`, regex `gungame-build-[0-9a-f]{40}`, защита draft, 30 дней и последних 5 кандидатов, `--execute` только при явном `dry_run: false`) — покрыто тестами `scripts/test_cleanup_build_releases.mjs`.
@@ -207,7 +207,7 @@ actionlint   # установлен в devenv.nix; проверяет синта
 ### Что публикует репозиторий (подтверждено кодом на диске)
 
 1. **Каналы и теги GitHub Releases:**
-    - веточные сборки ветки `web` — prerelease с тегом **`gungame-build-<40 hex commitSha>`** (`release_tag = "gungame-build-${COMMIT_SHA}"` в `scripts/publish_nix_release.sh`), создаваемый с `--draft --prerelease --target <COMMIT_SHA>` и публикуемый с `--draft=false --latest=false` (не перехватывает флаг «Latest» у версионных релизов). На каждый новый коммит `web` создаётся отдельный такой релиз; теги технические, не SemVer, и не запускают повторную сборку.
+    - веточные сборки — prerelease с тегом **`gungame-build-<40 hex commitSha>`** (`release_tag = "gungame-build-${COMMIT_SHA}"` в `scripts/publish_nix_release.sh`), создаваемый с `--draft --prerelease --target <COMMIT_SHA>` и публикуемый с `--draft=false --latest=false` (не перехватывает флаг «Latest» у версионных релизов). На каждый новый коммит `web` создаётся отдельный такой релиз; теги технические, не SemVer, и не запускают повторную сборку.
     - версионные сборки — обычный GitHub Release на существующий SemVer-тег **`vX.Y.Z`** (`REF_TYPE=tag`, `REF_NAME` строго по regex `^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`), с `--verify-tag --generate-notes` и публикацией `--draft=false`. Тег указывает ровно на `commitSha`, который является предком `origin/web` и прошёл зелёные `Quality` и `Nix packages`.
 2. **Assets внутри GitHub Release:**
     - `gungame-<commitSha>-x86_64-linux.nix-cache.tar.gz` — сжатый файловый Nix binary cache плюс манифест;

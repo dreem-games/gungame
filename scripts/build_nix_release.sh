@@ -36,10 +36,6 @@ fi
 
 case "${ref_type}" in
     branch)
-        if [[ "${ref_name}" != "web" ]]; then
-            echo "Branch releases are only built from web" >&2
-            exit 64
-        fi
         git check-ref-format --branch "${ref_name}" >/dev/null
         ;;
     tag)

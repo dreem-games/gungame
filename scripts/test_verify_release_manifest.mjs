@@ -30,7 +30,7 @@ function validManifest(overrides = {}) {
 
 test('valid web branch manifest passes', () => {
     assert.doesNotThrow(() =>
-        verifyManifest(validManifest(), { commitSha: sha, refType: 'branch', refName: 'web', isCommitOnWeb: true })
+        verifyManifest(validManifest(), { commitSha: sha, refType: 'branch', refName: 'web', isCommitOnRef: true })
     );
 });
 
@@ -40,32 +40,35 @@ test('valid SemVer tag manifest passes', () => {
             commitSha: sha,
             refType: 'tag',
             refName: 'v1.2.3',
-            isCommitOnWeb: true
+            isCommitOnRef: true
         })
     );
 });
 
-test('branch manifest from non-web refName is rejected', () => {
-    assert.throws(() => verifyManifest(validManifest({ refName: 'feature/evil' })), /refName|web/i);
+test('preview must belong to its source branch', () => {
+    const preview = validManifest({ refName: 'feat/visual-epic' });
+    assert.doesNotThrow(() => verifyManifest(preview, { isCommitOnRef: true }));
+    assert.throws(() => verifyManifest(preview, { isCommitOnRef: false }), /ancestor/i);
+    assert.throws(() => verifyManifest(validManifest({ refName: 'feat/../bad' })), /refName/i);
 });
 
 test('non-SemVer tags v0.1 and v0.1-dev are rejected', () => {
     for (const tag of ['v0.1', 'v0.1-dev', '1.2.3', 'v01.2.3']) {
         assert.throws(
-            () => verifyManifest(validManifest({ refType: 'tag', refName: tag }), { isCommitOnWeb: true }),
+            () => verifyManifest(validManifest({ refType: 'tag', refName: tag }), { isCommitOnRef: true }),
             /refName|SemVer/i
         );
     }
 });
 
 test('commitSha mismatch against expected SHA is rejected', () => {
-    assert.throws(() => verifyManifest(validManifest(), { commitSha: otherSha, isCommitOnWeb: true }), /commitSha/i);
+    assert.throws(() => verifyManifest(validManifest(), { commitSha: otherSha, isCommitOnRef: true }), /commitSha/i);
 });
 
 test('commit outside origin/web ancestry is rejected for branch and tag', () => {
-    assert.throws(() => verifyManifest(validManifest(), { isCommitOnWeb: false }), /web/i);
+    assert.throws(() => verifyManifest(validManifest(), { isCommitOnRef: false }), /web/i);
     assert.throws(
-        () => verifyManifest(validManifest({ refType: 'tag', refName: 'v1.2.3' }), { isCommitOnWeb: false }),
+        () => verifyManifest(validManifest({ refType: 'tag', refName: 'v1.2.3' }), { isCommitOnRef: false }),
         /web/i
     );
 });

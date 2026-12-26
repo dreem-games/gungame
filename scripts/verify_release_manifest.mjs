@@ -38,8 +38,12 @@ export function verifyManifest(manifest, expected = {}) {
         throw new Error(`Invalid refType: ${String(manifest.refType)}`);
     }
     if (typeof manifest.refName !== 'string') throw new Error('refName must be a string');
-    if (manifest.refType === 'branch' && manifest.refName !== 'web') {
-        throw new Error(`Branch releases are allowed only from web, got ${manifest.refName}`);
+    if (manifest.refType === 'branch') {
+        try {
+            execFileSync('git', ['check-ref-format', '--branch', manifest.refName], { stdio: 'ignore' });
+        } catch {
+            throw new Error('Invalid branch refName');
+        }
     }
     if (manifest.refType === 'tag' && !SEMVER_TAG_RE.test(manifest.refName)) {
         throw new Error(`Tag refName must match strict SemVer vX.Y.Z, got ${manifest.refName}`);
@@ -61,8 +65,10 @@ export function verifyManifest(manifest, expected = {}) {
     if (expected.refName !== undefined && manifest.refName !== expected.refName) {
         throw new Error(`refName mismatch: ${manifest.refName} !== ${expected.refName}`);
     }
-    if (expected.isCommitOnWeb !== undefined && expected.isCommitOnWeb !== true) {
-        throw new Error(`commit ${manifest.commitSha} is not an ancestor of web`);
+    if (expected.isCommitOnRef !== undefined && expected.isCommitOnRef !== true) {
+        throw new Error(
+            `commit ${manifest.commitSha} is not an ancestor of ${manifest.refType === 'tag' ? 'web' : manifest.refName}`
+        );
     }
     if (expected.assetSha256Hex !== undefined) {
         if (typeof expected.actualSha256Hex !== 'string' || expected.actualSha256Hex !== expected.assetSha256Hex) {
@@ -163,7 +169,9 @@ export function verifyReleaseArtifactFromEnv(env = process.env) {
     const manifest = JSON.parse(outerBytes.toString('utf8'));
 
     const webRef = env.WEB_REF || 'FETCH_HEAD';
-    const isCommitOnWeb = isCommitAncestor(manifest.commitSha, webRef);
+    verifyManifest(manifest, { commitSha: expectedSha });
+    const sourceRef = manifest.refType === 'tag' ? webRef : `refs/remotes/origin/${manifest.refName}`;
+    const isCommitOnRef = isCommitAncestor(manifest.commitSha, sourceRef);
     const baselineOk = env.BASELINE_SHA ? isCommitAncestor(env.BASELINE_SHA, manifest.commitSha) : true;
     if (!baselineOk) throw new Error('commitSha does not descend from deployment baseline');
 
@@ -171,7 +179,7 @@ export function verifyReleaseArtifactFromEnv(env = process.env) {
         commitSha: expectedSha,
         refType: expectedRefType,
         refName: expectedRefName,
-        isCommitOnWeb,
+        isCommitOnRef,
         outerManifestBytes: outerBytes,
         innerManifestBytes: innerBytes,
         assetSha256Hex: shaParts[0].toLowerCase(),

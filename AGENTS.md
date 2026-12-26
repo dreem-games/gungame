@@ -127,7 +127,7 @@ npm run pack:textures -- --check         # проверка .atlas и разме
 - Имена workflow `CI`, `Build release artifact`, `Publish release artifact` и джоб `Quality`, `Nix packages`, `E2E` не переименовываются без синхронного изменения `workflow_run` ссылок, скрипта проверки CI и ruleset.
 - Все GitHub Actions пинятся проверенными 40-символьными SHA с комментарием версии. В `Quality` выполняются `npm run check` и `npm audit` с уровнем `high` (0 уязвимостей high/critical для prod и dev).
 - Nix-пакеты используют `pkgs.importNpmLock` и `package-lock.json`: PR Dependabot с изменением lockfile не требуют ручного пересчёта хешей. Dependabot настроен только на `npm` и `github-actions` для ветки `web`.
-- Цепочка релизов: `CI` на `web` → `Build release artifact` (`workflow_run` успешного `CI`, либо тег `v*.*.*` / ручной запуск после проверки зелёного CI и предка `origin/web`) → `Publish release artifact`.
+- Цепочка релизов: `CI` на `web` → `Build release artifact` (`workflow_run` успешного `CI`, либо тег `v*.*.*` / ручной запуск после проверки зелёного CI и принадлежности коммита указанной ветке, для тегов — `origin/web`) → `Publish release artifact`.
 - Публикация идёт только из доверенного checkout `web`; архив проверяется потоково (`tar -xOzf`) без распаковки на диск; чужие черновики не трогаются (только `author.login` = `github-actions[bot]`). Очистка `gungame-build-` релизов — только ручной запуск, по умолчанию dry-run.
 
 ## Правила для ассистента

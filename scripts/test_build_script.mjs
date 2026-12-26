@@ -82,6 +82,21 @@ test('clean tree on web passes guards and invokes nix build', () => {
     }
 });
 
+test('clean tree on preview passes guards and invokes nix build', () => {
+    const ctx = setupRepo();
+    try {
+        const result = runBuild(ctx, { GUNGAME_REF_NAME: 'feat/visual-epic' });
+        assert.equal(result.status, 0, result.stderr);
+        assert.ok(result.nixCalled);
+        const manifest = JSON.parse(readFileSync(join(ctx.root, 'out', 'manifest.json'), 'utf8'));
+        assert.equal(manifest.commitSha, ctx.sha);
+        assert.equal(manifest.refName, 'feat/visual-epic');
+        assert.equal(manifest.refType, 'branch');
+    } finally {
+        rmSync(ctx.root, { recursive: true, force: true });
+    }
+});
+
 test('clean tree on SemVer tag passes guards', () => {
     const ctx = setupRepo();
     try {
@@ -120,13 +135,11 @@ test('untracked file is rejected before nix is invoked', () => {
     }
 });
 
-test('branch other than web is rejected before nix is invoked', () => {
+test('invalid branch name is rejected before nix is invoked', () => {
     const ctx = setupRepo();
     try {
-        git(ctx.repo, ['checkout', '-q', '-b', 'feature/evil']);
-        const result = runBuild(ctx, { GUNGAME_REF_NAME: 'feature/evil' });
+        const result = runBuild(ctx, { GUNGAME_REF_NAME: 'feat/../bad' });
         assert.notEqual(result.status, 0);
-        assert.match(result.stderr, /only built from web/i);
         assert.equal(result.nixCalled, false);
     } finally {
         rmSync(ctx.root, { recursive: true, force: true });
