@@ -26,6 +26,11 @@ class FakeParam {
         return this;
     }
 
+    exponentialRampToValueAtTime(value: number, time: number): FakeParam {
+        if (!(value > 0)) throw new Error('Экспоненциальная рампа требует положительной цели');
+        return this.setValueAtTime(value, time);
+    }
+
     setTargetAtTime(value: number, time: number, timeConstant: number): FakeParam {
         this.check(value, time);
         if (!(timeConstant > 0)) throw new Error(`timeConstant <= 0: ${timeConstant}`);
@@ -54,7 +59,7 @@ class FakeParam {
 }
 
 class FakeNode {
-    target: FakeNode | null = null;
+    target: FakeNode | FakeParam | null = null;
     connected = false;
     disconnectCalls = 0;
     protected readonly ctx: FakeAudioContext;
@@ -63,7 +68,7 @@ class FakeNode {
         this.ctx = ctx;
     }
 
-    connect(target: FakeNode): FakeNode {
+    connect(target: FakeNode | FakeParam): FakeNode | FakeParam {
         if (!this.connected) this.ctx.liveCount++;
         this.target = target;
         this.connected = true;
@@ -78,6 +83,7 @@ class FakeNode {
 }
 
 class FakeSource extends FakeNode {
+    detune = new FakeParam();
     frequency = new FakeParam();
     type = 'sine';
     buffer: unknown = null;
@@ -123,6 +129,22 @@ class FakeAudioContext {
     readonly gains: FakeGain[] = [];
     readonly filters: FakeBiquad[] = [];
 
+    createDelay() {
+        const node = Object.assign(new FakeNode(this), { delayTime: new FakeParam() });
+        this.nodes.push(node);
+        return node;
+    }
+    createDynamicsCompressor() {
+        const node = Object.assign(new FakeNode(this), {
+            threshold: new FakeParam(),
+            knee: new FakeParam(),
+            ratio: new FakeParam(),
+            attack: new FakeParam(),
+            release: new FakeParam()
+        });
+        this.nodes.push(node);
+        return node;
+    }
     createGain(): FakeGain {
         const node = new FakeGain(this);
         this.gains.push(node);
@@ -262,40 +284,72 @@ test('MusicSynth: в suspended граф и ноты не создаются, п�
 test('MusicSynth: 10 минут непрерывного боя — потолок 24 голосов, очистка нод и параметров без утечек', () => {
     const { ctx, synth } = createSynth();
     const frames = 60 * 60 * 10; // 10 минут при 60 FPS
-    let persistentParams: FakeParam[] = [];
+    const state = synth as unknown as {
+        graph: { nodes: FakeNode[] };
+        voices: { endAt: number; nodes: FakeNode[]; sources: FakeSource[] }[];
+    };
+    const self = makeSelf({ hp: 25, stamina: 10 });
+    const input = makeUpdate(self, { running: true, speed: 540, trigger: true });
+    synth.update(makeUpdate(null, { ready: false }));
+    const permanent = state.graph.nodes;
+    const params = permanent.flatMap((node) =>
+        Object.values(node).filter((v): v is FakeParam => v instanceof FakeParam)
+    );
+    assert.equal(permanent.length, ctx.nodes.length);
+    let previous = state.voices.slice();
     for (let f = 0; f < frames; f++) {
-        const self = makeSelf({ hp: 25, stamina: 10 });
-        if (f % 2 === 0) {
-            synth.handleSnapshot(makeSnapshot(self, loudEvents(self)), { x: self.x, y: self.y }, true);
+        if (f % 2 === 0) synth.handleSnapshot(makeSnapshot(self, loudEvents(self)), self, true);
+        input.dashStarted = f % 30 === 0;
+        synth.update(input);
+        for (const voice of previous) {
+            if (voice.endAt > ctx.currentTime) continue;
+            for (const node of voice.nodes) assert.equal(node.connected, false);
+            for (const source of voice.sources) assert.equal(source.stopAt, voice.endAt);
         }
-        synth.update(makeUpdate(self, { dashStarted: f % 30 === 0, running: true, speed: 540, trigger: true }));
-        if (persistentParams.length === 0) {
-            persistentParams = [
-                ...ctx.gains.slice(0, 5).map((g) => g.gain),
-                ...ctx.filters.slice(0, 2).map((fl) => fl.frequency)
-            ];
+        previous = state.voices.slice();
+        assert.ok(previous.length <= 24);
+        let live = permanent.length;
+        for (const voice of previous) {
+            assert.ok(voice.nodes.length <= 5 && voice.sources.length <= 2);
+            live += voice.nodes.length;
         }
+        assert.equal(ctx.liveCount, live, 'нет подключённых нод вне текущих голосов и графа');
+        for (const p of params) assert.ok(p.liveEvents <= 2);
         ctx.currentTime += 1 / 60;
-        assert.ok(ctx.liveCount <= 7 + 24 * 2, `кадр ${f}: соединённых нод ${ctx.liveCount} > 55`);
-        for (const p of persistentParams) {
-            assert.ok(p.liveEvents <= 2, `постоянный параметр накапливает события: liveEvents=${p.liveEvents}`);
-        }
-        if (f % 120 === 0) {
-            for (const source of ctx.sources) {
-                if (source.stopAt <= ctx.currentTime - 0.05) {
-                    assert.equal(source.connected, false, 'завершённый давно источник отключён от графа');
-                    assert.ok(source.target instanceof FakeGain);
-                    assert.equal(source.target.connected, false, 'огибающая завершённого источника отключена');
-                }
-            }
-        }
     }
-    synth.update(makeUpdate(makeSelf()));
-    for (const source of ctx.sources) {
-        if (source.stopAt <= ctx.currentTime + 1e-6) {
-            assert.equal(source.connected, false, 'завершённый источник отключён к следующему кадру');
-        }
+    assert.ok(ctx.sources.length > 10000);
+    assert.ok(
+        ctx.gains.some((g) => g.target instanceof FakeParam),
+        'FM подключена к AudioParam'
+    );
+    ctx.currentTime += 5;
+    synth.update(makeUpdate(null, { ready: false }));
+    assert.equal(ctx.liveCount, permanent.length);
+    assert.ok(ctx.nodes.slice(permanent.length).every((n) => !n.connected && n.disconnectCalls === 1));
+    assert.ok(ctx.sources.every((n) => n.stopCalls === 1 && n.stopAt <= ctx.currentTime));
+    synth.destroy();
+});
+
+test('MusicSynth: всплеск посреди такта вводит ударные только со следующего такта', () => {
+    const { ctx, synth } = createSynth();
+    const self = makeSelf();
+    synth.handleSnapshot(makeSnapshot(self, loudEvents(self)), self, true);
+    synth.update(makeUpdate(self));
+    assert.equal(moodOf(synth).impulse, 0);
+    const state = synth as unknown as { stepIndex: number };
+    while (state.stepIndex < 16 && ctx.currentTime < 4) {
+        ctx.currentTime += 1 / 60;
+        if (state.stepIndex >= 4) synth.handleSnapshot(makeSnapshot(self, loudEvents(self)), self, true);
+        synth.update(makeUpdate(self));
     }
+    assert.equal(state.stepIndex, 16);
+    assert.ok(moodOf(synth).adrenaline > 0.8);
+    assert.ok(ctx.sources.every((source) => !source.buffer));
+    ctx.currentTime += 0.12;
+    synth.update(makeUpdate(self));
+    assert.ok(ctx.sources.some((source) => source.buffer));
+    synth.handleSnapshot(makeSnapshot({ ...self, teleportSeq: 1 }, loudEvents(self)), self, true);
+    assert.equal(moodOf(synth).adrenaline, 0);
     synth.destroy();
 });
 
@@ -323,8 +377,10 @@ test('MusicSynth: baseline не даёт всплеск, смерть и офл�
         ctx.currentTime += 1 / 60;
     }
     const masterParam = ctx.gains[0].gain;
-    assert.ok(masterParam.value > 0.09 && masterParam.value <= 0.12, `master до baseline/death=${masterParam.value}`);
+    assert.ok(masterParam.value > 0.25 && masterParam.value <= 0.34, `master до baseline/death=${masterParam.value}`);
 
+    synth.handleSnapshot(makeSnapshot(self, []), self, true);
+    synth.handleSnapshot(makeSnapshot(self, loudEvents(self)), self, true);
     synth.handleSnapshot(makeSnapshot(self, loudEvents(self), true), { x: self.x, y: self.y }, true);
     const adrenalineBeforeBaselineUpdate = moodOf(synth).adrenaline;
     synth.update(makeUpdate(self));

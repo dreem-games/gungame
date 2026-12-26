@@ -13,6 +13,7 @@ import {
     type MusicMoodState,
     type MusicThreat
 } from './musicMood.ts';
+import { BAR_STEPS, scoreStep, type Intensity, type ScoreEvent } from './musicScore.ts';
 
 export interface MusicSynthUpdate {
     deltaMs: number;
@@ -27,39 +28,43 @@ export interface MusicSynthUpdate {
 }
 
 interface MusicGraph {
-    sampleRate: number;
     master: GainNode;
+    compressor: DynamicsCompressorNode;
+    inputs: Record<ScoreEvent['layer'], AudioNode>;
+    strings: BiquadFilterNode;
+    melody: GainNode;
     bass: GainNode;
-    arp: GainNode;
-    hat: GainNode;
     heart: GainNode;
-    arpFilter: BiquadFilterNode;
-    hatFilter: BiquadFilterNode;
     noiseBuffer: AudioBuffer;
     nodes: AudioNode[];
 }
 
 interface MusicVoice {
-    source: AudioScheduledSourceNode;
-    envelope: GainNode;
+    sources: AudioScheduledSourceNode[];
+    nodes: AudioNode[];
     startAt: number;
     endAt: number;
 }
 
-const LOOK_AHEAD_SEC = 0.2;
+function disconnectVoice(voice: MusicVoice, stopAt?: number): void {
+    if (stopAt !== undefined) {
+        for (const source of voice.sources) {
+            try {
+                source.stop(stopAt);
+            } catch {
+                /* Уже остановлен. */
+            }
+        }
+    }
+    for (const node of voice.nodes) node.disconnect();
+}
+
+const LOOK_AHEAD_SEC = 0.28;
 const START_LEAD_SEC = 0.02;
-const MAX_STEPS_PER_UPDATE = 4;
+const MAX_STEPS_PER_UPDATE = 8;
 const MAX_ACTIVE_VOICES = 24;
 const PARAM_SMOOTH_SEC = 0.05;
 const BACKGROUND_GAP_MS = 500;
-const NOISE_BUFFER_SEC = 0.1;
-
-const BASS_HZ = [55, 55, 65.406, 73.416] as const;
-const ARP_HZ = [220, 329.628, 261.626, 391.995, 293.665, 329.628, 261.626, 220] as const;
-
-function clampUnit(value: number): number {
-    return Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
-}
 
 function clampFreq(freq: number, sampleRate: number): number {
     const upper = Math.max(40, Math.min(16000, sampleRate * 0.45));
@@ -92,6 +97,8 @@ export class MusicSynth {
     private teleportSeq: number | null = null;
     private nextNoteTime = 0;
     private stepIndex = 0;
+    private mode: Intensity = 'quiet';
+    private tired = false;
     private wasScheduling = false;
     private lastWallMs: number | null = null;
     private destroyed = false;
@@ -118,12 +125,10 @@ export class MusicSynth {
     handleSnapshot(msg: SnapshotMessage, heroPos: { x: number; y: number }, ready: boolean): void {
         if (this.destroyed || !this.ctx || this.ctx.state === 'closed') return;
         const self = msg.self;
-        if (this.playerId === null) {
+        if (this.playerId !== self.id || this.teleportSeq !== self.teleportSeq) {
             this.playerId = self.id;
             this.teleportSeq = self.teleportSeq;
-        } else if (this.playerId !== self.id || this.teleportSeq !== self.teleportSeq) {
-            this.playerId = self.id;
-            this.teleportSeq = self.teleportSeq;
+            this.cancelFutureVoices(this.ctx.currentTime);
             this.mood = { ...initialMusicMood(), master: this.mood.master };
             this.pendingPeak = 0;
             this.nextNoteTime = 0;
@@ -156,24 +161,19 @@ export class MusicSynth {
         }
 
         const wallNow = typeof performance !== 'undefined' ? performance.now() : 0;
-        if (this.lastWallMs !== null && wallNow - this.lastWallMs > BACKGROUND_GAP_MS) {
-            // Возврат из фоновой вкладки или фриз main-потока: будущие ноты и старый боевой настрой не продолжаем.
-            this.pendingPeak = 0;
-            this.mood = initialMusicMood();
-            this.nextNoteTime = 0;
-            this.cancelFutureVoices(ctx.currentTime);
-        }
+        const gap = this.lastWallMs !== null && wallNow - this.lastWallMs > BACKGROUND_GAP_MS;
         this.lastWallMs = wallNow;
-
-        if (ctx.state !== 'running') {
-            // Phaser ставит context.suspend() по blur: отложенные голоса иначе сыграют поверх новых после resume.
+        if (gap || ctx.state !== 'running') {
             this.pendingPeak = 0;
             this.mood = initialMusicMood();
             this.nextNoteTime = 0;
+            this.stepIndex = 0;
             this.cancelFutureVoices(ctx.currentTime);
             this.wasScheduling = false;
-            this.pruneFinishedVoices(ctx.currentTime);
-            return;
+            if (ctx.state !== 'running') {
+                this.pruneFinishedVoices(ctx.currentTime);
+                return;
+            }
         }
 
         if (!this.graph) this.graph = this.buildGraph(ctx, destination);
@@ -208,16 +208,29 @@ export class MusicSynth {
 
         this.wasScheduling = true;
         const { adrenaline, fatigue, lowHp } = this.mood;
-        const bpm = 76 + 52 * adrenaline + 12 * fatigue;
-        const stepDuration = Math.max(0.08, 30 / bpm);
+        const bpm = 76 + 60 * Math.min(1, adrenaline * 2);
+        const stepDuration = 15 / bpm;
 
         if (this.nextNoteTime < now || this.nextNoteTime > now + 2) {
             this.nextNoteTime = now + START_LEAD_SEC;
         }
         let scheduled = 0;
         while (this.nextNoteTime < now + LOOK_AHEAD_SEC && scheduled < MAX_STEPS_PER_UPDATE) {
-            this.scheduleStep(this.stepIndex, this.nextNoteTime, stepDuration, adrenaline, lowHp);
-            this.stepIndex = (this.stepIndex + 1) % 16;
+            const step = this.stepIndex % BAR_STEPS;
+            if (step === 0) {
+                this.mode = adrenaline >= 0.36 ? 'combat' : adrenaline >= 0.14 ? 'pulse' : 'quiet';
+                this.tired = fatigue > 0.65;
+            }
+            const bar = Math.floor(this.stepIndex / BAR_STEPS);
+            const t = this.nextNoteTime;
+            for (const event of scoreStep(bar, step, this.mode, this.tired)) {
+                this.play(ctx, this.graph, event, t, stepDuration * event.steps);
+            }
+            if (lowHp > 0.05 && step % (lowHp > 0.65 ? 4 : 8) === 0) {
+                this.play(ctx, this.graph, { layer: 'heart', freqHz: 72, steps: 1, velocity: 1 }, t, 0.09);
+                this.play(ctx, this.graph, { layer: 'heart', freqHz: 58, steps: 1, velocity: 0.65 }, t + 0.12, 0.09);
+            }
+            this.stepIndex++;
             this.nextNoteTime += stepDuration;
             scheduled++;
         }
@@ -227,19 +240,8 @@ export class MusicSynth {
         if (this.destroyed) return;
         this.destroyed = true;
 
-        if (this.graph) {
-            this.graph.master.disconnect();
-            for (const node of this.graph.nodes) node.disconnect();
-        }
-        for (const voice of this.voices) {
-            try {
-                voice.source.stop();
-            } catch {
-                // Источник уже завершился по своему stop(endAt).
-            }
-            voice.source.disconnect();
-            voice.envelope.disconnect();
-        }
+        if (this.graph) for (const node of this.graph.nodes) node.disconnect();
+        for (const voice of this.voices) disconnectVoice(voice, this.ctx?.currentTime);
         this.voices = [];
         this.graph = null;
         this.ctx = null;
@@ -251,179 +253,144 @@ export class MusicSynth {
     }
 
     private buildGraph(ctx: AudioContext, destination: AudioNode): MusicGraph {
-        const now = ctx.currentTime;
-        const master = ctx.createGain();
-        master.gain.setValueAtTime(0, now);
-
-        const bass = ctx.createGain();
-        const arp = ctx.createGain();
-        const hat = ctx.createGain();
-        const heart = ctx.createGain();
-        for (const gain of [bass, arp, hat, heart]) {
-            gain.gain.setValueAtTime(0, now);
-            gain.connect(master);
+        const nodes: AudioNode[] = [];
+        function gain(value: number, output?: AudioNode): GainNode {
+            const node = ctx.createGain();
+            nodes.push(node);
+            node.gain.value = value;
+            if (output) node.connect(output);
+            return node;
         }
-
-        const arpFilter = ctx.createBiquadFilter();
-        arpFilter.type = 'lowpass';
-        arpFilter.Q.setValueAtTime(1.1, now);
-        arpFilter.frequency.setValueAtTime(700, now);
-        arpFilter.connect(arp);
-
-        const hatFilter = ctx.createBiquadFilter();
-        hatFilter.type = 'highpass';
-        hatFilter.frequency.setValueAtTime(clampFreq(4200, ctx.sampleRate), now);
-        hatFilter.connect(hat);
-
-        master.connect(destination);
-
-        const noiseBuffer = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * NOISE_BUFFER_SEC), ctx.sampleRate);
+        function filter(type: BiquadFilterType, hz: number, output: AudioNode): BiquadFilterNode {
+            const node = ctx.createBiquadFilter();
+            nodes.push(node);
+            node.type = type;
+            node.frequency.value = clampFreq(hz, ctx.sampleRate);
+            node.Q.value = 0.5;
+            node.connect(output);
+            return node;
+        }
+        const compressor = ctx.createDynamicsCompressor();
+        nodes.push(compressor);
+        compressor.threshold.value = -12;
+        compressor.knee.value = 14;
+        compressor.ratio.value = 3;
+        compressor.attack.value = 0.005;
+        compressor.release.value = 0.15;
+        compressor.connect(destination);
+        const master = gain(0, compressor);
+        const melody = gain(0.1, master);
+        const bass = gain(0.08, master);
+        const heart = gain(0, master);
+        const strings = filter('lowpass', 700, gain(0.033, master));
+        const delay = ctx.createDelay();
+        nodes.push(delay);
+        delay.delayTime.value = 0.375;
+        melody.connect(gain(0.9, delay));
+        delay.connect(filter('lowpass', 2100, gain(0.32, delay)));
+        delay.connect(gain(0.26, master));
+        const inputs = {
+            lead: melody,
+            counter: melody,
+            pad: strings,
+            bass: filter('lowpass', 290, bass),
+            heart,
+            kick: gain(0.24, master),
+            snare: gain(0.18, master),
+            hat: filter('highpass', 4800, gain(0.065, master))
+        };
+        const noiseBuffer = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * 0.3), ctx.sampleRate);
         const channel = noiseBuffer.getChannelData(0);
         const rng = mulberry32(42);
         for (let i = 0; i < channel.length; i++) channel[i] = rng() * 2 - 1;
-
-        return {
-            sampleRate: ctx.sampleRate,
-            master,
-            bass,
-            arp,
-            hat,
-            heart,
-            arpFilter,
-            hatFilter,
-            noiseBuffer,
-            nodes: [master, bass, arp, hat, heart, arpFilter, hatFilter]
-        };
+        return { nodes, master, compressor, inputs, strings, melody, bass, heart, noiseBuffer };
     }
 
     private applyLayerParams(g: MusicGraph, now: number): void {
         const { adrenaline: a, fatigue: f, lowHp: h, master: m } = this.mood;
         approachParam(g.master.gain, MUSIC.masterMaxGain * m, now);
-        approachParam(g.bass.gain, clampUnit(0.24 + 0.12 * a + 0.05 * f), now);
-        approachParam(g.arp.gain, clampUnit((0.13 + 0.13 * a) * (1 - 0.4 * f)), now);
-        approachParam(g.hat.gain, clampUnit(0.12 * a * a), now);
-        approachParam(g.heart.gain, clampUnit(0.3 * h), now);
-        approachParam(g.arpFilter.frequency, clampFreq(700 + 2200 * a - 400 * f, g.sampleRate), now);
+        approachParam(g.bass.gain, 0.085 + 0.15 * a, now);
+        approachParam(g.melody.gain, (0.11 + 0.16 * a) * (1 - 0.25 * f), now);
+        approachParam(g.heart.gain, 0.115 * h, now);
+        approachParam(g.strings.frequency, (720 + 1800 * a) * (1 - 0.55 * f), now);
     }
 
-    private scheduleStep(step: number, t: number, stepDuration: number, adrenaline: number, lowHp: number): void {
-        const g = this.graph;
-        if (!g) return;
-
-        if (step % 4 === 0 || (adrenaline > 0.55 && step % 2 === 0)) {
-            const bassFreq = BASS_HZ[Math.floor(step / 4) % BASS_HZ.length];
-            this.spawnTone(t, bassFreq, Math.min(0.75, stepDuration * 1.8), 0.9, 0.015, 0.35, 'triangle', g.bass);
-        }
-
-        if (step % 2 === 0 || adrenaline > 0.45) {
-            const index = adrenaline > 0.45 ? step % ARP_HZ.length : Math.floor(step / 2) % ARP_HZ.length;
-            this.spawnTone(
-                t,
-                ARP_HZ[index],
-                Math.min(0.36, stepDuration * 0.9),
-                0.55,
-                0.01,
-                0.4,
-                'triangle',
-                g.arpFilter
-            );
-        }
-
-        if (adrenaline > 0.2 && step % 2 === 1) {
-            this.spawnNoise(t, 0.045, 0.7, 0.003, g.hatFilter);
-        }
-
-        const heartStep = lowHp > 0.65 ? step % 2 === 0 : step % 4 === 0;
-        if (lowHp > 0.05 && heartStep) {
-            this.spawnTone(t, 72, 0.09, 1, 0.012, 0.3, 'sine', g.heart);
-            this.spawnTone(t + 0.12, 58, 0.09, 0.65, 0.012, 0.3, 'sine', g.heart);
-        }
-    }
-
-    private spawnTone(
-        when: number,
-        freqHz: number,
-        durationSec: number,
-        peak: number,
-        attackSec: number,
-        sustainRatio: number,
-        type: OscillatorType,
-        target: AudioNode
-    ): void {
-        const ctx = this.ctx;
-        const g = this.graph;
-        if (!ctx || !g || this.voices.length >= MAX_ACTIVE_VOICES) return;
+    private play(ctx: AudioContext, g: MusicGraph, event: ScoreEvent, when: number, duration: number): void {
+        if (this.voices.length >= MAX_ACTIVE_VOICES) return;
+        const { layer, freqHz, velocity } = event;
         const t = Math.max(ctx.currentTime, when);
-        const duration = Math.max(0.03, Math.min(2, durationSec));
-        const attack = Math.min(attackSec, duration * 0.3);
         const endAt = t + duration;
-
-        const osc = ctx.createOscillator();
-        osc.type = type;
-        osc.frequency.setValueAtTime(clampFreq(freqHz, g.sampleRate), t);
-
         const envelope = ctx.createGain();
-        // Только линейные рампы: старт и финал строго в нуле до stop(), без щелчков и правил пересечения setTargetAtTime.
+        const sources: AudioScheduledSourceNode[] = [];
+        const nodes: AudioNode[] = [envelope];
+        function tone(type: OscillatorType, hz: number, target: AudioNode = envelope): OscillatorNode {
+            const osc = ctx.createOscillator();
+            osc.type = type;
+            osc.frequency.setValueAtTime(hz, t);
+            osc.connect(target);
+            sources.push(osc);
+            return osc;
+        }
+        const attack = layer === 'pad' ? 0.28 : layer === 'bass' ? 0.014 : layer === 'lead' ? 0.008 : 0.003;
+        const sustain = layer === 'pad' ? 0.94 : layer === 'bass' ? 0.7 : 0.36;
         envelope.gain.setValueAtTime(0, t);
-        envelope.gain.linearRampToValueAtTime(clampUnit(peak), t + attack);
-        envelope.gain.linearRampToValueAtTime(clampUnit(peak * sustainRatio), t + duration * 0.5);
+        envelope.gain.linearRampToValueAtTime(velocity, t + Math.min(attack, duration * 0.3));
+        envelope.gain.linearRampToValueAtTime(velocity * sustain, t + duration * (layer === 'pad' ? 0.8 : 0.45));
         envelope.gain.linearRampToValueAtTime(0, endAt);
-
-        osc.connect(envelope);
-        envelope.connect(target);
-        osc.start(t);
-        osc.stop(endAt);
-        this.voices.push({ source: osc, envelope, startAt: t, endAt });
-    }
-
-    private spawnNoise(when: number, durationSec: number, peak: number, attackSec: number, target: AudioNode): void {
-        const ctx = this.ctx;
-        const g = this.graph;
-        if (!ctx || !g || this.voices.length >= MAX_ACTIVE_VOICES) return;
-        const t = Math.max(ctx.currentTime, when);
-        const duration = Math.max(0.02, durationSec);
-        const attack = Math.min(attackSec, duration * 0.3);
-        const endAt = t + duration;
-
-        const src = ctx.createBufferSource();
-        src.buffer = g.noiseBuffer;
-        src.loop = true;
-
-        const envelope = ctx.createGain();
-        envelope.gain.setValueAtTime(0, t);
-        envelope.gain.linearRampToValueAtTime(clampUnit(peak), t + attack);
-        envelope.gain.linearRampToValueAtTime(0, endAt);
-
-        src.connect(envelope);
-        envelope.connect(target);
-        src.start(t);
-        src.stop(endAt);
-        this.voices.push({ source: src, envelope, startAt: t, endAt });
+        envelope.connect(g.inputs[layer]);
+        if (layer === 'lead' || layer === 'counter') {
+            const carrier = tone('sine', freqHz);
+            const index = ctx.createGain();
+            nodes.push(index);
+            index.gain.setValueAtTime(freqHz * (0.95 + this.mood.adrenaline) * (1 - 0.55 * this.mood.fatigue), t);
+            index.gain.linearRampToValueAtTime(0, t + Math.min(0.32, duration));
+            index.connect(carrier.frequency);
+            tone('sine', freqHz * 2, index);
+        } else if (layer === 'pad') {
+            tone('sawtooth', freqHz).detune.value = -4;
+            tone('triangle', freqHz).detune.value = 4;
+        } else if (layer === 'hat' || layer === 'snare') {
+            const noise = ctx.createBufferSource();
+            noise.buffer = g.noiseBuffer;
+            sources.push(noise);
+            if (layer === 'snare') {
+                const band = ctx.createBiquadFilter();
+                band.type = 'bandpass';
+                band.frequency.value = freqHz;
+                band.Q.value = 1.2;
+                const body = ctx.createGain();
+                body.gain.value = 0.35;
+                nodes.push(band, body);
+                noise.connect(band);
+                band.connect(envelope);
+                tone('sine', 185, body);
+                body.connect(envelope);
+            } else noise.connect(envelope);
+        } else if (layer === 'kick') {
+            tone('sine', freqHz).frequency.exponentialRampToValueAtTime(45, t + 0.08);
+        } else tone(layer === 'bass' ? 'triangle' : 'sine', freqHz);
+        for (const source of sources) {
+            source.start(t);
+            source.stop(endAt);
+        }
+        this.voices.push({ sources, nodes: [...nodes, ...sources], startAt: t, endAt });
     }
 
     private pruneFinishedVoices(now: number): void {
         for (let i = this.voices.length - 1; i >= 0; i--) {
             const voice = this.voices[i];
             if (voice.endAt <= now) {
-                voice.source.disconnect();
-                voice.envelope.disconnect();
+                disconnectVoice(voice);
                 this.voices.splice(i, 1);
             }
         }
     }
 
-    // Снимаем только ещё не стартовавшие голоса (их огибающая ещё в нуле — без щелчка).
     private cancelFutureVoices(now: number): void {
         for (let i = this.voices.length - 1; i >= 0; i--) {
             const voice = this.voices[i];
             if (voice.startAt > now) {
-                try {
-                    voice.source.stop(now);
-                } catch {
-                    // Источник уже остановлен.
-                }
-                voice.source.disconnect();
-                voice.envelope.disconnect();
+                disconnectVoice(voice, now);
                 this.voices.splice(i, 1);
             }
         }

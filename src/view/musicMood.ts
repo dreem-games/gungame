@@ -66,7 +66,7 @@ export const MUSIC = {
     lowHpReleaseSec: 1.2,
     masterFadeInSec: 0.55,
     masterFadeOutSec: 0.18,
-    masterMaxGain: 0.12,
+    masterMaxGain: 0.34,
     maxDeltaMs: 250
 } as const;
 
