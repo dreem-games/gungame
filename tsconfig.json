@@ -4,19 +4,19 @@
         "useDefineForClassFields": true,
         "module": "ESNext",
         "lib": ["ESNext", "DOM", "DOM.Iterable"],
+        "types": ["node"],
         "skipLibCheck": true,
         "moduleResolution": "bundler",
         "allowImportingTsExtensions": true,
         "resolveJsonModule": true,
+        "allowJs": true,
         "isolatedModules": true,
         "noEmit": true,
         "strict": true,
+        "erasableSyntaxOnly": true,
         "noUnusedLocals": true,
         "noUnusedParameters": true,
-        "noFallthroughCasesInSwitch": true,
-        "paths": {
-            "@/*": ["./src/*"]
-        }
+        "noFallthroughCasesInSwitch": true
     },
-    "include": ["src"]
+    "include": ["src", "server", "shared", "tests", "vite.config.mts", "playwright.config.ts"]
 }

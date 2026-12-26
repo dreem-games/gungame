@@ -1,0 +1,37 @@
+name: Cleanup build releases
+
+'on':
+    workflow_dispatch:
+        inputs:
+            dry_run:
+                description: 'Только показать план без удаления релизов'
+                required: true
+                default: true
+                type: boolean
+
+permissions:
+    contents: write
+
+concurrency:
+    group: cleanup-build-releases
+    cancel-in-progress: false
+
+jobs:
+    cleanup:
+        name: Plan or execute old build cleanup
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+            - name: Run build release cleanup script
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              shell: bash
+              run: |
+                  if [[ "${{ inputs.dry_run }}" == "true" ]]; then
+                      node scripts/cleanup_build_releases.mjs
+                  else
+                      node scripts/cleanup_build_releases.mjs --execute
+                  fi

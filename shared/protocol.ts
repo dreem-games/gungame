@@ -1,0 +1,127 @@
+import type { WeaponId } from './weapons.ts';
+
+export const PROTOCOL_VERSION = 3;
+
+export interface PlayerState {
+    id: string;
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    rotation: number;
+    hp: number;
+    isDead: boolean;
+    teleportSeq: number;
+}
+
+export interface SelfState extends PlayerState {
+    stamina: number;
+    weaponId: WeaponId;
+    ammo: number;
+    reloadRemainingMs: number;
+    switchRemainingMs: number;
+    respawnRemainingMs: number;
+    grenadeAmmo: number;
+}
+
+export type ObjectType =
+    | 'box'
+    | 'bunker'
+    | 'barrel'
+    | 'oilTank'
+    | 'thinWall'
+    | 'projectile'
+    | 'oilPuddle'
+    | 'scorch'
+    | 'grenade';
+
+export interface ObjectState {
+    id: string;
+    type: ObjectType;
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    rotation: number;
+    radius?: number;
+}
+
+export interface PlayerShotEvent {
+    type: 'playerShot';
+    playerId: string;
+    weaponId: WeaponId;
+    x: number;
+    y: number;
+    angle: number;
+}
+
+export interface PlayerDamagedEvent {
+    type: 'playerDamaged';
+    id: string;
+    damage: number;
+    x: number;
+    y: number;
+}
+
+export interface ExplosionEvent {
+    type: 'explosion';
+    id: string;
+    kind: 'barrel' | 'oilTank' | 'grenade';
+    x: number;
+    y: number;
+    radius: number;
+}
+
+export type GameEvent = PlayerShotEvent | PlayerDamagedEvent | ExplosionEvent;
+
+export type ClientCommand =
+    | { type: 'hello'; sessionToken?: string }
+    | {
+          type: 'input';
+          seq: number;
+          moveX: number;
+          moveY: number;
+          aimAngle: number;
+          running: boolean;
+          trigger: boolean;
+          dash: boolean;
+          viewRadius?: number;
+      }
+    | { type: 'reload' }
+    | { type: 'switchWeapon'; weaponId: WeaponId }
+    | { type: 'respawn' }
+    | { type: 'grenadeStart' }
+    | { type: 'grenadeEnd' };
+
+export interface WelcomeMessage {
+    v: typeof PROTOCOL_VERSION;
+    type: 'welcome';
+    id: string;
+    sessionToken: string;
+}
+
+export interface SnapshotMessage {
+    v: typeof PROTOCOL_VERSION;
+    type: 'snapshot';
+    baseline: boolean;
+    tick: number;
+    serverTimeMs: number;
+    self: SelfState;
+    players: PlayerState[];
+    objects: ObjectState[];
+    removedPlayers: string[];
+    removedObjects: string[];
+    events: GameEvent[];
+}
+
+export type ServerMessage = WelcomeMessage | SnapshotMessage;
+
+export interface InputPayload {
+    moveX: number;
+    moveY: number;
+    aimAngle: number;
+    running: boolean;
+    trigger: boolean;
+    dash: boolean;
+    viewRadius?: number;
+}

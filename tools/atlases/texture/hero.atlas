@@ -1,0 +1,220 @@
+hero.png
+size: 2048, 1024
+format: RGBA8888
+filter: Nearest, Nearest
+repeat: none
+hero
+  rotate: false
+  xy: 522, 384
+  size: 212, 152
+  orig: 212, 152
+  offset: 0, 0
+  index: -1
+
+hero_m
+  rotate: false
+  xy: 738, 384
+  size: 212, 152
+  orig: 212, 152
+  offset: 0, 0
+  index: -1
+
+hero_arm_u
+  rotate: false
+  xy: 954, 384
+  size: 212, 152
+  orig: 212, 152
+  offset: 0, 0
+  index: -1
+
+hero_arm_b
+  rotate: false
+  xy: 1170, 384
+  size: 212, 152
+  orig: 212, 152
+  offset: 0, 0
+  index: -1
+
+hero_arm_u_m
+  rotate: false
+  xy: 1386, 384
+  size: 212, 152
+  orig: 212, 152
+  offset: 0, 0
+  index: -1
+
+hero_arm_b_m
+  rotate: false
+  xy: 1602, 384
+  size: 212, 152
+  orig: 212, 152
+  offset: 0, 0
+  index: -1
+
+hero_gloves
+  rotate: false
+  xy: 1818, 384
+  size: 212, 152
+  orig: 212, 152
+  offset: 0, 0
+  index: -1
+
+hero_gloves_m
+  rotate: false
+  xy: 2, 575
+  size: 212, 152
+  orig: 212, 152
+  offset: 0, 0
+  index: -1
+
+weapon_rifle
+  rotate: false
+  xy: 218, 575
+  size: 212, 152
+  orig: 212, 152
+  offset: 0, 0
+  index: -1
+
+weapon_assaultRifle
+  rotate: false
+  xy: 434, 575
+  size: 212, 152
+  orig: 212, 152
+  offset: 0, 0
+  index: -1
+
+weapon_shotgun
+  rotate: false
+  xy: 650, 575
+  size: 212, 152
+  orig: 212, 152
+  offset: 0, 0
+  index: -1
+
+hero_dead
+  rotate: false
+  xy: 2, 2
+  size: 256, 187
+  orig: 256, 187
+  offset: 0, 0
+  index: -1
+
+hero_dead_1
+  rotate: false
+  xy: 262, 2
+  size: 256, 187
+  orig: 256, 187
+  offset: 0, 0
+  index: -1
+
+hero_dead_2
+  rotate: false
+  xy: 522, 2
+  size: 256, 187
+  orig: 256, 187
+  offset: 0, 0
+  index: -1
+
+hero_dead_3
+  rotate: false
+  xy: 782, 2
+  size: 256, 187
+  orig: 256, 187
+  offset: 0, 0
+  index: -1
+
+hero_dead_4
+  rotate: false
+  xy: 1042, 2
+  size: 256, 187
+  orig: 256, 187
+  offset: 0, 0
+  index: -1
+
+hero_dead_5
+  rotate: false
+  xy: 1302, 2
+  size: 256, 187
+  orig: 256, 187
+  offset: 0, 0
+  index: -1
+
+hero_dead_6
+  rotate: false
+  xy: 1562, 2
+  size: 256, 187
+  orig: 256, 187
+  offset: 0, 0
+  index: -1
+
+hero_dead_7
+  rotate: false
+  xy: 2, 193
+  size: 256, 187
+  orig: 256, 187
+  offset: 0, 0
+  index: -1
+
+hero_md0
+  rotate: false
+  xy: 262, 193
+  size: 256, 187
+  orig: 256, 187
+  offset: 0, 0
+  index: -1
+
+hero_md1
+  rotate: false
+  xy: 522, 193
+  size: 256, 187
+  orig: 256, 187
+  offset: 0, 0
+  index: -1
+
+hero_md2
+  rotate: false
+  xy: 782, 193
+  size: 256, 187
+  orig: 256, 187
+  offset: 0, 0
+  index: -1
+
+hero_md3
+  rotate: false
+  xy: 1042, 193
+  size: 256, 187
+  orig: 256, 187
+  offset: 0, 0
+  index: -1
+
+hero_md4
+  rotate: false
+  xy: 1302, 193
+  size: 256, 187
+  orig: 256, 187
+  offset: 0, 0
+  index: -1
+
+hero_md5
+  rotate: false
+  xy: 1562, 193
+  size: 256, 187
+  orig: 256, 187
+  offset: 0, 0
+  index: -1
+
+hero_md6
+  rotate: false
+  xy: 2, 384
+  size: 256, 187
+  orig: 256, 187
+  offset: 0, 0
+  index: -1
+
+hero_md7
+  rotate: false
+  xy: 262, 384
+  size: 256, 187
+  orig: 256, 187
+  offset: 0, 0
+  index: -1

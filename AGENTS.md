@@ -2,131 +2,142 @@
 
 ## Что это
 
-Top-down шутер в браузере на **TypeScript + Phaser 4** с физикой **Matter.js** (без гравитации).
-Переписан со старой Java/libGDX-версии (Box2D) на веб. Старый Java-код и Gradle-файлы больше не актуальны.
+Top-down шутер в браузере с авторитетным мультиплеером на 100 игроков.
+Клиент — Phaser 4 **без физического движка**: в конфиге `src/main.ts` нет блока физики, в браузере 0 тел Matter.
+Клиент рисует состояние сервера и предсказывает только позицию своего героя; вся физика, бой и правила мира — на сервере.
+Сервер — авторитетный `World` на Matter.js, запущенный под Node 26 (нативный запуск TypeScript), протокол `v: 3`.
 
-## Стек
+## Стек и версии
 
-- **Язык:** TypeScript (`strict`, `noUnusedLocals`, `noUnusedParameters` — см. `tsconfig.json`)
-- **Фреймворк:** Phaser `^4.2.1`, физика Matter.js (`gravity: 0`, top-down)
-- **Бандлер:** Vite `^8`, точка входа `index.html` → `src/main.ts`
-- **Тесты:** `@playwright/test` в devDependencies, готового набора тестов нет
-- **Отступы:** 4 пробела. Комментарии в коде пока смешанные (англ./рус) — новые писать на русском
-- **Тип:** `IEntity` (`src/types/interfaces.ts`) — контракт сущности для `EntityManager`
+- **Язык:** TypeScript 7 (`strict`, `erasableSyntaxOnly`, `noUnusedLocals`, `noUnusedParameters` в `tsconfig.json`).
+- **Рантайм сервера:** Node.js 26 LTS (`engines.node` = `>=26 <27`, `.nvmrc` содержит `26`), нативный type stripping без сборщика сервера.
+- **Сборка клиента:** Vite 8 + Rolldown (`vite.config.mts`), точка входа `index.html` → `src/main.ts`.
+- **Клиент:** Phaser 4 (`^4.2.1`, devDependency), рендеринг спрайтов/графики/текста и ввод с клавиатуры, мыши и геймпада.
+- **Серверная физика:** Matter.js (`^0.20.0`, зависимость рантайма, только на сервере; только `import Matter from 'matter-js'`).
+- **WebSocket:** `ws` (`^8.23.4`, зависимость рантайма; `import { WebSocketServer } from 'ws'`).
+- **Тесты:** встроенный `node:test` через `scripts/run_node_tests.mjs` (никаких Vitest, Jest, tsx или ts-node); Playwright (`@playwright/test`) только для E2E в `tests/e2e/`.
+- **Качество:** `oxlint` (`--deny-warnings`, конфиг `.oxlintrc.json`) и `oxfmt` (конфиг `.oxfmtrc.json`); Nix (`flake.nix`, `nix/packages.nix`) использует `pkgs.importNpmLock` и `npmConfigHook` вместо ручного хеша зависимостей.
 
 ## Структура проекта
 
 ```
-gungame/
-├── index.html                # HTML-обёртка с div#game-container
-├── server.js                 # WebSocket-сервер и авторитетная физика мультиплеера
-├── vite.config.mts           # конфиг Vite (ESM): в dev игровой ws-сервер вешается на /ws того же порта
-├── src/
-│   ├── main.ts               # Точка входа: Phaser.Game config (Matter, gamepad) + resize
-│   ├── scenes/               # Phaser-сцены
-│   │   ├── BootScene.ts      # запуск → PreloadScene
-│   │   ├── PreloadScene.ts   # загрузка atlas/audio → GameScene
-│   │   ├── GameScene.ts      # мир: физика, генерация окружения, коллизии пуль
-│   │   └── UIScene.ts        # HUD (оружие, патроны, полоска урона)
-│   ├── core/
-│   │   ├── EntityManager.ts  # реестр IEntity: add/update/remove, чистка мёртвых
-│   │   ├── InputManager.ts   # клавиатура + мышь + геймпад, координаты прицела
-│   │   ├── NetworkManager.ts # WebSocket-клиент, снапшоты и события мира
-│   │   └── EventBus.ts       # EventDispatcher (Phaser EventEmitter) + GameEvents
-│   ├── objects/
-│   │   ├── Hero.ts           # игрок: движение, стамины, дэш, прицел, лазер
-│   │   ├── Projectile.ts     # пуля: sensor-body, data (damage/piercing/ignoredBodies)
-│   │   ├── Barrel.ts         # взрывная бочка (цепная реакция, урон по дистанции)
-│   │   ├── OilTank.ts        # танк: shockwave + масляная лужа (slowed)
-│   │   └── ThinWall.ts       # сегменты деревянной стены, пробиваются
-│   ├── weapons/
-│   │   ├── BaseWeapon.ts     # абстрактное оружие: патроны, rate, reload
-│   │   ├── Rifle.ts / AssaultRifle.ts / Shotgun.ts
-│   │   └── WeaponManager.ts  # текущее оружие, fire(), переключение
-│   └── types/interfaces.ts   # IEntity = IUpdateable & IDestroyable & {id, gameObject}
-├── public/assets/            # статика, которую отдаёт Vite (font/, sound/, texture/, ui/)
-│                             #   texture/ui: .atlas (libGDX) + сгенерированные .json
-├── assets/                   # ⚠️ легаси: исходники с Java-ветки, дублирует public/assets
-├── scripts/convert_atlas.js  # libGDX .atlas → Phaser .json (писал в public/, см. ниже)
-├── docs/dev/startup.md       # установка/запуск
-└── docs/play/controls.md     # управление
+├── index.html, vite.config.mts, playwright.config.ts, tsconfig.json, package.json
+├── server/                  # авторитетный сервер (package.json с type: module)
+│   ├── main.ts              # CLI-вход: env HOST/PORT/ALLOWED_ORIGINS, SIGTERM/SIGINT
+│   ├── GameServer.ts        # ws, апгрейд /ws, Origin, сессии, rate limit, цикл 60/30 Гц
+│   ├── World.ts             # чистая игровая симуляция и Matter.js без сети и часов
+│   ├── bossAi.ts            # чистый детерминированный ИИ босса и A*-навигация
+│   ├── mapGen.ts            # детерминированная генерация карты и выбор точки спавна
+│   └── delta.ts             # RecipientDelta: дельта-снимки и backpressure получателя
+├── shared/                  # общий код клиента и сервера (без DOM и Node API)
+│   ├── constants.ts, weapons.ts, protocol.ts, validators.ts, rng.ts, mapData.ts
+│   ├── geometry.ts, movement.ts, predictor.ts, interpolator.ts, overlayText.ts, sessionEnv.ts
+├── src/                     # браузерный клиент без физики
+│   ├── scenes/              # BootScene → PreloadScene → GameScene (+ UIScene параллельно)
+│   ├── core/                # InputManager, NetworkManager, FlashManager, events, overlay, interpolator
+│   ├── player/              # LocalHeroController, heroFrame, re-export LocalHeroPredictor
+│   └── view/                # ObjectViewSync, EffectsManager, fxMath, эффекты звуков/взрывов, iconLayout, hero visuals
+├── tests/                   # unit/, integration/, load/, e2e/ (+ package.json type: module)
+├── tools/atlases/           # исходники libGDX .atlas для конвертера
+├── tools/art-src/           # PNG-исходники кадров атласа level1
+├── public/assets/           # раздаваемые ресурсы: .webp, .json атласов, .ogg, orbitron.ttf
+├── scripts/                 # convert_atlas.js, pack_textures.mjs, check_budgets.mjs, релизные скрипты
+├── nix/                     # packages.nix и modules/gungame.nix
+└── docs/                    # architecture.md, decisions/ (5 ADR), play/, dev/, agents/
 ```
 
-## Ключевые зависимости
-
-| Dependency       | Версия  | Назначение                           |
-| ---------------- | ------- | ------------------------------------ |
-| phaser           | ^4.2.1  | Core + Matter physics                |
-| matter-js        | ^0.20.0 | типы MatterJS (физика внутри Phaser) |
-| vite             | ^8.2.1  | dev-сервер и сборка                  |
-| typescript       | ^7.0.2  | компилятор (`tsc --noEmit` в build)  |
-| @playwright/test | ^1.62.1 | E2E (набор тестов пока пуст)         |
-
-## Архитектура
-
-- **Сцены (chain):** `BootScene` → `PreloadScene` → `GameScene` (+ `UIScene` — параллельно через `scene.launch`).
-  Конфиг `Phaser.Game` — в `src/main.ts`.
-- **GameScene** — оркестратор мира: `create()` строит границы, генерирует окружение (ящики/бочки/танк/стену),
-  создаёт `Hero` и `UIScene`, вешает `collisionstart`/`collisionactive` на `matter.world`. `update()` дёргает
-  `entityManager.update()` и `inputManager.update()`.
-- **EntityManager** — реестр `IEntity`; каждый кадр обновляет живых и чистит `isDestroyed`.
-- **InputManager** — клавиатура (WASD/Shift/Space/R/1-3), мышь (`pointerWorldX/Y`), геймпад
-  (левый стик — движение, правый — прицел, R2 — огонь, A — бег, B — рывок, Y — перезарядка, D-pad — смена оружия).
-- **Прицел и выстрел** — в `Hero.update()`: угол `fireAngle` считается из дула в курсор, **но** при
-  дистанции курсора до героя меньше расстояния до дула стрельба идёт по текущему направлению взгляда —
-  иначе при наведении на себя стреляет «сквозь спину». Лазерная линия (`laserGraphics`) и все пули
-  используют этот же `fireAngle`, так что правка в одном месте чинит и laser, и projectiles.
-- **Оружие:** `BaseWeapon` (патроны, `fireRate`, `reload`, звук) → `Rifle` (piercing), `AssaultRifle`,
-  `Shotgun` (32 дроби, gaussian spread). `WeaponManager` держит список и текущее оружие,
-  эмитит `weaponChanged`/`ammoChanged` в `game.events`.
-- **Проектиль:** sensor-body (не толкает объекты), data-поля `isProjectile`/`damage`/`isPiercing`/
-  `ignoredBodies`; авто-destroy через 3 с. Логика попаданий — в `GameScene.handleProjectileCollision`:
-  piercing сквозь thin wall не уничтожает пулю (цель добавляется в `ignoredBodies`).
-- **Окружение:** `Barrel` — взрывается с квадратичным спадом урона и цепной реакцией (`explode`),
-  `OilTank` — создаёт
-  масляные сенсоры `isPuddle`, в которых `Hero.setSlowed(true)`; `ThinWall` — сегменты 32px с health.
-- **События:** между сценами — `scene.game.events` (weaponChanged, ammoChanged), между компонентами —
-  глобальный `EventDispatcher` (`hero-damage`, `hero-death`).
-
-## Запуск и сборка
+## Запуск и проверки
 
 ```bash
-npm install
-npm run dev        # vite dev-сервер (http://localhost:5173) + игровой ws-сервер (тот же порт, /ws)
-npm run build      # typecheck + vite build → dist/
-npm run check      # typecheck + oxlint + oxfmt + shared-ws/server/load smoke
+npm ci                                  # установка строго по package-lock.json
+npm run dev                             # Vite dev + встроенный игровой /ws на одном порту
+npm run server                          # автономный сервер node server/main.ts (порт 8080)
+npm run build                           # tsc --noEmit + vite build → dist/
+npm run preview                         # превью dist/ с тем же встроенным /ws
+npm run check                           # полный локальный гейт (как джоба Quality в CI)
+npm run typecheck                       # проверка типов всего репозитория
+npm run lint / npm run lint:fix         # проверка oxlint --deny-warnings / автоисправление
+npm run format / npm run format:check   # форматирование / проверка форматирования oxfmt
+npm run test:unit                       # юнит-тесты tests/unit/
+npm run test:integration                # WS/серверные/Vite интеграционные тесты
+npm run test:load                       # нагрузочный тест (только последовательно, без параллельной CPU-нагрузки)
+npm run test:release                    # тесты манифеста, публикации, релизного скрипта, cleanup
+npm run test:e2e                        # Playwright E2E (при системном Chrome задать PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH)
+node scripts/convert_atlas.js --check   # проверка воспроизводимости 5 JSON-атласов без записи
+npm run pack:textures -- --check         # проверка .atlas и размера level1.webp по tools/art-src без записи
 ```
 
-- Перед отправкой изменений запускать `npm run check`.
-- Форматирование: `npm run format`; автоисправление линтера: `npm run lint`.
+## Параметры сервера и игровые константы
 
-- Атласы: в `public/assets/texture|ui` лежат `.atlas` (libGDX) и `.json` (Phaser).
-  `.json` — сгенерированы `scripts/convert_atlas.js` (читает/пишет `public/assets/...`).
-  При добавлении нового `.atlas` — перегенерировать `.json` и обновить `atlases` в скрипте + `PreloadScene`.
-- Топ-уровневая `assets/` — легаси-копия, Vite её **не** отдаёт. Править ресурсы в `public/assets/`.
+- **Env автономного сервера (`server/main.ts`):** `HOST` (по умолчанию `127.0.0.1`), `PORT` (по умолчанию `8080`, `0` выбирает свободный порт ОС), `ALLOWED_ORIGINS` (список Origin через запятую), `GUNGAME_BOSSES` (`0` выключает босса, по умолчанию 1 босс). При успешном listen печатается одна JSON-строка `{"event":"listening","port":N}`. Остановка по `SIGTERM`/`SIGINT` вызывает `stop()` и выставляет `process.exitCode`, без принудительного выхода.
+- **Дополнительные опции и healthcheck:** `GET /healthz` у автономного HTTP-сервера возвращает `200` `ok`. Переменная `GAME_SERVER_METRICS_LOG=1` включает вывод JSON-метрик (`event: 'metrics'`) раз в 2 с. Программные опции `GameServerOptions` (`port`, `host`, `server`, `embedded`, `allowedOrigins`, `helloTimeoutMs`, `sessionGraceMs`, `maxPlayers`, `maxIdleSessions`, `seed`, `mapSeed`, `heartbeatIntervalMs`, `bossCount` (0|1, в программном API по умолчанию 0, в `server/main.ts` и `vite.config.mts` по умолчанию 1) используются тестами и Vite-плагином.
+- **Где лежат числа:** все игровые числа живут в `shared/constants.ts` и `shared/weapons.ts` — их нельзя дублировать магическими литералами ни в `server/`, ни в `src/`. Частота симуляции — `TICK_HZ` = 60 (`STEP_MS`), частота рассылки — `BROADCAST_HZ` = 30, максимальный шаг реального аккумулятора цикла — `MAX_FRAME_MS` = 250 мс.
+- **Карта и спавны:** размер арены `WORLD_SIZE` = 6144×6144, толщина базовых стен `WALL_THICKNESS` = 128 px, а игровой контур со скошенными углами задаёт общий `borderWallShapes` в `shared/geometry.ts` (4 базовые полосы и 4 наклонных среза `border-*` — единый источник для сервера, пуль, предиктора, лазера и отрисовки периметра; тела border в физдвижок не добавляются). 8 точек спавна `MAP_DATA.spawns` в `shared/mapData.ts` (разнос ≥ 1400 px, на любом seed чистые коридоры влево до `x = 215` и окна вправо ≥ 300 px). `generateMap` в `server/mapGen.ts` строит по `mapSeed` 1 танк, 16 бочек, 75 ящиков, 8 сегментов деревянной стены и 28 неразрушимых бункеров `bunker` (повёрнутые статичные квадраты размера `BUNKER_SIZE` = 128 в общем `worldObjects`, всего 128 шаблонов); в `World` по умолчанию `mapSeed` = 42, `seed` боевого RNG = 12345.
 
-## Управление
+## Архитектурные правила
 
-- **Мышь+клавиатура:** WASD — движение, мышь — прицел, ЛКМ — огонь, R — перезарядка,
-  1/2/3 или колесо — смена оружия, Shift — бег (стamina), Space — рывок.
-- **Геймпад:** левый стик — движение, правый — прицел, R2 — огонь, A — бег, B — рывок, Y — перезарядка, D-pad — смена оружия.
+- **Границы модулей:** `server/World.ts` не знает про сеть, WebSocket, сокеты и не читает системные часы — текущее время
+  передаётся параметром `nowMs` (в цикле сервера это монотонное `simulationTimeMs`, никогда системные часы). Транспорт и сессии живут в `server/GameServer.ts`.
+- **Изоляция `shared/`:** `shared/` и `server/` не обращаются к браузерному DOM и браузерным глобалам. В `server/` и `shared/` импорт Matter — только `import Matter from 'matter-js'`.
+- **Поля и единицы:** в снапшотах угол всегда `rotation` (в `input` — `aimAngle`, событии `playerShot` — `angle`). Скорости `vx, vy` в снапшотах в `px/s`, а `Matter.Body.setVelocity` получает `px/tick` (`pxPerSec / 60`).
+- **Тела игроков:** одна активная сессия — одно тело в физике при подключении. Офлайн-тело немедленно убирается из физического мира (`connected=false`, вне `Composite`), сессия ждёт grace 15 с.
+- **Пули:** чистые данные `ServerProjectile` и swept-пересечение отрезков в `World.step` после `Engine.update`, не тела Matter. Координаты рождения пули вычисляет только сервер (`bulletSpawnPoint`), клиент их не присылает.
+- **Гранаты:** чистые данные `ServerGrenade` в `World.grenades` (не тела Matter и не в `worldObjects`), команды `grenadeStart`/`grenadeEnd` по фронтам удержания **G** или **LB** (кнопка 4 геймпада) исполняются в `consumeCommands` по `nowMs`. У игрока `GRENADE_AMMO_COUNT` = 2 гранаты (в `SelfState.grenadeAmmo`, восполняются на респавне), кулдаун `GRENADE_COOLDOWN_MS` = 1000 мс, зарядка до `GRENADE_CHARGE_FULL_MS` = 1000 мс задаёт скорость `grenadeThrowSpeedPxPerSec` (600–1800 px/s), торможение до останова за `GRENADE_STOP_MS` = 1000 мс, фитиль `GRENADE_FUSE_MS` = 2000 мс, старт в дуле (`muzzlePosition`) с `ignoreIds = muzzleIgnoreIds` (как у пуль: укрытие под дулом игнорируется и граната пролетает его насквозь, отката `castRay` нет), отскоки от остальных укрытий, игроков, босса и контура через `resolveCircle` с `GRENADE_RESTITUTION` = 0.7 (`border` не игнорируется никогда). `grenadeEnd` без активной зарядки — строгий no-op; смерть, офлайн и респавн сбрасывают зарядку. Взрыв по фитилю или от пуль после взведения `GRENADE_ARM_MS` = 100 мс (любая пуля останавливается, укрытие ближе по `t` перехватывает пулю), граната удаляется из `grenades` до взрыва — ровно 1 взрыв на гранату; цепи гранат через очередь `GRENADE_CHAIN_DELAY_MS` = 60 мс, бочек через `queueExplosion`. Урон (`GRENADE_BLAST_RADIUS` = 400 px) и отброс (`GRENADE_PUSH_RADIUS` = 560 px) действуют и на владельца, бункеры неуязвимы. В снимках гранаты идут в `objects` с `type: 'grenade'`, взрыв — событием `explosion` с `kind: 'grenade'`.
+- **Босс-робот (`server/World.ts` `World.boss`, `server/bossAi.ts`):** автономный враждебный NPC, не запись в `world.players` и не сессия (не занимает `maxPlayers`/`onlineCount`); одно Matter-тело `circle` радиуса `BOSS_RADIUS` = 54 и массы `BOSS_MASS` = 350, реальное HP `BOSS_MAX_HP` = 1200 без пассивной регенерации. Чистый ИИ `server/bossAi.ts` (`stepBossAi`, `retargetBossOnHit`, `findBossPath`) работает только от `nowMs` и `this.rng` без Matter и часов: выбирает ближайшего видимого игрока в `BOSS_AGGRO_RANGE` (2600 px) и удерживает его до смерти/дисконнекта (fallback — ближайший живой на любой дистанции для охоты). Попадание чужой пули переключает цель на ближайшего живого игрока в конусе ±45° (`BOSS_RETARGET_CONE_COS`) откуда прилетела пуля (`-dirX, -dirY`, без текущей цели, tie-break за стрелком; пустой конус — на стрелка), но не чаще `BOSS_RETARGET_COOLDOWN_MS` = 900 мс. На кольце `BOSS_MIN_DISTANCE`..`BOSS_MAX_DISTANCE` (580–980, центр `BOSS_PREFERRED_DISTANCE` = 800) босс движется на `BOSS_STRAFE_SPEED` (155 px/s) стрейфом с проверкой сохранения LOS на `BOSS_STEER_LOOKAHEAD` и отступает при `dist < 580`; при `dist > BOSS_MAX_DISTANCE` сближается на `BOSS_MOVE_SPEED` = 200 px/s (через A* `followPath`, пока идёт начатый путь или прямая к цели закрыта для корпуса `isCirclePathClear`, — локальный 96 px lookahead не обрывает маршрут через 1 шаг, иначе локальный стрейф с `steerVelocity`). При закрытом LOS (`hunt` → после `BOSS_FLUSH_AFTER_MS` = 1200 мс `flush`) A* по сетке `BOSS_NAV_CELL` = 128 px (8 соседей, запрет срезания диагональных углов, отступ `BOSS_RADIUS + BOSS_NAV_CLEARANCE`, сглаживание отрезков, расширения ≤ `BOSS_PATH_MAX_EXPANSIONS` = 2304) ищет ближайшую достижимую огневую клетку `isBossFiringSpot` (прострел не только центра, но и дула при наведении на цель на дистанции до `BOSS_FIRE_RANGE`, чтобы длинные стволы не оказывались внутри соседнего бункера) вне радиуса `BOSS_FLUSH_DISTANCE` = 340 px; в режиме `reposition` (корпус видит цель, стволы закрыты) босс тоже идёт по этому A* к огневой точке. Перестроение пути по гистерезису (нет пути / сдвиг цели > `BOSS_PATH_GOAL_SHIFT` / блок waypoint через `isCirclePathClear`) не чаще `BOSS_REPATH_MS` = 500 мс, последний waypoint идёт с точным шагом без перелёта до `BOSS_FINAL_WAYPOINT_RADIUS` = 0.5 px, при пустом пути без LOS босс стоит до перестроения, а не идёт сквозь укрытие. Локальный `steerVelocity` проверяет отрезок взгляда сэмплами круга `isCirclePathClear` с шагом `BOSS_STEER_SAMPLE_STEP` = 16 px (точечный тест `segmentShapeT` без ложного `t=0` у касающейся стены). Застревание (< `BOSS_STUCK_MIN_PROGRESS` за `BOSS_STUCK_CHECK_MS`) включает удерживаемый вектор выхода `commit` на `BOSS_ESCAPE_COMMIT_MS` = 400 мс и сбрасывает путь. Два автомата с бесконечным боезапасом и без перезарядки стреляют по очереди из верхнего (`sign = -1`) и нижнего (`sign = +1`) дул (`BOSS_MUZZLE_LOCAL_X`/`BOSS_MUZZLE_LOCAL_Y` от центра корпуса, сведение каждого ствола на точку упреждения `BOSS_MAX_LEAD_SEC` = 0.55 с с клампом скорости цели `RUN_SPEED`): урон пули `BOSS_BULLET_DAMAGE` = 26 (4 попадания убивают 100 HP, 3 оставляют 22), скорость 2400 px/s, `BOSS_FIRE_INTERVAL_MS` = 100 мс, очереди по `BOSS_BURST_SHOTS` = 8 с паузой `BOSS_BURST_PAUSE_MS` = 350 мс, реакция `BOSS_REACTION_MS` = 220 мс на смену цели (не сбрасывается при мерцании прострела на стрейфе), разброс `BOSS_SPREAD_RAD` = 0.018. Выстрел только при простреле обоих отрезков (центр→дуло и дуло→упреждение без `muzzleIgnoreIds`) и повороте корпуса к точке прицела (`BOSS_FIRE_ANGLE_TOLERANCE` = 0.12 рад). Пули босса — `ServerProjectile` с `ownerId: BOSS_ID` и `ttlSec` под `BOSS_BULLET_RANGE` = 1600 px, не ранят самого босса, останавливаются об укрытия (включая `thinWall` и `bunker`) и поджигают бочки. В снимках живой босс передаётся в `players` как `PlayerState` с `id: BOSS_ID` (`'boss'`) и `hp` = `max(1, ceil(hp*100/BOSS_MAX_HP))` (нормализованные 1..100 под действующий валидатор `hp ≤ 100`, протокол остаётся `v: 3` без изменения схем); `RecipientDelta`, интерполятор и `teleportSeq` работают без изменений. Пули игроков ранят босса общим swept-блоком `kind: 'boss'` в `stepBullets` (`boss.hp` убывает, событие `playerDamaged` для самого босса НЕ генерируется — человеческие звуки урона/смерти молчат). Взрывы бочек (`applyBlast`) и гранат ранят и отбрасывают босса через `applyBlastToBoss` (`BOSS_KNOCKBACK_FACTOR` = 0.35), бункеры неуязвимы. Смерть `killBoss` ставит `inWorld = false` и убирает тело из Matter ДО взрыва: ровно 1 событие `explosion` (`id: BOSS_ID`, `kind: 'barrel'`, `radius: EXPLOSION_VISUAL_RADIUS`), уникальный `scorch-boss-<lifeSeq>` и общий `applyBlast` (AoE урон/отброс игрокам по `BLAST_*`, цепи бочек/гранат). Респавн через `BOSS_RESPAWN_MS` = 12 с в свободной точке от `chooseBossSpawn` (`server/mapGen.ts`: 8 спавнов + сетка, проверка `isSpawnAreaFree` с `BOSS_SPAWN_CLEARANCE`, максимум минимальной дистанции до живых игроков с приоритетом `BOSS_RESPAWN_MIN_DIST` = 2400 px), восстанавливает 1200 HP и растит `teleportSeq`. Включение: `bossCount` в `GameServerOptions`/`WorldOptions`, env `GUNGAME_BOSSES=0` выключает босса в `server/main.ts` и Vite `gameWs` (E2E `playwright.config.ts` и нагрузочный `combat-load.test.ts` выставляют `GUNGAME_BOSSES=0`).
+- **Клиент босса (`src/view/bossView.ts`):** `GameScene.syncRemotePlayers` перехватывает `r.id === BOSS_ID` до создания человеческого спрайта/рига (`remoteSprites`, ноги, руки, оружие, `prevMap` не создаются), создаёт/обновляет один `BossView` и уничтожает его при исчезновении босса из `getRemotePlayers` и в `cleanupScene` на `SHUTDOWN`. Корпус — один `Image` кадра `'boss'` атласа `level1` (через мипмап-текстуру `level1-objects` из `ensureObjectsMipTexture`, падает на `'level1'` в Canvas2D), `origin` (`BOSS_ORIGIN_X` = 107/365, `BOSS_ORIGIN_Y` = 0.5 — центр бронесферы), `displaySize` `BOSS_DISPLAY_WIDTH`×`BOSS_DISPLAY_HEIGHT` (328.5×237.6 при `BOSS_SOURCE_SCALE` = 0.18), глубина `DEPTHS.heroAndProjectile`; поверх — `cracks` (`DEPTHS.bossCracks` = 2.05) и горизонтальный `Graphics` HP-бара (`DEPTHS.bossHealth` = 6, `BOSS_HP_BAR_WIDTH` = 152, перерисовка только по ключу позиции/HP выше самой высокой точки стволов/корпуса через `bossHealthBarCenter`). Пороги `bossDamageStage` по нормализованному `hp`: трещины при `hp ≤ 60` (`BOSS_CRACK_HP_RATIO`), сменяющие друг друга молнии `boss-arc` + голубое свечение при `hp ≤ 40` (`BOSS_SPARK_HP_RATIO`, окна `BOSS_SPARK_INTERVAL_MS`/`BOSS_SPARK_DURATION_MS`), тёплое свечение под трещинами + 3 кадра пламени `boss-flame` + 4 клуба тёмного дыма `boss-smoke` при `hp ≤ 20` (`BOSS_CRITICAL_HP_RATIO`). Трещины, молнии, пламя и дым — запечённые один раз в `TextureManager` `CanvasTexture` с цветом в пикселях и без `setTint` на ключевых слоях, поэтому одинаково видны и в WebGL, и в `Phaser.CANVAS` (где тинт `Image` не работает); все `Image`/полоска принадлежат `BossView` и уничтожаются в идемпотентном `destroy()` (кэшированные `CanvasTexture` переиспользуются). Выстрелы босса в `GameScene.handleSnapshot` исключены из `recoilByPlayer`/`remoteWeaponIds` и идут в `BossView.queueShots` — `BossView` проигрывает их с задержкой `INTERP_DELAY_MS` по монотонным `performance.now()` через общий `playServerEventsFeedback` (точные серверные `event.x/y/angle` двух дул, звук `smg_shot_sound`, `FlashManager`; очередь ≤ 16, протухшие > `2*INTERP_DELAY_MS` отбрасываются молча, ≤ 4 выстрелов FX за кадр — против залпа звуков после фоновой вкладки), а при уже удалённом `BossView` — сразу. Взрыв босса (`explosion` с `id === BOSS_ID`) идёт немедленно в общий пайплайн (`explosion` шар, `barrel_explosion`, тряска по дистанции), а `EffectsManager.handleEvents` рисует для него пресет `'grenade'` (без жижи и пятен бочки).
+- **Столкновения пуль:** piercing (винтовка) проходит только сквозь `thinWall`, не более 1 попадания на сегмент благодаря `hitIds`; ящики, бункеры, бочки, танки, границы (осевые полосы и наклонные OBB срезов через `segmentShapeT`) и игроки останавливают пулю (кроме объектов мира, перекрывающих дуло в момент выстрела — их пуля игнорирует по `ignoreIds` из общего хелпера `muzzleIgnoreIds`, но границы `border` не игнорируются никогда; лазер указателя на клиенте получает тот же `muzzleIgnoreIds` и тоже проходит сквозь укрытие под дулом). Бункер `bunker` не пробивается винтовкой, не получает урона от пуль и взрывов и не сдвигается взрывом; его коллайдер OBB общий через `colliderFromState` для сервера и предиктора. Владелец пули иммунен к ней.
+- **Один писатель состояния на клиенте:** HP, стамина, патроны, перезарядка, смена оружия и запас гранат (`grenadeAmmo`) приходят только из серверного `self` снимка в `NetworkManager`. Событие `playerDamaged` вызывает только красную вспышку (`LocalHeroController.flashDamage`) и никогда не вычитает HP на клиенте. Звук `'reload'` играется на старте перезарядки по серверному переходу `self.reloadRemainingMs` (чистый автомат `stepReloadSound` в `src/view/effects.ts`, без нового события протокола), обрывается через `removeByKey` при отмене сменой оружия, смерти, офлайне и `SHUTDOWN`, а при естественном финале доигрывает хвост; на полном магазине и на `baseline` звука нет. Звуки урона и смерти также запускаются в `GameScene.handleSnapshot` по серверным данным: `stepDamageSound` в `src/view/effects.ts` (`damage_1`/`damage_2` из исходных WAV урона `origin/web` — ключи `AUDIO_KEYS` в `PreloadScene.ts`; свой урон volume 1, чужой по дистанции в радиусе слышимости выстрелов, не чаще `DAMAGE_SOUND_INTERVAL_MS` = 200 мс и не больше 1 клипа на снимок, у мёртвого и в снимок смерти молчит) и `stepDeathSounds` (`death` 1 раз на переход `isDead` false→true: свой volume 1, ближние видимые по дистанции, без звука на `baseline`/первом снапшоте и при появлении уже мёртвого). Звук рывка (`dash_1`/`dash_2` из `origin/web`, случайный выбор 50/50) играется только своему герою в `GameScene.update` при фактическом старте предсказанного дэша — `LocalHeroPredictor.advance` возвращает `dashStarted: boolean` (false в кулдауне, при нехватке стамины и при `enabled=false`), нового события протокола нет.
+- **Сессии и токены:** `sessionToken` передаётся только в теле `hello` первым сообщением, хранится в `sessionStorage` под ключом `gungame.sessionToken` (через `shared/sessionEnv.ts`), никогда в URL и никогда в логах.
+- **Окружение и HUD:** карту генерирует сервер (`server/mapGen.ts`), `GameScene` только отображает снапшоты и события и чистит подписки на `SHUTDOWN`. Бэкдроп арены в `drawArenaBackdrop` выпекается один раз из тайлов земли, мягких кромок и стен атласа `level1` в две кэшируемые в `TextureManager` CanvasTexture (`arena-ground-baked` на `DEPTHS.ground` и `arena-perimeter-baked` на `DEPTHS.perimeterWall`, масштаб выпечки 0.5 под зум камеры 0.5) и рисуется двумя `Image` в DisplayList без физики и без процедурного шума травы (на программном WebGL — SwiftShader/llvmpipe — `src/core/rendererType.ts` в `src/main.ts` выбирает `Phaser.CANVAS` вместо `Phaser.AUTO`, на аппаратном GPU остаётся WebGL) (объекты `barrel` и `box` рисуются 1 из 3 скинов с `flipX`/`flipY` по `hashId` из `src/view/fxMath.ts` один раз в `createView` при серверном `rotation`, а `oilTank`, `thinWall` и `scorch` — кадрами `level1` без процедурных текстур и `NoiseGenerator`; клиент не импортирует `simplex-noise` — пакет остаётся в `package.json` под проверку `docs.test.ts`, но в бандл не входит; `playServerEventsFeedback` передаёт события также в `EffectsManager` из `src/view/effectsManager.ts` — единый пул 700 `Image` кадров `level1` с зонами 480 быстрых и 220 долгих слотов, обновляемый из `GameScene.update` и очищаемый в `cleanupScene`, без звука, тряски камеры, вспышек урона и штатного `explosion`). События HUD между `GameScene` и `UIScene` идут через типизированные хелперы `src/core/events.ts` (`emitHudWeapon`, `emitHudHealth`, `emitHudStamina`, `emitHudProgress`, `emitHudGrenades`, `emitUiOverlay`). Оверлеи текста считает `computeOverlayState` из `shared/overlayText.ts`. Глубины слоёв мира задаются общей таблицей `DEPTHS` из `src/view/depths.ts`.
+- **Движение, предиктор и интерполятор:** общие функции `normalizeMove`, `stepStamina`, `computeMoveSpeedPxPerSec`, `turnTowards` лежат в `shared/movement.ts` и используются и сервером, и клиентским предиктором — расхождение моделей исключено по построению. `src/player/predictor.ts` и `src/core/interpolator.ts` — тонкие реэкспорты классов из `shared/predictor.ts` и `shared/interpolator.ts`.
+- **Ввод и команды клиента:** `src/core/InputManager.ts` собирает состояние клавиш, колеса, мыши и геймпада (мёртвая зона стиков 0.15, порог R2 0.4) и отдаёт фронты нажатий через `consumeDash`, `consumeReload`, `consumeConfirm`, `consumeWeaponDelta` и фронты зарядки/отпускания гранаты через `consumeGrenadeStart`/`consumeGrenadeEnd` (плюс уровень `grenadeHeld` для индикатора). `GameScene.update` отправляет `input` каждые ~33 мс (и сразу при дэше), а `reload`, `switchWeapon`, `respawn`, `grenadeStart`, `grenadeEnd` — отдельными сообщениями только при готовом соединении и живом герое (кроме `respawn`/`retryNow` по `consumeConfirm`; `grenadeStart` — ещё и при `grenadeAmmo > 0`, `grenadeEnd` — по фронту отпускания). Во время локального удержания `GameScene` рисует только косметический индикатор направления и круга взрыва (`GRENADE_BLAST_RADIUS`) на `Graphics` без предсказания физики гранаты. Граната в `ObjectViewSync` рисуется кадром `'grenade'` атласа `'projectiles'` с равномерным масштабом `OBJECT_VIEW.grenade.height` (40 px).
 
-## Правила разработки
+### Порядок обработки сети и жизненного цикла
 
-Документацию в этом репозитории вести на русском языке.
+- **Порядок проверок входящего кадра в `GameServer.handleRawMessage`:**
+    1. бинарный кадр → `close(1003)`;
+    2. token bucket сокета (60/с, burst 120, время `simulationTimeMs`) — при нехватке пакет отбрасывается без разбора и без закрытия;
+    3. размер буфера `> 16384` → `close(1009)` (основной предел фрейма держит и `ws` через `maxPayload`);
+    4. `JSON.parse` в `try/catch` — битый JSON до сессии закрывает `1008`, после сессии игнорируется;
+    5. `parseClientCommand` — `unsupported-version` закрывает `4002` всегда, прочая невалидность до сессии закрывает `1008`, после сессии игнорируется;
+    6. без сессии принимается только `hello` (таймаут `HELLO_TIMEOUT_MS` = 5000 мс проверяется в цикле сервера и закрывает `1008`).
+- **Подключение и resume:** при `hello` новая сессия получает `id` вида `p<N>` и `sessionToken` из `randomUUID()`, если `onlineCount < maxPlayers` (иначе `1013`). При resume токен ротируется, `session.socket` переключается на новый сокет **до** закрытия старого (`4001`, затем `terminate` через 2000 мс), `delta.needsBaseline` выставляется в `true` и клиенту отправляется `welcome`.
+- **Дисконнект:** `onSocketClose` проверяет, что закрывшийся сокет всё ещё владеет сессией (`session.socket === ws`); только тогда `session.socket = null`, `expiresAtMs = simulationTimeMs + 15000` и `world.setConnected(player, false)` сразу убирает тело из физического мира. Heartbeat (`heartbeatIntervalMs`, по умолчанию 30 с) пингует сокеты и делает `terminate` без `pong`; заменённый при resume сокет немедленно теряет доступ к сессии.
+- **Апгрейд HTTP:** `GameServer.upgradeHandler` парсит `req.url` через `new URL(..., 'http://localhost')` в `try/catch` (ошибка → HTTP 400 и destroy). Во встроенном режиме (`embedded: true`) апгрейды не на `/ws` просто игнорируются `GameServer` и достаются Vite (HMR); в standalone они отклоняются HTTP 404.
+- **Снимки получателя (`RecipientDelta` в `server/delta.ts`):** `self` сериализуется всегда целиком, `players` и `objects` — только изменившиеся JSON-строки относительно `prevPlayers`/`prevObjects` в пределах `viewRadius` (клэмп `[1400, 2900]`). Обновление `previous` и сброс `needsBaseline` делаются только в `commitAfterSend` после успешного `sendRaw`. При `ws.bufferedAmount > 65536` кадр пропускается (`markBackpressureSkipped`), накапливаются требование `baseline` и сброс старых событий, но `previous` не трогается.
+- **Смерть и возрождение:** смерть ставит `isDead = true`, `respawnAtMs = nowMs + 2000` и сразу удаляет тело из мира. Респавн по `respawn` исполняется только мёртвым и подключённым после `respawnAtMs`, восстанавливает HP 100, стамину 100, все магазины и 2 гранаты, растит `teleportSeq` — клиентский предиктор делает snap без lerp. Сокет и сцена при этом не пересоздаются.
 
-1. Новая сущность: реализует `IEntity` (`src/types/interfaces.ts`), регистрируется через `EntityManager`
-   (или остаётся обычным `Matter.Sprite` при разовой сцене — как `Barrel`/`OilTank`).
-2. Новая пуля/оружие: наследовать `BaseWeapon` и добавить в `WeaponManager.weapons`.
-3. Коллизии — через `matter.world.on('collisionstart' | 'collisionactive')` + data-поля на объектах.
-4. Смена оружия/патроны/урон → события: `game.events` для UI, `EventDispatcher` для игровой логики.
-5. Ресурсы только из `public/assets/` (Vite), не создавать новые пути в `assets/`.
-6. Не коммитить: `.idea/`, `build/`, `node_modules/`, `dist/`, `server.log`, `ws.log`, `test-results/`.
+## Тестирование и типизация
+
+- **Нативный запуск TS:** в `server/`, `shared/`, `tests/` лежат `package.json` с `{"type": "module"}`; относительные импорты в них пишутся с расширением `.ts`, типы — через `import type` или inline `type`.
+- **`erasableSyntaxOnly`:** запрещены `enum` и parameter properties в конструкторах — только стираемый синтаксис TS.
+- **Без явного `any`:** `typescript/no-explicit-any` в `.oxlintrc.json` стоит в `error`, `npm run lint` запускается с `--deny-warnings`. Внешние данные сужаются через `unknown` и проверки типов (`shared/validators.ts`).
+- **Честные тесты:** тесты завершаются естественно после `stop()` (допустимо только выставление `process.exitCode`), без принудительного выхода процесса, фокусировки на одном тесте и безусловных пропусков (раннер `scripts/run_node_tests.mjs` отклоняет маркеры принудительного пропуска остальных тестов до запуска).
+- **Изоляция и время:** сетевые тесты слушают `127.0.0.1` и порт `0` (`PORT=0`, динамический выбор порта), без фиксированных портов и долгих sleep — используют опрос условия (`waitFor` / `expect.poll`) с разумным таймаутом. Нагрузочные тесты запускаются последовательно.
+- **Детерминизм:** генерация карты, разброс оружия и тесты геометрии/валидаторов используют `mulberry32(seed)` из `shared/rng.ts` и виртуальное `nowMs` в `World.step` вместо реального ожидания таймеров.
+
+## Ассеты и ресурсы
+
+- Ресурсы правятся только в `public/assets/` (исходники `level1` — в `tools/art-src/`, иконок `guns` — в `tools/guns-src/`). Лимиты размеров в `scripts/check_budgets.mjs`: `public/assets` ≤ 3 МиБ, `dist` ≤ 5 МиБ, `INITIAL_JS_GZIP_MAX_BYTES` = 1 МиБ. В `public/` и `dist/` не должно быть `.atlas` и `.wav`.
+- Текстуры — `.webp` (4 атласа в `public/assets/texture/` и иконки `guns` в `public/assets/ui/`), звуки — 11 файлов `.ogg` в `public/assets/sound/` (ключи перечислены в `src/scenes/PreloadScene.ts`), шрифт Orbitron подключён в `src/style.css` через `@font-face` с путём `/assets/font/orbitron.ttf`.
+- Конвертер `scripts/convert_atlas.js` читает libGDX `.atlas` из `tools/atlases/` и генерирует все 5 `.json` атласов в `public/assets/` (включая `ui/guns`). JSON атласов руками не правятся.
+- Атлас `level1` (36 кадров, страница 2048×2048; после первых 31 кадра append-only в конец `FRAMES` дописаны 4 скина Э4 по 224×224 и кадр `'boss'` 310×224 из `tools/art-src/boss.png` без сдвига прежних координат) собирается командой `npm run pack:textures` через `scripts/pack_textures.mjs` из PNG в `tools/art-src/` (`convert` для RGBA и `cwebp` для `level1.webp`, затем `generateAtlases` пишет `level1.json`). Имена и размеры кадров фиксированы: новые кадры только дописываются в конец списка `FRAMES` без переноса старых. Проверка без записи и внешних утилит — `npm run pack:textures -- --check`.
+- `scripts/reencode_assets.sh` перекодирует из `origin/web` (нужны исходные WAV и PNG) 11 звуков и 3 текстуры без `level1` и `guns`, а `level1` пересобирает из `tools/art-src/` (`pack_textures.mjs`), `guns` — из `tools/guns-src/` (`tools/guns-src/rifle.png`, `tools/guns-src/smg.png`, `tools/guns-src/shotgun.png` шириной 512 на странице 1024×1024 с `Linear` фильтром, lossless WebP, лимит `GUNS_IMAGE_MAX_BYTES` = 128 KiB и вызовом `node scripts/convert_atlas.js guns`; имена кадров `rifle`/`smg`/`shotgun` прежние).
+- При добавлении или правке остальных `.atlas` обнови массив `ATLASES` в `scripts/convert_atlas.js` (для `level1` состав кадров меняется только через `FRAMES` в `scripts/pack_textures.mjs`), выполни `node scripts/convert_atlas.js` и проверь `node scripts/convert_atlas.js --check`.
+
+## CI, релизы и ветки
+
+- Default и production-ветка — `web` (имя важно для внешнего контура). Trunk-based: короткие ветки от `web`, один Issue = один маленький PR, описание по шаблону `.github/pull_request_template.md`.
+- Имена workflow `CI`, `Build release artifact`, `Publish release artifact` и джоб `Quality`, `Nix packages`, `E2E` не переименовываются без синхронного изменения `workflow_run` ссылок, скрипта проверки CI и ruleset.
+- Все GitHub Actions пинятся проверенными 40-символьными SHA с комментарием версии. В `Quality` выполняются `npm run check` и `npm audit` с уровнем `high` (0 уязвимостей high/critical для prod и dev).
+- Nix-пакеты используют `pkgs.importNpmLock` и `package-lock.json`: PR Dependabot с изменением lockfile не требуют ручного пересчёта хешей. Dependabot настроен только на `npm` и `github-actions` для ветки `web`.
+- Цепочка релизов: `CI` на `web` → `Build release artifact` (`workflow_run` успешного `CI`, либо тег `v*.*.*` / ручной запуск после проверки зелёного CI и принадлежности коммита указанной ветке, для тегов — `origin/web`) → `Publish release artifact`.
+- Публикация идёт только из доверенного checkout `web`; архив проверяется потоково (`tar -xOzf`) без распаковки на диск; чужие черновики не трогаются (только `author.login` = `github-actions[bot]`). Очистка `gungame-build-` релизов — только ручной запуск, по умолчанию dry-run.
 
 ## Правила для ассистента
 
-1. Явные ошибки и несоответствия (устаревшая документация, опечатки, неверные версии) —
-   исправлять немедленно, а не просто фиксировать их наличие.
-2. Инструкции и предпочтения пользователя запоминать в этот файл (AGENTS.md).
-3. Существенные ошибки, которые можно закрыть без архитектурной деградации, — исправлять сразу.
-4. Перед поиском/чтением кода — использовать `ast-index` (см. системный скилл `ast-index-search`).
+1. Вносить изменения только в рамках явно поставленной задачи и её разрешённых файлов. При код-ревью, вопросах или анализе ничего не менять в коде, тестах и `AGENTS.md` — только докладывать выводы.
+2. Записывать в `AGENTS.md` и переписывать этот файл только когда пользователь явно просит или задача меняет факт, описанный здесь (в рамках разрешённого scope). Попутные улучшения вне scope выноси в отчёт, а не правь молча.
+3. Перед поиском кода используй инструмент `ast-index` (если он вернул результат, это полный ответ; для длинных файлов сначала outline). Не запускай интерактивные программы. В `shell` не ставь префикс `cd` — используй параметр `workdir` или абсолютные пути (`git -C`).
+4. Не выполнять деструктивные git/GitHub/релизные действия без явного подтверждения владельца: force push, удаление веток/тегов/релизов, закрытие чужих PR, правка rulesets, публикацию/удаление чужих черновиков, запуск очистки с `--execute`, изменение внешнего деплой-контроллера без подтверждения его контракта.
+5. Подробности устройства — в `docs/architecture.md`, решения и их проверка — в `docs/decisions/`, запуск — в `docs/dev/startup.md`.

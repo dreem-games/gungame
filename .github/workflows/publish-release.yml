@@ -1,6 +1,6 @@
 name: Publish release artifact
 
-on:
+'on':
     workflow_run:
         workflows:
             - Build release artifact
@@ -10,113 +10,75 @@ on:
 permissions:
     actions: read
     contents: write
+    checks: read
 
 concurrency:
-    group: gungame-publish
+    group: gungame-publish-${{ github.event.workflow_run.head_sha }}
     cancel-in-progress: false
 
 jobs:
     publish:
         name: Publish verified artifact
-        if: github.event.workflow_run.conclusion == 'success'
         runs-on: ubuntu-latest
-        timeout-minutes: 10
-
+        timeout-minutes: 20
+        if: ${{ github.event.workflow_run.conclusion == 'success' }}
         steps:
-            - name: Checkout trusted deployment baseline
-              uses: actions/checkout@v7
+            - name: Checkout trusted web workflow code
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
               with:
+                  ref: web
                   fetch-depth: 0
-                  fetch-tags: true
+                  fetch-tags: false
 
-            - name: Download build output
+            - name: Fetch origin/web and tags
+              shell: bash
+              run: |
+                  git fetch --no-tags origin web:refs/remotes/origin/web
+                  git fetch --no-tags origin 'refs/tags/v*:refs/tags/v*'
+
+            - name: Download artifact from trusted workflow_run
+              shell: bash
               env:
                   GH_TOKEN: ${{ github.token }}
                   RUN_ID: ${{ github.event.workflow_run.id }}
-              run: gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --dir incoming
-
-            - name: Verify artifact metadata
-              id: artifact
-              env:
-                  BASELINE_SHA: 75dc118083ad0ac017837c68df1c76ccafa5845c
-                  EXPECTED_SHA: ${{ github.event.workflow_run.head_sha }}
-                  ORIGIN_EVENT: ${{ github.event.workflow_run.event }}
               run: |
+                  gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --dir incoming
                   shopt -s nullglob
-                  artifact_dirs=(incoming/gungame-release-*)
-                  if (( ${#artifact_dirs[@]} != 1 )); then
-                      echo "Expected exactly one release artifact directory" >&2
-                      exit 65
+                  dirs=(incoming/gungame-release-*)
+                  if (( ${#dirs[@]} != 1 )); then
+                      echo "Expected exactly one release artifact directory, found ${#dirs[@]}" >&2
+                      exit 1
                   fi
-
-                  artifact_dir="${artifact_dirs[0]}"
-                  manifest="$artifact_dir/manifest.json"
-                  test -f "$manifest"
-                  commit_sha="$(jq -r '.commitSha' "$manifest")"
-                  if [[ ! "$commit_sha" =~ ^[0-9a-f]{40}$ ]]; then
-                      echo "Manifest contains an invalid commit SHA" >&2
-                      exit 65
-                  fi
-
-                  test "$artifact_dir" = "incoming/gungame-release-${commit_sha}"
-                  asset="$artifact_dir/gungame-${commit_sha}-x86_64-linux.nix-cache.tar.gz"
-                  checksum="$asset.sha256"
+                  commit_sha="$(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));if(!/^[0-9a-f]{40}$/.test(m.commitSha||""))process.exit(1);process.stdout.write(m.commitSha)' "${dirs[0]}/manifest.json")"
+                  expected_dir="incoming/gungame-release-${commit_sha}"
+                  test "${dirs[0]}" = "$expected_dir"
+                  asset="$expected_dir/gungame-${commit_sha}-x86_64-linux.nix-cache.tar.gz"
                   test -f "$asset"
-                  test -f "$checksum"
-                  test "$(jq -r '.schemaVersion' "$manifest")" = 2
-                  test "$(jq -r '.projectId' "$manifest")" = gungame
-                  test "$(jq -r '.system' "$manifest")" = x86_64-linux
-                  test "$(jq -r '.outputs | keys | sort | join(",")' "$manifest")" = backend,frontend
-                  jq -e '.outputs[] | test("^/nix/store/[0-9abcdfghijklmnpqrsvwxyz]{32}-[A-Za-z0-9+._?=-]+$")' "$manifest" >/dev/null
-
-                  if [[ "$ORIGIN_EVENT" == push ]]; then
-                      test "$commit_sha" = "$EXPECTED_SHA"
-                  fi
-
-                  git cat-file -e "${commit_sha}^{commit}"
-                  git merge-base --is-ancestor "$BASELINE_SHA" "$commit_sha"
-
-                  expected_hash="$(cut -d ' ' -f 1 "$checksum")"
-                  actual_hash="$(sha256sum "$asset" | cut -d ' ' -f 1)"
-                  test "$actual_hash" = "$expected_hash"
-
-                  archived_manifest="$(mktemp)"
-                  tar -xOzf "$asset" ./manifest.json > "$archived_manifest"
-                  cmp --silent "$manifest" "$archived_manifest"
-
-                  ref_type="$(jq -r '.refType' "$manifest")"
-                  ref_name="$(jq -r '.refName' "$manifest")"
-                  case "$ref_type" in
-                      branch)
-                          git check-ref-format --branch "$ref_name" >/dev/null
-                          ;;
-                      tag)
-                          if [[ ! "$ref_name" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-                              echo "Manifest contains an invalid release tag" >&2
-                              exit 65
-                          fi
-                          test "$(git rev-list -n 1 "refs/tags/${ref_name}")" = "$commit_sha"
-                          ;;
-                      *)
-                          echo "Manifest contains an invalid ref type" >&2
-                          exit 65
-                          ;;
-                  esac
-
+                  test -f "$asset.sha256"
                   {
-                      printf 'asset=%s\n' "$asset"
-                      printf 'checksum=%s\n' "$checksum"
-                      printf 'commit_sha=%s\n' "$commit_sha"
-                      printf 'ref_type=%s\n' "$ref_type"
-                      printf 'ref_name=%s\n' "$ref_name"
-                  } >> "$GITHUB_OUTPUT"
+                      echo "ASSET_PATH=$asset"
+                      echo "ASSET=$asset"
+                      echo "CHECKSUM=$asset.sha256"
+                      echo "EXPECTED_SHA=$commit_sha"
+                  } >> "$GITHUB_ENV"
 
-            - name: Publish complete release
+            - name: Verify manifest, checksum, ancestry, and CI status
               env:
                   GH_TOKEN: ${{ github.token }}
-                  ASSET: ${{ steps.artifact.outputs.asset }}
-                  CHECKSUM: ${{ steps.artifact.outputs.checksum }}
-                  COMMIT_SHA: ${{ steps.artifact.outputs.commit_sha }}
-                  REF_TYPE: ${{ steps.artifact.outputs.ref_type }}
-                  REF_NAME: ${{ steps.artifact.outputs.ref_name }}
-              run: bash scripts/publish_nix_release.sh
+                  WEB_REF: refs/remotes/origin/web
+                  BASELINE_SHA: 75dc118083ad0ac017837c68df1c76ccafa5845c
+              run: |
+                  node scripts/verify_release_manifest.mjs
+
+            - name: Publish verified release
+              shell: bash
+              run: |
+                  manifest_path="$(dirname "$ASSET_PATH")/manifest.json"
+                  commit_sha="$(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(m.commitSha)' "$manifest_path")"
+                  ref_type="$(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(m.refType)' "$manifest_path")"
+                  ref_name="$(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(m.refName)' "$manifest_path")"
+                  if [[ "$ref_type" == "tag" ]]; then
+                      git fetch --force --no-tags origin "refs/tags/$ref_name:refs/tags/$ref_name"
+                      test "$(git rev-list -n 1 "refs/tags/$ref_name")" = "$commit_sha"
+                  fi
+                  COMMIT_SHA="$commit_sha" REF_TYPE="$ref_type" REF_NAME="$ref_name" bash scripts/publish_nix_release.sh

@@ -1,133 +1,159 @@
-import Phaser from 'phaser';
+import type Phaser from 'phaser';
 
+import { castRay } from '../../shared/geometry.ts';
+import type { ColliderShape } from '../../shared/geometry.ts';
+
+const FLASH_KEYS = ['flash_0', 'flash_1', 'flash_2', 'flash_3'] as const;
+const SIZE = 512;
+const HALF = SIZE / 2;
+const RAY_SPREAD = 0.78;
+const CONE_SPREAD = 0.62;
+const RAYS = 25;
+const FADE_MS = 135;
+const CONE_STOPS: ReadonlyArray<readonly [number, number]> = [
+    [0, 0],
+    [0.2, 0.16],
+    [0.35, 0.58],
+    [0.5, 1],
+    [0.65, 0.58],
+    [0.8, 0.16],
+    [1, 0]
+];
+
+type FlashSlot = {
+    texture: Phaser.Textures.CanvasTexture;
+    ctx: CanvasRenderingContext2D;
+    sprite: Phaser.GameObjects.Sprite;
+    dirty: boolean;
+};
+export type OccluderProvider = (cx: number, cy: number, radius: number) => readonly ColliderShape[];
+
+/** Пул из 4 переиспользуемых вспышек дула: фиксированные текстуры и чистая геометрия лучей без физики. */
 export class FlashManager {
-    private scene: Phaser.Scene;
-    private flashId: number = 0;
+    private readonly scene: Phaser.Scene;
+    private readonly getOccluders: OccluderProvider;
+    private readonly slots: FlashSlot[] = [];
+    private counter = 0;
+    private destroyed = false;
+    private refreshScheduled = false;
+    private readonly dirtySlots: FlashSlot[] = [];
 
-    constructor(scene: Phaser.Scene) {
+    constructor(scene: Phaser.Scene, getOccluders: OccluderProvider) {
         this.scene = scene;
-        this.createTextures();
-    }
-
-    private createTextures() {
-        if (!this.scene.textures.exists('flash_radial')) {
-            const canvas = document.createElement('canvas');
-            canvas.width = 512;
-            canvas.height = 512;
-            const ctx = canvas.getContext('2d');
-            if (ctx) {
-                const gradient = ctx.createRadialGradient(256, 256, 0, 256, 256, 256);
-                gradient.addColorStop(0, 'rgba(255, 50, 50, 0.8)');
-                gradient.addColorStop(0.4, 'rgba(255, 0, 0, 0.4)');
-                gradient.addColorStop(1, 'rgba(255, 0, 0, 0)');
-                ctx.fillStyle = gradient;
-                ctx.fillRect(0, 0, 512, 512);
-            }
-            this.scene.textures.addCanvas('flash_radial', canvas);
+        this.getOccluders = getOccluders;
+        for (const key of FLASH_KEYS) {
+            if (scene.textures.exists(key)) scene.textures.remove(key);
+            const texture = scene.textures.createCanvas(key, SIZE, SIZE);
+            if (!texture) throw new Error(`Failed to create canvas texture ${key}`);
+            const sprite = scene.add
+                .sprite(0, 0, key)
+                .setOrigin(0.5, 0.5)
+                .setName('muzzleFlash')
+                .setDepth(10)
+                .setBlendMode('ADD')
+                .setVisible(false);
+            this.slots.push({ texture, ctx: texture.context, sprite, dirty: false });
         }
+        scene.events.on('shutdown', this.destroy, this);
+    }
 
-        if (!this.scene.textures.exists('flash_cone')) {
-            const canvas = document.createElement('canvas');
-            canvas.width = 512;
-            canvas.height = 512;
-            const ctx = canvas.getContext('2d');
-            if (ctx) {
-                const gradient = ctx.createRadialGradient(256, 256, 0, 256, 256, 256);
-                gradient.addColorStop(0, 'rgba(255, 200, 100, 0.9)');
-                gradient.addColorStop(0.3, 'rgba(255, 50, 0, 0.6)');
-                gradient.addColorStop(1, 'rgba(255, 0, 0, 0)');
-                ctx.fillStyle = gradient;
-                ctx.beginPath();
-                ctx.moveTo(256, 256);
-                ctx.arc(256, 256, 256, -Math.PI / 4, Math.PI / 4);
-                ctx.closePath();
-                ctx.fill();
-            }
-            this.scene.textures.addCanvas('flash_cone', canvas);
+    createShotFlash(x: number, y: number, angle: number, radius: number): void {
+        if (this.destroyed || radius <= 0) return;
+        const slot = this.slots[this.counter++ % this.slots.length];
+        const { ctx } = slot;
+        const reach = radius + 200;
+        const occluders = this.getOccluders(x, y, radius).filter((o) => {
+            const dx = o.x - x;
+            const dy = o.y - y;
+            const r = reach + (o.kind === 'box' ? Math.hypot(o.halfW, o.halfH) : o.r);
+            return dx * dx + dy * dy <= r * r;
+        });
+        const scale = HALF / radius;
+
+        ctx.save();
+        ctx.clearRect(0, 0, SIZE, SIZE);
+        ctx.beginPath();
+        ctx.moveTo(HALF, HALF);
+        for (let i = 0; i < RAYS; i++) {
+            const rayAngle = angle - RAY_SPREAD + (2 * RAY_SPREAD * i) / (RAYS - 1);
+            const hit = castRay(x, y, Math.cos(rayAngle), Math.sin(rayAngle), radius, occluders, 0);
+            ctx.lineTo(HALF + (hit.x - x) * scale, HALF + (hit.y - y) * scale);
         }
-    }
+        ctx.closePath();
+        ctx.clip();
 
-    public createExplosionFlash(x: number, y: number, radius: number) {
-        this.createFlash(x, y, radius, 'flash_radial', 0);
-    }
+        const glow = ctx.createRadialGradient(HALF, HALF, 0, HALF, HALF, HALF);
+        glow.addColorStop(0, 'rgba(255, 246, 214, 0.95)');
+        glow.addColorStop(0.2, 'rgba(255, 208, 120, 0.72)');
+        glow.addColorStop(0.42, 'rgba(255, 156, 58, 0.3)');
+        glow.addColorStop(0.62, 'rgba(255, 112, 32, 0)');
+        glow.addColorStop(1, 'rgba(255, 112, 32, 0)');
+        ctx.fillStyle = glow;
+        ctx.fillRect(0, 0, SIZE, SIZE);
+        ctx.restore();
 
-    public createShotFlash(x: number, y: number, angle: number, radius: number) {
-        const key = `flash_cone_${this.flashId++}`;
-        const canvas = document.createElement('canvas');
-        canvas.width = 512;
-        canvas.height = 512;
+        // Мягкая коническая огибающая: гасит свет до 0 задолго до границ ray-полигона (RAY_SPREAD), оставляя тени стен.
+        ctx.save();
+        ctx.globalCompositeOperation = 'destination-in';
+        const cone = ctx.createConicGradient(angle - CONE_SPREAD, HALF, HALF);
+        const coneEnd = CONE_SPREAD / Math.PI;
+        for (const [t, a] of CONE_STOPS) cone.addColorStop(t * coneEnd, `rgba(0, 0, 0, ${a})`);
+        cone.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = cone;
+        ctx.fillRect(0, 0, SIZE, SIZE);
+        ctx.restore();
 
-        const ctx = canvas.getContext('2d');
-        const source = this.scene.textures.get('flash_cone').getSourceImage() as CanvasImageSource;
-        if (ctx) {
-            const bodies = this.scene.matter.world.getAllBodies().filter((body) => {
-                const object = body.gameObject as Phaser.GameObjects.GameObject | undefined;
-                return (
-                    object?.getData('blocksVision') && !this.scene.matter.containsPoint(body as MatterJS.BodyType, x, y)
-                );
-            });
-
-            ctx.beginPath();
-            ctx.moveTo(256, 256);
-            for (let i = 0; i <= 24; i++) {
-                const rayAngle = angle - Math.PI / 4 + (Math.PI / 2) * (i / 24);
-                const endX = x + Math.cos(rayAngle) * radius;
-                const endY = y + Math.sin(rayAngle) * radius;
-                let nearest = 1;
-
-                for (const body of bodies) {
-                    const vertices = (body as MatterJS.BodyType).vertices;
-                    if (!vertices?.length) continue;
-
-                    for (let j = 0; j < vertices.length; j++) {
-                        const start = vertices[j];
-                        const end = vertices[(j + 1) % vertices.length];
-                        const rayX = endX - x;
-                        const rayY = endY - y;
-                        const edgeX = end.x - start.x;
-                        const edgeY = end.y - start.y;
-                        const denominator = rayX * edgeY - rayY * edgeX;
-                        if (denominator === 0) continue;
-
-                        const offsetX = start.x - x;
-                        const offsetY = start.y - y;
-                        const rayProgress = (offsetX * edgeY - offsetY * edgeX) / denominator;
-                        const edgeProgress = (offsetX * rayY - offsetY * rayX) / denominator;
-                        if (rayProgress >= 0 && rayProgress < nearest && edgeProgress >= 0 && edgeProgress <= 1) {
-                            nearest = rayProgress;
-                        }
-                    }
-                }
-
-                ctx.lineTo(256 + Math.cos(rayAngle) * nearest * 256, 256 + Math.sin(rayAngle) * nearest * 256);
-            }
-            ctx.closePath();
-            ctx.clip();
-            ctx.translate(256, 256);
-            ctx.rotate(angle);
-            ctx.drawImage(source, -256, -256);
-        }
-
-        this.scene.textures.addCanvas(key, canvas);
-        this.createFlash(x, y, radius, key, 0, () => this.scene.textures.remove(key));
-    }
-
-    private createFlash(x: number, y: number, radius: number, texture: string, rotation: number, cleanup?: () => void) {
-        const flash = this.scene.add
-            .image(x, y, texture)
-            .setScale((radius * 2) / 512)
-            .setRotation(rotation)
-            .setDepth(10);
-
+        this.scheduleRefresh(slot);
+        this.scene.tweens.killTweensOf(slot.sprite);
+        const baseScale = (radius * 2) / SIZE;
+        slot.sprite
+            .setPosition(x, y)
+            .setRotation(0)
+            .setScale(baseScale * 0.88)
+            .setAlpha(0.9)
+            .setVisible(true)
+            .setActive(true);
         this.scene.tweens.add({
-            targets: flash,
+            targets: slot.sprite,
             alpha: 0,
-            duration: 150,
-            ease: 'Power2',
+            scaleX: baseScale * 1.06,
+            scaleY: baseScale * 1.06,
+            duration: FADE_MS,
+            ease: 'Cubic.easeOut',
             onComplete: () => {
-                flash.destroy();
-                cleanup?.();
+                if (!this.destroyed) slot.sprite.setVisible(false).setActive(false);
             }
         });
+    }
+
+    private scheduleRefresh(slot: FlashSlot): void {
+        if (!slot.dirty) {
+            slot.dirty = true;
+            this.dirtySlots.push(slot);
+        }
+        if (!this.refreshScheduled) {
+            this.refreshScheduled = true;
+            queueMicrotask(() => {
+                this.refreshScheduled = false;
+                const dirty = this.dirtySlots.splice(0);
+                if (this.destroyed) return;
+                for (const item of dirty) {
+                    item.dirty = false;
+                    if (this.scene.textures.exists(item.texture.key)) item.texture.refresh();
+                }
+            });
+        }
+    }
+
+    destroy(): void {
+        if (this.destroyed) return;
+        this.destroyed = true;
+        this.scene.events.off('shutdown', this.destroy, this);
+        for (let i = 0; i < this.slots.length; i++) {
+            this.scene.tweens.killTweensOf(this.slots[i].sprite);
+            this.slots[i].sprite.destroy();
+            if (this.scene.textures.exists(FLASH_KEYS[i])) this.scene.textures.remove(FLASH_KEYS[i]);
+        }
+        this.slots.length = 0;
     }
 }

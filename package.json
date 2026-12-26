@@ -1,44 +1,45 @@
 {
-    "name": "web-client",
+    "name": "gungame",
     "version": "1.0.0",
-    "description": "",
-    "keywords": [],
     "license": "ISC",
-    "author": "",
     "type": "commonjs",
-    "main": "index.js",
     "scripts": {
         "build": "npm run typecheck && vite build",
-        "test:release": "node --test scripts/test_publish_release.mjs",
-        "check": "npm run test:release && npm run typecheck && npm run lintcheck && npm run format:check && npm run test:shared-ws && npm run test:server && npm run test:load",
+        "check": "npm run test:release && npm run typecheck && npm run lint && npm run format:check && npm run build && npm run check:budgets && node scripts/convert_atlas.js --check && npm run check:scripts && npm run test:unit && npm run test:integration && npm run test:load",
+        "check:budgets": "node scripts/check_budgets.mjs",
+        "check:scripts": "bash -n scripts/build_nix_release.sh && bash -n scripts/publish_nix_release.sh && bash -n scripts/reencode_assets.sh",
         "dev": "vite",
         "format": "oxfmt --write .",
         "format:check": "oxfmt --check .",
-        "lint": "oxlint --fix .",
-        "lintcheck": "oxlint --deny-warnings .",
+        "lint": "oxlint --deny-warnings .",
+        "lint:fix": "oxlint --fix .",
+        "pack:textures": "node scripts/pack_textures.mjs",
         "preview": "vite preview",
-        "server": "node server.js",
-        "test:load": "node scripts/server_load.js",
-        "test:shared-ws": "node scripts/shared_ws_smoke.js",
-        "test:server": "node scripts/server_smoke.js",
+        "server": "node server/main.ts",
+        "test:e2e": "playwright test",
+        "test:integration": "node scripts/run_node_tests.mjs tests/integration",
+        "test:load": "node scripts/run_node_tests.mjs tests/load/combat-load.test.ts && node scripts/run_node_tests.mjs tests/load/mutants.test.ts",
+        "test:release": "node scripts/run_node_tests.mjs scripts/test_publish_release.mjs scripts/test_verify_release_manifest.mjs scripts/test_build_script.mjs scripts/test_cleanup_build_releases.mjs scripts/test_run_node_tests.mjs",
+        "test:unit": "node scripts/run_node_tests.mjs tests/unit",
         "typecheck": "tsc --noEmit"
     },
     "dependencies": {
         "matter-js": "^0.20.0",
-        "phaser": "^4.2.1",
-        "simplex-noise": "^4.0.3",
-        "ws": "^8.21.3"
+        "ws": "^8.23.4"
     },
     "devDependencies": {
-        "@playwright/test": "^1.62.1",
-        "@types/ws": "^8.18.1",
-        "oxfmt": "0.65.0",
-        "oxlint": "1.80.0",
-        "typescript": "7.0.2",
-        "vite": "^8.2.1"
+        "@playwright/test": "^1.66.1",
+        "@types/matter-js": "^0.20.2",
+        "@types/node": "^26.6.12",
+        "@types/ws": "^8.18.2",
+        "oxfmt": "^0.84.0",
+        "oxlint": "1.99.0",
+        "phaser": "^4.2.1",
+        "simplex-noise": "^4.0.3",
+        "typescript": "7.1.2",
+        "vite": "^8.4.5"
     },
     "engines": {
-        "node": ">=24"
-    },
-    "packageManager": "npm@11.17.0"
+        "node": ">=26 <27"
+    }
 }

@@ -1,0 +1,257 @@
+level1.webp
+size: 2048, 2048
+format: RGBA8888
+filter: Nearest, Nearest
+repeat: none
+barrel
+  rotate: false
+  xy: 4, 4
+  size: 256, 256
+  orig: 256, 256
+  offset: 0, 0
+  index: -1
+box
+  rotate: false
+  xy: 266, 4
+  size: 256, 256
+  orig: 256, 256
+  offset: 0, 0
+  index: -1
+grass
+  rotate: false
+  xy: 528, 4
+  size: 256, 256
+  orig: 256, 256
+  offset: 0, 0
+  index: -1
+wall
+  rotate: false
+  xy: 790, 4
+  size: 256, 256
+  orig: 256, 256
+  offset: 0, 0
+  index: -1
+oilTank
+  rotate: false
+  xy: 1052, 4
+  size: 256, 256
+  orig: 256, 256
+  offset: 0, 0
+  index: -1
+bunker
+  rotate: false
+  xy: 1314, 4
+  size: 256, 256
+  orig: 256, 256
+  offset: 0, 0
+  index: -1
+thinWall
+  rotate: false
+  xy: 1576, 4
+  size: 128, 128
+  orig: 128, 128
+  offset: 0, 0
+  index: -1
+scorch
+  rotate: false
+  xy: 4, 266
+  size: 512, 512
+  orig: 512, 512
+  offset: 0, 0
+  index: -1
+ground_dirt
+  rotate: false
+  xy: 522, 266
+  size: 512, 512
+  orig: 512, 512
+  offset: 0, 0
+  index: -1
+ground_concrete
+  rotate: false
+  xy: 1040, 266
+  size: 512, 512
+  orig: 512, 512
+  offset: 0, 0
+  index: -1
+ground_grass_dark
+  rotate: false
+  xy: 4, 784
+  size: 512, 512
+  orig: 512, 512
+  offset: 0, 0
+  index: -1
+ground_asphalt
+  rotate: false
+  xy: 522, 784
+  size: 512, 512
+  orig: 512, 512
+  offset: 0, 0
+  index: -1
+decal_crack
+  rotate: false
+  xy: 1710, 4
+  size: 256, 256
+  orig: 256, 256
+  offset: 0, 0
+  index: -1
+decal_rubble
+  rotate: false
+  xy: 1558, 266
+  size: 256, 256
+  orig: 256, 256
+  offset: 0, 0
+  index: -1
+decal_tracks
+  rotate: false
+  xy: 1558, 528
+  size: 256, 256
+  orig: 256, 256
+  offset: 0, 0
+  index: -1
+wall_hazard
+  rotate: false
+  xy: 1040, 784
+  size: 256, 256
+  orig: 256, 256
+  offset: 0, 0
+  index: -1
+glow
+  rotate: false
+  xy: 1302, 790
+  size: 256, 256
+  orig: 256, 256
+  offset: 0, 0
+  index: -1
+ring
+  rotate: false
+  xy: 1564, 790
+  size: 256, 256
+  orig: 256, 256
+  offset: 0, 0
+  index: -1
+smoke
+  rotate: false
+  xy: 1820, 266
+  size: 128, 128
+  orig: 128, 128
+  offset: 0, 0
+  index: -1
+spark
+  rotate: false
+  xy: 1972, 4
+  size: 64, 64
+  orig: 64, 64
+  offset: 0, 0
+  index: -1
+shard
+  rotate: false
+  xy: 1972, 74
+  size: 32, 32
+  orig: 32, 32
+  offset: 0, 0
+  index: -1
+shell
+  rotate: false
+  xy: 2010, 74
+  size: 32, 32
+  orig: 32, 32
+  offset: 0, 0
+  index: -1
+drop
+  rotate: false
+  xy: 1972, 112
+  size: 32, 32
+  orig: 32, 32
+  offset: 0, 0
+  index: -1
+splat1
+  rotate: false
+  xy: 1040, 1046
+  size: 256, 256
+  orig: 256, 256
+  offset: 0, 0
+  index: -1
+splat2
+  rotate: false
+  xy: 1302, 1052
+  size: 256, 256
+  orig: 256, 256
+  offset: 0, 0
+  index: -1
+splat3
+  rotate: false
+  xy: 1564, 1052
+  size: 256, 256
+  orig: 256, 256
+  offset: 0, 0
+  index: -1
+puddle1
+  rotate: false
+  xy: 4, 1302
+  size: 512, 512
+  orig: 512, 512
+  offset: 0, 0
+  index: -1
+puddle2
+  rotate: false
+  xy: 522, 1302
+  size: 512, 512
+  orig: 512, 512
+  offset: 0, 0
+  index: -1
+puddle3
+  rotate: false
+  xy: 1040, 1314
+  size: 512, 512
+  orig: 512, 512
+  offset: 0, 0
+  index: -1
+ground_wear
+  rotate: false
+  xy: 1558, 1314
+  size: 256, 256
+  orig: 256, 256
+  offset: 0, 0
+  index: -1
+ground_verge
+  rotate: false
+  xy: 1558, 1576
+  size: 256, 256
+  orig: 256, 256
+  offset: 0, 0
+  index: -1
+barrel_b
+  rotate: false
+  xy: 1820, 400
+  size: 224, 224
+  orig: 224, 224
+  offset: 0, 0
+  index: -1
+barrel_c
+  rotate: false
+  xy: 1820, 1314
+  size: 224, 224
+  orig: 224, 224
+  offset: 0, 0
+  index: -1
+box_b
+  rotate: false
+  xy: 1820, 1544
+  size: 224, 224
+  orig: 224, 224
+  offset: 0, 0
+  index: -1
+box_c
+  rotate: false
+  xy: 1820, 1774
+  size: 224, 224
+  orig: 224, 224
+  offset: 0, 0
+  index: -1
+boss
+  rotate: false
+  xy: 4, 1820
+  size: 310, 224
+  orig: 310, 224
+  offset: 0, 0
+  index: -1

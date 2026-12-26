@@ -1,0 +1,49 @@
+name: GunGame preview links
+
+'on':
+    pull_request:
+        types: [opened, synchronize, reopened]
+
+permissions:
+    pull-requests: write
+
+concurrency:
+    group: preview-links-${{ github.event.pull_request.number }}
+    cancel-in-progress: false
+
+jobs:
+    links:
+        if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+        runs-on: ubuntu-latest
+        timeout-minutes: 3
+        steps:
+            - name: Update preview links
+              shell: bash
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  PR: ${{ github.event.pull_request.number }}
+              run: |
+                  set -euo pipefail
+                  preview=$(python3 - <<'PY'
+                  import hashlib, os, re
+                  branch = os.environ["GITHUB_HEAD_REF"]
+                  name = re.sub("[^a-z0-9]+", "-", branch.lower()).strip("-") or "branch"
+                  slug = name[:8].rstrip("-")
+                  digest = hashlib.sha256(branch.encode()).hexdigest()[:8]
+                  print(f"https://branch-{slug}-{digest}.gungame.obergodmar.ru/")
+                  PY
+                  )
+                  marker='<!-- gungame-preview-links -->'
+                  body="$marker
+                  **GunGame** · [Открыть превью ветки]($preview) · [Production](https://production.gungame.obergodmar.ru/)
+
+                  При первом открытии превью может потребоваться время на сборку. Для входа нужен логин и пароль."
+
+                  issues="repos/$GITHUB_REPOSITORY/issues"
+                  id=$(gh api --paginate "$issues/$PR/comments?per_page=100" |
+                      jq -sr --arg marker "$marker" '[.[][] | select(.user.login == "github-actions[bot]" and (.body | startswith($marker)))][0].id // empty')
+                  if [[ -n "$id" ]]; then
+                      gh api --silent --method PATCH "$issues/comments/$id" -f body="$body"
+                  else
+                      gh api --silent --method POST "$issues/$PR/comments" -f body="$body"
+                  fi

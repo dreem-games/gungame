@@ -1,0 +1,533 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+    BOSS_CRITICAL_HP_RATIO,
+    BOSS_CRACK_HP_RATIO,
+    BOSS_DISPLAY_HEIGHT,
+    BOSS_DISPLAY_WIDTH,
+    BOSS_ID,
+    BOSS_MUZZLE_LOCAL_X,
+    BOSS_ORIGIN_X,
+    BOSS_ORIGIN_Y,
+    BOSS_RADIUS,
+    BOSS_SPARK_DURATION_MS,
+    BOSS_SPARK_HP_RATIO,
+    BOSS_SPARK_INTERVAL_MS,
+    INTERP_DELAY_MS
+} from '../../../shared/constants.ts';
+import type { GameEvent, PlayerShotEvent, SnapshotMessage } from '../../../shared/protocol.ts';
+import { WEAPONS } from '../../../shared/weapons.ts';
+
+import { loadSrcModule } from './srcModuleLoader.ts';
+
+type BossViewModule = typeof import('../../../src/view/bossView.ts');
+const bossMod = await loadSrcModule<BossViewModule>('src/view/bossView.ts');
+
+interface MockImage {
+    texture: string;
+    frame: string;
+    name: string;
+    x: number;
+    y: number;
+    rotation: number;
+    originX: number;
+    originY: number;
+    visible: boolean;
+    alpha: number;
+    scaleX: number;
+    scaleY: number;
+    displayWidth: number;
+    displayHeight: number;
+    tint: number | null;
+    depth: number;
+    destroyed: boolean;
+    setOrigin(x: number, y: number): MockImage;
+    setDisplaySize(w: number, h: number): MockImage;
+    setScale(x: number, y?: number): MockImage;
+    setPosition(x: number, y: number): MockImage;
+    setRotation(r: number): MockImage;
+    setAlpha(a: number): MockImage;
+    setVisible(v: boolean): MockImage;
+    setBlendMode(b: string): MockImage;
+    setTexture(texture: string): MockImage;
+    setTint(t: number): MockImage;
+    clearTint(): MockImage;
+    setDepth(d: number): MockImage;
+    setName(n: string): MockImage;
+    destroy(): void;
+}
+
+function makeImage(texture: string, frame: string): MockImage {
+    const img: MockImage = {
+        texture,
+        frame,
+        name: '',
+        x: 0,
+        y: 0,
+        rotation: 0,
+        originX: 0.5,
+        originY: 0.5,
+        visible: true,
+        alpha: 1,
+        scaleX: 1,
+        scaleY: 1,
+        displayWidth: 64,
+        displayHeight: 64,
+        tint: null,
+        depth: 0,
+        destroyed: false,
+        setOrigin(x, y) {
+            img.originX = x;
+            img.originY = y;
+            return img;
+        },
+        setDisplaySize(w, h) {
+            img.displayWidth = w;
+            img.displayHeight = h;
+            return img;
+        },
+        setScale(x, y = x) {
+            img.scaleX = x;
+            img.scaleY = y;
+            return img;
+        },
+        setPosition(x, y) {
+            img.x = x;
+            img.y = y;
+            return img;
+        },
+        setRotation(r) {
+            img.rotation = r;
+            return img;
+        },
+        setAlpha(a) {
+            img.alpha = a;
+            return img;
+        },
+        setVisible(v) {
+            img.visible = v;
+            return img;
+        },
+        setBlendMode() {
+            return img;
+        },
+        setTexture(nextTexture) {
+            img.texture = nextTexture;
+            return img;
+        },
+        setTint(t) {
+            img.tint = t;
+            return img;
+        },
+        clearTint() {
+            img.tint = null;
+            return img;
+        },
+        setDepth(d) {
+            img.depth = d;
+            return img;
+        },
+        setName(n) {
+            img.name = n;
+            return img;
+        },
+        destroy() {
+            img.destroyed = true;
+        }
+    };
+    return img;
+}
+
+function makeMockScene() {
+    const images: MockImage[] = [];
+    const rects: { x: number; y: number; w: number; h: number }[] = [];
+    const graphics = {
+        clearCount: 0,
+        fillCalls: [] as number[],
+        destroyed: false,
+        clear() {
+            graphics.clearCount += 1;
+            rects.length = 0;
+            return graphics;
+        },
+        fillStyle(color: number, _alpha?: number) {
+            graphics.fillCalls.push(color);
+            return graphics;
+        },
+        fillRect(x: number, y: number, w: number, h: number) {
+            rects.push({ x, y, w, h });
+            return graphics;
+        },
+        setDepth() {
+            return graphics;
+        },
+        setName() {
+            return graphics;
+        },
+        destroy() {
+            graphics.destroyed = true;
+        }
+    };
+    const playedSounds: string[] = [];
+    const fakeCtx = {
+        lineCap: '',
+        lineJoin: '',
+        strokeStyle: '',
+        fillStyle: '',
+        lineWidth: 1,
+        beginPath() {},
+        moveTo() {},
+        lineTo() {},
+        bezierCurveTo() {},
+        closePath() {},
+        fill() {},
+        fillRect() {},
+        stroke() {},
+        createRadialGradient: () => ({ addColorStop() {} })
+    };
+    const scene = {
+        textures: {
+            exists: (key: string) => key === 'level1-objects',
+            createCanvas: () => ({ context: fakeCtx, refresh() {} })
+        },
+        add: {
+            image: (x: number, y: number, texture: string, frame: string) => {
+                const img = makeImage(texture, frame);
+                img.x = x;
+                img.y = y;
+                images.push(img);
+                return img;
+            },
+            graphics: () => graphics,
+            sprite: () => ({
+                setScale() {
+                    return this;
+                },
+                setDepth() {
+                    return this;
+                },
+                once() {
+                    return this;
+                },
+                play() {
+                    return this;
+                },
+                destroy() {}
+            })
+        },
+        sound: {
+            play: (key: string) => {
+                playedSounds.push(key);
+                return true;
+            }
+        },
+        cameras: { main: { shake() {}, worldView: { contains: () => true } } }
+    };
+    return { scene, images, graphics, rects, playedSounds };
+}
+
+function depsWithFlash(flashes: number[][]): ConstructorParameters<typeof bossMod.BossView>[1] {
+    return {
+        flashManager: {
+            createShotFlash: (x: number, y: number, angle: number) => {
+                flashes.push([x, y, angle]);
+            }
+        } as unknown as ConstructorParameters<typeof bossMod.BossView>[1]['flashManager'],
+        getHeroPos: () => ({ x: 3000, y: 3000 }),
+        getSelfId: () => 'p1'
+    };
+}
+
+test('bossDamageStage: точные пороги 60%, 40%, 20% нормализованного HP', () => {
+    assert.deepEqual(bossMod.bossDamageStage(100), { cracks: false, sparks: false, critical: false });
+    assert.equal(bossMod.bossDamageStage(BOSS_CRACK_HP_RATIO * 100 + 1).cracks, false);
+    assert.deepEqual(bossMod.bossDamageStage(BOSS_CRACK_HP_RATIO * 100), {
+        cracks: true,
+        sparks: false,
+        critical: false
+    });
+    assert.deepEqual(bossMod.bossDamageStage(BOSS_SPARK_HP_RATIO * 100), {
+        cracks: true,
+        sparks: true,
+        critical: false
+    });
+    assert.deepEqual(bossMod.bossDamageStage(BOSS_CRITICAL_HP_RATIO * 100), {
+        cracks: true,
+        sparks: true,
+        critical: true
+    });
+});
+
+test('bossHealthBarCenter: полоска HP располагается выше корпуса и длинных стволов при любом угле', () => {
+    const up = bossMod.bossHealthBarCenter(500, 1000, -Math.PI / 2);
+    assert.ok(up.y < 1000 - BOSS_MUZZLE_LOCAL_X, `ствол вверху не перекрывает полоску: ${up.y}`);
+    const right = bossMod.bossHealthBarCenter(500, 1000, 0);
+    assert.ok(right.y < 1000 - BOSS_RADIUS);
+});
+
+test('BossView: корпус, трещины, электричество, огонь/дым, HP-полоска, вспышка урона и полная очистка', () => {
+    const { scene, images, graphics, rects, playedSounds } = makeMockScene();
+    const flashes: number[][] = [];
+    const view = new bossMod.BossView(
+        scene as unknown as ConstructorParameters<typeof bossMod.BossView>[0],
+        depsWithFlash(flashes)
+    );
+
+    assert.equal(images.length, 13, '13 переиспользуемых Image создано один раз в конструкторе');
+    assert.equal(view.body.frame, 'boss');
+    assert.equal(view.body.texture, 'level1-objects');
+    assert.equal(view.body.originX, BOSS_ORIGIN_X);
+    assert.equal(view.body.originY, BOSS_ORIGIN_Y);
+    assert.equal(view.body.displayWidth, BOSS_DISPLAY_WIDTH);
+    assert.equal(view.body.displayHeight, BOSS_DISPLAY_HEIGHT);
+    assert.equal(view.body.name, 'bossBody');
+
+    // Полное здоровье: только корпус и полная красная полоска HP, повторный update не перерисовывает полоску.
+    view.update({ x: 3100, y: 3000, rotation: 0, hp: 100 }, 1000);
+    assert.equal(graphics.clearCount, 1);
+    assert.equal(rects[1].w, 152);
+    const barsBefore = graphics.clearCount;
+    view.update({ x: 3100, y: 3000, rotation: 0, hp: 100 }, 1016);
+    assert.equal(graphics.clearCount, barsBefore);
+    assert.ok(
+        images.filter((i) => i !== (view.body as unknown)).every((i) => !i.visible),
+        'эффектов повреждения нет при полном HP'
+    );
+
+    // HP 55: трещины без искр и огня.
+    view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 55 }, 1020);
+    assert.equal(view.cracks.visible, true);
+    assert.equal(view.cracks.texture, 'boss-cracks');
+    assert.ok(images.filter((i) => i.name === 'bossSpark').every((s) => !s.visible));
+
+    // HP 35: электрические разряды вспыхивают и гаснут по таймеру, частота эмиссии ограничена.
+    let sparkOnTransitions = 0;
+    let wasAnySparkOn = false;
+    for (let t = 0; t < 1000; t += 20) {
+        view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 35 }, 2000 + t);
+        const anyOn = images.filter((i) => i.name === 'bossSpark').some((s) => s.visible);
+        if (anyOn && !wasAnySparkOn) sparkOnTransitions += 1;
+        wasAnySparkOn = anyOn;
+    }
+    assert.ok(
+        sparkOnTransitions > 0 && sparkOnTransitions <= (1000 / BOSS_SPARK_INTERVAL_MS) * 2 + 2,
+        `число вспышек ${sparkOnTransitions} соответствует лимиту частоты`
+    );
+    const nextEmit = 2000 + 1200;
+    view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 35 }, nextEmit);
+    view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 35 }, nextEmit + BOSS_SPARK_DURATION_MS + 1);
+    assert.ok(
+        images.filter((i) => i.name === 'bossSpark').every((s) => !s.visible),
+        'вспышка искр короткая и гаснет'
+    );
+
+    // HP 15: трещины раскалены (текстура hot), огонь и дым видны.
+    view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 15 }, nextEmit + 200);
+    assert.equal(view.cracks.texture, 'boss-cracks-hot');
+    assert.ok(images.filter((i) => i.name === 'bossFlame').every((f) => f.visible));
+    const smokes = images.filter((i) => i.name === 'bossSmoke');
+    assert.ok(smokes.every((s) => s.visible && s.y < 3000));
+    assert.equal(rects[rects.length - 1].w, (152 * 15) / 100);
+
+    // Попадание по боссу (падение HP между снимками) даёт краткую подсветку корпуса, которая сбрасывается.
+    view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 14 }, nextEmit + 300);
+    assert.equal(view.body.tint, 0xffc0a0);
+    view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 14 }, nextEmit + 500);
+    assert.equal(view.body.tint, null, 'подсветка попадания погасла через 70 мс');
+
+    // Отложенный выстрел: не раньше INTERP_DELAY_MS, затем вспышка и звук автомата из точки события.
+    const shot: PlayerShotEvent = {
+        type: 'playerShot',
+        playerId: BOSS_ID,
+        weaponId: 'assaultRifle',
+        x: 3320,
+        y: 2950,
+        angle: 0.2
+    };
+    const baseMs = nextEmit + 600;
+    view.queueShots([shot], baseMs);
+    view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 90 }, baseMs + INTERP_DELAY_MS - 10);
+    assert.equal(flashes.length, 0, 'до истечения INTERP_DELAY_MS вспышка не показана');
+    view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 90 }, baseMs + INTERP_DELAY_MS + 1);
+    assert.equal(flashes.length, 1);
+    assert.equal(flashes[0][0], shot.x);
+    assert.equal(flashes[0][1], shot.y);
+    assert.ok(playedSounds.includes(WEAPONS.assaultRifle.sound));
+
+    // Смерть/выход из видимости/SHUTDOWN: destroy идемпотентен, удаляет все объекты и сбрасывает очередь выстрелов.
+    view.queueShots([shot], baseMs + INTERP_DELAY_MS);
+    view.destroy();
+    view.destroy();
+    assert.ok(
+        images.every((i) => i.destroyed),
+        'все 15 Image уничтожены'
+    );
+    assert.equal(graphics.destroyed, true);
+    const flashCountAtDestroy = flashes.length;
+    view.update({ x: 3100, y: 3000, rotation: 0, hp: 100 }, baseMs + 10_000);
+    assert.equal(flashes.length, flashCountAtDestroy, 'после destroy очередные выстрелы не всплывают');
+});
+
+const mkBossShot = (x: number): PlayerShotEvent => ({
+    type: 'playerShot',
+    playerId: BOSS_ID,
+    weaponId: 'assaultRifle',
+    x,
+    y: 3000,
+    angle: 0
+});
+
+test('BossView: очередь выстрелов ограничена, протухшие после фона не залпом, не больше лимита FX за кадр', () => {
+    const { scene, playedSounds } = makeMockScene();
+    const flashes: number[][] = [];
+    const view = new bossMod.BossView(
+        scene as unknown as ConstructorParameters<typeof bossMod.BossView>[0],
+        depsWithFlash(flashes)
+    );
+    const state = { x: 3100, y: 3000, rotation: 0, hp: 100 };
+
+    // Замороженное время фона (5 с без update): выстрел протух и при возврате НЕ звучит.
+    view.queueShots([mkBossShot(3320)], 10_000);
+    view.update(state, 10_000 + INTERP_DELAY_MS + 500);
+    assert.equal(flashes.length, 0, 'протухший выстрел из фоновой вкладки не проигрывается');
+    assert.equal(playedSounds.length, 0);
+
+    // Свежий выстрел в пределах окна задержки доигрывается.
+    view.queueShots([mkBossShot(3330)], 11_000);
+    view.update(state, 11_000 + INTERP_DELAY_MS + 50);
+    assert.equal(flashes.length, 1, 'свежий выстрел проигрывается');
+
+    // Залп из 40 выстрелов в очереди сжимается до лимита и не выдаёт больше 4 FX в один кадр.
+    const many = Array.from({ length: 40 }, (_, i) => mkBossShot(3400 + i));
+    view.queueShots(many, 12_000);
+    view.update(state, 12_000 + INTERP_DELAY_MS + 5);
+    assert.equal(flashes.length - 1, 4, 'за один кадр проигрывается не больше 4 выстрелов');
+    view.update(state, 12_000 + INTERP_DELAY_MS + 15);
+    assert.equal(flashes.length - 1, 4, 'остаток переполненного залпа отброшен и не звучит следующим кадром');
+
+    // В фоновой вкладке очередь не растёт бесконечно: серия из 500 выстрелов без update не приводит к 500 FX при возврате.
+    for (let k = 0; k < 10; k++) view.queueShots(many, 13_000);
+    view.update(state, 13_000 + INTERP_DELAY_MS + 10);
+    assert.ok(flashes.length - 5 <= 4, `максимум 4 FX после фоновой серии, получено ${flashes.length - 5}`);
+
+    view.destroy();
+});
+
+test('GameScene.handleSnapshot: выстрелы босса идут в BossView отложенно, взрыв сразу, human-карты не пачкаются', async () => {
+    const mod = await loadSrcModule<typeof import('../../../src/scenes/GameScene.ts')>('src/scenes/GameScene.ts');
+    const queued: { events: PlayerShotEvent[]; nowMs: number }[] = [];
+    const humanFlashes: number[][] = [];
+    const bossViewStub = {
+        queueShots(events: readonly PlayerShotEvent[], nowMs: number) {
+            queued.push({ events: [...events], nowMs });
+        }
+    };
+    const self = {
+        id: 'p1',
+        x: 3000,
+        y: 3000,
+        vx: 0,
+        vy: 0,
+        rotation: 0,
+        hp: 100,
+        isDead: false,
+        teleportSeq: 0,
+        stamina: 100,
+        weaponId: 'rifle' as const,
+        ammo: 5,
+        reloadRemainingMs: 0,
+        switchRemainingMs: 0,
+        respawnRemainingMs: 0,
+        grenadeAmmo: 2
+    };
+    const events: GameEvent[] = [
+        { type: 'playerShot', playerId: BOSS_ID, weaponId: 'assaultRifle', x: 3200, y: 3000, angle: 0.1 },
+        { type: 'playerShot', playerId: 'p2', weaponId: 'rifle', x: 2900, y: 3000, angle: Math.PI },
+        { type: 'explosion', id: BOSS_ID, kind: 'barrel', x: 3300, y: 3000, radius: 500 }
+    ];
+    const msg: SnapshotMessage = {
+        v: 3,
+        type: 'snapshot',
+        baseline: false,
+        tick: 5,
+        serverTimeMs: 5000,
+        self,
+        players: [],
+        objects: [],
+        removedPlayers: [BOSS_ID],
+        removedObjects: [],
+        events
+    };
+
+    const handledImmediate: GameEvent[][] = [];
+    const scene = Object.assign(Object.create(mod.GameScene.prototype), {
+        network: {
+            objects: new Map(),
+            self,
+            playerId: 'p1',
+            connectionState: 'connected',
+            getSnapshotServerAgeMs: () => 10,
+            getSnapshotAgeMs: () => 10,
+            isReady: () => true
+        },
+        localHero: {
+            snapTo() {},
+            applyServerState() {},
+            flashDamage() {},
+            predictor: { visual: () => ({ x: 3000, y: 3000 }) }
+        },
+        inputManager: { syncWeaponId() {} },
+        game: { events: { emit() {} } },
+        flashManager: {
+            createShotFlash: (x: number, y: number) => humanFlashes.push([x, y])
+        },
+        add: {
+            sprite: () => ({
+                setScale() {
+                    return this;
+                },
+                setDepth() {
+                    return this;
+                },
+                once() {
+                    return this;
+                },
+                play() {
+                    return this;
+                },
+                destroy() {}
+            })
+        },
+        cameras: { main: { shake() {}, worldView: { contains: () => true } } },
+        effects: {
+            handleEvents: (evs: readonly GameEvent[]) => handledImmediate.push([...evs])
+        },
+        sound: { play() {}, removeByKey() {} },
+        time: { now: 777 },
+        lastDamageSoundAtMs: Number.NEGATIVE_INFINITY,
+        lastPlayerId: 'p1',
+        lastAmmoKey: '',
+        lastOverlay: { text: '', visible: false },
+        recoilByPlayer: new Map(),
+        remoteWeaponIds: new Map(),
+        deathSoundState: null,
+        bossView: bossViewStub
+    });
+
+    (scene as unknown as { handleSnapshot(msg: SnapshotMessage): void }).handleSnapshot(msg);
+
+    assert.equal(queued.length, 1);
+    assert.equal(queued[0].events.length, 1);
+    assert.equal(queued[0].events[0].playerId, BOSS_ID);
+    assert.ok(Number.isFinite(queued[0].nowMs) && Math.abs(queued[0].nowMs - performance.now()) < 2000);
+    assert.deepEqual(scene.recoilByPlayer.get('p2'), 1);
+    assert.equal(scene.recoilByPlayer.has(BOSS_ID), false);
+    assert.equal(scene.remoteWeaponIds.has(BOSS_ID), false);
+    // Немедленно проигрались человеческий выстрел и взрыв (2 вспышки/спрайта), без мгновенной вспышки босса.
+    assert.equal(humanFlashes.length, 1);
+    assert.equal(humanFlashes[0][0], 2900);
+    assert.equal(handledImmediate.length, 1);
+    assert.equal(handledImmediate[0].length, 2);
+    assert.ok(handledImmediate[0].some((e) => e.type === 'explosion' && e.id === BOSS_ID));
+});

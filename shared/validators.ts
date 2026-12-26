@@ -1,0 +1,384 @@
+import { GRENADE_AMMO_COUNT, MAX_OBJECTS_PER_SNAPSHOT, WORLD_SIZE } from './constants.ts';
+import { canonicalAngle, normalizeMove } from './movement.ts';
+import {
+    PROTOCOL_VERSION,
+    type ClientCommand,
+    type GameEvent,
+    type ObjectState,
+    type ObjectType,
+    type PlayerState,
+    type SelfState,
+    type ServerMessage
+} from './protocol.ts';
+import { WEAPONS, isWeaponId, type WeaponId } from './weapons.ts';
+
+export const MAX_PLAYERS_PER_SNAPSHOT = 128;
+export const MAX_REMOVED_PER_SNAPSHOT = 2048;
+export const MAX_EVENTS_PER_SNAPSHOT = 256;
+
+export type ClientParseResult =
+    | { ok: true; command: ClientCommand }
+    | { ok: false; reason: 'invalid' | 'unsupported-version' };
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+    return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function isFiniteNumber(v: unknown): v is number {
+    return typeof v === 'number' && Number.isFinite(v);
+}
+
+function isNonNegFinite(v: unknown): v is number {
+    return isFiniteNumber(v) && v >= 0;
+}
+
+// Границы шире любых серверных значений (карта 6144, пули ≤3600 px/s, дэш 3000, взрыв 500), но отсекают мусор.
+const MIN_COORD = -1_024;
+const MAX_COORD = WORLD_SIZE + 1_024;
+const MAX_ABS_SPEED = 20_000;
+const MAX_ABS_ROTATION = 100_000;
+const MAX_RADIUS = 2_000;
+
+function isCoord(v: unknown): v is number {
+    return isFiniteNumber(v) && v >= MIN_COORD && v <= MAX_COORD;
+}
+
+function isSpeed(v: unknown): v is number {
+    return isFiniteNumber(v) && Math.abs(v) <= MAX_ABS_SPEED;
+}
+
+function isRotation(v: unknown): v is number {
+    return isFiniteNumber(v) && Math.abs(v) <= MAX_ABS_ROTATION;
+}
+
+function isIdString(v: unknown): v is string {
+    return typeof v === 'string' && v.length >= 1 && v.length <= 64;
+}
+
+function isTokenString(v: unknown): v is string {
+    return typeof v === 'string' && v.length >= 1 && v.length <= 64 && /^[A-Za-z0-9_-]+$/.test(v);
+}
+
+const KNOWN_CLIENT_TYPES = new Set([
+    'hello',
+    'input',
+    'reload',
+    'switchWeapon',
+    'respawn',
+    'grenadeStart',
+    'grenadeEnd'
+]);
+
+export function parseClientCommand(raw: unknown): ClientParseResult {
+    if (!isRecord(raw) || typeof raw.type !== 'string') return { ok: false, reason: 'invalid' };
+    if (!KNOWN_CLIENT_TYPES.has(raw.type)) return { ok: false, reason: 'invalid' };
+    if (raw.v !== PROTOCOL_VERSION || !Number.isInteger(raw.v)) return { ok: false, reason: 'unsupported-version' };
+
+    switch (raw.type) {
+        case 'hello': {
+            if (raw.sessionToken !== undefined && !isTokenString(raw.sessionToken)) {
+                return { ok: false, reason: 'invalid' };
+            }
+            return {
+                ok: true,
+                command:
+                    raw.sessionToken === undefined
+                        ? { type: 'hello' }
+                        : { type: 'hello', sessionToken: raw.sessionToken }
+            };
+        }
+        case 'input': {
+            if (
+                !Number.isSafeInteger(raw.seq) ||
+                (raw.seq as number) < 0 ||
+                !isFiniteNumber(raw.moveX) ||
+                !isFiniteNumber(raw.moveY) ||
+                !isFiniteNumber(raw.aimAngle) ||
+                Math.abs(raw.aimAngle) > 100_000 ||
+                typeof raw.running !== 'boolean' ||
+                typeof raw.trigger !== 'boolean' ||
+                typeof raw.dash !== 'boolean' ||
+                (raw.viewRadius !== undefined && !isFiniteNumber(raw.viewRadius))
+            ) {
+                return { ok: false, reason: 'invalid' };
+            }
+            const move = normalizeMove(raw.moveX, raw.moveY);
+            const aimAngle = canonicalAngle(raw.aimAngle);
+            const command: ClientCommand =
+                raw.viewRadius === undefined
+                    ? {
+                          type: 'input',
+                          seq: raw.seq as number,
+                          moveX: move.x,
+                          moveY: move.y,
+                          aimAngle,
+                          running: raw.running,
+                          trigger: raw.trigger,
+                          dash: raw.dash
+                      }
+                    : {
+                          type: 'input',
+                          seq: raw.seq as number,
+                          moveX: move.x,
+                          moveY: move.y,
+                          aimAngle,
+                          running: raw.running,
+                          trigger: raw.trigger,
+                          dash: raw.dash,
+                          viewRadius: raw.viewRadius as number
+                      };
+            return { ok: true, command };
+        }
+        case 'reload':
+            return { ok: true, command: { type: 'reload' } };
+        case 'switchWeapon':
+            return isWeaponId(raw.weaponId)
+                ? { ok: true, command: { type: 'switchWeapon', weaponId: raw.weaponId } }
+                : { ok: false, reason: 'invalid' };
+        case 'respawn':
+            return { ok: true, command: { type: 'respawn' } };
+        case 'grenadeStart':
+            return { ok: true, command: { type: 'grenadeStart' } };
+        case 'grenadeEnd':
+            return { ok: true, command: { type: 'grenadeEnd' } };
+        default:
+            return { ok: false, reason: 'invalid' };
+    }
+}
+
+export function parseClientMessage(raw: unknown): ClientCommand | null {
+    const result = parseClientCommand(raw);
+    return result.ok ? result.command : null;
+}
+
+function isPlayerShape(v: Record<string, unknown>): boolean {
+    return (
+        isIdString(v.id) &&
+        isCoord(v.x) &&
+        isCoord(v.y) &&
+        isSpeed(v.vx) &&
+        isSpeed(v.vy) &&
+        isRotation(v.rotation) &&
+        isFiniteNumber(v.hp) &&
+        v.hp >= 0 &&
+        v.hp <= 100 &&
+        typeof v.isDead === 'boolean' &&
+        Number.isSafeInteger(v.teleportSeq) &&
+        (v.teleportSeq as number) >= 0
+    );
+}
+
+function toPlayerState(v: Record<string, unknown>): PlayerState {
+    return {
+        id: v.id as string,
+        x: v.x as number,
+        y: v.y as number,
+        vx: v.vx as number,
+        vy: v.vy as number,
+        rotation: v.rotation as number,
+        hp: v.hp as number,
+        isDead: v.isDead as boolean,
+        teleportSeq: v.teleportSeq as number
+    };
+}
+
+function parsePlayerState(v: unknown): PlayerState | null {
+    if (!isRecord(v) || !isPlayerShape(v)) return null;
+    return toPlayerState(v);
+}
+
+function parseSelfState(v: unknown): SelfState | null {
+    if (!isRecord(v) || !isPlayerShape(v) || !isWeaponId(v.weaponId)) return null;
+    const spec = WEAPONS[v.weaponId as WeaponId];
+    if (
+        !isFiniteNumber(v.stamina) ||
+        v.stamina < 0 ||
+        v.stamina > 100 ||
+        !Number.isSafeInteger(v.ammo) ||
+        (v.ammo as number) < 0 ||
+        (v.ammo as number) > spec.maxAmmo ||
+        !isNonNegFinite(v.reloadRemainingMs) ||
+        !isNonNegFinite(v.switchRemainingMs) ||
+        !isNonNegFinite(v.respawnRemainingMs) ||
+        !Number.isSafeInteger(v.grenadeAmmo) ||
+        (v.grenadeAmmo as number) < 0 ||
+        (v.grenadeAmmo as number) > GRENADE_AMMO_COUNT
+    ) {
+        return null;
+    }
+    return {
+        ...toPlayerState(v),
+        stamina: v.stamina,
+        weaponId: v.weaponId as WeaponId,
+        ammo: v.ammo as number,
+        reloadRemainingMs: v.reloadRemainingMs,
+        switchRemainingMs: v.switchRemainingMs,
+        respawnRemainingMs: v.respawnRemainingMs,
+        grenadeAmmo: v.grenadeAmmo as number
+    };
+}
+
+const OBJECT_TYPES = new Set<string>([
+    'box',
+    'bunker',
+    'barrel',
+    'oilTank',
+    'thinWall',
+    'projectile',
+    'oilPuddle',
+    'scorch',
+    'grenade'
+]);
+
+function parseObjectState(v: unknown): ObjectState | null {
+    if (
+        !isRecord(v) ||
+        !isIdString(v.id) ||
+        typeof v.type !== 'string' ||
+        !OBJECT_TYPES.has(v.type) ||
+        !isCoord(v.x) ||
+        !isCoord(v.y) ||
+        !isSpeed(v.vx) ||
+        !isSpeed(v.vy) ||
+        !isRotation(v.rotation)
+    ) {
+        return null;
+    }
+    if (v.radius !== undefined && (!isFiniteNumber(v.radius) || v.radius <= 0 || v.radius > MAX_RADIUS)) return null;
+    if ((v.type === 'oilPuddle' || v.type === 'scorch') && v.radius === undefined) return null;
+    const base: ObjectState = {
+        id: v.id,
+        type: v.type as ObjectType,
+        x: v.x,
+        y: v.y,
+        vx: v.vx,
+        vy: v.vy,
+        rotation: v.rotation
+    };
+    if (v.radius !== undefined) base.radius = v.radius;
+    return base;
+}
+
+function parseGameEvent(v: unknown): GameEvent | null {
+    if (!isRecord(v) || typeof v.type !== 'string') return null;
+    if (v.type === 'playerShot') {
+        if (
+            !isIdString(v.playerId) ||
+            !isWeaponId(v.weaponId) ||
+            !isCoord(v.x) ||
+            !isCoord(v.y) ||
+            !isRotation(v.angle)
+        ) {
+            return null;
+        }
+        return { type: 'playerShot', playerId: v.playerId, weaponId: v.weaponId, x: v.x, y: v.y, angle: v.angle };
+    }
+    if (v.type === 'playerDamaged') {
+        if (!isIdString(v.id) || !isNonNegFinite(v.damage) || !isCoord(v.x) || !isCoord(v.y)) return null;
+        return { type: 'playerDamaged', id: v.id, damage: v.damage, x: v.x, y: v.y };
+    }
+    if (v.type === 'explosion') {
+        if (
+            !isIdString(v.id) ||
+            (v.kind !== 'barrel' && v.kind !== 'oilTank' && v.kind !== 'grenade') ||
+            !isCoord(v.x) ||
+            !isCoord(v.y) ||
+            !isFiniteNumber(v.radius) ||
+            v.radius <= 0 ||
+            v.radius > MAX_RADIUS
+        ) {
+            return null;
+        }
+        return { type: 'explosion', id: v.id, kind: v.kind, x: v.x, y: v.y, radius: v.radius };
+    }
+    return null;
+}
+
+function parseStringArray(raw: unknown, maxLen: number): string[] | null {
+    if (!Array.isArray(raw) || raw.length > maxLen) return null;
+    const out: string[] = [];
+    for (const item of raw) {
+        if (!isIdString(item)) return null;
+        out.push(item);
+    }
+    return out;
+}
+
+function parseServerMessageInner(v: unknown): ServerMessage | null {
+    if (!isRecord(v) || v.v !== PROTOCOL_VERSION || typeof v.type !== 'string') return null;
+
+    if (v.type === 'welcome') {
+        if (!isIdString(v.id) || !isTokenString(v.sessionToken)) return null;
+        return { v: PROTOCOL_VERSION, type: 'welcome', id: v.id, sessionToken: v.sessionToken };
+    }
+
+    if (v.type !== 'snapshot') return null;
+    if (
+        typeof v.baseline !== 'boolean' ||
+        !Number.isSafeInteger(v.tick) ||
+        (v.tick as number) < 0 ||
+        !isNonNegFinite(v.serverTimeMs) ||
+        !Array.isArray(v.players) ||
+        v.players.length > MAX_PLAYERS_PER_SNAPSHOT ||
+        !Array.isArray(v.objects) ||
+        v.objects.length > MAX_OBJECTS_PER_SNAPSHOT ||
+        !Array.isArray(v.events) ||
+        v.events.length > MAX_EVENTS_PER_SNAPSHOT
+    ) {
+        return null;
+    }
+
+    const self = parseSelfState(v.self);
+    if (!self) return null;
+
+    const players: PlayerState[] = [];
+    for (const p of v.players) {
+        const parsed = parsePlayerState(p);
+        if (!parsed) return null;
+        players.push(parsed);
+    }
+
+    const objects: ObjectState[] = [];
+    for (const o of v.objects) {
+        const parsed = parseObjectState(o);
+        if (!parsed) return null;
+        objects.push(parsed);
+    }
+
+    const removedPlayers = parseStringArray(v.removedPlayers, MAX_REMOVED_PER_SNAPSHOT);
+    const removedObjects = parseStringArray(v.removedObjects, MAX_REMOVED_PER_SNAPSHOT);
+    if (!removedPlayers || !removedObjects) return null;
+
+    const events: GameEvent[] = [];
+    for (const ev of v.events) {
+        const parsed = parseGameEvent(ev);
+        if (!parsed) return null;
+        events.push(parsed);
+    }
+
+    return {
+        v: PROTOCOL_VERSION,
+        type: 'snapshot',
+        baseline: v.baseline,
+        tick: v.tick as number,
+        serverTimeMs: v.serverTimeMs,
+        self,
+        players,
+        objects,
+        removedPlayers,
+        removedObjects,
+        events
+    };
+}
+
+export function parseServerMessage(v: unknown): ServerMessage | null {
+    try {
+        return parseServerMessageInner(v);
+    } catch {
+        return null;
+    }
+}
+
+export function isServerMessage(v: unknown): v is ServerMessage {
+    return parseServerMessage(v) !== null;
+}

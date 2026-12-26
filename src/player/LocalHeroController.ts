@@ -1,0 +1,163 @@
+import Phaser from 'phaser';
+
+import { laserEndpoint, muzzleIgnoreIds, muzzlePosition } from '../../shared/geometry.ts';
+import type { ColliderShape } from '../../shared/geometry.ts';
+import type { SelfState } from '../../shared/protocol.ts';
+import { START_WEAPON } from '../../shared/weapons.ts';
+import type { WeaponId } from '../../shared/weapons.ts';
+import { DEPTHS } from '../view/depths.ts';
+
+import { HERO_ORIGIN } from './heroFrame.ts';
+import { createHeroLegSprites } from './heroLegs.ts';
+import { LocalHeroPredictor } from './predictor.ts';
+import { applyRigPose, IDLE_RIG_POSE } from './rigAnim.ts';
+import type { RigPose } from './rigAnim.ts';
+
+export type LocalRigFrameOptions = {
+    deadVariant?: number;
+    skinVariant?: number;
+    weaponId?: WeaponId;
+    rigPose?: Readonly<RigPose>;
+};
+
+export class LocalHeroController {
+    readonly sprite: Phaser.GameObjects.Sprite;
+    readonly weaponSprite: Phaser.GameObjects.Sprite;
+    readonly armU: Phaser.GameObjects.Sprite;
+    readonly armB: Phaser.GameObjects.Sprite;
+    readonly gloves: Phaser.GameObjects.Sprite;
+    readonly legL: Phaser.GameObjects.Sprite;
+    readonly legR: Phaser.GameObjects.Sprite;
+    readonly laser: Phaser.GameObjects.Graphics;
+    readonly predictor = new LocalHeroPredictor();
+    damageFlashCount = 0;
+
+    private readonly scene: Phaser.Scene;
+    private damageTimer: Phaser.Time.TimerEvent | null = null;
+    private destroyed = false;
+
+    constructor(scene: Phaser.Scene, x: number, y: number) {
+        this.scene = scene;
+        this.sprite = scene.add
+            .sprite(x, y, 'hero', 'hero')
+            .setDepth(DEPTHS.heroAndProjectile)
+            .setName('localHero')
+            .setOrigin(HERO_ORIGIN.x, HERO_ORIGIN.y);
+        this.weaponSprite = scene.add
+            .sprite(x, y, 'hero', 'weapon_rifle')
+            .setDepth(DEPTHS.heroWeapon)
+            .setName('heroWeapon')
+            .setOrigin(HERO_ORIGIN.x, HERO_ORIGIN.y);
+        this.armU = scene.add.sprite(x, y, 'hero', 'hero_arm_u').setDepth(DEPTHS.heroArm).setName('heroArm');
+        this.armB = scene.add.sprite(x, y, 'hero', 'hero_arm_b').setDepth(DEPTHS.heroArm).setName('heroArm');
+        this.gloves = scene.add
+            .sprite(x, y, 'hero', 'hero_gloves')
+            .setDepth(DEPTHS.heroGlove)
+            .setName('heroGloves')
+            .setOrigin(HERO_ORIGIN.x, HERO_ORIGIN.y);
+        const [legL, legR] = createHeroLegSprites(scene, x, y, 'localHeroLeg');
+        this.legL = legL;
+        this.legR = legR;
+        this.predictor.snapTo(x, y);
+        this.laser = scene.add.graphics().setDepth(DEPTHS.laser);
+        scene.events.once(Phaser.Scenes.Events.SHUTDOWN, this.destroy, this);
+    }
+
+    private pendingServer: { self: SelfState; ageMs: number } | null = null;
+
+    applyServerState(self: SelfState, ageMs: number): void {
+        this.pendingServer = { self, ageMs };
+    }
+    applyPendingReconcile(): void {
+        if (!this.pendingServer) return;
+        const p = this.pendingServer;
+        this.pendingServer = null;
+        if (p.self.isDead) {
+            this.predictor.snapTo(p.self.x, p.self.y);
+            return;
+        }
+        this.predictor.reconcile(p.self, p.ageMs);
+        if (this.predictor.renderOffset.x === 0 && this.predictor.renderOffset.y === 0) return;
+        const lead = Math.min(100, p.ageMs + 20) / 1000;
+        this.predictor.simPos.x += (p.self.x + p.self.vx * lead - this.predictor.simPos.x) * 0.4;
+        this.predictor.simPos.y += (p.self.y + p.self.vy * lead - this.predictor.simPos.y) * 0.4;
+    }
+
+    snapTo(x: number, y: number): void {
+        this.predictor.snapTo(x, y);
+    }
+
+    flashDamage(): void {
+        if (this.destroyed) return;
+        this.damageFlashCount += 1;
+        for (const part of [this.sprite, this.armU, this.armB, this.gloves]) if (part.visible) part.setTint(0xff3333);
+        this.damageTimer?.remove(false);
+        this.damageTimer = this.scene.time.delayedCall(90, () => {
+            if (this.destroyed) return;
+            for (const part of [this.sprite, this.armU, this.armB, this.gloves]) if (part.active) part.clearTint();
+        });
+    }
+
+    updateVisual(
+        enabled: boolean,
+        isDead: boolean,
+        colliders: readonly ColliderShape[],
+        showLaser: boolean,
+        deadRotation?: number,
+        frameOpts: LocalRigFrameOptions = {}
+    ): number {
+        const pos = this.predictor.visual();
+        const angle =
+            isDead && deadRotation !== undefined && Number.isFinite(deadRotation)
+                ? deadRotation
+                : this.predictor.renderAngle;
+        const pose = frameOpts.rigPose ?? IDLE_RIG_POSE;
+        applyRigPose(
+            {
+                base: this.sprite,
+                weapon: this.weaponSprite,
+                armU: this.armU,
+                armB: this.armB,
+                gloves: this.gloves,
+                legL: this.legL,
+                legR: this.legR
+            },
+            {
+                x: pos.x,
+                y: pos.y,
+                angle,
+                isDead,
+                deadVariant: frameOpts.deadVariant,
+                skinVariant: frameOpts.skinVariant ?? 0,
+                weaponId: frameOpts.weaponId ?? START_WEAPON,
+                pose
+            }
+        );
+
+        this.laser.clear();
+        if (!enabled || isDead || !showLaser || !pose.laserVisible) {
+            this.laser.setVisible(false);
+            return angle;
+        }
+        const m = muzzlePosition(pos.x, pos.y, this.predictor.renderAngle);
+        const end = laserEndpoint(m.x, m.y, this.predictor.renderAngle, 2400, colliders, muzzleIgnoreIds(m, colliders));
+        this.laser.lineStyle(2, 0xff4444, 0.45).beginPath().moveTo(m.x, m.y).lineTo(end.x, end.y).strokePath();
+        this.laser.setVisible(true);
+        return angle;
+    }
+
+    destroy(): void {
+        if (this.destroyed) return;
+        this.destroyed = true;
+        this.damageTimer?.remove(false);
+        this.damageTimer = null;
+        if (this.laser.active) this.laser.destroy();
+        if (this.sprite.active) this.sprite.destroy();
+        if (this.weaponSprite.active) this.weaponSprite.destroy();
+        if (this.armU.active) this.armU.destroy();
+        if (this.armB.active) this.armB.destroy();
+        if (this.gloves.active) this.gloves.destroy();
+        if (this.legL.active) this.legL.destroy();
+        if (this.legR.active) this.legR.destroy();
+    }
+}
