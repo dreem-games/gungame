@@ -129,6 +129,14 @@ server {
         proxy_read_timeout 75s;
     }
 
+    location = /index.html {
+        add_header Cache-Control "no-cache" always;
+    }
+
+    location = /version.json {
+        add_header Cache-Control "no-store" always;
+    }
+
     location / {
         try_files $uri $uri/ /index.html;
     }
@@ -141,6 +149,10 @@ server {
 - `proxy_http_version 1.1`, `Upgrade $http_upgrade` и `Connection "upgrade"` обязательны для WebSocket handshake.
 - Сервер рассылает протокольный `ping` всем подключённым сокетам каждые **30 с** (`HEARTBEAT_INTERVAL_MS` = 30000 мс), а браузеры и `ws` отвечают `pong` автоматически. Этого достаточно, чтобы соединение не простаивало: `proxy_read_timeout` ставится **больше интервала ping** — `75s` даёт двукратный запас (стандартные `65s` тоже больше 30 с).
 - Basic Auth на уровне Nginx (если включён) не заменяет проверку `Origin` и не мешает ей: браузер при handshake всё равно присылает домен страницы в `Origin`.
+- **Зачем `Cache-Control: no-cache` для `/index.html`.** Статика релиза лежит в Nix store, где `mtime` всех файлов — `01.01.1970`: без `Cache-Control` браузер включает эвристический кэш (~10% от возраста файла, т.е. годами) и держит старый HTML даже по той же ссылке. `no-cache` не запрещает хранить HTML в кэше, но заставляет ревалидировать его по ETag при каждом заходе: если файл не менялся, сервер отвечает `304` без передачи тела, а JS/CSS/текстуры продолжают браться из `assets/` по своим контентным хешам. Оба `location` (`location /` делает внутренний редирект в `/index.html` через `try_files`/`index`, и прямой запрос `/` тоже попадает в `location = /index.html`) задают этот заголовок; они же добавлены и в `devenv.nix`. На боевом внешнем деплой-контроллере (его Nginx живёт вне репозитория — см. [контракт внешнего деплой-контроллера](../agents/deployment.md), статика в `<outputs.frontend>/share/gungame/`) владельцу нужно продублировать эти два `location` вручную: сам репозиторий внешний Nginx не перенастраивает.
+- **`version.json` и автоперезагрузка клиента.** При `vite build` плагин `buildVersionPlugin` (`vite.config.mts`) кладёт в `dist/version.json` JSON `{"build": "..."}` с тем же значением `assetVersion`, которое вшито в бандл через `import.meta.env.VITE_ASSET_VERSION`; в `vite dev` тот же путь отдаёт middleware с `Content-Type: application/json; charset=utf-8` и `Cache-Control: no-store` (поэтому проверка работает и в dev, и на `vite preview`, и на любом статическом хостинге без backend-маршрута). Контроллер `src/core/autoReload.ts` (`AutoReloader`) запускается один раз на всю жизнь страницы в `src/main.ts` и работает на любой стадии (подключение, бой, оверлей `version-mismatch`, обрыв связи): опрашивает `/version.json` с `fetch(..., { cache: 'no-store' })` каждые 30 с (первая проверка через 10 с) и при возвращении на вкладку (`visibilitychange` на `document` при `document.visibilityState === 'visible'`, подписка в `main.ts` с отпиской в `import.meta.hot.dispose` вместе с `reloader.stop()`; внешние проверки ограничены зазором 5 с и защитой от параллельных fetch), а при `network.connectionState === 'version-mismatch'` проверяет условие каждые 3 с. Если полученный `build` отличается от текущего — делает обычный `location.reload()`; в оверлее `version-mismatch` ручное обновление остаётся запасным вариантом.
+- **Антицикл перезагрузок.** Перед каждым `location.reload()` в `sessionStorage` под ключом `gungame.autoReload` синхронно (до перезагрузки) записывается `{ targetBuild, attempts, lastAtMs }` с wall-clock меткой `Date.now()`. Между любыми двумя авто-перезагрузками выдерживается минимум **20 с** (даже при переводе системных часов назад), а на один и тот же `targetBuild` (включая фиксированный `'protocol-mismatch'`) выполняется не более **3 попыток**. Поэтому при rolling-деплое, когда статика и сервер обновляются не одновременно, вкладка не уходит в вечный цикл и не перезагружается после каждого ответа `4002`, а выход нового релиза (`targetBuild` изменился) снова получает свежий счётчик после общего 20-секундного зазора.
+- **Перезагрузка не создаёт нового игрока.** `sessionToken` хранится в `sessionStorage`, переживает `location.reload()` и остаётся в той же вкладке. Сервер держит отключённую сессию в grace-период **15 с** (`sessionGraceMs`), перезагрузка страницы занимает около 1–2 с, поэтому `hello` с прежним `sessionToken` попадает в resume: игрок возвращается с тем же `playerId` и прежней позицией/состоянием (токен сессии при resume сервер штатно ротирует и присылает новый в `welcome`). Новый игрок появляется только в другой вкладке с собственным `sessionStorage`.
 
 ### Статический хостинг без `/ws`
 
