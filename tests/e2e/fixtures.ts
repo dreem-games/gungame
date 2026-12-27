@@ -459,6 +459,8 @@ export async function moveToward(page: Page, tx: number, ty: number, stopDist = 
                 }
                 const now = Date.now();
                 if (now < sidestepUntil) {
+                    // После бокового обхода даём герою окно прямого движения к цели, иначе неудачный обход сразу запускает следующий.
+                    lastProgressAt = sidestepUntil;
                     await applyHeldKeys(page, held, directionKeys(sidestepDir.x, sidestepDir.y, 0.2));
                 } else {
                     if (now - lastProgressAt > 850) {
