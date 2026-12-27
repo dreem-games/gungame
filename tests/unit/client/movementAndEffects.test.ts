@@ -4,7 +4,9 @@ import test from 'node:test';
 import type Phaser from 'phaser';
 
 import type { GameEvent, PlayerState, SelfState } from '../../../shared/protocol.ts';
+import { WEAPONS } from '../../../shared/weapons.ts';
 import type { HudProgressPayload, HudWeaponPayload } from '../../../src/core/events.ts';
+import type { FlashManager } from '../../../src/core/FlashManager.ts';
 import type { ReloadSoundState } from '../../../src/view/effects.ts';
 
 import { loadSrcModule } from './srcModuleLoader.ts';
@@ -427,4 +429,141 @@ test('events.ts: HUD-события эмитятся по типизирован
     assert.deepEqual(namesSeen, names);
     assert.equal(emitted.length, 8);
     assert.equal(emitted[0].name, events.HUD_EVENTS.hudWeapon);
+});
+
+function feedbackShot(x: number, y: number, weaponId: 'rifle' | 'assaultRifle' = 'rifle'): GameEvent {
+    return { type: 'playerShot', playerId: 'enemy', weaponId, x, y, angle: 0 };
+}
+
+function feedbackExplosion(id: string, x: number, y: number, radius: number): GameEvent {
+    return { type: 'explosion', id, kind: 'barrel', x, y, radius };
+}
+
+function makeFeedbackScene(worldView?: unknown, omitCameras = false) {
+    const flashes: number[][] = [];
+    const sprites: number[][] = [];
+    const sounds: string[] = [];
+    const shakes: number[][] = [];
+    const mainCam: Record<string, unknown> = {
+        shake: (...args: number[]) => {
+            shakes.push(args);
+        }
+    };
+    if (worldView !== undefined) mainCam.worldView = worldView;
+    const scene = {
+        cameras: omitCameras ? undefined : { main: mainCam },
+        sound: {
+            play: (key: string) => {
+                sounds.push(key);
+                return true;
+            }
+        },
+        add: {
+            sprite: (x: number, y: number) => {
+                sprites.push([x, y]);
+                const s = {
+                    setScale: () => s,
+                    setDepth: () => s,
+                    once: () => s,
+                    play: () => s,
+                    destroy: () => {}
+                };
+                return s;
+            }
+        }
+    } as unknown as Phaser.Scene;
+    const flashManager = {
+        createShotFlash: (x: number, y: number) => {
+            flashes.push([x, y]);
+        }
+    } as unknown as FlashManager;
+    return { scene, flashManager, flashes, sprites, sounds, shakes };
+}
+
+test('playServerEventsFeedback: внеэкранные вспышка и спрайт взрыва отсекаются по worldView + flashRadius/radius, звук и тряска сохранены', () => {
+    assert.equal(WEAPONS.rifle.flashRadius, 500);
+    assert.equal(WEAPONS.assaultRifle.flashRadius, 200);
+
+    const worldView = {
+        x: 0,
+        y: 0,
+        width: 2000,
+        height: 1000,
+        contains: (x: number, y: number) => x >= 0 && x <= 2000 && y >= 0 && y <= 1000
+    };
+    const h = makeFeedbackScene(worldView);
+    const heroPos = { x: 1000, y: 900 };
+
+    effects.playServerEventsFeedback(
+        h.scene,
+        [
+            feedbackShot(800, 5200, 'rifle'),
+            feedbackShot(1000, 500, 'assaultRifle'),
+            feedbackShot(1000, 1200, 'assaultRifle'),
+            feedbackShot(1000, 1250, 'assaultRifle'),
+            feedbackShot(2450, 500, 'rifle'),
+            feedbackShot(2550, 500, 'rifle'),
+            feedbackExplosion('b-in', 1000, 500, 300),
+            feedbackExplosion('b-pad', 1000, 1250, 300),
+            feedbackExplosion('b-far-audible', 1000, 2400, 200),
+            feedbackExplosion('b-far-silent', 1000, 5000, 300)
+        ],
+        heroPos,
+        'p1',
+        h.flashManager,
+        () => assert.fail('self не получал playerDamaged')
+    );
+
+    assert.deepEqual(
+        h.flashes,
+        [
+            [1000, 500],
+            [1000, 1200],
+            [2450, 500]
+        ],
+        'отсекается выстрел далеко за экраном и за пределами flashRadius, а на экране/внутри flashRadius остаётся (пад AR=200, винтовки=500)'
+    );
+    assert.deepEqual(
+        h.sprites,
+        [
+            [1000, 500],
+            [1000, 1250]
+        ],
+        'спрайт взрыва не создаётся вне worldView + radius, но создаётся внутри worldView и полосы radius'
+    );
+    const barrelSounds = h.sounds.filter((k) => k === 'barrel_explosion');
+    assert.equal(
+        barrelSounds.length,
+        3,
+        'звук всех слышимых взрывов (b-in, b-pad и b-far-audible за краем экрана) играет, дальний b-far-silent молчит'
+    );
+    assert.equal(h.shakes.length, 1, 'тряска только от взрыва внутри экрана (b-in), у offscreen-взрывов тряски нет');
+});
+
+test('playServerEventsFeedback: без валидного worldView (отсутствует или нечисловые поля) события не отсекаются', () => {
+    const heroPos = { x: 800, y: 5200 };
+    const shot = feedbackShot(800, 5200);
+    const boom = feedbackExplosion('x1', 800, 5200, 300);
+
+    const noView = makeFeedbackScene(undefined);
+    effects.playServerEventsFeedback(noView.scene, [shot], heroPos, 'p1', noView.flashManager, () => {});
+    assert.deepEqual(noView.flashes, [[800, 5200]], 'без cameras.main.worldView вспышка создаётся как раньше');
+
+    const noCam = makeFeedbackScene(undefined, true);
+    effects.playServerEventsFeedback(noCam.scene, [shot], heroPos, 'p1', noCam.flashManager, () => {});
+    assert.deepEqual(noCam.flashes, [[800, 5200]], 'без scene.cameras вспышка создаётся без падения');
+
+    const nonNumeric = makeFeedbackScene({ contains: () => false });
+    effects.playServerEventsFeedback(nonNumeric.scene, [shot, boom], heroPos, 'p1', nonNumeric.flashManager, () => {});
+    assert.deepEqual(nonNumeric.flashes, [[800, 5200]], 'worldView без числовых x/y/width/height не отсекает вспышку');
+    assert.deepEqual(
+        nonNumeric.sprites,
+        [[800, 5200]],
+        'worldView без числовых x/y/width/height не отсекает спрайт взрыва'
+    );
+
+    const nanRect = makeFeedbackScene({ x: NaN, y: 0, width: 2000, height: 1000, contains: () => false });
+    effects.playServerEventsFeedback(nanRect.scene, [shot, boom], heroPos, 'p1', nanRect.flashManager, () => {});
+    assert.deepEqual(nanRect.flashes, [[800, 5200]], 'NaN в координатах worldView → фолбэк «не отсекать»');
+    assert.deepEqual(nanRect.sprites, [[800, 5200]], 'NaN в worldView → спрайт взрыва создаётся');
 });
