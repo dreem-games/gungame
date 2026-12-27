@@ -202,6 +202,7 @@ export type ApplyRigOptions = {
     deadVariant?: number;
     skinVariant?: number;
     weaponId?: WeaponId;
+    weaponUpgraded?: boolean;
     pose?: Readonly<RigPose>;
 };
 
@@ -250,7 +251,7 @@ export function applyRigPose(layers: RigLayers, opts: ApplyRigOptions): void {
     const wx = opts.x + ca * wLocalX - sa * wLocalY;
     const wy = opts.y + sa * wLocalX + ca * wLocalY;
 
-    setFrameIfNeeded(weapon, weaponFrameKey(opts.weaponId ?? START_WEAPON));
+    setFrameIfNeeded(weapon, weaponFrameKey(opts.weaponId ?? START_WEAPON, opts.weaponUpgraded));
     setOriginIfNeeded(weapon, HERO_ORIGIN.x, HERO_ORIGIN.y);
     weapon.setVisible(true);
     weapon.setPosition(wx, wy).setRotation(wRot);

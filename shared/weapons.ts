@@ -20,6 +20,8 @@ export interface WeaponSpec {
     flashRadius: number;
     shakeMs: number;
     shakeIntensity: number;
+    semiAuto?: boolean;
+    ricochet?: boolean;
 }
 
 export const START_WEAPON: WeaponId = 'rifle';
@@ -78,6 +80,49 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
         shakeIntensity: 0.01
     }
 };
+
+export const UPGRADED_WEAPONS: Record<WeaponId, WeaponSpec> = {
+    rifle: {
+        ...WEAPONS.rifle,
+        damage: 110,
+        maxAmmo: 8,
+        speedPxPerSec: 4500,
+        fireIntervalMs: 1000,
+        pellets: 1,
+        piercing: true,
+        reloadMs: 2700,
+        ricochet: true
+    },
+    assaultRifle: {
+        ...WEAPONS.assaultRifle,
+        damage: 12,
+        maxAmmo: 36,
+        speedPxPerSec: 2250,
+        fireIntervalMs: 1000 / 12,
+        pellets: 1,
+        piercing: false,
+        reloadMs: 2700
+    },
+    shotgun: {
+        ...WEAPONS.shotgun,
+        damage: 5,
+        pellets: 16,
+        maxAmmo: 3,
+        speedPxPerSec: 1125,
+        fireIntervalMs: 250,
+        semiAuto: true,
+        piercing: false,
+        reloadMs: 2700
+    }
+};
+
+export function weaponSpecFor(weaponId: WeaponId, upgraded: boolean): WeaponSpec {
+    return upgraded ? UPGRADED_WEAPONS[weaponId] : WEAPONS[weaponId];
+}
+
+export function maxWeaponAmmo(weaponId: WeaponId): number {
+    return Math.max(WEAPONS[weaponId].maxAmmo, UPGRADED_WEAPONS[weaponId].maxAmmo);
+}
 
 export function isWeaponId(value: unknown): value is WeaponId {
     return value === 'rifle' || value === 'assaultRifle' || value === 'shotgun';

@@ -22,6 +22,8 @@ export interface SelfState extends PlayerState {
     switchRemainingMs: number;
     respawnRemainingMs: number;
     grenadeAmmo: number;
+    upgradedWeaponIds?: WeaponId[];
+    benchedWeaponIds?: WeaponId[];
 }
 
 export type ObjectType =
@@ -44,6 +46,8 @@ export interface ObjectState {
     vy: number;
     rotation: number;
     radius?: number;
+    upgraded?: boolean;
+    weaponId?: WeaponId;
 }
 
 export interface PlayerShotEvent {
@@ -53,6 +57,7 @@ export interface PlayerShotEvent {
     x: number;
     y: number;
     angle: number;
+    upgraded?: boolean;
 }
 
 export interface PlayerDamagedEvent {

@@ -41,8 +41,14 @@ const WEAPON_FRAMES: Record<WeaponId, string> = {
     shotgun: 'weapon_shotgun'
 };
 
-export function weaponFrameKey(weaponId: WeaponId): string {
-    return WEAPON_FRAMES[weaponId] ?? WEAPON_FRAMES.rifle;
+const WEAPON_FRAMES_UP: Record<WeaponId, string> = {
+    rifle: 'weapon_rifle_up',
+    assaultRifle: 'weapon_assaultRifle_up',
+    shotgun: 'weapon_shotgun_up'
+};
+
+export function weaponFrameKey(weaponId: WeaponId, upgraded = false): string {
+    return (upgraded ? WEAPON_FRAMES_UP[weaponId] : WEAPON_FRAMES[weaponId]) ?? WEAPON_FRAMES.rifle;
 }
 
 export function heroArmFrames(skinVariant: number): { armU: string; armB: string } {

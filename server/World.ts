@@ -96,7 +96,7 @@ import {
 } from '../shared/movement.ts';
 import type { GameEvent, ObjectState, ObjectType, PlayerState, SelfState } from '../shared/protocol.ts';
 import { mulberry32 } from '../shared/rng.ts';
-import { START_WEAPON, WEAPONS, sampleSpreadRad, type WeaponId } from '../shared/weapons.ts';
+import { START_WEAPON, WEAPON_IDS, WEAPONS, sampleSpreadRad, weaponSpecFor, type WeaponId } from '../shared/weapons.ts';
 
 import {
     createBossAiState,
@@ -163,6 +163,9 @@ export interface ServerPlayer {
     grenadeReadyAtMs: number;
     wantGrenadeStart: boolean;
     wantGrenadeEnd: boolean;
+    upgradedByWeapon: Record<WeaponId, boolean>;
+    triggerPressSeq: number;
+    consumedTriggerPressSeq: number;
 }
 
 export interface ServerGrenade {
@@ -205,6 +208,7 @@ export interface ServerProjectile {
     ttlSec: number;
     hitIds: Set<string>;
     ignoreIds?: Set<string>;
+    upgraded?: boolean;
 }
 
 export interface TimedCircleEffect {
@@ -479,7 +483,10 @@ export class World {
             grenadeChargeStartMs: 0,
             grenadeReadyAtMs: 0,
             wantGrenadeStart: false,
-            wantGrenadeEnd: false
+            wantGrenadeEnd: false,
+            upgradedByWeapon: { rifle: false, assaultRifle: false, shotgun: false },
+            triggerPressSeq: 0,
+            consumedTriggerPressSeq: 0
         };
         this.players.set(id, player);
         if (options.connected === false) this.setConnected(player, false);
@@ -549,6 +556,9 @@ export class World {
         if (!player.connected) return;
         if (!Number.isFinite(input.seq) || input.seq <= player.lastInputSeq) return;
         player.lastInputSeq = input.seq;
+        if (input.trigger && !player.input.trigger) {
+            player.triggerPressSeq += 1;
+        }
         const move = normalizeMove(input.moveX, input.moveY);
         player.input = {
             seq: input.seq,
@@ -622,6 +632,7 @@ export class World {
         player.input.moveY = 0;
         player.input.running = false;
         player.input.trigger = false;
+        player.consumedTriggerPressSeq = player.triggerPressSeq;
         Body_setZeroVelocity(player.body);
         if (player.inWorld) {
             Matter.Composite.remove(this.engine.world, player.body);
@@ -891,7 +902,7 @@ export class World {
 
     private startReloadIfNeeded(player: ServerPlayer, nowMs: number, manual: boolean): void {
         if (player.isDead || player.reloadUntilMs > 0) return;
-        const spec = WEAPONS[player.selectedWeapon];
+        const spec = weaponSpecFor(player.selectedWeapon, player.upgradedByWeapon[player.selectedWeapon]);
         const ammo = player.ammoByWeapon[player.selectedWeapon];
         if (ammo >= spec.maxAmmo) return;
         if (!manual && ammo !== 0) return;
@@ -902,7 +913,9 @@ export class World {
     private completeReloadIfDue(player: ServerPlayer, nowMs: number): void {
         if (player.reloadUntilMs > 0 && nowMs + EPS_MS >= player.reloadUntilMs) {
             const weapon = player.reloadForWeapon;
-            if (weapon !== null) player.ammoByWeapon[weapon] = WEAPONS[weapon].maxAmmo;
+            if (weapon !== null) {
+                player.ammoByWeapon[weapon] = weaponSpecFor(weapon, player.upgradedByWeapon[weapon]).maxAmmo;
+            }
             player.reloadUntilMs = 0;
             player.reloadForWeapon = null;
         }
@@ -927,6 +940,9 @@ export class World {
         for (const key of Object.keys(WEAPONS) as WeaponId[]) {
             player.ammoByWeapon[key] = WEAPONS[key].maxAmmo;
         }
+        for (const key of WEAPON_IDS) {
+            player.upgradedByWeapon[key] = false;
+        }
         player.reloadUntilMs = 0;
         player.reloadForWeapon = null;
         player.nextFireAtMs = nowMs;
@@ -934,6 +950,7 @@ export class World {
         player.dashUntilMs = 0;
         player.dashReadyAtMs = nowMs;
         player.input.trigger = false;
+        player.consumedTriggerPressSeq = player.triggerPressSeq;
         player.dashQueued = false;
         player.lastDamageAtMs = -Infinity;
         player.nextRegenAtMs = Number.POSITIVE_INFINITY;
@@ -945,12 +962,19 @@ export class World {
     }
 
     private updatePlayerWeapons(player: ServerPlayer, nowMs: number): void {
+        const spec = weaponSpecFor(player.selectedWeapon, player.upgradedByWeapon[player.selectedWeapon]);
+        const isUpgraded = player.upgradedByWeapon[player.selectedWeapon] === true;
+        // Фронты полуавтомата сгорают каждый тик до ранних выходов (перезарядка/смена/кулдаун/патроны).
+        const semiAutoPress = player.triggerPressSeq !== player.consumedTriggerPressSeq;
+        if (spec.semiAuto) {
+            player.consumedTriggerPressSeq = player.triggerPressSeq;
+        }
+        const triggerActive = spec.semiAuto ? semiAutoPress : player.input.trigger;
         this.completeReloadIfDue(player, nowMs);
         if (player.reloadUntilMs === 0 && player.ammoByWeapon[player.selectedWeapon] === 0) {
             this.startReloadIfNeeded(player, nowMs, false);
         }
-        if (!player.input.trigger || player.isDead) return;
-        const spec = WEAPONS[player.selectedWeapon];
+        if (!triggerActive || player.isDead) return;
         if (
             player.reloadUntilMs > 0 ||
             nowMs + EPS_MS < player.switchUntilMs ||
@@ -987,7 +1011,8 @@ export class World {
                 piercing: spec.piercing,
                 ttlSec: BULLET_TTL_SEC,
                 hitIds: new Set<string>(),
-                ignoreIds: start.ignoreIds
+                ignoreIds: start.ignoreIds,
+                ...(isUpgraded ? { upgraded: true } : {})
             });
         }
 
@@ -1000,7 +1025,8 @@ export class World {
             weaponId: player.selectedWeapon,
             x: r1(muzzle.x),
             y: r1(muzzle.y),
-            angle: aimAngle
+            angle: aimAngle,
+            ...(isUpgraded ? { upgraded: true } : {})
         });
         if (player.ammoByWeapon[player.selectedWeapon] === 0) {
             this.startReloadIfNeeded(player, nowMs, false);
@@ -1743,6 +1769,7 @@ export class World {
     }
 
     buildSelfState(player: ServerPlayer, nowMs: number = this.lastNowMs): SelfState {
+        const upgradedIds = WEAPON_IDS.filter((w) => player.upgradedByWeapon[w]);
         return {
             ...this.buildPlayerState(player),
             stamina: Math.round(player.stamina * 100) / 100,
@@ -1752,7 +1779,8 @@ export class World {
             switchRemainingMs: player.switchUntilMs > nowMs ? Math.round(player.switchUntilMs - nowMs) : 0,
             respawnRemainingMs:
                 player.isDead && player.respawnAtMs > nowMs ? Math.round(player.respawnAtMs - nowMs) : 0,
-            grenadeAmmo: player.grenadeAmmo
+            grenadeAmmo: player.grenadeAmmo,
+            ...(upgradedIds.length > 0 ? { upgradedWeaponIds: upgradedIds } : {})
         };
     }
 
@@ -1786,7 +1814,8 @@ export class World {
                 y: r1(bullet.y),
                 vx: Math.round(bullet.dirX * bullet.speedPxPerSec),
                 vy: Math.round(bullet.dirY * bullet.speedPxPerSec),
-                rotation: r1(Math.atan2(bullet.dirY, bullet.dirX))
+                rotation: r1(Math.atan2(bullet.dirY, bullet.dirX)),
+                ...(bullet.upgraded ? { upgraded: true, weaponId: bullet.weaponId } : {})
             });
         }
         for (const g of this.grenades.values()) {

@@ -539,6 +539,66 @@
         "w": 256,
         "h": 187
       }
+    },
+    "weapon_rifle_up": {
+      "frame": {
+        "x": 866,
+        "y": 575,
+        "w": 212,
+        "h": 152
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 212,
+        "h": 152
+      },
+      "sourceSize": {
+        "w": 212,
+        "h": 152
+      }
+    },
+    "weapon_assaultRifle_up": {
+      "frame": {
+        "x": 1082,
+        "y": 575,
+        "w": 212,
+        "h": 152
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 212,
+        "h": 152
+      },
+      "sourceSize": {
+        "w": 212,
+        "h": 152
+      }
+    },
+    "weapon_shotgun_up": {
+      "frame": {
+        "x": 1298,
+        "y": 575,
+        "w": 212,
+        "h": 152
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 212,
+        "h": 152
+      },
+      "sourceSize": {
+        "w": 212,
+        "h": 152
+      }
     }
   }
 }

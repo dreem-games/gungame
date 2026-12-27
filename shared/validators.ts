@@ -10,7 +10,7 @@ import {
     type SelfState,
     type ServerMessage
 } from './protocol.ts';
-import { WEAPONS, isWeaponId, type WeaponId } from './weapons.ts';
+import { WEAPON_IDS, isWeaponId, maxWeaponAmmo, type WeaponId } from './weapons.ts';
 
 export const MAX_PLAYERS_PER_SNAPSHOT = 128;
 export const MAX_REMOVED_PER_SNAPSHOT = 2048;
@@ -187,16 +187,30 @@ function parsePlayerState(v: unknown): PlayerState | null {
     return toPlayerState(v);
 }
 
+function parseWeaponIdList(raw: unknown): WeaponId[] | null {
+    if (raw === undefined) return [];
+    if (!Array.isArray(raw) || raw.length > WEAPON_IDS.length) return null;
+    const out: WeaponId[] = [];
+    for (const item of raw) {
+        if (!isWeaponId(item)) return null;
+        out.push(item);
+    }
+    if (new Set(out).size !== out.length) return null;
+    return out;
+}
+
 function parseSelfState(v: unknown): SelfState | null {
     if (!isRecord(v) || !isPlayerShape(v) || !isWeaponId(v.weaponId)) return null;
-    const spec = WEAPONS[v.weaponId as WeaponId];
+    const upgradedIds = parseWeaponIdList(v.upgradedWeaponIds);
+    const benchedIds = parseWeaponIdList(v.benchedWeaponIds);
+    if (!upgradedIds || !benchedIds) return null;
     if (
         !isFiniteNumber(v.stamina) ||
         v.stamina < 0 ||
         v.stamina > 100 ||
         !Number.isSafeInteger(v.ammo) ||
         (v.ammo as number) < 0 ||
-        (v.ammo as number) > spec.maxAmmo ||
+        (v.ammo as number) > maxWeaponAmmo(v.weaponId) ||
         !isNonNegFinite(v.reloadRemainingMs) ||
         !isNonNegFinite(v.switchRemainingMs) ||
         !isNonNegFinite(v.respawnRemainingMs) ||
@@ -214,7 +228,9 @@ function parseSelfState(v: unknown): SelfState | null {
         reloadRemainingMs: v.reloadRemainingMs,
         switchRemainingMs: v.switchRemainingMs,
         respawnRemainingMs: v.respawnRemainingMs,
-        grenadeAmmo: v.grenadeAmmo as number
+        grenadeAmmo: v.grenadeAmmo as number,
+        ...(upgradedIds.length > 0 ? { upgradedWeaponIds: upgradedIds } : {}),
+        ...(benchedIds.length > 0 ? { benchedWeaponIds: benchedIds } : {})
     };
 }
 
@@ -246,6 +262,10 @@ function parseObjectState(v: unknown): ObjectState | null {
     }
     if (v.radius !== undefined && (!isFiniteNumber(v.radius) || v.radius <= 0 || v.radius > MAX_RADIUS)) return null;
     if ((v.type === 'oilPuddle' || v.type === 'scorch') && v.radius === undefined) return null;
+    if (v.type === 'projectile') {
+        if (v.upgraded !== undefined && typeof v.upgraded !== 'boolean') return null;
+        if (v.upgraded === true && !isWeaponId(v.weaponId)) return null;
+    }
     const base: ObjectState = {
         id: v.id,
         type: v.type as ObjectType,
@@ -256,6 +276,10 @@ function parseObjectState(v: unknown): ObjectState | null {
         rotation: v.rotation
     };
     if (v.radius !== undefined) base.radius = v.radius;
+    if (v.type === 'projectile' && v.upgraded === true && isWeaponId(v.weaponId)) {
+        base.upgraded = true;
+        base.weaponId = v.weaponId;
+    }
     return base;
 }
 
@@ -267,11 +291,20 @@ function parseGameEvent(v: unknown): GameEvent | null {
             !isWeaponId(v.weaponId) ||
             !isCoord(v.x) ||
             !isCoord(v.y) ||
-            !isRotation(v.angle)
+            !isRotation(v.angle) ||
+            (v.upgraded !== undefined && typeof v.upgraded !== 'boolean')
         ) {
             return null;
         }
-        return { type: 'playerShot', playerId: v.playerId, weaponId: v.weaponId, x: v.x, y: v.y, angle: v.angle };
+        return {
+            type: 'playerShot',
+            playerId: v.playerId,
+            weaponId: v.weaponId,
+            x: v.x,
+            y: v.y,
+            angle: v.angle,
+            ...(v.upgraded === true ? { upgraded: true } : {})
+        };
     }
     if (v.type === 'playerDamaged') {
         if (!isIdString(v.id) || !isNonNegFinite(v.damage) || !isCoord(v.x) || !isCoord(v.y)) return null;
