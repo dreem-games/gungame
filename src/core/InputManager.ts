@@ -4,7 +4,24 @@ import { WEAPON_IDS, type WeaponId } from '../../shared/weapons.ts';
 
 const STICK_DEADZONE = 0.15;
 const TRIGGER_THRESHOLD = 0.4;
-const KEY_CODES = ['W', 'A', 'S', 'D', 'SHIFT', 'SPACE', 'R', 'E', 'G', 'ENTER', 'ONE', 'TWO', 'THREE'] as const;
+const KEY_CODES = [
+    'W',
+    'A',
+    'S',
+    'D',
+    'SHIFT',
+    'SPACE',
+    'R',
+    'E',
+    'G',
+    'ENTER',
+    'ESC',
+    'UP',
+    'DOWN',
+    'ONE',
+    'TWO',
+    'THREE'
+] as const;
 
 export type PadButtonLike = { pressed: boolean; value: number };
 export type PadLike = { axes: ArrayLike<number>; buttons: ArrayLike<PadButtonLike>; connected?: boolean };
@@ -32,7 +49,11 @@ export class InputManager {
         confirm: false,
         grenadeStart: false,
         grenadeEnd: false,
-        interact: false
+        interact: false,
+        menuToggle: false,
+        menuUp: false,
+        menuDown: false,
+        menuBack: false
     };
     private prevGrenadeHeld = false;
     private weaponStep = 0;
@@ -81,7 +102,11 @@ export class InputManager {
             interact: this.keyEdge('E') || edge(2),
             confirm: this.keyEdge('ENTER') || edge(0),
             grenadeStart: grenadeHeld && !this.prevGrenadeHeld,
-            grenadeEnd: !grenadeHeld && this.prevGrenadeHeld
+            grenadeEnd: !grenadeHeld && this.prevGrenadeHeld,
+            menuToggle: this.keyEdge('ESC') || edge(9),
+            menuUp: this.keyEdge('UP') || edge(12),
+            menuDown: this.keyEdge('DOWN') || edge(13),
+            menuBack: edge(1)
         };
         this.prevGrenadeHeld = grenadeHeld;
         this.weaponSlot = this.keyEdge('ONE') ? 0 : this.keyEdge('TWO') ? 1 : this.keyEdge('THREE') ? 2 : null;
@@ -110,7 +135,19 @@ export class InputManager {
         return null;
     }
 
-    private take = (kind: 'dash' | 'reload' | 'confirm' | 'grenadeStart' | 'grenadeEnd' | 'interact'): boolean => {
+    private take = (
+        kind:
+            | 'dash'
+            | 'reload'
+            | 'confirm'
+            | 'grenadeStart'
+            | 'grenadeEnd'
+            | 'interact'
+            | 'menuToggle'
+            | 'menuUp'
+            | 'menuDown'
+            | 'menuBack'
+    ): boolean => {
         const value = this.edges[kind];
         return ((this.edges[kind] = false), value);
     };
@@ -121,6 +158,10 @@ export class InputManager {
     consumeConfirm = (): boolean => this.take('confirm');
     consumeGrenadeStart = (): boolean => this.take('grenadeStart');
     consumeGrenadeEnd = (): boolean => this.take('grenadeEnd');
+    consumeMenuToggle = (): boolean => this.take('menuToggle');
+    consumeMenuUp = (): boolean => this.take('menuUp');
+    consumeMenuDown = (): boolean => this.take('menuDown');
+    consumeMenuBack = (): boolean => this.take('menuBack');
     getSelectedSlot = (): number => this.selectedSlot;
     syncWeaponId = (id: WeaponId): void => void (this.selectedSlot = Math.max(0, WEAPON_IDS.indexOf(id)));
 
@@ -144,6 +185,10 @@ export class InputManager {
 
     destroy(): void {
         this.edges.interact = false;
+        this.edges.menuToggle = false;
+        this.edges.menuUp = false;
+        this.edges.menuDown = false;
+        this.edges.menuBack = false;
         this.trigger = false;
         this.grenadeHeld = false;
         this.prevGrenadeHeld = false;

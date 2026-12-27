@@ -266,7 +266,7 @@ function measureArShots(upgraded: boolean, ticks: number): { times: number[]; sp
     return { times, speed, ammoAfter: p.ammoByWeapon.assaultRifle };
 }
 
-test('ПП+ (assaultRifle): магазин 42, скорость 2250, урон 12 по боссу, темп 12 выстр./с (5 тиков) против базовых 10 (6 тиков)', () => {
+test('ПП+ (assaultRifle): магазин 42, скорость 2250, урон 15 по боссу, темп 12 выстр./с (5 тиков) против базовых 10 (6 тиков)', () => {
     const measureShots = measureArShots;
     const up = measureShots(true, 120); // ровно 2 с виртуального времени
     assert.equal(up.times.length, 24, 'ПП+ за 2 с делает 24 выстрела (12 выстр./с), патронов 42 хватает');
@@ -287,7 +287,7 @@ test('ПП+ (assaultRifle): магазин 42, скорость 2250, урон 1
         );
     }
 
-    // Перезарядка до 42 и точный урон 12 по боссу.
+    // Перезарядка до 42 и точный урон 15 по боссу.
     const w = makeCleanWorld(52);
     const p = placePlayer(w, 'p', 3000, 3000 - BARREL_LOCAL_Y);
     p.selectedWeapon = 'assaultRifle';
@@ -312,7 +312,7 @@ test('ПП+ (assaultRifle): магазин 42, скорость 2250, урон 1
     stepOnce(bw, STEP_MS);
     shootInput(bw, bp, false, { seq: 0 });
     assert.equal([...bw.projectiles.values()].length, 1);
-    assert.equal([...bw.projectiles.values()][0].damage, 12);
+    assert.equal([...bw.projectiles.values()][0].damage, 15);
     let now = STEP_MS;
     for (let i = 0; i < 30 && boss.hp === BOSS_MAX_HP; i++) {
         Matter.Body.setPosition(boss.body, { x: bx, y: 3000 });
@@ -321,10 +321,10 @@ test('ПП+ (assaultRifle): магазин 42, скорость 2250, урон 1
         now += STEP_MS;
         stepOnce(bw, now);
     }
-    assert.equal(boss.hp, BOSS_MAX_HP - 12, 'одна пуля ПП+ снимает боссу ровно 12 HP');
+    assert.equal(boss.hp, BOSS_MAX_HP - 15, 'одна пуля ПП+ снимает боссу ровно 15 HP');
 });
 
-test('Дробовик+: 16 дробин по 5 урона, скорости 900–1350, 1 патрон 12→11, upgraded в пулях/событии; база не изменилась', () => {
+test('Дробовик+: 16 дробин по 6 урона, скорости 900–1350, 1 патрон 12→11, upgraded в пулях/событии; база не изменилась', () => {
     const w = makeCleanWorld(61);
     const p = placePlayer(w, 'p', 3000, 3000);
     p.selectedWeapon = 'shotgun';
@@ -343,7 +343,7 @@ test('Дробовик+: 16 дробин по 5 урона, скорости 900
 
     assert.equal(w.projectiles.size, 16, 'один выстрел дробовика+ создаёт ровно 16 дробин');
     for (const b of w.projectiles.values()) {
-        assert.equal(b.damage, 5, 'урон дробины прежний 5 (не 6)');
+        assert.equal(b.damage, 6, 'урон дробины дробовика+ = 6');
         assert.equal(b.weaponId, 'shotgun');
         assert.ok(
             b.speedPxPerSec >= 900 - 1e-6 && b.speedPxPerSec <= 1350 + 1e-6,

@@ -51,10 +51,34 @@ export function gameWs(options: { allowedOrigins?: string[] } = {}): Plugin {
     };
 }
 
+const assetVersion = Date.now().toString(36);
+
+export function buildVersionPlugin(): Plugin {
+    const json = JSON.stringify({ build: assetVersion });
+    return {
+        name: 'gungame-build-version',
+        generateBundle() {
+            this.emitFile({ type: 'asset', fileName: 'version.json', source: `${json}\n` });
+        },
+        configureServer(server) {
+            server.middlewares.use((req, res, next) => {
+                if (req.url?.split('?')[0] !== '/version.json') {
+                    next();
+                    return;
+                }
+                res.statusCode = 200;
+                res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                res.setHeader('Cache-Control', 'no-store');
+                res.end(json);
+            });
+        }
+    };
+}
+
 export default defineConfig({
-    plugins: [gameWs()],
+    plugins: [gameWs(), buildVersionPlugin()],
     define: {
-        'import.meta.env.VITE_ASSET_VERSION': JSON.stringify(Date.now().toString(36))
+        'import.meta.env.VITE_ASSET_VERSION': JSON.stringify(assetVersion)
     },
     build: {
         chunkSizeWarningLimit: 1400,

@@ -52,10 +52,11 @@ export class LocalHeroPredictor {
         slowMultiplier = 1
     ): boolean {
         const dt = Math.min(Math.max(dtRaw, 0), 0.05);
+        // Серверные таймеры дэша/кулдауна идут в реальном времени и при отключённом вводе (меню, смерть, офлайн).
+        this.simTimeMs += dt * 1000;
         this.renderAngle = turnTowards(this.renderAngle, aimTargetAngle, MAX_TURN_RAD_PER_SEC * dt);
         if (!enabled) return false;
 
-        this.simTimeMs += dt * 1000;
         const move = normalizeMove(moveInput.x, moveInput.y);
         const moving = Math.hypot(move.x, move.y) > 1e-6;
         let dashStarted = false;

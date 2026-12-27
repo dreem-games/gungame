@@ -111,7 +111,7 @@ test('UPGRADED_WEAPONS: точные параметры трёх улучшен�
 
     const ar = UPGRADED_WEAPONS.assaultRifle;
     assert.equal(ar.id, 'assaultRifle');
-    assert.equal(ar.damage, 12);
+    assert.equal(ar.damage, 15);
     assert.equal(ar.maxAmmo, 42);
     assert.equal(ar.speedPxPerSec, 2250);
     assert.equal(ar.fireIntervalMs, 1000 / 12);
@@ -126,7 +126,7 @@ test('UPGRADED_WEAPONS: точные параметры трёх улучшен�
 
     const sg = UPGRADED_WEAPONS.shotgun;
     assert.equal(sg.id, 'shotgun');
-    assert.equal(sg.damage, 5, 'урон одной дробины дробовика+ остаётся прежним 5');
+    assert.equal(sg.damage, 6, 'урон одной дробины дробовика+ = 6');
     assert.equal(sg.pellets, 16);
     assert.equal(sg.maxAmmo, 12);
     assert.equal(sg.speedPxPerSec, 1125);

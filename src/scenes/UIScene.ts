@@ -6,6 +6,7 @@ import {
     onHudAction,
     onHudGrenades,
     onHudHealth,
+    onHudMenu,
     onHudProgress,
     onHudStamina,
     onHudWeapon,
@@ -20,6 +21,10 @@ const BAR_WIDTH = 160;
 const ACTION_BAR_WIDTH = 220;
 const FONT = { fontFamily: 'Orbitron, Arial, sans-serif', color: '#ffffff' };
 
+function measuredHeight(obj: Phaser.GameObjects.Text, fallback: number): number {
+    return Number.isFinite(obj.height) && obj.height > 0 ? obj.height : fallback;
+}
+
 export class UIScene extends Phaser.Scene {
     weaponIcon!: Phaser.GameObjects.Sprite;
     ammoText!: Phaser.GameObjects.Text;
@@ -33,8 +38,15 @@ export class UIScene extends Phaser.Scene {
     actionText!: Phaser.GameObjects.Text;
     private actionBarBg!: Phaser.GameObjects.Rectangle;
     private actionBarFill!: Phaser.GameObjects.Rectangle;
+    private pauseMenuBg!: Phaser.GameObjects.Rectangle;
+    private pauseMenuTitle!: Phaser.GameObjects.Text;
+    private pauseMenuBody!: Phaser.GameObjects.Text;
+    private pauseMenuFooter!: Phaser.GameObjects.Text;
     private actionRatio: number | null = null;
-    private readonly onScaleResize = (): void => this.layoutActionPrompt();
+    private readonly onScaleResize = (): void => {
+        this.layoutActionPrompt();
+        this.layoutPauseMenu();
+    };
 
     private progress: HudProgressPayload = {
         reloadRemainingMs: 0,
@@ -108,7 +120,47 @@ export class UIScene extends Phaser.Scene {
             .setName('actionBarFill')
             .setVisible(false);
 
+        const menuW = Math.min(720, this.scale.width - 40);
+        const menuCx = this.scale.width / 2,
+            menuCy = this.scale.height / 2;
+        this.pauseMenuBg = this.add
+            .rectangle(menuCx, menuCy, menuW, 460, 0x0b1018, 0.92)
+            .setName('pauseMenuBg')
+            .setVisible(false);
+        this.pauseMenuTitle = this.add
+            .text(menuCx, menuCy - 200, '', { ...FONT, color: '#ffffff', fontSize: '26px' })
+            .setOrigin(0.5, 0)
+            .setName('pauseMenuTitle')
+            .setVisible(false);
+        this.pauseMenuBody = this.add
+            .text(menuCx - menuW / 2 + 16, menuCy - 152, '', {
+                ...FONT,
+                color: '#ffffff',
+                fontSize: '19px',
+                lineSpacing: 5,
+                wordWrap: { width: Math.max(200, menuW - 32) }
+            })
+            .setOrigin(0, 0)
+            .setName('pauseMenuBody')
+            .setVisible(false);
+        this.pauseMenuFooter = this.add
+            .text(menuCx, menuCy + 185, '', {
+                ...FONT,
+                fontSize: '15px',
+                color: '#e8eef5',
+                lineSpacing: 3,
+                wordWrap: { width: Math.max(160, menuW - 24) }
+            })
+            .setOrigin(0.5, 0)
+            .setName('pauseMenuFooter')
+            .setVisible(false);
+        this.pauseMenuBg.setDepth?.(20);
+        this.pauseMenuTitle.setDepth?.(21);
+        this.pauseMenuBody.setDepth?.(21);
+        this.pauseMenuFooter.setDepth?.(21);
+
         this.layoutActionPrompt();
+        this.layoutPauseMenu();
         this.scale.on('resize', this.onScaleResize);
 
         this.unsubscribers.push(
@@ -165,6 +217,16 @@ export class UIScene extends Phaser.Scene {
                     this.actionBarFill.setScale(ratio, 1);
                 }
                 this.actionRatio = ratio;
+            }),
+            onHudMenu(this.game, (p) => {
+                if (this.pauseMenuTitle.text !== p.title) this.pauseMenuTitle.setText(p.title);
+                if (this.pauseMenuBody.text !== p.body) this.pauseMenuBody.setText(p.body);
+                if (this.pauseMenuFooter.text !== p.footer) this.pauseMenuFooter.setText(p.footer);
+                this.pauseMenuBg.setVisible(p.visible);
+                this.pauseMenuTitle.setVisible(p.visible);
+                this.pauseMenuBody.setVisible(p.visible);
+                this.pauseMenuFooter.setVisible(p.visible);
+                this.layoutPauseMenu();
             })
         );
         this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.cleanup, this);
@@ -197,6 +259,63 @@ export class UIScene extends Phaser.Scene {
         this.actionText.setPosition(actionX, actionY);
         this.actionBarBg.setPosition(actionX, actionY + 18);
         this.actionBarFill.setPosition(actionX - ACTION_BAR_WIDTH / 2, actionY + 18);
+    }
+
+    private layoutPauseMenu(): void {
+        const w = this.scale.width;
+        const h = this.scale.height;
+        const cx = Math.round(w / 2);
+        const cy = Math.round(h / 2);
+        const bgW = Math.round(Math.max(280, Math.min(720, Math.round(w) - 24)));
+        const wrapW = Math.max(200, bgW - 32);
+        const maxBgH = Math.max(120, Math.round(h) - 16);
+
+        this.pauseMenuTitle.setStyle?.({ fontSize: '26px', color: FONT.color });
+        this.pauseMenuFooter.setStyle?.({
+            fontSize: '15px',
+            color: '#e8eef5',
+            lineSpacing: 3,
+            wordWrap: { width: Math.max(160, bgW - 24) }
+        });
+
+        // Кегль справки снижается только если реальная высота текста не влезает в maxBgH на большем кегле.
+        const candidates = [
+            { fontSize: 19, lineSpacing: 5 },
+            { fontSize: 18, lineSpacing: 4 },
+            { fontSize: 17, lineSpacing: 3 }
+        ];
+        const titleH = Math.round(measuredHeight(this.pauseMenuTitle, 34));
+        let bodyH = 0;
+        let footerH = Math.round(measuredHeight(this.pauseMenuFooter, 22));
+        let neededH = maxBgH;
+        for (let i = 0; i < candidates.length; i++) {
+            const { fontSize, lineSpacing } = candidates[i];
+            this.pauseMenuBody.setStyle?.({
+                fontSize: `${fontSize}px`,
+                color: FONT.color,
+                lineSpacing,
+                wordWrap: { width: wrapW }
+            });
+            const lineCount = Math.max(1, this.pauseMenuBody.text.split('\n').length);
+            bodyH = Math.round(
+                measuredHeight(this.pauseMenuBody, Math.ceil(lineCount * 1.3) * (fontSize + lineSpacing))
+            );
+            footerH = Math.round(measuredHeight(this.pauseMenuFooter, 22));
+            neededH = 12 + titleH + 10 + bodyH + 12 + footerH + 12;
+            if (neededH <= maxBgH || i === candidates.length - 1) break;
+        }
+
+        const bgH = Math.round(Math.min(maxBgH, Math.max(120, neededH)));
+        const bgTop = Math.round(cy - bgH / 2);
+        const titleY = bgTop + 12;
+        const bodyY = titleY + titleH + 10;
+        const footerY = Math.round(bgTop + bgH - 12 - footerH);
+
+        this.pauseMenuBg.setPosition(Math.round(cx), Math.round(cy));
+        this.pauseMenuBg.setSize?.(bgW, bgH);
+        this.pauseMenuTitle.setPosition(Math.round(cx), titleY);
+        this.pauseMenuBody.setPosition(Math.round(cx - bgW / 2 + 16), bodyY);
+        this.pauseMenuFooter.setPosition(Math.round(cx), footerY);
     }
 
     private cleanup(): void {

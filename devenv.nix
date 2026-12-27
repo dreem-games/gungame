@@ -80,6 +80,14 @@ assert builtins.length allScriptNames == builtins.length uniqueScriptNames;
           proxy_read_timeout 65s;
         }
 
+        location = /index.html {
+          add_header Cache-Control "no-store" always;
+        }
+
+        location = /version.json {
+          add_header Cache-Control "no-store" always;
+        }
+
         location / {
           try_files $uri $uri/ /index.html;
         }
