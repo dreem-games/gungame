@@ -5,11 +5,6 @@ import {
     BOSS_CRACK_HP_RATIO,
     BOSS_DISPLAY_HEIGHT,
     BOSS_DISPLAY_WIDTH,
-    BOSS_HP_BAR_GAP,
-    BOSS_HP_BAR_HEIGHT,
-    BOSS_HP_BAR_WIDTH,
-    BOSS_MUZZLE_LOCAL_X,
-    BOSS_MUZZLE_LOCAL_Y,
     BOSS_ORIGIN_X,
     BOSS_ORIGIN_Y,
     BOSS_RADIUS,
@@ -49,13 +44,9 @@ export function bossDamageStage(hpPct: number): { cracks: boolean; sparks: boole
     };
 }
 
-// Центр горизонтальной полоски HP над самой высокой точкой силуэта (сфера корпуса или один из длинных стволов).
-export function bossHealthBarCenter(x: number, y: number, rotation: number): { x: number; y: number } {
-    const c = Math.cos(rotation);
-    const s = Math.sin(rotation);
-    const tipBaseY = y + s * BOSS_MUZZLE_LOCAL_X;
-    const topY = Math.min(y - BOSS_RADIUS, tipBaseY - c * BOSS_MUZZLE_LOCAL_Y, tipBaseY + c * BOSS_MUZZLE_LOCAL_Y);
-    return { x, y: topY - BOSS_HP_BAR_GAP };
+// Плавное свечение с лёгким живым мерцанием красной оптики босса: сумма двух синусоид строго в [0.55, 1.0].
+export function bossEyeGlowAlpha(nowMs: number): number {
+    return 0.775 + 0.15 * Math.sin(nowMs * 0.0042) + 0.075 * Math.sin(nowMs * 0.0113 + 1.3);
 }
 
 const MAX_PENDING_SHOTS = 16;
@@ -64,6 +55,8 @@ const MAX_SHOT_FX_PER_FRAME = 4;
 
 const CRACK_SIZE = BOSS_RADIUS * 2.15;
 const FX_CANVAS_SIZE = 256;
+const BOSS_FRAME_W = 310;
+const BOSS_FRAME_H = 224;
 
 // Фиксированные полилинии трещин от центра к ободку сферы (в долях радиуса текстуры 0..1 от центра).
 const CRACK_PATHS: ReadonlyArray<ReadonlyArray<readonly [number, number]>> = [
@@ -266,17 +259,46 @@ function ensureBossFxTextures(scene: Phaser.Scene): void {
             t.refresh();
         }
     }
+    // Свечение красной оптики босса в координатах кадра boss (310×224): дуга оптики в (102..122, 93..130), центр (112, 112).
+    // Мягкий красный ореол + яркие красно-оранжевые ядра по дуге глаза запекаются в пиксели без тинта Image.
+    if (!tm.exists('boss-eye-glow')) {
+        const t = tm.createCanvas('boss-eye-glow', BOSS_FRAME_W, BOSS_FRAME_H);
+        if (t) {
+            const ctx = t.context;
+            const outer = ctx.createRadialGradient(112, 112, 4, 112, 112, 52);
+            outer.addColorStop(0, 'rgba(255, 48, 24, 0.55)');
+            outer.addColorStop(0.45, 'rgba(255, 30, 16, 0.26)');
+            outer.addColorStop(1, 'rgba(255, 20, 10, 0)');
+            ctx.fillStyle = outer;
+            ctx.fillRect(0, 0, BOSS_FRAME_W, BOSS_FRAME_H);
+
+            const cores: ReadonlyArray<readonly [number, number]> = [
+                [110, 101],
+                [114, 112],
+                [110, 123]
+            ];
+            for (const [cx, cy] of cores) {
+                const core = ctx.createRadialGradient(cx, cy, 2, cx, cy, 14);
+                core.addColorStop(0, 'rgba(255, 190, 150, 0.95)');
+                core.addColorStop(0.35, 'rgba(255, 92, 44, 0.9)');
+                core.addColorStop(1, 'rgba(255, 40, 16, 0)');
+                ctx.fillStyle = core;
+                ctx.fillRect(0, 0, BOSS_FRAME_W, BOSS_FRAME_H);
+            }
+            t.refresh();
+        }
+    }
 }
 
 /**
- * Представление робота-босса: спрайт корпуса с origin в центре бронесферы, трещины, электроразряды,
- * огонь/дым и полоска HP. Все игровые объекты принадлежат этому BossView и уничтожаются в destroy().
+ * Представление робота-босса: спрайт корпуса с origin в центре бронесферы, свечение красных глаз, трещины,
+ * электроразряды и огонь/дым (без HP-полоски). Все игровые объекты принадлежат этому BossView и уничтожаются в destroy().
  * Выстрелы босса воспроизводятся с задержкой INTERP_DELAY_MS, синхронно с интерполированным телом.
  */
 export class BossView {
     readonly body: Phaser.GameObjects.Image;
     readonly cracks: Phaser.GameObjects.Image;
-    readonly bar: Phaser.GameObjects.Graphics;
+    readonly eyeGlow: Phaser.GameObjects.Image;
 
     private readonly scene: Phaser.Scene;
     private readonly deps: BossViewDeps;
@@ -290,7 +312,6 @@ export class BossView {
     private lastHp: number | null = null;
     private hitFlashUntilMs = 0;
     private tinted = false;
-    private lastBarKey = '';
     private destroyed = false;
 
     constructor(scene: Phaser.Scene, deps: BossViewDeps) {
@@ -313,6 +334,17 @@ export class BossView {
             .setDepth(DEPTHS.bossCracks)
             .setVisible(false)
             .setName('bossCracks');
+
+        // Оверлей той же геометрии, что и корпус (кадр 310×224, тот же origin/displaySize/rotation): глаза на корпусе 1:1.
+        this.eyeGlow = scene.add
+            .image(0, 0, 'boss-eye-glow')
+            .setOrigin(BOSS_ORIGIN_X, BOSS_ORIGIN_Y)
+            .setDisplaySize(BOSS_DISPLAY_WIDTH, BOSS_DISPLAY_HEIGHT)
+            .setBlendMode('ADD')
+            .setDepth(DEPTHS.bossEyeGlow)
+            .setVisible(true)
+            .setActive(true)
+            .setName('bossEyeGlow');
 
         this.arcGlow = scene.add
             .image(0, 0, 'level1', 'glow')
@@ -359,8 +391,6 @@ export class BossView {
                 scene.add.image(0, 0, 'boss-smoke').setDepth(DEPTHS.fxSmokeHigh).setVisible(false).setName('bossSmoke')
             );
         }
-
-        this.bar = scene.add.graphics().setDepth(DEPTHS.bossHealth).setName('bossHealthBar');
     }
 
     queueShots(events: readonly PlayerShotEvent[], nowMs: number): void {
@@ -376,6 +406,12 @@ export class BossView {
         if (this.destroyed) return;
 
         this.body.setPosition(r.x, r.y).setRotation(r.rotation);
+        this.eyeGlow
+            .setPosition(r.x, r.y)
+            .setRotation(r.rotation)
+            .setAlpha(bossEyeGlowAlpha(nowMs))
+            .setVisible(this.body.visible && this.body.active)
+            .setActive(this.body.active);
 
         // Короткая вспышка корпуса при падении HP (попадания по боссу видны по изменению HP снимка).
         if (this.lastHp !== null && r.hp < this.lastHp) {
@@ -467,26 +503,6 @@ export class BossView {
             for (const sm of this.smoke) sm.setVisible(false);
         }
 
-        // Полоска HP перерисовывается только при изменении позиции или значения HP.
-        const hpClamped = Math.max(0, Math.min(100, r.hp));
-        const barPos = bossHealthBarCenter(r.x, r.y, r.rotation);
-        const barKey = `${Math.round(barPos.x * 2)}:${Math.round(barPos.y * 2)}:${Math.round(hpClamped)}`;
-        if (barKey !== this.lastBarKey) {
-            this.lastBarKey = barKey;
-            const w = BOSS_HP_BAR_WIDTH;
-            const h = BOSS_HP_BAR_HEIGHT;
-            const bx = barPos.x - w / 2;
-            const by = barPos.y - h / 2;
-            this.bar.clear();
-            this.bar.fillStyle(0x0b0e12, 0.85);
-            this.bar.fillRect(bx - 2, by - 2, w + 4, h + 4);
-            const fillW = (w * hpClamped) / 100;
-            if (fillW > 0) {
-                this.bar.fillStyle(hpClamped <= 20 ? 0xff6a1f : 0xe83b3b, 1);
-                this.bar.fillRect(bx, by, fillW, h);
-            }
-        }
-
         this.flushDueShots(nowMs);
     }
 
@@ -528,9 +544,9 @@ export class BossView {
         for (const arc of this.arcs) arc.destroy();
         for (const fl of this.flames) fl.destroy();
         for (const sm of this.smoke) sm.destroy();
+        this.eyeGlow.destroy();
         this.arcs.length = 0;
         this.flames.length = 0;
         this.smoke.length = 0;
-        this.bar.destroy();
     }
 }

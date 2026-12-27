@@ -1,0 +1,278 @@
+import type { Page } from '@playwright/test';
+
+import { generateMap } from '../../server/mapGen.ts';
+import { WEAPON_BENCH_INTERACT_RANGE } from '../../shared/constants.ts';
+import type { ObjectState } from '../../shared/protocol.ts';
+import { UPGRADED_WEAPONS, type WeaponId } from '../../shared/weapons.ts';
+import type { GameScene } from '../../src/scenes/GameScene.ts';
+import type { UIScene } from '../../src/scenes/UIScene.ts';
+import { DEPTHS } from '../../src/view/depths.ts';
+
+import {
+    expect,
+    expectNoErrors,
+    moveToward,
+    openAndWaitReady,
+    readSelf,
+    requireSelf,
+    tapKey,
+    test,
+    waitBrowserMs
+} from './fixtures.ts';
+
+// Тот же маппинг, что crateGunFrame в src/view/objectView.ts (проверен unit-тестом crateGunFrame), без загрузки Phaser в Node.
+function expectedCrateFrame(weaponId: WeaponId, upgraded: boolean): string {
+    const base =
+        weaponId === 'rifle' ? 'crate_gun_rifle' : weaponId === 'assaultRifle' ? 'crate_gun_smg' : 'crate_gun_shotgun';
+    return upgraded ? `${base}_up` : base;
+}
+
+function slotDigitKey(weaponId: WeaponId): string {
+    return weaponId === 'rifle' ? 'Digit1' : weaponId === 'assaultRifle' ? 'Digit2' : 'Digit3';
+}
+
+async function readBenchHud(page: Page): Promise<{
+    text: string;
+    visible: boolean;
+    barBgVisible: boolean;
+    barFillVisible: boolean;
+}> {
+    return page.evaluate(() => {
+        const game = window.__GAME__;
+        if (!game) throw new Error('Нет window.__GAME__');
+        const ui = game.scene.getScene('UIScene') as UIScene | null;
+        if (!ui) throw new Error('UIScene не найдена');
+        const find = (name: string): { text?: string; visible: boolean } | null =>
+            ui.children.getByName(name) as unknown as { text?: string; visible: boolean } | null;
+        const t = find('actionText');
+        return {
+            text: t?.text ?? '',
+            visible: Boolean(t?.visible),
+            barBgVisible: Boolean(find('actionBarBg')?.visible),
+            barFillVisible: Boolean(find('actionBarFill')?.visible)
+        };
+    });
+}
+
+interface BenchSceneProbe {
+    benchInVisible: boolean;
+    benchUpgrade: ObjectState['upgrade'] | null;
+    benchHasUpgradeKey: boolean;
+    trayFrames: string[];
+    trayDepth: number | null;
+    worldProgressVisible: boolean;
+    worldProgressWidth: number;
+    actionObjectCount: number;
+}
+
+async function readBenchScene(page: Page): Promise<BenchSceneProbe> {
+    return page.evaluate(() => {
+        const game = window.__GAME__;
+        if (!game) throw new Error('Нет window.__GAME__');
+        const gs = game.scene.getScene('GameScene') as GameScene;
+        const bench = gs.network.getVisibleObjects().find((o) => o.type === 'weaponBench');
+        const children = gs.children.getAll() as unknown as Array<{
+            name?: string;
+            visible: boolean;
+            depth: number;
+            displayWidth: number;
+            frame?: { name?: string };
+        }>;
+        const tray = children.filter((o) => o.name === 'benchTrayItem' && o.visible);
+        const fill = children.find((o) => o.name === 'benchProgressFill');
+        return {
+            benchInVisible: Boolean(bench),
+            benchUpgrade: bench?.upgrade ?? null,
+            benchHasUpgradeKey: Boolean(bench && 'upgrade' in bench && bench.upgrade !== undefined),
+            trayFrames: tray.map((o) => String(o.frame?.name ?? '')),
+            trayDepth: tray.length > 0 ? tray[0].depth : null,
+            worldProgressVisible: Boolean(fill?.visible),
+            worldProgressWidth: fill?.displayWidth ?? 0,
+            actionObjectCount: children.filter((o) => o.name === 'benchBlueGlow').length
+        };
+    });
+}
+
+test('Станок модификации: E кладка → 7 с зарядки (HUD/лоток/прогресс/блок слота) → забор улучшенного и аудит views', async ({
+    page,
+    errors
+}) => {
+    test.setTimeout(120_000);
+
+    // Карта E2E веб-сервера детерминирована (mapSeed = 42 в GameServer по умолчанию).
+    const generated = generateMap(42);
+    const benchTemplates = generated.templates.filter((t) => t.type === 'weaponBench');
+    expect(benchTemplates, 'на карте ровно 1 станок').toHaveLength(1);
+    const benchT = benchTemplates[0];
+    expect(benchT !== undefined).toBe(true);
+    if (!benchT) return;
+
+    const initial = await openAndWaitReady(page);
+    // Ближайшая к стартовой позиции героя сторона станка в радиусе действия, но вне OBB (halfH 60 + r 30 = 90 по y, 96 + 30 = 126 по x).
+    const offsets = [
+        { x: benchT.x - 145, y: benchT.y },
+        { x: benchT.x + 145, y: benchT.y },
+        { x: benchT.x, y: benchT.y - 132 },
+        { x: benchT.x, y: benchT.y + 132 }
+    ];
+    offsets.sort((a, b) => Math.hypot(a.x - initial.x, a.y - initial.y) - Math.hypot(b.x - initial.x, b.y - initial.y));
+    const spot = offsets[0];
+    if (!spot) return;
+
+    await moveToward(page, spot.x, spot.y, 22, 50_000);
+
+    await expect
+        .poll(
+            async () => {
+                const s = await readSelf(page);
+                return s ? Math.hypot(s.x - benchT.x, s.y - benchT.y) : Infinity;
+            },
+            { message: 'Герой в радиусе WEAPON_BENCH_INTERACT_RANGE - 20 от центра станка' }
+        )
+        .toBeLessThanOrEqual(WEAPON_BENCH_INTERACT_RANGE - 20);
+
+    // Станок виден клиенту (в пределах viewRadius) и его координаты совпадают с картой, нижняя подсказка видна.
+    await expect.poll(async () => (await readBenchScene(page)).benchInVisible).toBe(true);
+    const seenBench = await page.evaluate(() => {
+        const game = window.__GAME__;
+        const gs = game?.scene.getScene('GameScene') as GameScene | null;
+        const b = gs?.network.getVisibleObjects().find((o) => o.type === 'weaponBench');
+        return b ? { id: b.id, x: b.x, y: b.y } : null;
+    });
+    expect(seenBench).not.toBeNull();
+    expect(Math.abs((seenBench?.x ?? 0) - benchT.x)).toBeLessThan(2);
+    expect(Math.abs((seenBench?.y ?? 0) - benchT.y)).toBeLessThan(2);
+
+    await expect.poll(async () => (await readBenchHud(page)).visible).toBe(true);
+    const idleHud = await readBenchHud(page);
+    expect(idleHud.text).toBe('[E / X] Улучшить');
+    expect(idleHud.barBgVisible).toBe(false);
+
+    const beforeDeposit = await requireSelf(page);
+    const w = beforeDeposit.weaponId;
+    expect(beforeDeposit.upgradedWeaponIds?.includes(w) ?? false).toBe(false);
+
+    // 2. Нажатие E кладёт текущее оружие на станок.
+    await tapKey(page, 'KeyE');
+
+    await expect
+        .poll(
+            async () => {
+                const s = await readSelf(page);
+                const sc = await readBenchScene(page);
+                return Boolean(
+                    s?.benchedWeaponIds?.includes(w) &&
+                    s.weaponId !== w &&
+                    sc.benchUpgrade &&
+                    sc.benchUpgrade.upgraded === false &&
+                    typeof sc.benchUpgrade.readyAtMs === 'number' &&
+                    sc.trayFrames.includes(expectedCrateFrame(w, false))
+                );
+            },
+            { timeout: 12_000, message: 'Сданный слот в benchedWeaponIds, оружие переключено, upgrade и лоток видны' }
+        )
+        .toBe(true);
+
+    const chargingHud = await readBenchHud(page);
+    expect(chargingHud.visible).toBe(true);
+    expect(chargingHud.text).toBe('Модификация…');
+    const chargingScene = await readBenchScene(page);
+    expect(chargingScene.trayDepth).toBe(DEPTHS.crateItem);
+    expect(chargingScene.worldProgressVisible).toBe(true);
+    expect(chargingScene.worldProgressWidth).toBeGreaterThan(0);
+    expect(chargingScene.worldProgressWidth).toBeLessThanOrEqual(120.5);
+    // Подсказка видна, но ящик не создаёт дополнительных ключей в objectViews (проверяем ниже 1:1 аудитом).
+
+    // 3. Повторное E во время зарядки не меняет readyAtMs и предмет.
+    const readyAtBeforeRepeat = chargingScene.benchUpgrade?.readyAtMs;
+    await tapKey(page, 'KeyE');
+    await waitBrowserMs(page, 250);
+    const repeatScene = await readBenchScene(page);
+    expect(repeatScene.benchUpgrade?.weaponId).toBe(w);
+    expect(repeatScene.benchUpgrade?.readyAtMs).toBe(readyAtBeforeRepeat);
+    expect(repeatScene.benchUpgrade?.upgraded).toBe(false);
+
+    // Сданный слот нельзя выбрать — ни прямой командой через network, ни цифрой на клавиатуре.
+    const currentBeforeSwitchTry = (await requireSelf(page)).weaponId;
+    await page.evaluate((weaponId) => {
+        const game = window.__GAME__;
+        const gs = game?.scene.getScene('GameScene') as GameScene | null;
+        gs?.network.sendSwitchWeapon(weaponId);
+    }, w);
+    await tapKey(page, slotDigitKey(w));
+    await waitBrowserMs(page, 450);
+    await expect.poll(async () => (await requireSelf(page)).weaponId).toBe(currentBeforeSwitchTry);
+    expect((await requireSelf(page)).weaponId).not.toBe(w);
+    // 4. Ждём готовности по условию (таймаут ≥ 12 с, не слепой sleep).
+    await expect
+        .poll(async () => (await readBenchScene(page)).benchUpgrade?.upgraded, {
+            timeout: 15_000,
+            intervals: [100, 200, 300],
+            message: 'Станок перешёл в upgraded === true'
+        })
+        .toBe(true);
+
+    await expect
+        .poll(
+            async () => {
+                const sc = await readBenchScene(page);
+                const hud = await readBenchHud(page);
+                return (
+                    sc.trayFrames.includes(expectedCrateFrame(w, true)) &&
+                    !sc.worldProgressVisible &&
+                    hud.text === '[E / X] Забрать' &&
+                    hud.visible &&
+                    !hud.barBgVisible &&
+                    !hud.barFillVisible
+                );
+            },
+            { timeout: 5000, message: 'На лотке улучшенный кадр, прогресс скрыт, подсказка «Забрать»' }
+        )
+        .toBe(true);
+
+    // Забор по E.
+    await tapKey(page, 'KeyE');
+    await expect
+        .poll(
+            async () => {
+                const s = await readSelf(page);
+                const sc = await readBenchScene(page);
+                return Boolean(
+                    s &&
+                    s.weaponId === w &&
+                    s.upgradedWeaponIds?.includes(w) &&
+                    s.ammo === UPGRADED_WEAPONS[w].maxAmmo &&
+                    !(s.benchedWeaponIds ?? []).includes(w) &&
+                    !sc.benchHasUpgradeKey
+                );
+            },
+            { timeout: 10_000, message: 'Получен улучшенный слот с полным магазином, ящик пуст' }
+        )
+        .toBe(true);
+
+    // Аудит: ключи objectViews строго 1:1 с id видимых серверных объектов, никаких фантомов оверлея и тел физики.
+    await expect
+        .poll(
+            async () =>
+                page.evaluate(() => {
+                    const game = window.__GAME__;
+                    if (!game) return false;
+                    const gs = game.scene.getScene('GameScene') as GameScene;
+                    const netIds = gs.network
+                        .getVisibleObjects()
+                        .map((o) => o.id)
+                        .toSorted();
+                    const viewIds = [...gs.objectViews.keys()].toSorted();
+                    if (netIds.join(',') !== viewIds.join(',')) return false;
+                    for (const view of gs.objectViews.values()) {
+                        const body = (view as unknown as { body?: unknown }).body;
+                        if (body !== undefined && body !== null) return false;
+                    }
+                    return true;
+                }),
+            { timeout: 5000, message: 'objectViews совпадает 1:1 с серверными объектами и без body' }
+        )
+        .toBe(true);
+
+    expectNoErrors(errors);
+});

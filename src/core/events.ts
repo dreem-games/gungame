@@ -8,6 +8,7 @@ export const HUD_EVENTS = {
     hudStamina: 'hudStamina',
     hudProgress: 'hudProgress',
     hudGrenades: 'hudGrenades',
+    hudAction: 'hudAction',
     uiOverlay: 'uiOverlay',
     uiReady: 'uiReady'
 } as const;
@@ -22,6 +23,7 @@ export type HudProgressPayload = {
     switchTotalMs: number;
 };
 export type HudGrenadesPayload = { grenadeAmmo: number };
+export type HudActionPayload = { text: string; visible: boolean; progressRatio?: number | null };
 export type UiOverlayPayload = { text: string; visible: boolean };
 
 type Unsubscribe = () => void;
@@ -41,6 +43,8 @@ export const emitHudProgress = (g: Phaser.Game, p: HudProgressPayload) => void g
 export const onHudProgress = (g: Phaser.Game, l: (p: HudProgressPayload) => void) => on(g, HUD_EVENTS.hudProgress, l);
 export const emitHudGrenades = (g: Phaser.Game, p: HudGrenadesPayload) => void g.events.emit(HUD_EVENTS.hudGrenades, p);
 export const onHudGrenades = (g: Phaser.Game, l: (p: HudGrenadesPayload) => void) => on(g, HUD_EVENTS.hudGrenades, l);
+export const emitHudAction = (g: Phaser.Game, p: HudActionPayload) => void g.events.emit(HUD_EVENTS.hudAction, p);
+export const onHudAction = (g: Phaser.Game, l: (p: HudActionPayload) => void) => on(g, HUD_EVENTS.hudAction, l);
 export const emitUiOverlay = (g: Phaser.Game, p: UiOverlayPayload) => void g.events.emit(HUD_EVENTS.uiOverlay, p);
 export const onUiOverlay = (g: Phaser.Game, l: (p: UiOverlayPayload) => void) => on(g, HUD_EVENTS.uiOverlay, l);
 export const emitUiReady = (g: Phaser.Game) => void g.events.emit(HUD_EVENTS.uiReady);

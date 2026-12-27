@@ -7,10 +7,8 @@ import {
     BOSS_DISPLAY_HEIGHT,
     BOSS_DISPLAY_WIDTH,
     BOSS_ID,
-    BOSS_MUZZLE_LOCAL_X,
     BOSS_ORIGIN_X,
     BOSS_ORIGIN_Y,
-    BOSS_RADIUS,
     BOSS_SPARK_DURATION_MS,
     BOSS_SPARK_HP_RATIO,
     BOSS_SPARK_INTERVAL_MS,
@@ -34,6 +32,7 @@ interface MockImage {
     originX: number;
     originY: number;
     visible: boolean;
+    active: boolean;
     alpha: number;
     scaleX: number;
     scaleY: number;
@@ -49,6 +48,7 @@ interface MockImage {
     setRotation(r: number): MockImage;
     setAlpha(a: number): MockImage;
     setVisible(v: boolean): MockImage;
+    setActive(v: boolean): MockImage;
     setBlendMode(b: string): MockImage;
     setTexture(texture: string): MockImage;
     setTint(t: number): MockImage;
@@ -69,6 +69,7 @@ function makeImage(texture: string, frame: string): MockImage {
         originX: 0.5,
         originY: 0.5,
         visible: true,
+        active: true,
         alpha: 1,
         scaleX: 1,
         scaleY: 1,
@@ -109,6 +110,10 @@ function makeImage(texture: string, frame: string): MockImage {
             img.visible = v;
             return img;
         },
+        setActive(v) {
+            img.active = v;
+            return img;
+        },
         setBlendMode() {
             return img;
         },
@@ -142,6 +147,9 @@ function makeImage(texture: string, frame: string): MockImage {
 function makeMockScene() {
     const images: MockImage[] = [];
     const rects: { x: number; y: number; w: number; h: number }[] = [];
+    const canvasKeys = new Set<string>(['level1-objects']);
+    const createCanvasCalls: string[] = [];
+    let graphicsCreated = 0;
     const graphics = {
         clearCount: 0,
         fillCalls: [] as number[],
@@ -188,8 +196,12 @@ function makeMockScene() {
     };
     const scene = {
         textures: {
-            exists: (key: string) => key === 'level1-objects',
-            createCanvas: () => ({ context: fakeCtx, refresh() {} })
+            exists: (key: string) => canvasKeys.has(key),
+            createCanvas: (key: string) => {
+                createCanvasCalls.push(key);
+                canvasKeys.add(key);
+                return { context: fakeCtx, refresh() {} };
+            }
         },
         add: {
             image: (x: number, y: number, texture: string, frame: string) => {
@@ -199,7 +211,10 @@ function makeMockScene() {
                 images.push(img);
                 return img;
             },
-            graphics: () => graphics,
+            graphics: () => {
+                graphicsCreated += 1;
+                return graphics;
+            },
             sprite: () => ({
                 setScale() {
                     return this;
@@ -224,7 +239,16 @@ function makeMockScene() {
         },
         cameras: { main: { shake() {}, worldView: { contains: () => true } } }
     };
-    return { scene, images, graphics, rects, playedSounds };
+    return {
+        scene,
+        images,
+        graphics,
+        rects,
+        playedSounds,
+        createCanvasCalls,
+        canvasKeys,
+        getGraphicsCreated: () => graphicsCreated
+    };
 }
 
 function depsWithFlash(flashes: number[][]): ConstructorParameters<typeof bossMod.BossView>[1] {
@@ -259,22 +283,34 @@ test('bossDamageStage: точные пороги 60%, 40%, 20% нормализ�
     });
 });
 
-test('bossHealthBarCenter: полоска HP располагается выше корпуса и длинных стволов при любом угле', () => {
-    const up = bossMod.bossHealthBarCenter(500, 1000, -Math.PI / 2);
-    assert.ok(up.y < 1000 - BOSS_MUZZLE_LOCAL_X, `ствол вверху не перекрывает полоску: ${up.y}`);
-    const right = bossMod.bossHealthBarCenter(500, 1000, 0);
-    assert.ok(right.y < 1000 - BOSS_RADIUS);
+test('bossEyeGlowAlpha: плавное пульсирующее мерцание в 0.55..1.0 без стробоскопа и скачков', () => {
+    const eyeAlphaFn = (bossMod as unknown as { bossEyeGlowAlpha?: (nowMs: number) => number }).bossEyeGlowAlpha;
+    assert.equal(typeof eyeAlphaFn, 'function', 'экспортирована чистая функция bossEyeGlowAlpha');
+    const alphas: number[] = [];
+    for (let t = 0; t <= 12_000; t += 16) {
+        const a = eyeAlphaFn!(t);
+        assert.ok(a >= 0.55 - 1e-9 && a <= 1 + 1e-9, `alpha ${a} в пределах 0.55..1.0 при t=${t}`);
+        alphas.push(a);
+        if (t > 0)
+            assert.ok(Math.abs(a - eyeAlphaFn!(t - 16)) < 0.03, `плавное изменение alpha без скачков при t=${t}`);
+    }
+    assert.ok(Math.max(...alphas) - Math.min(...alphas) > 0.2, 'есть заметное «то ярче, то темнее» мерцание');
 });
 
-test('BossView: корпус, трещины, электричество, огонь/дым, HP-полоска, вспышка урона и полная очистка', () => {
-    const { scene, images, graphics, rects, playedSounds } = makeMockScene();
+test('BossView: корпус, свечение глаз без HP-полоски, трещины, электричество, огонь/дым, вспышка урона и полная очистка', () => {
+    const { scene, images, playedSounds, getGraphicsCreated } = makeMockScene();
     const flashes: number[][] = [];
     const view = new bossMod.BossView(
         scene as unknown as ConstructorParameters<typeof bossMod.BossView>[0],
         depsWithFlash(flashes)
     );
 
-    assert.equal(images.length, 13, '13 переиспользуемых Image создано один раз в конструкторе');
+    assert.equal(
+        images.length,
+        14,
+        '14 переиспользуемых Image создано один раз в конструкторе (13 прежних + свечение глаз)'
+    );
+    assert.equal(getGraphicsCreated(), 0, 'Graphics HP-полоска больше не создаётся');
     assert.equal(view.body.frame, 'boss');
     assert.equal(view.body.texture, 'level1-objects');
     assert.equal(view.body.originX, BOSS_ORIGIN_X);
@@ -283,16 +319,25 @@ test('BossView: корпус, трещины, электричество, ого
     assert.equal(view.body.displayHeight, BOSS_DISPLAY_HEIGHT);
     assert.equal(view.body.name, 'bossBody');
 
-    // Полное здоровье: только корпус и полная красная полоска HP, повторный update не перерисовывает полоску.
+    const eyeGlow = (view as unknown as { eyeGlow?: MockImage }).eyeGlow;
+    assert.ok(eyeGlow !== undefined, 'создан оверлей свечения красных глаз eyeGlow');
+    assert.equal(eyeGlow.texture, 'boss-eye-glow');
+    assert.equal(eyeGlow.tint, null, 'свечение глаз без setTint (цвет запечён в CanvasTexture)');
+    assert.equal(eyeGlow.originX, BOSS_ORIGIN_X);
+    assert.equal(eyeGlow.originY, BOSS_ORIGIN_Y);
+    assert.equal(eyeGlow.displayWidth, BOSS_DISPLAY_WIDTH);
+    assert.equal(eyeGlow.displayHeight, BOSS_DISPLAY_HEIGHT);
+    assert.ok(eyeGlow.depth > view.cracks.depth, 'свечение глаз выше слоя трещин');
+    assert.ok(eyeGlow.visible && eyeGlow.active);
+
+    // Полное здоровье: только корпус, свечение глаз (не повреждение) и никаких эффектов повреждения.
     view.update({ x: 3100, y: 3000, rotation: 0, hp: 100 }, 1000);
-    assert.equal(graphics.clearCount, 1);
-    assert.equal(rects[1].w, 152);
-    const barsBefore = graphics.clearCount;
-    view.update({ x: 3100, y: 3000, rotation: 0, hp: 100 }, 1016);
-    assert.equal(graphics.clearCount, barsBefore);
+    assert.equal(eyeGlow.x, view.body.x);
+    assert.equal(eyeGlow.y, view.body.y);
+    assert.equal(eyeGlow.rotation, view.body.rotation);
     assert.ok(
-        images.filter((i) => i !== (view.body as unknown)).every((i) => !i.visible),
-        'эффектов повреждения нет при полном HP'
+        images.filter((i) => i !== (view.body as unknown) && i !== eyeGlow).every((i) => !i.visible),
+        'эффектов повреждения нет при полном HP (свечение глаз не считается повреждением)'
     );
 
     // HP 55: трещины без искр и огня.
@@ -328,11 +373,30 @@ test('BossView: корпус, трещины, электричество, ого
     assert.ok(images.filter((i) => i.name === 'bossFlame').every((f) => f.visible));
     const smokes = images.filter((i) => i.name === 'bossSmoke');
     assert.ok(smokes.every((s) => s.visible && s.y < 3000));
-    assert.equal(rects[rects.length - 1].w, (152 * 15) / 100);
+    assert.equal(getGraphicsCreated(), 0, 'ни на одной стадии HP не создаётся Graphics HP-бара');
+
+    // Свечение глаз работает поверх трещин и на высоком HP, следует за поворотом/позицией корпуса и мерцает.
+    view.update({ x: 3250, y: 2950, rotation: 1.3, hp: 90 }, 40_000);
+    assert.equal(eyeGlow.x, view.body.x);
+    assert.equal(eyeGlow.y, view.body.y);
+    assert.ok(Math.abs(eyeGlow.rotation - view.body.rotation) < 1e-9);
+    assert.equal(eyeGlow.rotation, 1.3);
+    const eyeSamples: number[] = [];
+    for (let t = 0; t <= 6000; t += 50) {
+        view.update({ x: 3250, y: 2950, rotation: 1.3, hp: 15 }, 50_000 + t);
+        assert.equal(eyeGlow.visible, true, 'глаза светятся и при критическом HP поверх трещин/огня');
+        eyeSamples.push(eyeGlow.alpha);
+    }
+    assert.ok(
+        eyeSamples.every((a) => a >= 0.4 && a <= 1.0),
+        'alpha глаз остаётся в разумных пределах'
+    );
+    assert.ok(Math.max(...eyeSamples) - Math.min(...eyeSamples) > 0.2, 'alpha глаз реально меняется со временем');
 
     // Попадание по боссу (падение HP между снимками) даёт краткую подсветку корпуса, которая сбрасывается.
     view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 14 }, nextEmit + 300);
     assert.equal(view.body.tint, 0xffc0a0);
+    assert.equal(eyeGlow.tint, null, 'подсветка попадания корпуса не тинтит запечённое свечение глаз');
     view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 14 }, nextEmit + 500);
     assert.equal(view.body.tint, null, 'подсветка попадания погасла через 70 мс');
 
@@ -361,12 +425,53 @@ test('BossView: корпус, трещины, электричество, ого
     view.destroy();
     assert.ok(
         images.every((i) => i.destroyed),
-        'все 15 Image уничтожены'
+        'все 14 Image (включая свечение глаз) уничтожены'
     );
-    assert.equal(graphics.destroyed, true);
+    assert.equal(getGraphicsCreated(), 0);
     const flashCountAtDestroy = flashes.length;
     view.update({ x: 3100, y: 3000, rotation: 0, hp: 100 }, baseMs + 10_000);
     assert.equal(flashes.length, flashCountAtDestroy, 'после destroy очередные выстрелы не всплывают');
+});
+
+test('BossView: свечение глаз кэширует текстуру через tm.exists между инстансами, синхронизирует visible и не утекает', () => {
+    const { scene, images, createCanvasCalls, canvasKeys } = makeMockScene();
+    const flashes: number[][] = [];
+    const view1 = new bossMod.BossView(
+        scene as unknown as ConstructorParameters<typeof bossMod.BossView>[0],
+        depsWithFlash(flashes)
+    );
+    const view2 = new bossMod.BossView(
+        scene as unknown as ConstructorParameters<typeof bossMod.BossView>[0],
+        depsWithFlash(flashes)
+    );
+    assert.equal(
+        createCanvasCalls.filter((k) => k === 'boss-eye-glow').length,
+        1,
+        "CanvasTexture 'boss-eye-glow' запечена один раз и переиспользуется вторым BossView"
+    );
+    assert.equal(images.length, 28, 'по 14 Image на каждый BossView, ни одного Graphics HP-бара');
+
+    const eye1 = (view1 as unknown as { eyeGlow: MockImage }).eyeGlow;
+    view1.body.setVisible(false).setActive(false);
+    view1.update({ x: 3100, y: 3000, rotation: 0, hp: 80 }, 5000);
+    assert.equal(eye1.visible, false, 'при скрытом корпусе свечение глаз скрыто');
+    assert.equal(eye1.active, false, 'при неактивном корпусе свечение глаз неактивно');
+    view1.body.setVisible(true).setActive(true);
+    view1.update({ x: 3100, y: 3000, rotation: 0, hp: 80 }, 5050);
+    assert.equal(eye1.visible, true);
+
+    view1.destroy();
+    assert.equal(eye1.destroyed, true);
+    assert.equal(
+        canvasKeys.has('boss-eye-glow'),
+        true,
+        "текстура 'boss-eye-glow' остаётся в TextureManager после destroy()"
+    );
+    view2.destroy();
+    assert.ok(
+        images.every((i) => i.destroyed),
+        'все Image обоих инстансов уничтожены'
+    );
 });
 
 const mkBossShot = (x: number): PlayerShotEvent => ({

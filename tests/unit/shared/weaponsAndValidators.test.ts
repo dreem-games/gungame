@@ -161,7 +161,16 @@ test('parseClientCommand: отклоняет не-объекты, неизвес
     ]) {
         assert.deepEqual(parseClientCommand(raw), { ok: false, reason: 'invalid' }, `raw=${String(raw)}`);
     }
-    for (const type of ['hello', 'input', 'reload', 'switchWeapon', 'respawn', 'grenadeStart', 'grenadeEnd']) {
+    for (const type of [
+        'hello',
+        'input',
+        'reload',
+        'switchWeapon',
+        'respawn',
+        'grenadeStart',
+        'grenadeEnd',
+        'interact'
+    ]) {
         for (const v of [undefined, 2, 4, 3.5, '3', NaN, null]) {
             const res = parseClientCommand({ type, v, weaponId: 'rifle' });
             assert.deepEqual(res, { ok: false, reason: 'unsupported-version' }, `type=${type}, v=${String(v)}`);

@@ -66,6 +66,8 @@ import {
     THIN_WALL_SEGMENT_SIZE,
     TICK_HZ,
     WEAPON_BENCH_HEIGHT,
+    WEAPON_BENCH_INTERACT_RANGE,
+    WEAPON_BENCH_UPGRADE_MS,
     WEAPON_BENCH_WIDTH,
     WORLD_SIZE,
     clampViewRadius,
@@ -168,6 +170,8 @@ export interface ServerPlayer {
     upgradedByWeapon: Record<WeaponId, boolean>;
     triggerPressSeq: number;
     consumedTriggerPressSeq: number;
+    benchedWeapons: Set<WeaponId>;
+    wantInteract: boolean;
 }
 
 export interface ServerGrenade {
@@ -194,6 +198,8 @@ export interface WorldObject {
     health: number;
     template: SpawnTemplate;
     inWorld: boolean;
+    bench?: { weaponId: WeaponId; readyAtMs: number; upgraded: boolean; depositorId: string | null };
+    lastInteractTick?: number;
 }
 
 export interface ServerProjectile {
@@ -506,7 +512,9 @@ export class World {
             wantGrenadeEnd: false,
             upgradedByWeapon: { rifle: false, assaultRifle: false, shotgun: false },
             triggerPressSeq: 0,
-            consumedTriggerPressSeq: 0
+            consumedTriggerPressSeq: 0,
+            benchedWeapons: new Set(),
+            wantInteract: false
         };
         this.players.set(id, player);
         if (options.connected === false) this.setConnected(player, false);
@@ -549,6 +557,7 @@ export class World {
             player.wantReload = false;
             player.wantRespawn = false;
             player.wantWeapon = null;
+            player.wantInteract = false;
             player.grenadeCharging = false;
             player.wantGrenadeStart = false;
             player.wantGrenadeEnd = false;
@@ -556,6 +565,7 @@ export class World {
             player.input.moveY = 0;
             player.input.running = false;
             player.input.trigger = false;
+            player.consumedTriggerPressSeq = player.triggerPressSeq;
             player.knockback = { x: 0, y: 0 };
             player.dashUntilMs = 0;
             Body_setZeroVelocity(player.body);
@@ -601,6 +611,10 @@ export class World {
 
     queueReload(player: ServerPlayer): void {
         if (player.connected && !player.isDead) player.wantReload = true;
+    }
+
+    queueInteract(player: ServerPlayer): void {
+        if (player.connected && !player.isDead) player.wantInteract = true;
     }
 
     queueSwitchWeapon(player: ServerPlayer, weaponId: WeaponId): void {
@@ -650,6 +664,7 @@ export class World {
         player.reloadForWeapon = null;
         player.wantReload = false;
         player.wantWeapon = null;
+        player.wantInteract = false;
         player.grenadeCharging = false;
         player.wantGrenadeStart = false;
         player.wantGrenadeEnd = false;
@@ -884,17 +899,24 @@ export class World {
         if (player.wantWeapon !== null) {
             const nextWeapon = player.wantWeapon;
             player.wantWeapon = null;
-            if (!player.isDead && nextWeapon !== player.selectedWeapon && WEAPONS[nextWeapon]) {
-                player.selectedWeapon = nextWeapon;
-                player.reloadUntilMs = 0;
-                player.reloadForWeapon = null;
-                player.switchUntilMs = nowMs + SWITCH_DELAY_MS;
-                player.nextFireAtMs = Math.max(player.nextFireAtMs, nowMs + SWITCH_DELAY_MS);
+            if (
+                !player.isDead &&
+                nextWeapon !== player.selectedWeapon &&
+                WEAPONS[nextWeapon] &&
+                !player.benchedWeapons.has(nextWeapon)
+            ) {
+                this.applyWeaponSwitch(player, nextWeapon, nowMs);
             }
         }
         if (player.wantReload) {
             player.wantReload = false;
             this.startReloadIfNeeded(player, nowMs, true);
+        }
+        if (player.wantInteract) {
+            player.wantInteract = false;
+            if (player.connected && !player.isDead && player.inWorld) {
+                this.handleBenchInteract(player, nowMs);
+            }
         }
         if (player.wantRespawn) {
             player.wantRespawn = false;
@@ -923,6 +945,66 @@ export class World {
                 }
             }
         }
+    }
+
+    private applyWeaponSwitch(player: ServerPlayer, nextWeapon: WeaponId, nowMs: number): void {
+        player.selectedWeapon = nextWeapon;
+        player.reloadUntilMs = 0;
+        player.reloadForWeapon = null;
+        player.switchUntilMs = nowMs + SWITCH_DELAY_MS;
+        player.nextFireAtMs = Math.max(player.nextFireAtMs, nowMs + SWITCH_DELAY_MS);
+        player.consumedTriggerPressSeq = player.triggerPressSeq;
+    }
+
+    // Серверный цикл станка: кладка только текущего базового оружия с автопереключением, забор готового любым живым.
+    private handleBenchInteract(player: ServerPlayer, nowMs: number): void {
+        const px = player.body.position.x;
+        const py = player.body.position.y;
+        let benchObj: WorldObject | undefined;
+        let bestDist = Number.POSITIVE_INFINITY;
+        for (const obj of this.worldObjects.values()) {
+            if (obj.type !== 'weaponBench' || !obj.inWorld) continue;
+            const dist = Math.hypot(px - obj.body.position.x, py - obj.body.position.y);
+            if (dist > WEAPON_BENCH_INTERACT_RANGE) continue;
+            if (benchObj === undefined || dist < bestDist || (dist === bestDist && obj.id < benchObj.id)) {
+                bestDist = dist;
+                benchObj = obj;
+            }
+        }
+        if (!benchObj || benchObj.lastInteractTick === this.tick) return;
+        benchObj.lastInteractTick = this.tick;
+
+        if (!benchObj.bench) {
+            const weapon = player.selectedWeapon;
+            if (player.upgradedByWeapon[weapon]) return;
+            if (!WEAPON_IDS.some((id) => id !== weapon && !player.benchedWeapons.has(id))) return;
+            benchObj.bench = {
+                weaponId: weapon,
+                readyAtMs: nowMs + WEAPON_BENCH_UPGRADE_MS,
+                upgraded: false,
+                depositorId: player.id
+            };
+            player.benchedWeapons.add(weapon);
+            const startIdx = WEAPON_IDS.indexOf(weapon);
+            for (let step = 1; step <= WEAPON_IDS.length; step++) {
+                const candidate = WEAPON_IDS[(startIdx + step) % WEAPON_IDS.length];
+                if (!player.benchedWeapons.has(candidate)) {
+                    this.applyWeaponSwitch(player, candidate, nowMs);
+                    break;
+                }
+            }
+            return;
+        }
+        if (!benchObj.bench.upgraded) return;
+
+        const weapon = benchObj.bench.weaponId;
+        const depositorId = benchObj.bench.depositorId;
+        delete benchObj.bench;
+        player.upgradedByWeapon[weapon] = true;
+        player.benchedWeapons.delete(weapon);
+        if (depositorId !== null) this.players.get(depositorId)?.benchedWeapons.delete(weapon);
+        this.applyWeaponSwitch(player, weapon, nowMs);
+        player.ammoByWeapon[weapon] = weaponSpecFor(weapon, true).maxAmmo;
     }
 
     private startReloadIfNeeded(player: ServerPlayer, nowMs: number, manual: boolean): void {
@@ -968,6 +1050,8 @@ export class World {
         for (const key of WEAPON_IDS) {
             player.upgradedByWeapon[key] = false;
         }
+        player.benchedWeapons.clear();
+        player.wantInteract = false;
         player.reloadUntilMs = 0;
         player.reloadForWeapon = null;
         player.nextFireAtMs = nowMs;
@@ -1161,6 +1245,14 @@ export class World {
 
         for (const obj of Array.from(this.worldObjects.values())) {
             if (obj.type === 'oilTank' && obj.health <= 0) this.ruptureQueue.add(obj.id);
+            if (
+                obj.type === 'weaponBench' &&
+                obj.bench &&
+                !obj.bench.upgraded &&
+                time + EPS_MS >= obj.bench.readyAtMs
+            ) {
+                obj.bench.upgraded = true;
+            }
         }
         if (this.ruptureQueue.size > 0) {
             const pending = [...this.ruptureQueue];
@@ -1800,6 +1892,7 @@ export class World {
 
     buildSelfState(player: ServerPlayer, nowMs: number = this.lastNowMs): SelfState {
         const upgradedIds = WEAPON_IDS.filter((w) => player.upgradedByWeapon[w]);
+        const benchedIds = WEAPON_IDS.filter((w) => player.benchedWeapons.has(w));
         return {
             ...this.buildPlayerState(player),
             stamina: Math.round(player.stamina * 100) / 100,
@@ -1810,7 +1903,8 @@ export class World {
             respawnRemainingMs:
                 player.isDead && player.respawnAtMs > nowMs ? Math.round(player.respawnAtMs - nowMs) : 0,
             grenadeAmmo: player.grenadeAmmo,
-            ...(upgradedIds.length > 0 ? { upgradedWeaponIds: upgradedIds } : {})
+            ...(upgradedIds.length > 0 ? { upgradedWeaponIds: upgradedIds } : {}),
+            ...(benchedIds.length > 0 ? { benchedWeaponIds: benchedIds } : {})
         };
     }
 
@@ -1833,7 +1927,16 @@ export class World {
                 y: r1(obj.body.position.y),
                 vx: obj.body.isStatic ? 0 : Math.round(obj.body.velocity.x * 60),
                 vy: obj.body.isStatic ? 0 : Math.round(obj.body.velocity.y * 60),
-                rotation: Math.round(obj.body.angle * 1000) / 1000
+                rotation: Math.round(obj.body.angle * 1000) / 1000,
+                ...(obj.type === 'weaponBench' && obj.bench
+                    ? {
+                          upgrade: {
+                              weaponId: obj.bench.weaponId,
+                              upgraded: obj.bench.upgraded,
+                              ...(obj.bench.upgraded ? {} : { readyAtMs: obj.bench.readyAtMs })
+                          }
+                      }
+                    : {})
             });
         }
         for (const bullet of this.projectiles.values()) {

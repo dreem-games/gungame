@@ -639,3 +639,49 @@ test('NetworkManager: getRemotePlayers интерполирует по серв�
     assert.deepEqual(nm.getRemotePlayers(1116.5), []);
     nm.destroy();
 });
+
+test('NetworkManager: sendInteract шлёт ровно { v: 3, type: "interact" } при isReady и ничего при неготовом сокете', () => {
+    const { nm, sockets, timers } = setupNetwork();
+    assert.equal(nm.isReady(), false);
+    assert.equal(nm.sendInteract(), false, 'до welcome sendInteract возвращает false');
+    assert.equal(sentCountOfType(sockets[0]!, 'interact'), 0);
+
+    const s = welcomeAndReady(sockets, 0);
+    assert.equal(nm.isReady(), true);
+    assert.equal(nm.sendInteract(), true);
+    assert.deepEqual(s.lastSentJson(), { v: 3, type: 'interact' });
+    assert.equal(sentCountOfType(s, 'interact'), 1);
+
+    timers.nowMs += 50;
+    assert.equal(nm.sendInteract(), true);
+    assert.equal(sentCountOfType(s, 'interact'), 2);
+
+    s.serverClose(1006);
+    assert.equal(nm.isReady(), false);
+    assert.equal(nm.sendInteract(), false, 'при закрытом сокете sendInteract возвращает false');
+    assert.equal(sentCountOfType(s, 'interact'), 2, 'при неготовом сокете новых кадров interact не ушло');
+    nm.destroy();
+});
+
+test('NetworkManager: getEstimatedServerNowMs = serverTimeMs последнего снимка + getSnapshotAgeMs (без потолка 100 мс)', () => {
+    const { nm, sockets, timers } = setupNetwork();
+    welcomeAndReady(sockets, 0);
+
+    timers.nowMs = 10_000;
+    sockets[0]!.receive(makeSnapshot({ serverTimeMs: 500_000 }));
+    assert.equal(nm.getEstimatedServerNowMs(), 500_000);
+
+    timers.nowMs = 10_250;
+    assert.equal(nm.getSnapshotAgeMs(), 250);
+    assert.equal(nm.getEstimatedServerNowMs(), 500_250);
+
+    // Спустя 3 с без нового снимка оценка продолжает идти линейно (не обрезается 100 мс как у getSnapshotServerAgeMs).
+    timers.nowMs = 13_000;
+    assert.equal(nm.getEstimatedServerNowMs(), 503_000);
+
+    timers.nowMs = 13_020;
+    sockets[0]!.receive(makeSnapshot({ serverTimeMs: 503_010 }));
+    timers.nowMs = 13_100;
+    assert.equal(nm.getEstimatedServerNowMs(), 503_010 + 80);
+    nm.destroy();
+});

@@ -552,6 +552,9 @@ export class GameServer {
                 case 'reload':
                     this.world.queueReload(player);
                     break;
+                case 'interact':
+                    this.world.queueInteract(player);
+                    break;
                 case 'switchWeapon':
                     this.world.queueSwitchWeapon(player, cmd.weaponId);
                     break;
