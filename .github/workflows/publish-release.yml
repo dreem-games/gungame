@@ -72,6 +72,8 @@ jobs:
 
             - name: Publish verified release
               shell: bash
+              env:
+                  GH_TOKEN: ${{ github.token }}
               run: |
                   manifest_path="$(dirname "$ASSET_PATH")/manifest.json"
                   commit_sha="$(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(m.commitSha)' "$manifest_path")"
