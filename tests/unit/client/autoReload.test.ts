@@ -17,7 +17,9 @@ const {
     AUTO_RELOAD_PROTOCOL_CHECK_INTERVAL_MS,
     AUTO_RELOAD_MIN_RELOAD_INTERVAL_MS,
     AUTO_RELOAD_MAX_ATTEMPTS_PER_TARGET,
-    AUTO_RELOAD_STORAGE_KEY
+    AUTO_RELOAD_STORAGE_KEY,
+    createCacheRefreshingReload,
+    AUTO_RELOAD_HTML_FETCH_TIMEOUT_MS
 } = autoModule;
 
 type TimerEntry = { dueMs: number; intervalMs: number | null; seq: number; cb: () => void };
@@ -422,34 +424,36 @@ test('другой targetBuild не упирается в max-attempts пред�
     }
 });
 
-test('checkProtocolMismatch перезагружает с фиксированным target и не даёт шквала перезагрузок от таймера', async () => {
+test('checkProtocolMismatch перезагружает только при новом build в version.json и не реагирует перезагрузкой на ложный 4002', async () => {
     let mismatch = false;
     const h = createHarness({ isProtocolMismatch: () => mismatch });
     try {
-        assert.equal(h.reloader.checkProtocolMismatch(), false);
+        assert.equal(await h.reloader.checkProtocolMismatch(), false);
+        assert.equal(h.state.fetchCalls, 0);
+
+        // Ложный 4002 (build на статике прежний 'build-a'): version.json запрашивается, но перезагрузки НЕТ.
+        mismatch = true;
+        assert.equal(await h.reloader.checkProtocolMismatch(), false);
+        assert.equal(h.state.fetchCalls, 1);
         assert.equal(h.state.reloads, 0);
 
-        mismatch = true;
-        assert.equal(h.reloader.checkProtocolMismatch(), true);
+        // На статике вышла новая сборка: запрос пропускается зазором MIN_FETCH_GAP, после зазора перезагружает один раз.
+        h.state.nextBuild = 'build-b';
+        assert.equal(await h.reloader.checkProtocolMismatch(), false);
+        assert.equal(h.state.fetchCalls, 1, 'внутри MIN_FETCH_GAP повторный fetch не идёт');
+        await h.scheduler.advance(AUTO_RELOAD_MIN_FETCH_GAP_MS);
+        assert.equal(await h.reloader.checkProtocolMismatch(), true);
         assert.equal(h.state.reloads, 1);
         const rec = readStoredRecord(h.storage);
-        assert.equal(rec.targetBuild, 'protocol-mismatch');
+        assert.equal(rec.targetBuild, 'build-b');
         assert.equal(rec.attempts, 1);
 
-        // 20 тиков протокольного таймера в течение 20 с cooldown не вызывают ни одной новой перезагрузки.
+        // Таймер раз в 3 с в течение cooldown перезагрузок не делает, даже если build всё ещё новый (или стал старым).
+        h.state.nextBuild = 'build-c';
         h.reloader.start();
-        await h.scheduler.advance(AUTO_RELOAD_MIN_RELOAD_INTERVAL_MS - 500);
+        await h.scheduler.advance(AUTO_RELOAD_MIN_RELOAD_INTERVAL_MS - 100);
         assert.equal(h.state.reloads, 1);
-
-        // Если 4002 повторяется и после перезагрузки — после cooldown число попыток тоже ограничено.
-        h.scheduler.advanceClock(AUTO_RELOAD_MIN_RELOAD_INTERVAL_MS);
-        assert.equal(h.reloader.checkProtocolMismatch(), true);
-        h.scheduler.advanceClock(AUTO_RELOAD_MIN_RELOAD_INTERVAL_MS);
-        assert.equal(h.reloader.checkProtocolMismatch(), true);
-        h.scheduler.advanceClock(AUTO_RELOAD_MIN_RELOAD_INTERVAL_MS);
-        assert.equal(h.reloader.checkProtocolMismatch(), false);
-        assert.equal(h.reloader.lastBlockReason, 'max-attempts');
-        assert.equal(h.state.reloads, 3);
+        assert.equal(readStoredRecord(h.storage).attempts, 1);
     } finally {
         h.reloader.stop();
     }
@@ -460,8 +464,9 @@ test('checkProtocolMismatch перезагружает с фиксированн
         }
     });
     try {
-        assert.equal(throwingMismatch.reloader.checkProtocolMismatch(), false);
+        assert.equal(await throwingMismatch.reloader.checkProtocolMismatch(), false);
         assert.equal(throwingMismatch.state.reloads, 0);
+        assert.equal(throwingMismatch.state.fetchCalls, 0);
     } finally {
         throwingMismatch.reloader.stop();
     }
@@ -640,4 +645,79 @@ test('wall-clock lastAtMs, защита от перевода часов наз�
     } finally {
         memFallback.reloader.stop();
     }
+});
+
+test('createCacheRefreshingReload: fetch HTML перед reload, идемпотентность, ошибка fetch и таймаут', async () => {
+    // 1. Успешный fetch: reload ровно 1 раз после резолва, таймер очищен, повторный вызов — no-op.
+    const s1 = new FakeScheduler();
+    const seenUrls: string[] = [];
+    let reloads1 = 0;
+    let resolveFetch!: () => void;
+    const pendingFetch = new Promise<unknown>((resolve) => {
+        resolveFetch = () => resolve({ ok: true });
+    });
+    const reloadFresh = createCacheRefreshingReload({
+        pageUrl: () => 'https://game.example/play/',
+        fetchHtml: (url) => {
+            seenUrls.push(url);
+            return pendingFetch;
+        },
+        reload: () => {
+            reloads1 += 1;
+        },
+        setTimeoutFn: s1.setTimeoutFn,
+        clearTimeoutFn: s1.clearTimeoutFn
+    });
+    reloadFresh();
+    reloadFresh();
+    assert.deepEqual(seenUrls, ['https://game.example/play/']);
+    assert.equal(reloads1, 0, 'до завершения обновления кэша HTML перезагрузки нет');
+    resolveFetch();
+    await pendingFetch;
+    await Promise.resolve();
+    assert.equal(reloads1, 1);
+    assert.equal(s1.activeCount, 0, 'таймер безопасности снят после reload');
+
+    // 2. fetch отклонён ошибкой: reload всё равно происходит немедленно и ровно 1 раз.
+    const s2 = new FakeScheduler();
+    let reloads2 = 0;
+    const reloadOnError = createCacheRefreshingReload({
+        pageUrl: () => 'https://game.example/',
+        fetchHtml: () => Promise.reject(new Error('network down')),
+        reload: () => {
+            reloads2 += 1;
+        },
+        setTimeoutFn: s2.setTimeoutFn,
+        clearTimeoutFn: s2.clearTimeoutFn
+    });
+    reloadOnError();
+    await s2.advance(0);
+    assert.equal(reloads2, 1);
+    assert.equal(s2.activeCount, 0);
+
+    // 3. fetch завис навсегда: по таймауту reload вызывается 1 раз, поздний ответ не перезагружает второй раз.
+    const s3 = new FakeScheduler();
+    let reloads3 = 0;
+    let resolveLate!: (v: unknown) => void;
+    const hanging = new Promise<unknown>((resolve) => {
+        resolveLate = resolve;
+    });
+    const reloadOnTimeout = createCacheRefreshingReload({
+        pageUrl: () => 'https://game.example/',
+        fetchHtml: () => hanging,
+        reload: () => {
+            reloads3 += 1;
+        },
+        setTimeoutFn: s3.setTimeoutFn,
+        clearTimeoutFn: s3.clearTimeoutFn
+    });
+    reloadOnTimeout();
+    await s3.advance(AUTO_RELOAD_HTML_FETCH_TIMEOUT_MS - 1);
+    assert.equal(reloads3, 0);
+    await s3.advance(1);
+    assert.equal(reloads3, 1, 'по таймауту страница всё равно перезагружается');
+    resolveLate({ ok: true });
+    await hanging;
+    await s3.advance(10_000);
+    assert.equal(reloads3, 1);
 });

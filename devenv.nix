@@ -81,7 +81,7 @@ assert builtins.length allScriptNames == builtins.length uniqueScriptNames;
         }
 
         location = /index.html {
-          add_header Cache-Control "no-cache" always;
+          add_header Cache-Control "no-store" always;
         }
 
         location = /version.json {

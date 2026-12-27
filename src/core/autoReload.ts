@@ -8,8 +8,7 @@ export const AUTO_RELOAD_PROTOCOL_CHECK_INTERVAL_MS = 3_000;
 export const AUTO_RELOAD_MIN_RELOAD_INTERVAL_MS = 20_000;
 export const AUTO_RELOAD_MAX_ATTEMPTS_PER_TARGET = 3;
 export const AUTO_RELOAD_STORAGE_KEY = 'gungame.autoReload';
-
-const PROTOCOL_MISMATCH_TARGET = 'protocol-mismatch';
+export const AUTO_RELOAD_HTML_FETCH_TIMEOUT_MS = 3_000;
 
 export type AutoReloadBlockReason = 'cooldown' | 'max-attempts';
 
@@ -83,11 +82,7 @@ export class AutoReloader {
         }, AUTO_RELOAD_INITIAL_CHECK_MS);
         if (this.isProtocolMismatch) {
             this.protocolTimer = this.setIntervalFn(() => {
-                try {
-                    this.checkProtocolMismatch();
-                } catch {
-                    // Страховка от ошибок внутри колбэков: интервал не должен ронять страницу.
-                }
+                void this.checkProtocolMismatch().catch(() => undefined);
             }, AUTO_RELOAD_PROTOCOL_CHECK_INTERVAL_MS);
         }
     }
@@ -131,13 +126,14 @@ export class AutoReloader {
         }
     }
 
-    checkProtocolMismatch(): boolean {
+    async checkProtocolMismatch(): Promise<boolean> {
         try {
             if (this.isProtocolMismatch?.() !== true) return false;
-            return this.requestReload(PROTOCOL_MISMATCH_TARGET);
         } catch {
             return false;
         }
+        // Сам 4002 не перезагружает страницу: перезагружаем только если version.json уже показывает новый build.
+        return this.checkVersionNow(false);
     }
 
     requestReload(targetBuild: string): boolean {
@@ -191,4 +187,44 @@ export class AutoReloader {
             return null;
         }
     }
+}
+
+export type CacheRefreshingReloadOptions = {
+    pageUrl: () => string;
+    fetchHtml: (url: string) => Promise<unknown>;
+    reload: () => void;
+    timeoutMs?: number;
+    setTimeoutFn?: (cb: () => void, ms: number) => unknown;
+    clearTimeoutFn?: (handle: unknown) => void;
+};
+
+// fetch с cache:'reload' обновляет HTTP-кэш HTML без If-None-Match: на Nix-store (mtime=1970, ETag=mtime-size)
+// обычная ревалидация location.reload() может получить 304 со старым HTML. Перезагрузка однократная, с таймаутом.
+export function createCacheRefreshingReload(options: CacheRefreshingReloadOptions): () => void {
+    const setTimeoutFn = options.setTimeoutFn ?? ((cb: () => void, ms: number): unknown => setTimeout(cb, ms));
+    const clearTimeoutFn =
+        options.clearTimeoutFn ??
+        ((handle: unknown): void => clearTimeout(handle as Parameters<typeof clearTimeout>[0]));
+    const timeoutMs = options.timeoutMs ?? AUTO_RELOAD_HTML_FETCH_TIMEOUT_MS;
+    let started = false;
+
+    return () => {
+        if (started) return;
+        started = true;
+        let done = false;
+        let timer: unknown = null;
+        const finish = (): void => {
+            if (done) return;
+            done = true;
+            if (timer !== null) clearTimeoutFn(timer);
+            timer = null;
+            options.reload();
+        };
+        timer = setTimeoutFn(finish, timeoutMs);
+        try {
+            void options.fetchHtml(options.pageUrl()).then(finish, finish);
+        } catch {
+            finish();
+        }
+    };
 }

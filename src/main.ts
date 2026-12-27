@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 
 import { defaultTokenStorage } from '../shared/sessionEnv.ts';
 
-import { AutoReloader } from './core/autoReload';
+import { AutoReloader, createCacheRefreshingReload } from './core/autoReload';
 import { isSoftwareWebGLRenderer, probeWebGLRendererName } from './core/rendererType';
 import { BootScene } from './scenes/BootScene';
 import { GameScene } from './scenes/GameScene';
@@ -53,7 +53,11 @@ const fetchBuildVersion = async (): Promise<string | null> => {
 const reloader = new AutoReloader({
     currentBuild: import.meta.env.VITE_ASSET_VERSION,
     fetchBuild: fetchBuildVersion,
-    reload: () => window.location.reload(),
+    reload: createCacheRefreshingReload({
+        pageUrl: () => window.location.href,
+        fetchHtml: (url) => fetch(url, { cache: 'reload', headers: { accept: 'text/html' } }),
+        reload: () => window.location.reload()
+    }),
     isProtocolMismatch: () => {
         const gs = game.scene.getScene('GameScene') as GameScene | null;
         return gs?.network?.connectionState === 'version-mismatch';

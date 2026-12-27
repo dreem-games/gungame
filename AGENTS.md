@@ -136,6 +136,8 @@ npm run pack:textures -- --check         # проверка .atlas и разме
 - Цепочка релизов: `CI` на `web` → `Build release artifact` (`workflow_run` успешного `CI`, либо тег `v*.*.*` / ручной запуск после проверки зелёного CI и принадлежности коммита указанной ветке, для тегов — `origin/web`) → `Publish release artifact`.
 - Публикация идёт только из доверенного checkout `web`; архив проверяется потоково (`tar -xOzf`) без распаковки на диск; чужие черновики не трогаются (только `author.login` = `github-actions[bot]`). Очистка `gungame-build-` релизов — только ручной запуск, по умолчанию dry-run.
 
+- **Автоперезагрузка клиента при новой сборке:** плагин `buildVersionPlugin` в `vite.config.mts` пишет `version.json` (`build` = `VITE_ASSET_VERSION`, в dev — middleware); `src/main.ts` запускает `AutoReloader` из `src/core/autoReload.ts` (опрос `version.json` с `cache: 'no-store'` раз в 30 с и по `visibilitychange`, а в `version-mismatch` раз в 3 с запрашивается `version.json` и перезагрузка идёт только при новом `build`) и обновляет страницу через `createCacheRefreshingReload` (`fetch` HTML с `cache: 'reload'`, таймаут 3 с, затем `location.reload()`). Антилуп в `sessionStorage` (`gungame.autoReload`): ≥20 с между перезагрузками и ≤3 попыток на целевой build; сессия переживает перезагрузку через `sessionToken`/grace. В Nginx для `/index.html` — `Cache-Control: no-store` (Nix `mtime` 1970 ломает ETag-ревалидацию `no-cache`).
+
 ## Правила для ассистента
 
 1. Вносить изменения только в рамках явно поставленной задачи и её разрешённых файлов. При код-ревью, вопросах или анализе ничего не менять в коде, тестах и `AGENTS.md` — только докладывать выводы.
