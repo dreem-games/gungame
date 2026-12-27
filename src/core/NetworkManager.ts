@@ -1,4 +1,4 @@
-import { DEFAULT_VIEW_RADIUS, INTERP_DELAY_MS, MAX_VIEW_RADIUS, MIN_VIEW_RADIUS } from '../../shared/constants.ts';
+import { DEFAULT_VIEW_RADIUS, INTERP_DELAY_MS, clampViewRadius } from '../../shared/constants.ts';
 import { PROTOCOL_VERSION } from '../../shared/protocol.ts';
 import type { InputPayload, ObjectState, SelfState, SnapshotMessage } from '../../shared/protocol.ts';
 import {
@@ -248,10 +248,7 @@ export class NetworkManager {
 
     sendInput(payload: InputPayload): boolean {
         if (!this.isReady()) return false;
-        const viewRadius =
-            payload.viewRadius !== undefined
-                ? Math.min(MAX_VIEW_RADIUS, Math.max(MIN_VIEW_RADIUS, payload.viewRadius))
-                : (this.viewRadius ?? DEFAULT_VIEW_RADIUS);
+        const viewRadius = clampViewRadius(payload.viewRadius ?? this.viewRadius ?? DEFAULT_VIEW_RADIUS);
         return this.sendJson({ v: PROTOCOL_VERSION, type: 'input', seq: ++this.seq, ...payload, viewRadius });
     }
 

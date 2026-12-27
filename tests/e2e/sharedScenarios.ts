@@ -481,9 +481,25 @@ export async function scenario12ProtocolGarbageResilience(page: Page, errors: st
     const tokenBeforeStorage = await readTokenStorage(page);
     expect(tokenBeforeStorage).not.toBeNull();
 
-    const folded = foldVisibleObjectsFromWs(trace0.received);
+    // С динамическим viewRadius первый baseline (2715) шире расчётного worldView-радиуса: ждём стабилизации AOI,
+    // чтобы тест проверял только атомарный отброс вброшенных removedObjects, а не штатное снятие объекта по новому радиусу.
+    let prevObjectIds = '';
+    let folded = foldVisibleObjectsFromWs(trace0.received);
+    await expect
+        .poll(
+            async () => {
+                const t = await readWsTrace(page);
+                folded = foldVisibleObjectsFromWs(t.received);
+                const ids = [...folded.keys()].toSorted().join(',');
+                const stable = ids.length > 0 && ids === prevObjectIds;
+                prevObjectIds = ids;
+                return stable;
+            },
+            { timeout: 10_000, intervals: [250, 300] }
+        )
+        .toBe(true);
     const box = [...folded.values()].find((o) => o.type === 'box');
-    expect(box, 'В видимых объектах есть неразрушимый ящик для проверки атомарности отбрасывания кадра').toBeDefined();
+    expect(box, 'В установившемся видимом наборе есть ящик для проверки атомарности отбрасывания кадра').toBeDefined();
     const boxId = box ? box.id : '';
 
     await page.evaluate(() => {

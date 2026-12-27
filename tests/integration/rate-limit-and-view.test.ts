@@ -97,7 +97,7 @@ test(
 );
 
 test(
-    'viewRadius clamps to [1400, 2900], defaults to 2715 and snapshots filter distant players/objects',
+    'viewRadius clamps to [MIN_VIEW_RADIUS, MAX_VIEW_RADIUS], defaults to 2715 and snapshots filter distant players/objects',
     { timeout: 20_000 },
     async (t) => {
         const bag = new SocketBag();
@@ -121,7 +121,7 @@ test(
 
         client.sendJson(inputPayload(3, { viewRadius: 999_999 }));
         await waitFor(() => player.viewRadius === MAX_VIEW_RADIUS);
-        assert.equal(player.viewRadius, 2900);
+        assert.equal(player.viewRadius, MAX_VIEW_RADIUS);
 
         // Центр арены — открытая зона по построению карты
         const cx = 3072;
@@ -217,8 +217,8 @@ test(
         await waitFor(() => player.viewRadius === MAX_VIEW_RADIUS);
         await flushClientSocket(client);
         const wide = await collectWindowFromBaseline(MAX_VIEW_RADIUS);
-        assert.ok(wide.visibleObjects.has(farBox.id), 'far box visible at 2900 radius');
-        assert.ok(wide.visiblePlayers.has(farPlayer.id), 'far player visible at 2900 radius');
+        assert.ok(wide.visibleObjects.has(farBox.id), 'far box visible at MAX_VIEW_RADIUS');
+        assert.ok(wide.visiblePlayers.has(farPlayer.id), 'far player visible at MAX_VIEW_RADIUS');
         assert.ok(wide.visibleObjects.has(nearBox.id));
     }
 );
