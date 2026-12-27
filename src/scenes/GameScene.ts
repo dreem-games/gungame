@@ -12,16 +12,19 @@ import {
     OIL_SLOW_MULTIPLIER,
     RUN_SPEED,
     SWITCH_DELAY_MS,
+    WEAPON_BENCH_INTERACT_RANGE,
     WORLD_SIZE,
     grenadeFreeTravelPx,
     grenadeThrowSpeedPxPerSec
 } from '../../shared/constants.ts';
 import { colliderFromState, muzzlePosition } from '../../shared/geometry.ts';
 import type { ColliderShape } from '../../shared/geometry.ts';
-import type { GameEvent, PlayerShotEvent, SnapshotMessage } from '../../shared/protocol.ts';
-import { START_WEAPON, WEAPON_IDS, WEAPONS, weaponSpecFor } from '../../shared/weapons.ts';
+import type { GameEvent, ObjectState, PlayerShotEvent, SnapshotMessage } from '../../shared/protocol.ts';
+import { computeRequiredViewRadius } from '../../shared/viewRadius.ts';
+import { START_WEAPON, WEAPONS, weaponSpecFor } from '../../shared/weapons.ts';
 import type { WeaponId } from '../../shared/weapons.ts';
 import {
+    emitHudAction,
     emitHudGrenades,
     emitHudHealth,
     emitHudProgress,
@@ -39,6 +42,8 @@ import { createHeroLegSprites } from '../player/heroLegs.ts';
 import { LocalHeroController } from '../player/LocalHeroController.ts';
 import { applyRigPose, computeRigPose } from '../player/rigAnim.ts';
 import { HeroWalkAnimator, slideVelocity } from '../player/walkAnim.ts';
+import { WeaponBenchOverlay } from '../view/benchOverlay.ts';
+import { computeBenchPrompt, nextAvailableWeaponId } from '../view/benchPrompt.ts';
 import { BossView } from '../view/bossView.ts';
 import { DEPTHS } from '../view/depths.ts';
 import {
@@ -50,6 +55,7 @@ import {
     type ReloadSoundState
 } from '../view/effects.ts';
 import { EffectsManager } from '../view/effectsManager.ts';
+import { ElectricFxManager, type WeaponAuraTarget } from '../view/electricFx.ts';
 import { MusicSynth } from '../view/musicSynth.ts';
 import { drawArenaBackdrop, ObjectViewSync, type ObjectViewObject } from '../view/objectView.ts';
 
@@ -75,6 +81,9 @@ export class GameScene extends Phaser.Scene {
     private unsubscribeUiReady: (() => void) | null = null;
     private colliders: ColliderShape[] = [];
     private inputAccumMs = 0;
+    private triggerPressedSinceInput = false;
+    private prevTriggerLevel = false;
+    private triggerWeaponId: WeaponId | null = null;
     private lastPlayerId: string | null = null;
     private lastOverlay = { text: '', visible: false };
     private lastAmmoKey = '';
@@ -85,6 +94,9 @@ export class GameScene extends Phaser.Scene {
     private grenadeChargeMs = 0;
     private bossView: BossView | null = null;
     private music: MusicSynth | null = null;
+    private electricFx: ElectricFxManager | null = null;
+    private benchOverlay: WeaponBenchOverlay | null = null;
+    private lastActionKey = '';
 
     get objectViews(): Map<string, ObjectViewObject> {
         return this.objectViewSync.views;
@@ -102,6 +114,9 @@ export class GameScene extends Phaser.Scene {
         this.lastDamageSoundAtMs = Number.NEGATIVE_INFINITY;
         this.grenadeChargeMs = 0;
         this.bossView = null;
+        this.electricFx = null;
+        this.benchOverlay = null;
+        this.lastActionKey = '';
         this.lastOverlay = { text: '', visible: false };
         this.remoteSprites.clear();
         this.remoteRigLayers.clear();
@@ -111,9 +126,14 @@ export class GameScene extends Phaser.Scene {
         this.prevMap.clear();
         this.localPrev.teleportSeq = -1;
         this.inputAccumMs = 0;
+        this.triggerPressedSinceInput = false;
+        this.prevTriggerLevel = false;
+        this.triggerWeaponId = null;
         drawArenaBackdrop(this, WORLD_SIZE);
 
         this.objectViewSync = new ObjectViewSync(this);
+        this.electricFx = new ElectricFxManager(this);
+        this.benchOverlay = new WeaponBenchOverlay(this);
         this.grenadeGraphics = this.add.graphics().setDepth(DEPTHS.laser);
         this.effects = new EffectsManager(this);
         this.music = MusicSynth.create(this.sound);
@@ -153,10 +173,21 @@ export class GameScene extends Phaser.Scene {
             this.reloadSoundState.playing = false;
         }
         const enabled = ready && self !== null && !self.isDead;
+        const triggerNow = this.inputManager.trigger;
+        if (!enabled || (self !== null && this.triggerWeaponId !== null && self.weaponId !== this.triggerWeaponId)) {
+            this.triggerPressedSinceInput = false;
+            this.prevTriggerLevel = false;
+        } else {
+            if (triggerNow && !this.prevTriggerLevel) this.triggerPressedSinceInput = true;
+            this.prevTriggerLevel = triggerNow;
+        }
+        this.triggerWeaponId = self ? self.weaponId : null;
         const dashEdge = this.inputManager.consumeDash();
         const reloadEdge = this.inputManager.consumeReload();
+        const interactEdge = this.inputManager.consumeInteract();
         const grenadeStartEdge = this.inputManager.consumeGrenadeStart();
         const grenadeEndEdge = this.inputManager.consumeGrenadeEnd();
+        const directWeaponSlot = this.inputManager.hasDirectWeaponSlot();
         const weaponDelta = this.inputManager.consumeWeaponDelta(this.inputManager.getSelectedSlot());
 
         if (this.inputManager.consumeConfirm()) {
@@ -164,6 +195,7 @@ export class GameScene extends Phaser.Scene {
             else if (self?.isDead) this.network.sendRespawn();
         }
         if (enabled && reloadEdge) this.network.sendReload();
+        if (enabled && interactEdge) this.network.sendInteract();
         if (enabled && grenadeStartEdge && self && self.grenadeAmmo > 0) this.network.sendGrenadeStart();
         if (enabled && grenadeEndEdge) this.network.sendGrenadeEnd();
         if (enabled && self && self.grenadeAmmo > 0 && this.inputManager.grenadeHeld) {
@@ -172,10 +204,8 @@ export class GameScene extends Phaser.Scene {
             this.grenadeChargeMs = 0;
         }
         if (enabled && weaponDelta !== null && self) {
-            const cur = WEAPON_IDS.indexOf(self.weaponId);
-            const next =
-                WEAPON_IDS[(((cur + weaponDelta) % WEAPON_IDS.length) + WEAPON_IDS.length) % WEAPON_IDS.length];
-            this.network.sendSwitchWeapon(next);
+            const next = nextAvailableWeaponId(self.weaponId, self.benchedWeaponIds, weaponDelta, directWeaponSlot);
+            if (next !== null && next !== self.weaponId) this.network.sendSwitchWeapon(next);
         }
 
         const visual = this.localHero.predictor.visual();
@@ -201,14 +231,20 @@ export class GameScene extends Phaser.Scene {
         this.inputAccumMs += delta;
         if (this.inputAccumMs >= 33 || (enabled && dashEdge)) {
             this.inputAccumMs = 0;
+            const wv = this.cameras.main.worldView;
+            const viewPos = this.localHero.predictor.visual();
+            let viewRadius = Math.max(DEFAULT_VIEW_RADIUS, computeRequiredViewRadius(wv, viewPos.x, viewPos.y));
+            if (self) viewRadius = Math.max(viewRadius, computeRequiredViewRadius(wv, self.x, self.y));
             this.network.sendInput({
                 moveX: enabled ? this.inputManager.moveX : 0,
                 moveY: enabled ? this.inputManager.moveY : 0,
                 aimAngle: this.localHero.predictor.renderAngle,
                 running: enabled && this.inputManager.running,
-                trigger: enabled && this.inputManager.trigger,
-                dash: enabled && dashEdge
+                trigger: enabled && (triggerNow || this.triggerPressedSinceInput),
+                dash: enabled && dashEdge,
+                viewRadius
             });
+            this.triggerPressedSinceInput = false;
         }
 
         const lp = this.localPrev;
@@ -274,6 +310,24 @@ export class GameScene extends Phaser.Scene {
         this.objectViewSync.sync(this.network.getVisibleObjects(), this.network.getSnapshotAgeMs());
         this.effects?.update(delta);
         const remotes = this.syncRemotePlayers(delta);
+        const auraTargets: WeaponAuraTarget[] = [];
+        if (enabled && self && selfUpgraded) {
+            const lv = this.localHero.predictor.visual();
+            auraTargets.push({ id: self.id, x: lv.x, y: lv.y, angle: this.localHero.predictor.renderAngle });
+        }
+        for (const r of remotes) {
+            if (r.id === BOSS_ID || r.isDead || this.remoteWeaponUpgraded?.get(r.id) !== true) continue;
+            auraTargets.push({ id: r.id, x: r.x, y: r.y, angle: r.rotation });
+        }
+        const fxNowMs = performance.now();
+        this.electricFx?.update(fxNowMs, auraTargets, this.cameras.main.worldView);
+        this.benchOverlay?.update(
+            this.network.getVisibleObjects(),
+            this.getServerNowMs(),
+            fxNowMs,
+            this.cameras.main.worldView
+        );
+        this.pushBenchPrompt();
         this.music?.update({
             deltaMs: delta,
             self,
@@ -363,6 +417,7 @@ export class GameScene extends Phaser.Scene {
             else immediateEvents.push(ev);
         }
         const heroVisual = this.localHero.predictor.visual();
+        this.electricFx?.handleShotEvents(msg.events, performance.now(), heroVisual, this.network.playerId);
         playServerEventsFeedback(
             this,
             immediateEvents,
@@ -545,18 +600,68 @@ export class GameScene extends Phaser.Scene {
         g.lineBetween(start.x, start.y, tx, ty);
     }
 
+    private getServerNowMs(): number {
+        return typeof this.network.getEstimatedServerNowMs === 'function' ? this.network.getEstimatedServerNowMs() : 0;
+    }
+
+    private pushBenchPrompt(forceHidden = false): void {
+        if (forceHidden) {
+            if (this.lastActionKey !== 'hidden') {
+                this.lastActionKey = 'hidden';
+                emitHudAction(this.game, { text: '', visible: false, progressRatio: null });
+            }
+            return;
+        }
+        const self = this.network.self;
+        const objects = typeof this.network.getVisibleObjects === 'function' ? this.network.getVisibleObjects() : [];
+        const playerX = self?.x ?? 0;
+        const playerY = self?.y ?? 0;
+        let nearest: ObjectState | null = null;
+        let bestDist = Number.POSITIVE_INFINITY;
+        for (const o of objects) {
+            if (o.type !== 'weaponBench') continue;
+            const d = Math.hypot(o.x - playerX, o.y - playerY);
+            if (d <= WEAPON_BENCH_INTERACT_RANGE && d < bestDist) {
+                bestDist = d;
+                nearest = o;
+            }
+        }
+        const prompt = computeBenchPrompt({
+            ready: this.network.isReady() && self !== null,
+            isDead: Boolean(self?.isDead),
+            bench: nearest,
+            playerX,
+            playerY,
+            serverNowMs: this.getServerNowMs(),
+            ...(self ? { weaponId: self.weaponId, upgradedWeaponIds: self.upgradedWeaponIds } : {})
+        });
+        const pct = prompt.progressRatio === null ? 'none' : String(Math.round(prompt.progressRatio * 100));
+        const key = `${prompt.visible}:${prompt.text}:${pct}`;
+        if (key !== this.lastActionKey) {
+            this.lastActionKey = key;
+            emitHudAction(this.game, {
+                text: prompt.text,
+                visible: prompt.visible,
+                progressRatio: prompt.progressRatio
+            });
+        }
+    }
+
     private pushHud(): void {
         const self = this.network.self;
-        if (!self) return;
-        emitHudWeapon(this.game, {
-            weaponId: self.weaponId,
-            iconFrame: WEAPONS[self.weaponId].iconFrame,
-            ammo: self.ammo,
-            upgraded: self.upgradedWeaponIds?.includes(self.weaponId) ?? false
-        });
-        emitHudHealth(this.game, { hp: self.hp });
-        emitHudStamina(this.game, { stamina: self.stamina });
-        emitHudGrenades(this.game, { grenadeAmmo: self.grenadeAmmo });
+        if (self) {
+            emitHudWeapon(this.game, {
+                weaponId: self.weaponId,
+                iconFrame: WEAPONS[self.weaponId].iconFrame,
+                ammo: self.ammo,
+                upgraded: self.upgradedWeaponIds?.includes(self.weaponId) ?? false
+            });
+            emitHudHealth(this.game, { hp: self.hp });
+            emitHudStamina(this.game, { stamina: self.stamina });
+            emitHudGrenades(this.game, { grenadeAmmo: self.grenadeAmmo });
+        }
+        this.lastActionKey = '';
+        this.pushBenchPrompt();
     }
 
     private pushOverlay(): void {
@@ -578,6 +683,15 @@ export class GameScene extends Phaser.Scene {
         this.music = null;
         this.bossView?.destroy();
         this.bossView = null;
+        this.electricFx?.destroy();
+        this.electricFx = null;
+        this.benchOverlay?.destroy();
+        this.benchOverlay = null;
+        this.pushBenchPrompt(true);
+        this.lastActionKey = '';
+        this.triggerPressedSinceInput = false;
+        this.prevTriggerLevel = false;
+        this.triggerWeaponId = null;
         if (this.reloadSoundState?.playing) this.sound.removeByKey('reload');
         this.reloadSoundState = null;
         this.deathSoundState = null;

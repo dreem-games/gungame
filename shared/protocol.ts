@@ -38,6 +38,12 @@ export type ObjectType =
     | 'grenade'
     | 'weaponBench';
 
+export interface BenchUpgradeState {
+    weaponId: WeaponId;
+    upgraded: boolean;
+    readyAtMs?: number;
+}
+
 export interface ObjectState {
     id: string;
     type: ObjectType;
@@ -49,6 +55,7 @@ export interface ObjectState {
     radius?: number;
     upgraded?: boolean;
     weaponId?: WeaponId;
+    upgrade?: BenchUpgradeState;
 }
 
 export interface PlayerShotEvent {
@@ -97,7 +104,8 @@ export type ClientCommand =
     | { type: 'switchWeapon'; weaponId: WeaponId }
     | { type: 'respawn' }
     | { type: 'grenadeStart' }
-    | { type: 'grenadeEnd' };
+    | { type: 'grenadeEnd' }
+    | { type: 'interact' };
 
 export interface WelcomeMessage {
     v: typeof PROTOCOL_VERSION;

@@ -76,7 +76,7 @@ function placeBossAt(world: World, x: number, y: number): { hpBefore: () => numb
     return { hpBefore: () => boss.hp };
 }
 
-test('Винтовка+: магазин 8, ручная перезарядка 6→8, урон 110 (игрок и босс), скорость 4500, флаги сети, piercing только по дереву', () => {
+test('Винтовка+: магазин 8, ручная перезарядка 6→8, урон 120 (игрок и босс), скорость 4500, флаги сети, piercing только по дереву', () => {
     const w = makeCleanWorld(21);
     const p = placePlayer(w, 'shooter', 3000, 3000);
     p.upgradedByWeapon.rifle = true;
@@ -115,7 +115,7 @@ test('Винтовка+: магазин 8, ручная перезарядка 6
 
     const bullets = [...open.projectiles.values()];
     assert.equal(bullets.length, 1);
-    assert.equal(bullets[0].damage, 110);
+    assert.equal(bullets[0].damage, 120);
     assert.equal(bullets[0].speedPxPerSec, 4500);
     assert.equal(bullets[0].piercing, true);
     assert.equal(bullets[0].upgraded, true);
@@ -133,15 +133,15 @@ test('Винтовка+: магазин 8, ручная перезарядка 6
     assert.equal(parsedBullet?.upgraded, true);
     assert.equal(parsedBullet?.weaponId, 'rifle');
 
-    // Урон ровно 110: одиночное попадание убивает игрока 100 HP и снимает ровно 110 HP у босса.
+    // Урон ровно 120: одиночное попадание убивает игрока 100 HP и снимает ровно 120 HP у босса.
     const target = placePlayer(open, 'target', 3000 + 600, 3000);
     let now = STEP_MS;
     for (let i = 0; i < 20 && !target.isDead; i++) {
         now += STEP_MS;
         stepOnce(open, now);
     }
-    assert.equal(target.isDead, true, 'винтовка+ (110 урона) убивает 100 HP игрока одним попаданием');
-    assert.ok(open.drainEvents().some((ev) => ev.type === 'playerDamaged' && ev.id === target.id && ev.damage === 110));
+    assert.equal(target.isDead, true, 'винтовка+ (120 урона) убивает 100 HP игрока одним попаданием');
+    assert.ok(open.drainEvents().some((ev) => ev.type === 'playerDamaged' && ev.id === target.id && ev.damage === 120));
 
     const bw = makeBossCleanWorld();
     const bp = placePlayer(bw, 'shooter', 3000, 3000 - BARREL_LOCAL_Y);
@@ -160,7 +160,7 @@ test('Винтовка+: магазин 8, ручная перезарядка 6
         bNow += STEP_MS;
         stepOnce(bw, bNow);
     }
-    assert.equal(bossRef.hp, BOSS_MAX_HP - 110, 'по боссу ровно -110 HP от пули винтовки+');
+    assert.equal(bossRef.hp, BOSS_MAX_HP - 120, 'по боссу ровно -120 HP от пули винтовки+');
 
     // Пробитие: сквозь thinWall проходит и поражает цель за ней, а о bunker останавливается.
     const tw = makeCleanWorld(31);
@@ -248,7 +248,7 @@ function measureArShots(upgraded: boolean, ticks: number): { times: number[]; sp
     const p = placePlayer(w, 'p', 3000, 3000);
     p.selectedWeapon = 'assaultRifle';
     p.upgradedByWeapon.assaultRifle = upgraded;
-    p.ammoByWeapon.assaultRifle = upgraded ? 36 : WEAPONS.assaultRifle.maxAmmo;
+    p.ammoByWeapon.assaultRifle = upgraded ? 42 : WEAPONS.assaultRifle.maxAmmo;
     w.applyInput(p, baseInput({ seq: 1, trigger: true, aimAngle: 0 }));
     const times: number[] = [];
     let lastShots = w.shotsFired;
@@ -266,12 +266,12 @@ function measureArShots(upgraded: boolean, ticks: number): { times: number[]; sp
     return { times, speed, ammoAfter: p.ammoByWeapon.assaultRifle };
 }
 
-test('ПП+ (assaultRifle): магазин 36, скорость 2250, урон 12 по боссу, темп 12 выстр./с (5 тиков) против базовых 10 (6 тиков)', () => {
+test('ПП+ (assaultRifle): магазин 42, скорость 2250, урон 12 по боссу, темп 12 выстр./с (5 тиков) против базовых 10 (6 тиков)', () => {
     const measureShots = measureArShots;
     const up = measureShots(true, 120); // ровно 2 с виртуального времени
-    assert.equal(up.times.length, 24, 'ПП+ за 2 с делает 24 выстрела (12 выстр./с), патронов 36 хватает');
+    assert.equal(up.times.length, 24, 'ПП+ за 2 с делает 24 выстрела (12 выстр./с), патронов 42 хватает');
     assert.equal(up.speed, 2250);
-    assert.equal(up.ammoAfter, 36 - 24);
+    assert.equal(up.ammoAfter, 42 - 24);
     for (let i = 1; i < up.times.length; i++) {
         const dt = up.times[i] - up.times[i - 1];
         assert.ok(Math.abs(dt - 5 * STEP_MS) < 1e-6, `интервал ПП+ = 5 тиков (${dt} мс вместо ${5 * STEP_MS})`);
@@ -287,7 +287,7 @@ test('ПП+ (assaultRifle): магазин 36, скорость 2250, урон 1
         );
     }
 
-    // Перезарядка до 36 и точный урон 12 по боссу.
+    // Перезарядка до 42 и точный урон 12 по боссу.
     const w = makeCleanWorld(52);
     const p = placePlayer(w, 'p', 3000, 3000 - BARREL_LOCAL_Y);
     p.selectedWeapon = 'assaultRifle';
@@ -297,7 +297,7 @@ test('ПП+ (assaultRifle): магазин 36, скорость 2250, урон 1
     stepOnce(w, STEP_MS);
     assert.ok(p.reloadUntilMs > 0);
     stepOnce(w, STEP_MS + 2700);
-    assert.equal(p.ammoByWeapon.assaultRifle, 36, 'перезарядка ПП+ заряжает 36 патронов');
+    assert.equal(p.ammoByWeapon.assaultRifle, 42, 'перезарядка ПП+ заряжает 42 патронов');
 
     const bw = makeBossCleanWorld();
     const bp = placePlayer(bw, 'shooter', 3000, 3000 - BARREL_LOCAL_Y);
@@ -324,17 +324,17 @@ test('ПП+ (assaultRifle): магазин 36, скорость 2250, урон 1
     assert.equal(boss.hp, BOSS_MAX_HP - 12, 'одна пуля ПП+ снимает боссу ровно 12 HP');
 });
 
-test('Дробовик+: 16 дробин по 5 урона, скорости 900–1350, 1 патрон 3→2, upgraded в пулях/событии; база не изменилась', () => {
+test('Дробовик+: 16 дробин по 5 урона, скорости 900–1350, 1 патрон 12→11, upgraded в пулях/событии; база не изменилась', () => {
     const w = makeCleanWorld(61);
     const p = placePlayer(w, 'p', 3000, 3000);
     p.selectedWeapon = 'shotgun';
     p.upgradedByWeapon.shotgun = true;
     p.ammoByWeapon.shotgun = 1;
-    // Сначала проверим, что ручная перезарядка базового остатка 1 добирает до улучшенного магазина 3.
+    // Сначала проверим, что ручная перезарядка базового остатка 1 добирает до улучшенного магазина 12.
     w.queueReload(p);
     stepOnce(w, STEP_MS);
     stepOnce(w, STEP_MS + 2700);
-    assert.equal(p.ammoByWeapon.shotgun, 3, 'после перезарядки дробовик+ имеет 3 патрона');
+    assert.equal(p.ammoByWeapon.shotgun, 12, 'после перезарядки дробовик+ имеет 12 патронов');
 
     const seqRef = { seq: 0 };
     shootInput(w, p, true, seqRef);
@@ -352,7 +352,7 @@ test('Дробовик+: 16 дробин по 5 урона, скорости 900
         assert.equal(b.upgraded, true);
         assert.equal(b.piercing, false);
     }
-    assert.equal(p.ammoByWeapon.shotgun, 2, 'выстрел списал ровно 1 патрон из 3');
+    assert.equal(p.ammoByWeapon.shotgun, 11, 'выстрел списал ровно 1 патрон из 12');
     const shots = w.drainEvents().filter((e) => e.type === 'playerShot');
     assert.equal(shots.length, 1);
     assert.ok(shots[0].type === 'playerShot' && shots[0].upgraded === true);
@@ -384,7 +384,7 @@ test('Дробовик+: 16 дробин по 5 урона, скорости 900
 });
 
 test('Полуавтомат дробовика+: удержание ≥8 с (в т.ч. через авто-reload с 1 патрона) даёт ровно 1 выстрел', () => {
-    for (const startAmmo of [3, 1]) {
+    for (const startAmmo of [12, 1]) {
         const w = makeCleanWorld(71);
         const p = placePlayer(w, 'p', 3000, 3000);
         p.selectedWeapon = 'shotgun';
@@ -403,8 +403,8 @@ test('Полуавтомат дробовика+: удержание ≥8 с (в
             assert.equal(p.reloadUntilMs, 0, 'авто-перезарядка после 1-го выстрела успела завершиться');
             assert.equal(
                 p.ammoByWeapon.shotgun,
-                3,
-                'после авто-перезарядки магазин 3, но авто-выстрела без фронта нет'
+                12,
+                'после авто-перезарядки магазин 12, но авто-выстрела без фронта нет'
             );
         }
     }
@@ -445,7 +445,7 @@ test('Полуавтомат дробовика+: клик во время пе�
     w.applyInput(p, baseInput({ seq: 2, trigger: false, aimAngle: 0 }));
     w.queueReload(p);
     stepOnce(w, 2 * STEP_MS);
-    assert.ok(p.reloadUntilMs > 0, 'ручная перезарядка при 2/3 идёт');
+    assert.ok(p.reloadUntilMs > 0, 'ручная перезарядка при частичном магазине идёт');
 
     // Короткий клик true→false между тиками во время перезарядки + отпущенная кнопка.
     w.applyInput(p, baseInput({ seq: 3, trigger: true, aimAngle: 0 }));
@@ -456,7 +456,7 @@ test('Полуавтомат дробовика+: клик во время пе�
         stepOnce(w, now);
     }
     assert.equal(p.reloadUntilMs, 0, 'перезарядка завершилась');
-    assert.equal(p.ammoByWeapon.shotgun, 3);
+    assert.equal(p.ammoByWeapon.shotgun, 12);
     assert.equal(countShotEvents(w), 0, 'после окончания перезарядки сгоревший клик НЕ выстрелил (+60 тиков запаса)');
 
     // Клик, поданный ещё и удержанный 3 тика во время следующей перезарядки, тоже сгорает.

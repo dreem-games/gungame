@@ -3,6 +3,7 @@ import Phaser from 'phaser';
 import { SWITCH_DELAY_MS, DASH_STAMINA_COST, STAMINA_MAX } from '../../shared/constants.ts';
 import { WEAPONS } from '../../shared/weapons.ts';
 import {
+    onHudAction,
     onHudGrenades,
     onHudHealth,
     onHudProgress,
@@ -12,14 +13,15 @@ import {
     emitUiReady,
     type HudProgressPayload
 } from '../core/events.ts';
+import { ensureUpgradedHudIcons, hudWeaponIconTextureKey } from '../view/gunIconUpTexture.ts';
 import { computeIconScale, ICON_DISPLAY_BOX } from '../view/iconLayout.ts';
 
 const BAR_WIDTH = 160;
+const ACTION_BAR_WIDTH = 220;
 const FONT = { fontFamily: 'Orbitron, Arial, sans-serif', color: '#ffffff' };
 
 export class UIScene extends Phaser.Scene {
     weaponIcon!: Phaser.GameObjects.Sprite;
-    weaponUpgradeFrame!: Phaser.GameObjects.Rectangle;
     ammoText!: Phaser.GameObjects.Text;
     healthBar!: Phaser.GameObjects.Rectangle;
     staminaBar!: Phaser.GameObjects.Rectangle;
@@ -28,6 +30,11 @@ export class UIScene extends Phaser.Scene {
     grenadeText!: Phaser.GameObjects.Text;
     overlayBg!: Phaser.GameObjects.Rectangle;
     overlayText!: Phaser.GameObjects.Text;
+    actionText!: Phaser.GameObjects.Text;
+    private actionBarBg!: Phaser.GameObjects.Rectangle;
+    private actionBarFill!: Phaser.GameObjects.Rectangle;
+    private actionRatio: number | null = null;
+    private readonly onScaleResize = (): void => this.layoutActionPrompt();
 
     private progress: HudProgressPayload = {
         reloadRemainingMs: 0,
@@ -44,18 +51,13 @@ export class UIScene extends Phaser.Scene {
 
     create(): void {
         this.unsubscribers.length = 0;
+        this.actionRatio = null;
         const cx = 24,
             top = 16;
         this.add
             .rectangle(cx, top + 24, ICON_DISPLAY_BOX.w + 16, ICON_DISPLAY_BOX.h + 12, 0x000000, 0.35)
             .setOrigin(0, 0.5);
         this.weaponIcon = this.add.sprite(cx + 70, top + 22, 'guns', 'rifle').setName('weaponIcon');
-        this.weaponUpgradeFrame = this.add
-            .rectangle(cx + 70, top + 22, ICON_DISPLAY_BOX.w + 6, ICON_DISPLAY_BOX.h + 6)
-            .setOrigin(0.5)
-            .setStrokeStyle(2, 0x5ce1ff, 1)
-            .setName('weaponUpgradeFrame')
-            .setVisible(false);
         this.ammoText = this.add.text(cx, top + 52, '5 / ∞', { ...FONT, fontSize: '28px' }).setName('ammoText');
         this.healthBar = this.createBar(cx, top + 98, 14, 0xd83a3a, 'healthBar');
         this.staminaBar = this.createBar(cx, top + 118, 10, 0x4cd964, 'staminaBar');
@@ -88,15 +90,42 @@ export class UIScene extends Phaser.Scene {
             .setName('overlayText')
             .setVisible(false);
 
+        const actionX = this.scale.width / 2;
+        const actionY = this.scale.height - 48;
+        this.actionText = this.add
+            .text(actionX, actionY, '', { ...FONT, fontSize: '20px' })
+            .setOrigin(0.5)
+            .setName('actionText')
+            .setVisible(false);
+        this.actionBarBg = this.add
+            .rectangle(actionX, actionY + 18, ACTION_BAR_WIDTH, 5, 0x1b2028, 0.9)
+            .setOrigin(0.5)
+            .setName('actionBarBg')
+            .setVisible(false);
+        this.actionBarFill = this.add
+            .rectangle(actionX - ACTION_BAR_WIDTH / 2, actionY + 18, ACTION_BAR_WIDTH, 5, 0x5ee8ff, 1)
+            .setOrigin(0, 0.5)
+            .setName('actionBarFill')
+            .setVisible(false);
+
+        this.layoutActionPrompt();
+        this.scale.on('resize', this.onScaleResize);
+
         this.unsubscribers.push(
+            () => this.scale.off('resize', this.onScaleResize),
             onHudWeapon(this.game, (p) => {
-                if (this.weaponIcon.frame.name !== p.iconFrame) this.weaponIcon.setFrame(p.iconFrame);
+                ensureUpgradedHudIcons(this.textures);
+                const upgraded = p.upgraded === true;
+                const texKey = hudWeaponIconTextureKey(p.weaponId, upgraded);
+                if (upgraded) {
+                    if (this.weaponIcon.texture.key !== texKey) this.weaponIcon.setTexture(texKey);
+                } else if (this.weaponIcon.texture.key !== texKey || this.weaponIcon.frame.name !== p.iconFrame) {
+                    this.weaponIcon.setTexture(texKey, p.iconFrame);
+                }
                 this.weaponIcon.setScale(
                     computeIconScale(this.weaponIcon.frame.realWidth, this.weaponIcon.frame.realHeight)
                 );
                 if (this.ammoText.text !== `${p.ammo} / ∞`) this.ammoText.setText(`${p.ammo} / ∞`);
-                const upgraded = p.upgraded === true;
-                this.weaponUpgradeFrame.setVisible(upgraded);
                 this.ammoText.setColor(upgraded ? '#5ce1ff' : FONT.color);
             }),
             onHudHealth(this.game, (p) => {
@@ -119,6 +148,23 @@ export class UIScene extends Phaser.Scene {
                 if (this.overlayText.text !== p.text) this.overlayText.setText(p.text);
                 this.overlayText.setVisible(p.visible);
                 this.overlayBg.setVisible(p.visible);
+            }),
+            onHudAction(this.game, (p) => {
+                if (this.actionText.text !== p.text) this.actionText.setText(p.text);
+                if (this.actionText.visible !== p.visible) this.actionText.setVisible(p.visible);
+                const ratio =
+                    p.visible && typeof p.progressRatio === 'number' && Number.isFinite(p.progressRatio)
+                        ? Math.max(0, Math.min(1, p.progressRatio))
+                        : null;
+                const barVisible = ratio !== null;
+                if (this.actionBarBg.visible !== barVisible) {
+                    this.actionBarBg.setVisible(barVisible);
+                    this.actionBarFill.setVisible(barVisible);
+                }
+                if (ratio !== null && ratio !== this.actionRatio) {
+                    this.actionBarFill.setScale(ratio, 1);
+                }
+                this.actionRatio = ratio;
             })
         );
         this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.cleanup, this);
@@ -143,6 +189,14 @@ export class UIScene extends Phaser.Scene {
                 .setVisible(true)
                 .setScale(Math.min(1, Math.max(0.01, 1 - reloadMs / Math.max(1, this.progress.reloadTotalMs))), 1);
         else this.reloadBar.setVisible(false).setScale(0, 1);
+    }
+
+    private layoutActionPrompt(): void {
+        const actionX = this.scale.width / 2;
+        const actionY = this.scale.height - 48;
+        this.actionText.setPosition(actionX, actionY);
+        this.actionBarBg.setPosition(actionX, actionY + 18);
+        this.actionBarFill.setPosition(actionX - ACTION_BAR_WIDTH / 2, actionY + 18);
     }
 
     private cleanup(): void {

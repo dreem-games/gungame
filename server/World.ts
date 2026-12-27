@@ -55,6 +55,9 @@ import {
     OIL_PUDDLE_CENTER_RADIUS,
     PLAYER_MASS,
     PLAYER_RADIUS,
+    RICOCHET_EPSILON_PX,
+    RICOCHET_MAX_PLANE_SIN,
+    RICOCHET_SIN_EPSILON,
     RESPAWN_DELAY_MS,
     SCORCH_RADIUS,
     SCORCH_TTL_MS,
@@ -66,6 +69,8 @@ import {
     THIN_WALL_SEGMENT_SIZE,
     TICK_HZ,
     WEAPON_BENCH_HEIGHT,
+    WEAPON_BENCH_INTERACT_RANGE,
+    WEAPON_BENCH_UPGRADE_MS,
     WEAPON_BENCH_WIDTH,
     WORLD_SIZE,
     clampViewRadius,
@@ -83,6 +88,7 @@ import {
     muzzlePosition,
     playerCollider,
     resolveCircle,
+    segmentBoxHitWithNormal,
     segmentBoxT,
     segmentCircleT,
     segmentShapeT,
@@ -168,6 +174,8 @@ export interface ServerPlayer {
     upgradedByWeapon: Record<WeaponId, boolean>;
     triggerPressSeq: number;
     consumedTriggerPressSeq: number;
+    benchedWeapons: Set<WeaponId>;
+    wantInteract: boolean;
 }
 
 export interface ServerGrenade {
@@ -194,6 +202,8 @@ export interface WorldObject {
     health: number;
     template: SpawnTemplate;
     inWorld: boolean;
+    bench?: { weaponId: WeaponId; readyAtMs: number; upgraded: boolean; depositorId: string | null };
+    lastInteractTick?: number;
 }
 
 export interface ServerProjectile {
@@ -211,6 +221,7 @@ export interface ServerProjectile {
     hitIds: Set<string>;
     ignoreIds?: Set<string>;
     upgraded?: boolean;
+    ricochetsLeft?: number;
 }
 
 export interface TimedCircleEffect {
@@ -251,6 +262,7 @@ interface HitCandidate {
     object?: WorldObject;
     player?: ServerPlayer;
     boss?: ServerBoss;
+    shape?: ColliderShape;
 }
 
 function r1(value: number): number {
@@ -506,7 +518,9 @@ export class World {
             wantGrenadeEnd: false,
             upgradedByWeapon: { rifle: false, assaultRifle: false, shotgun: false },
             triggerPressSeq: 0,
-            consumedTriggerPressSeq: 0
+            consumedTriggerPressSeq: 0,
+            benchedWeapons: new Set(),
+            wantInteract: false
         };
         this.players.set(id, player);
         if (options.connected === false) this.setConnected(player, false);
@@ -549,6 +563,7 @@ export class World {
             player.wantReload = false;
             player.wantRespawn = false;
             player.wantWeapon = null;
+            player.wantInteract = false;
             player.grenadeCharging = false;
             player.wantGrenadeStart = false;
             player.wantGrenadeEnd = false;
@@ -556,6 +571,7 @@ export class World {
             player.input.moveY = 0;
             player.input.running = false;
             player.input.trigger = false;
+            player.consumedTriggerPressSeq = player.triggerPressSeq;
             player.knockback = { x: 0, y: 0 };
             player.dashUntilMs = 0;
             Body_setZeroVelocity(player.body);
@@ -601,6 +617,10 @@ export class World {
 
     queueReload(player: ServerPlayer): void {
         if (player.connected && !player.isDead) player.wantReload = true;
+    }
+
+    queueInteract(player: ServerPlayer): void {
+        if (player.connected && !player.isDead) player.wantInteract = true;
     }
 
     queueSwitchWeapon(player: ServerPlayer, weaponId: WeaponId): void {
@@ -650,6 +670,7 @@ export class World {
         player.reloadForWeapon = null;
         player.wantReload = false;
         player.wantWeapon = null;
+        player.wantInteract = false;
         player.grenadeCharging = false;
         player.wantGrenadeStart = false;
         player.wantGrenadeEnd = false;
@@ -884,17 +905,24 @@ export class World {
         if (player.wantWeapon !== null) {
             const nextWeapon = player.wantWeapon;
             player.wantWeapon = null;
-            if (!player.isDead && nextWeapon !== player.selectedWeapon && WEAPONS[nextWeapon]) {
-                player.selectedWeapon = nextWeapon;
-                player.reloadUntilMs = 0;
-                player.reloadForWeapon = null;
-                player.switchUntilMs = nowMs + SWITCH_DELAY_MS;
-                player.nextFireAtMs = Math.max(player.nextFireAtMs, nowMs + SWITCH_DELAY_MS);
+            if (
+                !player.isDead &&
+                nextWeapon !== player.selectedWeapon &&
+                WEAPONS[nextWeapon] &&
+                !player.benchedWeapons.has(nextWeapon)
+            ) {
+                this.applyWeaponSwitch(player, nextWeapon, nowMs);
             }
         }
         if (player.wantReload) {
             player.wantReload = false;
             this.startReloadIfNeeded(player, nowMs, true);
+        }
+        if (player.wantInteract) {
+            player.wantInteract = false;
+            if (player.connected && !player.isDead && player.inWorld) {
+                this.handleBenchInteract(player, nowMs);
+            }
         }
         if (player.wantRespawn) {
             player.wantRespawn = false;
@@ -923,6 +951,66 @@ export class World {
                 }
             }
         }
+    }
+
+    private applyWeaponSwitch(player: ServerPlayer, nextWeapon: WeaponId, nowMs: number): void {
+        player.selectedWeapon = nextWeapon;
+        player.reloadUntilMs = 0;
+        player.reloadForWeapon = null;
+        player.switchUntilMs = nowMs + SWITCH_DELAY_MS;
+        player.nextFireAtMs = Math.max(player.nextFireAtMs, nowMs + SWITCH_DELAY_MS);
+        player.consumedTriggerPressSeq = player.triggerPressSeq;
+    }
+
+    // Серверный цикл станка: кладка только текущего базового оружия с автопереключением, забор готового любым живым.
+    private handleBenchInteract(player: ServerPlayer, nowMs: number): void {
+        const px = player.body.position.x;
+        const py = player.body.position.y;
+        let benchObj: WorldObject | undefined;
+        let bestDist = Number.POSITIVE_INFINITY;
+        for (const obj of this.worldObjects.values()) {
+            if (obj.type !== 'weaponBench' || !obj.inWorld) continue;
+            const dist = Math.hypot(px - obj.body.position.x, py - obj.body.position.y);
+            if (dist > WEAPON_BENCH_INTERACT_RANGE) continue;
+            if (benchObj === undefined || dist < bestDist || (dist === bestDist && obj.id < benchObj.id)) {
+                bestDist = dist;
+                benchObj = obj;
+            }
+        }
+        if (!benchObj || benchObj.lastInteractTick === this.tick) return;
+        benchObj.lastInteractTick = this.tick;
+
+        if (!benchObj.bench) {
+            const weapon = player.selectedWeapon;
+            if (player.upgradedByWeapon[weapon]) return;
+            if (!WEAPON_IDS.some((id) => id !== weapon && !player.benchedWeapons.has(id))) return;
+            benchObj.bench = {
+                weaponId: weapon,
+                readyAtMs: nowMs + WEAPON_BENCH_UPGRADE_MS,
+                upgraded: false,
+                depositorId: player.id
+            };
+            player.benchedWeapons.add(weapon);
+            const startIdx = WEAPON_IDS.indexOf(weapon);
+            for (let step = 1; step <= WEAPON_IDS.length; step++) {
+                const candidate = WEAPON_IDS[(startIdx + step) % WEAPON_IDS.length];
+                if (!player.benchedWeapons.has(candidate)) {
+                    this.applyWeaponSwitch(player, candidate, nowMs);
+                    break;
+                }
+            }
+            return;
+        }
+        if (!benchObj.bench.upgraded) return;
+
+        const weapon = benchObj.bench.weaponId;
+        const depositorId = benchObj.bench.depositorId;
+        delete benchObj.bench;
+        player.upgradedByWeapon[weapon] = true;
+        player.benchedWeapons.delete(weapon);
+        if (depositorId !== null) this.players.get(depositorId)?.benchedWeapons.delete(weapon);
+        this.applyWeaponSwitch(player, weapon, nowMs);
+        player.ammoByWeapon[weapon] = weaponSpecFor(weapon, true).maxAmmo;
     }
 
     private startReloadIfNeeded(player: ServerPlayer, nowMs: number, manual: boolean): void {
@@ -968,6 +1056,8 @@ export class World {
         for (const key of WEAPON_IDS) {
             player.upgradedByWeapon[key] = false;
         }
+        player.benchedWeapons.clear();
+        player.wantInteract = false;
         player.reloadUntilMs = 0;
         player.reloadForWeapon = null;
         player.nextFireAtMs = nowMs;
@@ -1037,7 +1127,8 @@ export class World {
                 ttlSec: BULLET_TTL_SEC,
                 hitIds: new Set<string>(),
                 ignoreIds: start.ignoreIds,
-                ...(isUpgraded ? { upgraded: true } : {})
+                ...(isUpgraded ? { upgraded: true } : {}),
+                ...(isUpgraded && spec.ricochet ? { ricochetsLeft: 1 } : {})
             });
         }
 
@@ -1161,6 +1252,14 @@ export class World {
 
         for (const obj of Array.from(this.worldObjects.values())) {
             if (obj.type === 'oilTank' && obj.health <= 0) this.ruptureQueue.add(obj.id);
+            if (
+                obj.type === 'weaponBench' &&
+                obj.bench &&
+                !obj.bench.upgraded &&
+                time + EPS_MS >= obj.bench.readyAtMs
+            ) {
+                obj.bench.upgraded = true;
+            }
         }
         if (this.ruptureQueue.size > 0) {
             const pending = [...this.ruptureQueue];
@@ -1395,37 +1494,174 @@ export class World {
     private stepBullets(dtSeconds: number, nowMs: number, prevPositions: Map<number, { x: number; y: number }>): void {
         for (const bullet of Array.from(this.projectiles.values())) {
             if (!this.projectiles.has(bullet.id)) continue;
-            const nx = bullet.x + bullet.dirX * bullet.speedPxPerSec * dtSeconds;
-            const ny = bullet.y + bullet.dirY * bullet.speedPxPerSec * dtSeconds;
+            const stepDist = bullet.speedPxPerSec * dtSeconds;
+            let ex = bullet.x + bullet.dirX * bullet.speedPxPerSec * dtSeconds;
+            let ey = bullet.y + bullet.dirY * bullet.speedPxPerSec * dtSeconds;
+            let tStartFrac = 0;
             let stopped = false;
-            const hits: HitCandidate[] = [];
 
-            for (const wall of this.staticBorderShapes) {
-                const t = segmentShapeT(wall, bullet.x, bullet.y, nx, ny, BULLET_RADIUS);
-                if (t !== null) hits.push({ targetId: wall.id, t, kind: 'border' });
+            // Пули без запаса рикошета выполняют ровно один проход (passIndex = 0), идентичный прежнему циклу.
+            for (let passIndex = 0; passIndex < 2; passIndex++) {
+                const hits = this.collectBulletHits(bullet, ex, ey, tStartFrac, nowMs, prevPositions);
+                hits.sort((a, b) => a.t - b.t || a.targetId.localeCompare(b.targetId));
+                let bounced = false;
+
+                for (const hit of hits) {
+                    if (passIndex > 0 && hit.t <= 1e-4) continue;
+                    if (
+                        passIndex === 0 &&
+                        (bullet.ricochetsLeft ?? 0) > 0 &&
+                        (hit.kind === 'border' || hit.kind === 'bunker')
+                    ) {
+                        const bounce = this.tryBulletRicochet(bullet, hit, ex, ey, stepDist);
+                        if (bounce !== null) {
+                            bullet.ricochetsLeft = 0;
+                            bullet.dirX = bounce.dirX;
+                            bullet.dirY = bounce.dirY;
+                            bullet.x = bounce.nsx;
+                            bullet.y = bounce.nsy;
+                            ex = bounce.nex;
+                            ey = bounce.ney;
+                            tStartFrac = bounce.t;
+                            bounced = true;
+                            break;
+                        }
+                    }
+                    if (hit.kind === 'grenade') {
+                        this.explodeGrenade(hit.targetId, nowMs);
+                        stopped = true;
+                        break;
+                    }
+                    if (
+                        hit.kind === 'border' ||
+                        hit.kind === 'box' ||
+                        hit.kind === 'bunker' ||
+                        hit.kind === 'weaponBench'
+                    ) {
+                        stopped = true;
+                        break;
+                    }
+                    if (hit.kind === 'barrel' && hit.object) {
+                        if (this.worldObjects.has(hit.object.id)) {
+                            this.queueExplosion(hit.object.id, nowMs);
+                        }
+                        stopped = true;
+                        break;
+                    }
+                    if (hit.kind === 'oilTank' && hit.object) {
+                        if (this.worldObjects.has(hit.object.id)) {
+                            hit.object.health -= bullet.damage;
+                            if (hit.object.health <= 0) this.ruptureQueue.add(hit.object.id);
+                        }
+                        stopped = true;
+                        break;
+                    }
+                    if (hit.kind === 'player' && hit.player) {
+                        const target = hit.player;
+                        if (target.isDead || !target.connected || target.id === bullet.ownerId) continue;
+                        this.damagePlayer(target, bullet.damage, nowMs);
+                        stopped = true;
+                        break;
+                    }
+                    if (hit.kind === 'boss' && hit.boss) {
+                        const target = hit.boss;
+                        if (!target.inWorld || target.hp <= 0 || bullet.ownerId === BOSS_ID) continue;
+                        this.damageBoss(bullet.damage, nowMs);
+                        if (target.inWorld) {
+                            retargetBossOnHit(
+                                target.ai,
+                                nowMs,
+                                target.body.position.x,
+                                target.body.position.y,
+                                bullet.dirX,
+                                bullet.dirY,
+                                bullet.ownerId,
+                                this.collectBossTargets()
+                            );
+                        }
+                        stopped = true;
+                        break;
+                    }
+                    if (hit.kind === 'thinWall' && hit.object) {
+                        if (bullet.hitIds.has(hit.object.id) || !this.worldObjects.has(hit.object.id)) continue;
+                        bullet.hitIds.add(hit.object.id);
+                        hit.object.health -= bullet.damage;
+                        if (hit.object.health <= 0) {
+                            this.destroyObjectWithRespawn(hit.object, nowMs);
+                        }
+                        if (!bullet.piercing) {
+                            stopped = true;
+                            break;
+                        }
+                    }
+                }
+
+                if (!bounced) break;
             }
 
-            for (const obj of this.worldObjects.values()) {
-                if (!obj.inWorld) continue;
-                if (bullet.ignoreIds?.has(obj.id)) continue;
-                if (bullet.piercing && obj.type === 'thinWall' && bullet.hitIds.has(obj.id)) continue;
-                const prev = prevPositions.get(obj.body.id) ?? obj.body.position;
-                const next = obj.body.position;
-                const t = intersectLocalShape(
-                    bullet.x - prev.x,
-                    bullet.y - prev.y,
-                    nx - next.x,
-                    ny - next.y,
-                    obj.type,
-                    obj.body.angle
-                );
-                if (t !== null) hits.push({ targetId: obj.id, t, kind: obj.type, object: obj });
+            if (stopped) {
+                this.projectiles.delete(bullet.id);
+            } else {
+                bullet.x = ex;
+                bullet.y = ey;
+                bullet.ttlSec -= dtSeconds;
+                if (bullet.ttlSec <= 0) this.projectiles.delete(bullet.id);
             }
+        }
+    }
 
+    private collectBulletHits(
+        bullet: ServerProjectile,
+        nx: number,
+        ny: number,
+        tStartFrac: number,
+        nowMs: number,
+        prevPositions: Map<number, { x: number; y: number }>
+    ): HitCandidate[] {
+        const hits: HitCandidate[] = [];
+
+        for (const wall of this.staticBorderShapes) {
+            const t = segmentShapeT(wall, bullet.x, bullet.y, nx, ny, BULLET_RADIUS);
+            if (t !== null) hits.push({ targetId: wall.id, t, kind: 'border', shape: wall });
+        }
+
+        for (const obj of this.worldObjects.values()) {
+            if (!obj.inWorld) continue;
+            if (bullet.ignoreIds?.has(obj.id)) continue;
+            if (bullet.piercing && obj.type === 'thinWall' && bullet.hitIds.has(obj.id)) continue;
+            const basePrev = prevPositions.get(obj.body.id) ?? obj.body.position;
+            const next = obj.body.position;
+            const prev =
+                tStartFrac === 0
+                    ? basePrev
+                    : {
+                          x: basePrev.x + (next.x - basePrev.x) * tStartFrac,
+                          y: basePrev.y + (next.y - basePrev.y) * tStartFrac
+                      };
+            const t = intersectLocalShape(
+                bullet.x - prev.x,
+                bullet.y - prev.y,
+                nx - next.x,
+                ny - next.y,
+                obj.type,
+                obj.body.angle
+            );
+            if (t !== null) hits.push({ targetId: obj.id, t, kind: obj.type, object: obj });
+        }
+
+        // Блок сохраняет отступы иглы M-tunnel из tests/load/mutants.test.ts без её правки (16 пробелов у вызова segmentCircleT(, 20 у аргументов).
+        {
             for (const player of this.players.values()) {
                 if (!player.connected || player.isDead || !player.inWorld || player.id === bullet.ownerId) continue;
-                const prev = prevPositions.get(player.body.id) ?? player.body.position;
+                const basePrev = prevPositions.get(player.body.id) ?? player.body.position;
                 const next = player.body.position;
+                const prev =
+                    tStartFrac === 0
+                        ? basePrev
+                        : {
+                              x: basePrev.x + (next.x - basePrev.x) * tStartFrac,
+                              y: basePrev.y + (next.y - basePrev.y) * tStartFrac
+                          };
                 const t = segmentCircleT(
                     bullet.x - prev.x,
                     bullet.y - prev.y,
@@ -1437,118 +1673,84 @@ export class World {
                 );
                 if (t !== null) hits.push({ targetId: player.id, t, kind: 'player', player });
             }
-
-            if (this.boss && this.boss.inWorld && bullet.ownerId !== BOSS_ID) {
-                const boss = this.boss;
-                const prev = prevPositions.get(boss.body.id) ?? boss.body.position;
-                const next = boss.body.position;
-                const t = segmentCircleT(
-                    bullet.x - prev.x,
-                    bullet.y - prev.y,
-                    nx - next.x,
-                    ny - next.y,
-                    0,
-                    0,
-                    BOSS_RADIUS + BULLET_RADIUS
-                );
-                if (t !== null) hits.push({ targetId: boss.id, t, kind: 'boss', boss });
-            }
-
-            for (const g of this.grenades.values()) {
-                if (nowMs - g.bornAtMs < GRENADE_ARM_MS) continue;
-                const t = segmentCircleT(
-                    bullet.x - g.prevX,
-                    bullet.y - g.prevY,
-                    nx - g.x,
-                    ny - g.y,
-                    0,
-                    0,
-                    GRENADE_RADIUS + BULLET_RADIUS
-                );
-                if (t !== null) hits.push({ targetId: g.id, t, kind: 'grenade' });
-            }
-
-            hits.sort((a, b) => a.t - b.t || a.targetId.localeCompare(b.targetId));
-
-            for (const hit of hits) {
-                if (hit.kind === 'grenade') {
-                    this.explodeGrenade(hit.targetId, nowMs);
-                    stopped = true;
-                    break;
-                }
-                if (
-                    hit.kind === 'border' ||
-                    hit.kind === 'box' ||
-                    hit.kind === 'bunker' ||
-                    hit.kind === 'weaponBench'
-                ) {
-                    stopped = true;
-                    break;
-                }
-                if (hit.kind === 'barrel' && hit.object) {
-                    if (this.worldObjects.has(hit.object.id)) {
-                        this.queueExplosion(hit.object.id, nowMs);
-                    }
-                    stopped = true;
-                    break;
-                }
-                if (hit.kind === 'oilTank' && hit.object) {
-                    if (this.worldObjects.has(hit.object.id)) {
-                        hit.object.health -= bullet.damage;
-                        if (hit.object.health <= 0) this.ruptureQueue.add(hit.object.id);
-                    }
-                    stopped = true;
-                    break;
-                }
-                if (hit.kind === 'player' && hit.player) {
-                    const target = hit.player;
-                    if (target.isDead || !target.connected || target.id === bullet.ownerId) continue;
-                    this.damagePlayer(target, bullet.damage, nowMs);
-                    stopped = true;
-                    break;
-                }
-                if (hit.kind === 'boss' && hit.boss) {
-                    const target = hit.boss;
-                    if (!target.inWorld || target.hp <= 0 || bullet.ownerId === BOSS_ID) continue;
-                    this.damageBoss(bullet.damage, nowMs);
-                    if (target.inWorld) {
-                        retargetBossOnHit(
-                            target.ai,
-                            nowMs,
-                            target.body.position.x,
-                            target.body.position.y,
-                            bullet.dirX,
-                            bullet.dirY,
-                            bullet.ownerId,
-                            this.collectBossTargets()
-                        );
-                    }
-                    stopped = true;
-                    break;
-                }
-                if (hit.kind === 'thinWall' && hit.object) {
-                    if (bullet.hitIds.has(hit.object.id) || !this.worldObjects.has(hit.object.id)) continue;
-                    bullet.hitIds.add(hit.object.id);
-                    hit.object.health -= bullet.damage;
-                    if (hit.object.health <= 0) {
-                        this.destroyObjectWithRespawn(hit.object, nowMs);
-                    }
-                    if (!bullet.piercing) {
-                        stopped = true;
-                        break;
-                    }
-                }
-            }
-
-            if (stopped) {
-                this.projectiles.delete(bullet.id);
-            } else {
-                bullet.x = nx;
-                bullet.y = ny;
-                bullet.ttlSec -= dtSeconds;
-                if (bullet.ttlSec <= 0) this.projectiles.delete(bullet.id);
-            }
         }
+
+        if (this.boss && this.boss.inWorld && bullet.ownerId !== BOSS_ID) {
+            const boss = this.boss;
+            const basePrev = prevPositions.get(boss.body.id) ?? boss.body.position;
+            const next = boss.body.position;
+            const prev =
+                tStartFrac === 0
+                    ? basePrev
+                    : {
+                          x: basePrev.x + (next.x - basePrev.x) * tStartFrac,
+                          y: basePrev.y + (next.y - basePrev.y) * tStartFrac
+                      };
+            const t = segmentCircleT(
+                bullet.x - prev.x,
+                bullet.y - prev.y,
+                nx - next.x,
+                ny - next.y,
+                0,
+                0,
+                BOSS_RADIUS + BULLET_RADIUS
+            );
+            if (t !== null) hits.push({ targetId: boss.id, t, kind: 'boss', boss });
+        }
+
+        for (const g of this.grenades.values()) {
+            if (nowMs - g.bornAtMs < GRENADE_ARM_MS) continue;
+            const gpx = tStartFrac === 0 ? g.prevX : g.prevX + (g.x - g.prevX) * tStartFrac;
+            const gpy = tStartFrac === 0 ? g.prevY : g.prevY + (g.y - g.prevY) * tStartFrac;
+            const t = segmentCircleT(
+                bullet.x - gpx,
+                bullet.y - gpy,
+                nx - g.x,
+                ny - g.y,
+                0,
+                0,
+                GRENADE_RADIUS + BULLET_RADIUS
+            );
+            if (t !== null) hits.push({ targetId: g.id, t, kind: 'grenade' });
+        }
+
+        return hits;
+    }
+
+    // Проверяет скользящий удар в bunker/border и считает остаток прохода после отскока без мутации пули.
+    private tryBulletRicochet(
+        bullet: ServerProjectile,
+        hit: HitCandidate,
+        ex: number,
+        ey: number,
+        stepDist: number
+    ): { nsx: number; nsy: number; nex: number; ney: number; dirX: number; dirY: number; t: number } | null {
+        const pos = hit.object?.body.position;
+        const shape: ColliderShape | undefined =
+            hit.kind === 'border'
+                ? hit.shape
+                : hit.kind === 'bunker' && hit.object && pos
+                  ? makeBoxShape(hit.object.id, pos.x, pos.y, BUNKER_SIZE / 2, BUNKER_SIZE / 2, hit.object.body.angle)
+                  : undefined;
+        if (!shape || shape.kind !== 'box') return null;
+
+        const hitNormal = segmentBoxHitWithNormal(shape, bullet.x, bullet.y, ex, ey, BULLET_RADIUS);
+        if (!hitNormal || hitNormal.t <= 1e-6) return null;
+        const dDotN = bullet.dirX * hitNormal.nx + bullet.dirY * hitNormal.ny;
+        if (dDotN >= -1e-4 || -dDotN >= RICOCHET_MAX_PLANE_SIN - RICOCHET_SIN_EPSILON) return null;
+
+        const t = hitNormal.t;
+        const ix = bullet.x + (ex - bullet.x) * t;
+        const iy = bullet.y + (ey - bullet.y) * t;
+        const rx = bullet.dirX - 2 * dDotN * hitNormal.nx;
+        const ry = bullet.dirY - 2 * dDotN * hitNormal.ny;
+        const len = Math.hypot(rx, ry) || 1;
+        const dirX = rx / len;
+        const dirY = ry / len;
+        const nsx = ix + hitNormal.nx * RICOCHET_EPSILON_PX;
+        const nsy = iy + hitNormal.ny * RICOCHET_EPSILON_PX;
+        const remDist = Math.max(0, (1 - t) * stepDist - RICOCHET_EPSILON_PX);
+        return { nsx, nsy, nex: nsx + dirX * remDist, ney: nsy + dirY * remDist, dirX, dirY, t };
     }
 
     queueExplosion(barrelId: string, explodeAtMs: number): void {
@@ -1800,6 +2002,7 @@ export class World {
 
     buildSelfState(player: ServerPlayer, nowMs: number = this.lastNowMs): SelfState {
         const upgradedIds = WEAPON_IDS.filter((w) => player.upgradedByWeapon[w]);
+        const benchedIds = WEAPON_IDS.filter((w) => player.benchedWeapons.has(w));
         return {
             ...this.buildPlayerState(player),
             stamina: Math.round(player.stamina * 100) / 100,
@@ -1810,7 +2013,8 @@ export class World {
             respawnRemainingMs:
                 player.isDead && player.respawnAtMs > nowMs ? Math.round(player.respawnAtMs - nowMs) : 0,
             grenadeAmmo: player.grenadeAmmo,
-            ...(upgradedIds.length > 0 ? { upgradedWeaponIds: upgradedIds } : {})
+            ...(upgradedIds.length > 0 ? { upgradedWeaponIds: upgradedIds } : {}),
+            ...(benchedIds.length > 0 ? { benchedWeaponIds: benchedIds } : {})
         };
     }
 
@@ -1833,7 +2037,16 @@ export class World {
                 y: r1(obj.body.position.y),
                 vx: obj.body.isStatic ? 0 : Math.round(obj.body.velocity.x * 60),
                 vy: obj.body.isStatic ? 0 : Math.round(obj.body.velocity.y * 60),
-                rotation: Math.round(obj.body.angle * 1000) / 1000
+                rotation: Math.round(obj.body.angle * 1000) / 1000,
+                ...(obj.type === 'weaponBench' && obj.bench
+                    ? {
+                          upgrade: {
+                              weaponId: obj.bench.weaponId,
+                              upgraded: obj.bench.upgraded,
+                              ...(obj.bench.upgraded ? {} : { readyAtMs: obj.bench.readyAtMs })
+                          }
+                      }
+                    : {})
             });
         }
         for (const bullet of this.projectiles.values()) {

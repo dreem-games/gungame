@@ -194,7 +194,7 @@ test('Босс в браузере: свой кадр и origin без рига 
 
     await expect.poll(async () => (await probe()).bodyCount, { message: 'Корпус босса создан ровно один раз' }).toBe(1);
     const initial = await probe();
-    expect(initial.barCount).toBe(1);
+    expect(initial.barCount, 'HP-полоска босса не рисуется').toBe(0);
     expect(initial.bossViewAlive).toBe(true);
     expect(initial.inRemoteSprites, 'босс не создаёт человеческий rig в remoteSprites').toBe(false);
     expect(initial.frameName).toBe('boss');
@@ -262,7 +262,7 @@ test('Босс в браузере: свой кадр и origin без рига 
     expect((await probe()).crackTextureKey).toBe('boss-cracks-hot');
     await page.screenshot({ path: 'test-results/boss-critical.png' });
 
-    // Смерть босса: мгновенный штатный взрыв, удаление всех объектов BossView и его HP-полоски.
+    // Смерть босса: мгновенный штатный взрыв и удаление всех объектов BossView (HP-полоска не создаётся).
     ctl.mode = 'kill';
     await expect.poll(async () => (await probe()).bodyCount).toBe(0);
     const afterDeath = await probe();
@@ -279,9 +279,9 @@ test('Босс в браузере: свой кадр и origin без рига 
     const respawned = await probe();
     expect(respawned.cracks).toBe(0);
     expect(respawned.smokeCount).toBe(0);
-    expect(respawned.barCount).toBe(1);
+    expect(respawned.barCount, 'после респавна HP-полоска не создаётся').toBe(0);
 
-    // Перезапуск сцены при живом боссе: SHUTDOWN уничтожает старый BossView, после create нет дублей тела/полоски.
+    // Перезапуск сцены при живом боссе: SHUTDOWN уничтожает старый BossView, после create нет дублей тела.
     ctl.hpPct = 100;
     ctl.mode = 'alive';
     await expect.poll(async () => (await probe()).bodyCount).toBe(1);
@@ -292,7 +292,7 @@ test('Босс в браузере: свой кадр и origin без рига 
     });
     await expect.poll(async () => (await probe()).bodyCount).toBe(1);
     const afterRestart = await probe();
-    expect(afterRestart.barCount).toBe(1);
+    expect(afterRestart.barCount, 'после рестарта сцены HP-полоска не создаётся').toBe(0);
     expect(afterRestart.bossViewAlive).toBe(true);
 
     // Корректное удаление по протоколу (removedPlayers + explosion) и сразу после него — без фантомов.

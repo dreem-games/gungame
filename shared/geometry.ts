@@ -181,6 +181,83 @@ export function segmentBoxT(
     return tmin >= 0 && tmin <= 1 ? tmin : null;
 }
 
+// Тот же slab-метод, что segmentBoxT, плюс внешняя нормаль грани входа в мировых осях (t идентичен segmentBoxT).
+// Для shape.kind !== 'box' возвращает null (отскок применяется только к box-формам bunker и border).
+// При старте внутри раздутого на pad бокса (tmin не поднялся выше 0) возвращает { t: 0, nx: 0, ny: 0 }:
+// нулевая нормаль и t <= 1e-6 означают, что сервер рикошет не выполняет, а просто останавливает пулю.
+export function segmentBoxHitWithNormal(
+    shape: ColliderShape,
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    pad = 0
+): { t: number; nx: number; ny: number } | null {
+    if (shape.kind !== 'box') return null;
+    const angle = shape.angle;
+    const c = angle === 0 ? 1 : Math.cos(angle);
+    const s = angle === 0 ? 0 : Math.sin(angle);
+    const dx0 = x0 - shape.x;
+    const dy0 = y0 - shape.y;
+    const dx1 = x1 - shape.x;
+    const dy1 = y1 - shape.y;
+    // Поворот в локальную систему координат коробки на -angle (как в segmentBoxT).
+    const lx0 = dx0 * c + dy0 * s;
+    const ly0 = -dx0 * s + dy0 * c;
+    const lx1 = dx1 * c + dy1 * s;
+    const ly1 = -dx1 * s + dy1 * c;
+    const ldx = lx1 - lx0;
+    const ldy = ly1 - ly0;
+    const hw = shape.halfW + pad;
+    const hh = shape.halfH + pad;
+
+    let tmin = 0;
+    let tmax = 1;
+    let lnx = 0;
+    let lny = 0;
+
+    if (Math.abs(ldx) < 1e-12) {
+        if (lx0 < -hw || lx0 > hw) return null;
+    } else {
+        let t1 = (-hw - lx0) / ldx;
+        let t2 = (hw - lx0) / ldx;
+        if (t1 > t2) {
+            const tmp = t1;
+            t1 = t2;
+            t2 = tmp;
+        }
+        if (t1 > tmin) {
+            tmin = t1;
+            lnx = ldx > 0 ? -1 : 1;
+            lny = 0;
+        }
+        if (t2 < tmax) tmax = t2;
+        if (tmin > tmax) return null;
+    }
+
+    if (Math.abs(ldy) < 1e-12) {
+        if (ly0 < -hh || ly0 > hh) return null;
+    } else {
+        let t1 = (-hh - ly0) / ldy;
+        let t2 = (hh - ly0) / ldy;
+        if (t1 > t2) {
+            const tmp = t1;
+            t1 = t2;
+            t2 = tmp;
+        }
+        if (t1 > tmin) {
+            tmin = t1;
+            lnx = 0;
+            lny = ldy > 0 ? -1 : 1;
+        }
+        if (t2 < tmax) tmax = t2;
+        if (tmin > tmax) return null;
+    }
+
+    if (tmin < 0 || tmin > 1) return null;
+    return { t: tmin, nx: lnx * c - lny * s, ny: lnx * s + lny * c };
+}
+
 export function segmentCircleT(
     x0: number,
     y0: number,

@@ -1492,6 +1492,8 @@ test('16. Взрывы бочек: звук и тряска камеры у бл
     const second = await openSecondPlayer(browser, projectBaseURL(testInfo));
     const page2 = second.page;
     try {
+        // Большое окно дальнего наблюдателя: динамический viewRadius (~3200+) гарантированно покрывает кольцо 2550–2690 px.
+        await page2.setViewportSize({ width: 2560, height: 1440 });
         await Promise.all([openAndWaitReady(page), openAndWaitReady(page2)]);
 
         let barrels = (await getVisibleObjects(page)).filter((o) => o.type === 'barrel');
@@ -1547,8 +1549,8 @@ test('16. Взрывы бочек: звук и тряска камеры у бл
         const barrelId = chosenBarrelId;
         const barrelFallbackPos: { x: number; y: number } = chosenBarrelPos;
 
-        // Дальний наблюдатель уходит на кольцо 2550–2690 px от бочки: событие взрыва доходит (viewRadius 2715),
-        // но расстояние больше EXPLOSION_AUDIBLE_RADIUS (2500) и EXPLOSION_SHAKE_RADIUS (1800).
+        // Дальний наблюдатель (окно 2560×1440, динамический viewRadius >= 3200) уходит на кольцо 2550–2690 px от бочки:
+        // событие взрыва доходит по WS, но расстояние больше EXPLOSION_AUDIBLE_RADIUS (2500) и EXPLOSION_SHAKE_RADIUS (1800).
         const farRingRadius = 2620;
         type RingCandidate = { x: number; y: number; walk: number };
         const buildRing = async (): Promise<RingCandidate[]> => {

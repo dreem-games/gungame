@@ -36,6 +36,12 @@ export const BULLET_RADIUS = 4;
 // Зона игнорирования у дула строго больше свипа BULLET_RADIUS, чтобы граница t=0 не убивала пулю в тик рождения.
 export const MUZZLE_IGNORE_RADIUS = BULLET_RADIUS + 1;
 export const BULLET_TTL_SEC = 3;
+// Рикошет винтовки+ только при скользящем ударе: sin(угла к плоскости стены) строго < sin(30°) = 0.5.
+export const RICOCHET_MAX_PLANE_SIN = 0.5;
+// Погрешность Math.sin(Math.PI/6) (~5.6e-17): допуск отодвигает порог на ~2e-9°, чтобы ровно 30° не рикошетило.
+export const RICOCHET_SIN_EPSILON = 1e-9;
+// Отступ новой стартовой точки наружу по нормали от стены после отскока (защита от самопересечения).
+export const RICOCHET_EPSILON_PX = 1;
 // Дуло относительно серверного центра игрока (= центра головы в кадре живого героя): кадр оружия держит дуло в (211, 112) при origin (95, 76).
 export const BARREL_LOCAL_X = 116;
 export const BARREL_LOCAL_Y = 36;
@@ -177,8 +183,11 @@ export const INPUT_BUCKET_RATE = 60;
 export const INPUT_BUCKET_BURST = 120;
 
 export const MIN_VIEW_RADIUS = 1400;
-export const MAX_VIEW_RADIUS = 2900;
+// Потолок клампа viewRadius: углы worldView в углу карты на 4K (3840×2160 при зуме 0.5, ~8596.7 px) + запас 256 → 8896.
+export const MAX_VIEW_RADIUS = 8896;
 export const DEFAULT_VIEW_RADIUS = 2715;
+export const VIEW_RADIUS_MARGIN_PX = 256;
+export const VIEW_RADIUS_STEP_PX = 64;
 
 export const MAX_PAYLOAD_BYTES = 16_384;
 export const MAX_WS_MESSAGE_BYTES = MAX_PAYLOAD_BYTES;

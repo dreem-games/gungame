@@ -34,6 +34,21 @@ export function computeExplosionFeedback(
     return { play, volume: play ? volume : 0, shakeIntensity, shakeMs: 400 };
 }
 
+// Моки без валидного worldView (или без числовых x/y/width/height) не отсекаются — сохраняем прежнее поведение.
+function isInPaddedWorldView(scene: Phaser.Scene, x: number, y: number, pad: number): boolean {
+    const wv = scene.cameras?.main?.worldView;
+    if (
+        !wv ||
+        !Number.isFinite(wv.x) ||
+        !Number.isFinite(wv.y) ||
+        !Number.isFinite(wv.width) ||
+        !Number.isFinite(wv.height)
+    ) {
+        return true;
+    }
+    return x >= wv.x - pad && x <= wv.x + wv.width + pad && y >= wv.y - pad && y <= wv.y + wv.height + pad;
+}
+
 export function playServerEventsFeedback(
     scene: Phaser.Scene,
     events: readonly GameEvent[],
@@ -48,15 +63,19 @@ export function playServerEventsFeedback(
             const spec = WEAPONS[event.weaponId];
             const volume = computeShotVolume(Math.hypot(event.x - heroPos.x, event.y - heroPos.y), DEFAULT_VIEW_RADIUS);
             if (volume > 0) scene.sound.play(spec.sound, { volume });
-            flashManager.createShotFlash(event.x, event.y, event.angle, spec.flashRadius);
+            if (isInPaddedWorldView(scene, event.x, event.y, spec.flashRadius)) {
+                flashManager.createShotFlash(event.x, event.y, event.angle, spec.flashRadius);
+            }
             if (event.playerId === selfId) scene.cameras.main.shake(spec.shakeMs, spec.shakeIntensity);
         } else if (event.type === 'explosion') {
-            const sprite = scene.add
-                .sprite(event.x, event.y, 'explosion', 'explosion_1')
-                .setScale((event.radius * 2) / 64)
-                .setDepth(5);
-            sprite.once('animationcomplete', () => sprite.destroy());
-            sprite.play('explosion');
+            if (isInPaddedWorldView(scene, event.x, event.y, event.radius)) {
+                const sprite = scene.add
+                    .sprite(event.x, event.y, 'explosion', 'explosion_1')
+                    .setScale((event.radius * 2) / 64)
+                    .setDepth(5);
+                sprite.once('animationcomplete', () => sprite.destroy());
+                sprite.play('explosion');
+            }
             const fb = computeExplosionFeedback(
                 Math.hypot(event.x - heroPos.x, event.y - heroPos.y),
                 scene.cameras.main.worldView.contains(event.x, event.y),

@@ -1,0 +1,77 @@
+import { WEAPON_BENCH_INTERACT_RANGE, WEAPON_BENCH_UPGRADE_MS } from '../../shared/constants.ts';
+import type { ObjectState } from '../../shared/protocol.ts';
+import { WEAPON_IDS, type WeaponId } from '../../shared/weapons.ts';
+
+export interface BenchPromptInput {
+    ready: boolean;
+    isDead: boolean;
+    bench: Pick<ObjectState, 'x' | 'y' | 'upgrade'> | null;
+    playerX: number;
+    playerY: number;
+    serverNowMs: number;
+    weaponId?: WeaponId;
+    upgradedWeaponIds?: readonly WeaponId[];
+}
+
+export interface BenchPromptState {
+    text: string;
+    visible: boolean;
+    progressRatio: number | null;
+}
+
+function clamp01(v: number): number {
+    return Math.max(0, Math.min(1, v));
+}
+
+export function computeBenchPrompt(input: BenchPromptInput): BenchPromptState {
+    const hidden: BenchPromptState = { text: '', visible: false, progressRatio: null };
+    if (!input.ready || input.isDead || !input.bench) return hidden;
+    const dist = Math.hypot(input.bench.x - input.playerX, input.bench.y - input.playerY);
+    if (!(dist <= WEAPON_BENCH_INTERACT_RANGE)) return hidden;
+
+    const upgrade = input.bench.upgrade;
+    if (!upgrade) {
+        const currentAlreadyUpgraded =
+            input.weaponId !== undefined && (input.upgradedWeaponIds?.includes(input.weaponId) ?? false);
+        if (currentAlreadyUpgraded) {
+            return { text: 'Это оружие нельзя улучшить', visible: true, progressRatio: null };
+        }
+        return { text: '[E / X] Улучшить', visible: true, progressRatio: null };
+    }
+    if (upgrade.upgraded === false) {
+        const readyAt = upgrade.readyAtMs;
+        const progressRatio =
+            typeof readyAt === 'number' && Number.isFinite(readyAt)
+                ? clamp01(1 - (readyAt - input.serverNowMs) / WEAPON_BENCH_UPGRADE_MS)
+                : null;
+        return { text: 'Модификация…', visible: true, progressRatio };
+    }
+    return { text: '[E / X] Забрать', visible: true, progressRatio: null };
+}
+
+// Выбор слота с учётом сданных на станок: прямой слот на заблокированный не отправляет, шаг по кругу пропускает занятые слоты.
+export function nextAvailableWeaponId(
+    currentWeapon: WeaponId,
+    benchedIds: readonly WeaponId[] | undefined,
+    delta: number,
+    directSlot = false
+): WeaponId | null {
+    const len = WEAPON_IDS.length;
+    const cur = Math.max(0, WEAPON_IDS.indexOf(currentWeapon));
+    const startIdx = (((cur + delta) % len) + len) % len;
+    const benched = new Set<WeaponId>(benchedIds ?? []);
+    if (directSlot) {
+        const directTarget = WEAPON_IDS[startIdx];
+        return benched.has(directTarget) || directTarget === currentWeapon ? null : directTarget;
+    }
+
+    const first = WEAPON_IDS[startIdx];
+    if (!benched.has(first)) return first === currentWeapon ? null : first;
+
+    const dir = delta < 0 ? -1 : 1;
+    for (let step = 1; step < len; step++) {
+        const candidate = WEAPON_IDS[(((startIdx + dir * step) % len) + len) % len];
+        if (!benched.has(candidate) && candidate !== currentWeapon) return candidate;
+    }
+    return null;
+}
