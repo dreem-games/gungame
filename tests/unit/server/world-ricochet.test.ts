@@ -997,3 +997,66 @@ test('Никаких рикошетов у других пуль: базовая
         assertStraightAndGone(w, [bossB.id], 0, 6, 'пуля босса об border-top под 10°');
     }
 });
+
+type TrigSurface = 'axis-bunker' | 'border-bottom' | 'rot-bunker';
+
+function runExactTrigRicochetShot(surface: TrigSurface, beta: number): { survived: boolean; b: ServerProjectile } {
+    const w = makeCleanWorld(410);
+    const cosB = Math.cos(beta);
+    const sinB = Math.sin(beta);
+    let dirX = cosB;
+    let dirY = sinB;
+    let startX = 0;
+    let startY = 0;
+
+    if (surface === 'axis-bunker') {
+        w.spawnObject('bunker', BX, BY, 0);
+        const impactY = EXPANDED_TOP_Y;
+        startX = BX - dirX * 40;
+        startY = impactY - dirY * 40;
+    } else if (surface === 'border-bottom') {
+        const wall = borderWallShapes().find((s) => s.id === 'border-bottom');
+        assert.ok(wall, 'border-bottom существует');
+        const faceY = wall.y - wall.halfH + BULLET_RADIUS;
+        startX = wall.x - dirX * 40;
+        startY = faceY - dirY * 40;
+    } else {
+        const angle = 0.37;
+        w.spawnObject('bunker', BX, BY, angle);
+        const nx = Math.sin(angle);
+        const ny = -Math.cos(angle);
+        dirX = Math.cos(angle + beta);
+        dirY = Math.sin(angle + beta);
+        const impactX = BX + nx * (BUNKER_HALF + BULLET_RADIUS);
+        const impactY = BY + ny * (BUNKER_HALF + BULLET_RADIUS);
+        startX = impactX - dirX * 40;
+        startY = impactY - dirY * 40;
+    }
+
+    const b = injectRiflePlus(w, { x: startX, y: startY, dirX, dirY });
+    b.dirX = dirX;
+    b.dirY = dirY;
+    w.step(STEP_SECONDS, STEP_MS);
+    return { survived: w.projectiles.has(b.id), b };
+}
+
+test('P2-2: честный Math.sin(Math.PI/6) при ровно 30° НЕ рикошетит (bunker ось/поворот и border), а 29° и 29.9° рикошетят', () => {
+    const exact30 = Math.PI / 6;
+    assert.ok(Math.sin(exact30) < RICOCHET_MAX_PLANE_SIN, 'предусловие IEEE-754: sin(π/6) = 0.49999999999999994 < 0.5');
+
+    for (const surface of ['axis-bunker', 'border-bottom', 'rot-bunker'] as const) {
+        const at30 = runExactTrigRicochetShot(surface, exact30);
+        assert.equal(
+            at30.survived,
+            false,
+            `${surface}: ровно 30° через Math.sin(Math.PI/6) останавливает пулю (не отскакивает)`
+        );
+        assert.equal(at30.b.ricochetsLeft, 1, `${surface}: 30° не тратит запас рикошета`);
+
+        for (const beta of [(exact30 * 29) / 30, (exact30 * 29.9) / 30]) {
+            const below = runExactTrigRicochetShot(surface, beta);
+            assert.equal(below.survived, true, `${surface}: ${(beta * 180) / Math.PI}° скользящий удар рикошетит`);
+            assert.equal(below.b.ricochetsLeft, 0, `${surface}: рикошет израсходован 1 раз`);
+        }
+    }
+});

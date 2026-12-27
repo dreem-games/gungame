@@ -38,6 +38,8 @@ export const MUZZLE_IGNORE_RADIUS = BULLET_RADIUS + 1;
 export const BULLET_TTL_SEC = 3;
 // Рикошет винтовки+ только при скользящем ударе: sin(угла к плоскости стены) строго < sin(30°) = 0.5.
 export const RICOCHET_MAX_PLANE_SIN = 0.5;
+// Погрешность Math.sin(Math.PI/6) (~5.6e-17): допуск отодвигает порог на ~2e-9°, чтобы ровно 30° не рикошетило.
+export const RICOCHET_SIN_EPSILON = 1e-9;
 // Отступ новой стартовой точки наружу по нормали от стены после отскока (защита от самопересечения).
 export const RICOCHET_EPSILON_PX = 1;
 // Дуло относительно серверного центра игрока (= центра головы в кадре живого героя): кадр оружия держит дуло в (211, 112) при origin (95, 76).

@@ -34,6 +34,7 @@ export class UIScene extends Phaser.Scene {
     private actionBarBg!: Phaser.GameObjects.Rectangle;
     private actionBarFill!: Phaser.GameObjects.Rectangle;
     private actionRatio: number | null = null;
+    private readonly onScaleResize = (): void => this.layoutActionPrompt();
 
     private progress: HudProgressPayload = {
         reloadRemainingMs: 0,
@@ -113,7 +114,11 @@ export class UIScene extends Phaser.Scene {
             .setName('actionBarFill')
             .setVisible(false);
 
+        this.layoutActionPrompt();
+        this.scale.on('resize', this.onScaleResize);
+
         this.unsubscribers.push(
+            () => this.scale.off('resize', this.onScaleResize),
             onHudWeapon(this.game, (p) => {
                 if (this.weaponIcon.frame.name !== p.iconFrame) this.weaponIcon.setFrame(p.iconFrame);
                 this.weaponIcon.setScale(
@@ -185,6 +190,14 @@ export class UIScene extends Phaser.Scene {
                 .setVisible(true)
                 .setScale(Math.min(1, Math.max(0.01, 1 - reloadMs / Math.max(1, this.progress.reloadTotalMs))), 1);
         else this.reloadBar.setVisible(false).setScale(0, 1);
+    }
+
+    private layoutActionPrompt(): void {
+        const actionX = this.scale.width / 2;
+        const actionY = this.scale.height - 48;
+        this.actionText.setPosition(actionX, actionY);
+        this.actionBarBg.setPosition(actionX, actionY + 18);
+        this.actionBarFill.setPosition(actionX - ACTION_BAR_WIDTH / 2, actionY + 18);
     }
 
     private cleanup(): void {

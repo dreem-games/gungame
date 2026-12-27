@@ -81,6 +81,9 @@ export class GameScene extends Phaser.Scene {
     private unsubscribeUiReady: (() => void) | null = null;
     private colliders: ColliderShape[] = [];
     private inputAccumMs = 0;
+    private triggerPressedSinceInput = false;
+    private prevTriggerLevel = false;
+    private triggerWeaponId: WeaponId | null = null;
     private lastPlayerId: string | null = null;
     private lastOverlay = { text: '', visible: false };
     private lastAmmoKey = '';
@@ -123,6 +126,9 @@ export class GameScene extends Phaser.Scene {
         this.prevMap.clear();
         this.localPrev.teleportSeq = -1;
         this.inputAccumMs = 0;
+        this.triggerPressedSinceInput = false;
+        this.prevTriggerLevel = false;
+        this.triggerWeaponId = null;
         drawArenaBackdrop(this, WORLD_SIZE);
 
         this.objectViewSync = new ObjectViewSync(this);
@@ -167,6 +173,15 @@ export class GameScene extends Phaser.Scene {
             this.reloadSoundState.playing = false;
         }
         const enabled = ready && self !== null && !self.isDead;
+        const triggerNow = this.inputManager.trigger;
+        if (!enabled || (self !== null && this.triggerWeaponId !== null && self.weaponId !== this.triggerWeaponId)) {
+            this.triggerPressedSinceInput = false;
+            this.prevTriggerLevel = false;
+        } else {
+            if (triggerNow && !this.prevTriggerLevel) this.triggerPressedSinceInput = true;
+            this.prevTriggerLevel = triggerNow;
+        }
+        this.triggerWeaponId = self ? self.weaponId : null;
         const dashEdge = this.inputManager.consumeDash();
         const reloadEdge = this.inputManager.consumeReload();
         const interactEdge = this.inputManager.consumeInteract();
@@ -218,17 +233,18 @@ export class GameScene extends Phaser.Scene {
             this.inputAccumMs = 0;
             const wv = this.cameras.main.worldView;
             const viewPos = this.localHero.predictor.visual();
-            let viewRadius = computeRequiredViewRadius(wv, viewPos.x, viewPos.y);
+            let viewRadius = Math.max(DEFAULT_VIEW_RADIUS, computeRequiredViewRadius(wv, viewPos.x, viewPos.y));
             if (self) viewRadius = Math.max(viewRadius, computeRequiredViewRadius(wv, self.x, self.y));
             this.network.sendInput({
                 moveX: enabled ? this.inputManager.moveX : 0,
                 moveY: enabled ? this.inputManager.moveY : 0,
                 aimAngle: this.localHero.predictor.renderAngle,
                 running: enabled && this.inputManager.running,
-                trigger: enabled && this.inputManager.trigger,
+                trigger: enabled && (triggerNow || this.triggerPressedSinceInput),
                 dash: enabled && dashEdge,
                 viewRadius
             });
+            this.triggerPressedSinceInput = false;
         }
 
         const lp = this.localPrev;
@@ -672,6 +688,9 @@ export class GameScene extends Phaser.Scene {
         this.benchOverlay = null;
         this.pushBenchPrompt(true);
         this.lastActionKey = '';
+        this.triggerPressedSinceInput = false;
+        this.prevTriggerLevel = false;
+        this.triggerWeaponId = null;
         if (this.reloadSoundState?.playing) this.sound.removeByKey('reload');
         this.reloadSoundState = null;
         this.deathSoundState = null;

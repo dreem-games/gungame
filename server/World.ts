@@ -57,6 +57,7 @@ import {
     PLAYER_RADIUS,
     RICOCHET_EPSILON_PX,
     RICOCHET_MAX_PLANE_SIN,
+    RICOCHET_SIN_EPSILON,
     RESPAWN_DELAY_MS,
     SCORCH_RADIUS,
     SCORCH_TTL_MS,
@@ -1736,7 +1737,7 @@ export class World {
         const hitNormal = segmentBoxHitWithNormal(shape, bullet.x, bullet.y, ex, ey, BULLET_RADIUS);
         if (!hitNormal || hitNormal.t <= 1e-6) return null;
         const dDotN = bullet.dirX * hitNormal.nx + bullet.dirY * hitNormal.ny;
-        if (dDotN >= -1e-4 || -dDotN >= RICOCHET_MAX_PLANE_SIN) return null;
+        if (dDotN >= -1e-4 || -dDotN >= RICOCHET_MAX_PLANE_SIN - RICOCHET_SIN_EPSILON) return null;
 
         const t = hitNormal.t;
         const ix = bullet.x + (ex - bullet.x) * t;

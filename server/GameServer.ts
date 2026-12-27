@@ -624,6 +624,7 @@ export class GameServer {
 
         this.world.setConnected(session.player, true);
         session.player.input.trigger = false;
+        session.player.consumedTriggerPressSeq = session.player.triggerPressSeq;
         session.player.input.dash = false;
 
         this.enforceIdleSessionCap();
