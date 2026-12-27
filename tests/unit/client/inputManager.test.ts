@@ -331,3 +331,93 @@ test('InputManager: работа без scene.input.keyboard и при пада�
     assert.doesNotThrow(() => resilient.update());
     assert.equal(resilient.moveX, -1);
 });
+
+test('InputManager: клавиша E даёт ровно один consumeInteract() за 20 кадров удержания, повтор после отпускания', () => {
+    const h = makeFakeScene();
+    const input = new InputManager(h.scene, () => []);
+
+    input.update();
+    assert.equal(input.consumeInteract(), false);
+
+    h.keys.E.isDown = true;
+    let count = 0;
+    for (let frame = 0; frame < 20; frame++) {
+        input.update();
+        if (input.consumeInteract()) count += 1;
+        assert.equal(input.consumeInteract(), false, 'повторный consume в том же кадре — false');
+    }
+    assert.equal(count, 1, `удержание E 20 кадров дало ${count} фронтов вместо 1`);
+
+    h.keys.E.isDown = false;
+    input.update();
+    assert.equal(input.consumeInteract(), false);
+
+    h.keys.E.isDown = true;
+    input.update();
+    assert.equal(input.consumeInteract(), true);
+    assert.equal(input.consumeInteract(), false);
+});
+
+test('InputManager: геймпад кнопка 2 (X / Square) без клавиатуры даёт consumeInteract() по одному фронту', () => {
+    const pad = makePad();
+    const h = makeFakeScene({ withKeyboard: false });
+    const input = new InputManager(h.scene, () => [pad]);
+
+    pad.buttons[2] = makeButton(true, 1);
+    let count = 0;
+    for (let frame = 0; frame < 20; frame++) {
+        input.update();
+        if (input.consumeInteract()) count += 1;
+    }
+    assert.equal(count, 1, `удержание кнопки 2 дало ${count} фронтов вместо 1`);
+
+    pad.buttons[2] = makeButton(false, 0);
+    input.update();
+    assert.equal(input.consumeInteract(), false);
+
+    pad.buttons[2] = makeButton(true, 1);
+    input.update();
+    assert.equal(input.consumeInteract(), true);
+});
+
+test('InputManager: одновременное E + кнопка 2 не даёт двойного фронта без отпускания, после отпускания фронт новый', () => {
+    const pad = makePad();
+    const h = makeFakeScene();
+    const input = new InputManager(h.scene, () => [pad]);
+
+    h.keys.E.isDown = true;
+    pad.buttons[2] = makeButton(true, 1);
+    let count = 0;
+    for (let frame = 0; frame < 20; frame++) {
+        input.update();
+        if (input.consumeInteract()) count += 1;
+    }
+    assert.equal(count, 1, `одновременное нажатие E + кнопка 2 дало ${count} фронтов вместо 1`);
+
+    h.keys.E.isDown = false;
+    pad.buttons[2] = makeButton(false, 0);
+    input.update();
+    assert.equal(input.consumeInteract(), false);
+
+    h.keys.E.isDown = true;
+    pad.buttons[2] = makeButton(true, 1);
+    input.update();
+    assert.equal(input.consumeInteract(), true);
+    assert.equal(input.consumeInteract(), false);
+});
+
+test('InputManager: destroy() сбрасывает непотреблённый фронт interact (и с клавиши E, и с кнопки 2)', () => {
+    const h = makeFakeScene();
+    const byKey = new InputManager(h.scene, () => []);
+    h.keys.E.isDown = true;
+    byKey.update();
+    byKey.destroy();
+    assert.equal(byKey.consumeInteract(), false, 'после destroy() непотреблённый фронт E сброшен');
+
+    const pad = makePad();
+    pad.buttons[2] = makeButton(true, 1);
+    const byPad = new InputManager(h.scene, () => [pad]);
+    byPad.update();
+    byPad.destroy();
+    assert.equal(byPad.consumeInteract(), false, 'после destroy() непотреблённый фронт кнопки 2 сброшен');
+});

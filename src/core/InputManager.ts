@@ -4,7 +4,7 @@ import { WEAPON_IDS, type WeaponId } from '../../shared/weapons.ts';
 
 const STICK_DEADZONE = 0.15;
 const TRIGGER_THRESHOLD = 0.4;
-const KEY_CODES = ['W', 'A', 'S', 'D', 'SHIFT', 'SPACE', 'R', 'G', 'ENTER', 'ONE', 'TWO', 'THREE'] as const;
+const KEY_CODES = ['W', 'A', 'S', 'D', 'SHIFT', 'SPACE', 'R', 'E', 'G', 'ENTER', 'ONE', 'TWO', 'THREE'] as const;
 
 export type PadButtonLike = { pressed: boolean; value: number };
 export type PadLike = { axes: ArrayLike<number>; buttons: ArrayLike<PadButtonLike>; connected?: boolean };
@@ -26,7 +26,14 @@ export class InputManager {
     grenadeHeld = false;
     rightStick = { x: 0, y: 0, active: false };
 
-    private edges = { dash: false, reload: false, confirm: false, grenadeStart: false, grenadeEnd: false };
+    private edges = {
+        dash: false,
+        reload: false,
+        confirm: false,
+        grenadeStart: false,
+        grenadeEnd: false,
+        interact: false
+    };
     private prevGrenadeHeld = false;
     private weaponStep = 0;
     private weaponSlot: number | null = null;
@@ -71,6 +78,7 @@ export class InputManager {
         this.edges = {
             dash: this.keyEdge('SPACE') || edge(1),
             reload: this.keyEdge('R') || edge(3),
+            interact: this.keyEdge('E') || edge(2),
             confirm: this.keyEdge('ENTER') || edge(0),
             grenadeStart: grenadeHeld && !this.prevGrenadeHeld,
             grenadeEnd: !grenadeHeld && this.prevGrenadeHeld
@@ -102,18 +110,23 @@ export class InputManager {
         return null;
     }
 
-    private take = (kind: 'dash' | 'reload' | 'confirm' | 'grenadeStart' | 'grenadeEnd'): boolean => {
+    private take = (kind: 'dash' | 'reload' | 'confirm' | 'grenadeStart' | 'grenadeEnd' | 'interact'): boolean => {
         const value = this.edges[kind];
         return ((this.edges[kind] = false), value);
     };
 
     consumeDash = (): boolean => this.take('dash');
     consumeReload = (): boolean => this.take('reload');
+    consumeInteract = (): boolean => this.take('interact');
     consumeConfirm = (): boolean => this.take('confirm');
     consumeGrenadeStart = (): boolean => this.take('grenadeStart');
     consumeGrenadeEnd = (): boolean => this.take('grenadeEnd');
     getSelectedSlot = (): number => this.selectedSlot;
     syncWeaponId = (id: WeaponId): void => void (this.selectedSlot = Math.max(0, WEAPON_IDS.indexOf(id)));
+
+    hasDirectWeaponSlot(): boolean {
+        return this.weaponSlot !== null;
+    }
 
     consumeWeaponDelta(currentSlot: number): number | null {
         const slot = this.weaponSlot,
@@ -130,6 +143,7 @@ export class InputManager {
     }
 
     destroy(): void {
+        this.edges.interact = false;
         this.trigger = false;
         this.grenadeHeld = false;
         this.prevGrenadeHeld = false;

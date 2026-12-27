@@ -2,6 +2,7 @@ import { GRENADE_AMMO_COUNT, MAX_OBJECTS_PER_SNAPSHOT, WORLD_SIZE } from './cons
 import { canonicalAngle, normalizeMove } from './movement.ts';
 import {
     PROTOCOL_VERSION,
+    type BenchUpgradeState,
     type ClientCommand,
     type GameEvent,
     type ObjectState,
@@ -66,7 +67,8 @@ const KNOWN_CLIENT_TYPES = new Set([
     'switchWeapon',
     'respawn',
     'grenadeStart',
-    'grenadeEnd'
+    'grenadeEnd',
+    'interact'
 ]);
 
 export function parseClientCommand(raw: unknown): ClientParseResult {
@@ -131,6 +133,8 @@ export function parseClientCommand(raw: unknown): ClientParseResult {
         }
         case 'reload':
             return { ok: true, command: { type: 'reload' } };
+        case 'interact':
+            return { ok: true, command: { type: 'interact' } };
         case 'switchWeapon':
             return isWeaponId(raw.weaponId)
                 ? { ok: true, command: { type: 'switchWeapon', weaponId: raw.weaponId } }
@@ -267,6 +271,17 @@ function parseObjectState(v: unknown): ObjectState | null {
         if (v.upgraded !== undefined && typeof v.upgraded !== 'boolean') return null;
         if (v.upgraded === true && !isWeaponId(v.weaponId)) return null;
     }
+    let upgrade: BenchUpgradeState | undefined;
+    if (v.type === 'weaponBench' && v.upgrade !== undefined) {
+        const u = v.upgrade;
+        if (!isRecord(u) || !isWeaponId(u.weaponId) || typeof u.upgraded !== 'boolean') return null;
+        if (u.upgraded === false) {
+            if (!isNonNegFinite(u.readyAtMs)) return null;
+            upgrade = { weaponId: u.weaponId, upgraded: false, readyAtMs: u.readyAtMs };
+        } else {
+            upgrade = { weaponId: u.weaponId, upgraded: true };
+        }
+    }
     const base: ObjectState = {
         id: v.id,
         type: v.type as ObjectType,
@@ -281,6 +296,7 @@ function parseObjectState(v: unknown): ObjectState | null {
         base.upgraded = true;
         base.weaponId = v.weaponId;
     }
+    if (v.type === 'weaponBench' && upgrade) base.upgrade = upgrade;
     return base;
 }
 
