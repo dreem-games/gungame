@@ -219,52 +219,62 @@ test('Масляная лужа: ходьба 135 px/s (300*0.45) и бег 243 
     );
 });
 
-test('Регенерация HP вне боя: 50 до +6000 мс, 54 на +6000, далее +4 каждые 500 мс (8 HP/с) и потолок ровно 100', () => {
+test('Регенерация HP вне боя: 50 до +7499 мс, 52 на +7500, далее +2 каждые 500 мс (4 HP/с) и потолок ровно 100', () => {
     const w = makeCleanWorld(7);
     const p = placePlayer(w, 'regen', 3000, 3000);
     const t0 = 100_000;
     w.damagePlayer(p, 50, t0);
     assert.equal(p.hp, 50);
 
-    for (const dt of [1000, 3000, 5990]) {
+    for (const dt of [1000, 5000, 7499]) {
         w.step(STEP_SECONDS, t0 + dt);
-        assert.equal(p.hp, 50, `на +${dt} мс HP ещё 50 (реген не начался раньше 6000 мс)`);
+        assert.equal(p.hp, 50, `на +${dt} мс HP ещё 50 (реген не начался раньше 7500 мс)`);
     }
-    w.step(STEP_SECONDS, t0 + 6000);
-    assert.equal(p.hp, 54, 'ровно на +6000 мс первая порция +4 (HP = 54)');
-    w.step(STEP_SECONDS, t0 + 6500);
-    assert.equal(p.hp, 58, 'на +6500 мс HP = 58');
-    w.step(STEP_SECONDS, t0 + 6990);
-    assert.equal(p.hp, 58, 'на +6990 мс HP всё ещё 58');
-    w.step(STEP_SECONDS, t0 + 7000);
-    assert.equal(p.hp, 62, 'на +7000 мс HP = 62 (скорость ровно 8 HP/с)');
+    w.step(STEP_SECONDS, t0 + 7500);
+    assert.equal(p.hp, 52, 'ровно на +7500 мс первая порция +2 (HP = 52)');
+    w.step(STEP_SECONDS, t0 + 8000);
+    assert.equal(p.hp, 54, 'на +8000 мс HP = 54');
+    w.step(STEP_SECONDS, t0 + 8990);
+    assert.equal(p.hp, 56, 'на +8990 мс HP = 56 (порция +2 на +8500 уже пришла, на +8990 новой нет)');
+    w.step(STEP_SECONDS, t0 + 9000);
+    assert.equal(p.hp, 58, 'на +9000 мс HP = 58 (скорость ровно 4 HP/с)');
 
-    // Догонка по while при большом скачке nowMs и целочисленный потолок 100 без перелёта последней порции.
-    w.step(STEP_SECONDS, t0 + 10_000);
-    assert.equal(p.hp, 86, 'скачок до +10000 мс догоняет интервалы 7500..10000 ровно до 86 HP');
-    w.step(STEP_SECONDS, t0 + 11_500);
-    assert.equal(p.hp, 98, 'на +11500 мс HP = 98');
+    // Догонка по while при большом скачке nowMs по +2 за интервал и целочисленный потолок ровно 100.
     w.step(STEP_SECONDS, t0 + 12_000);
-    assert.equal(p.hp, 100, 'последняя порция обрезается потолком до ровно 100 (98 + 4 -> 100, не 102)');
+    assert.equal(p.hp, 70, 'скачок до +12000 мс догоняет 6 интервалов 9500..12000 по +2 ровно до 70 HP');
+    w.step(STEP_SECONDS, t0 + 19_000);
+    assert.equal(p.hp, 98, 'на +19000 мс HP = 98 (ещё 14 шагов по +2 от 70)');
+    w.step(STEP_SECONDS, t0 + 19_500);
+    assert.equal(p.hp, 100, 'на +19500 мс HP достигает ровно 100');
     assert.ok(Number.isInteger(p.hp), 'hp остаётся целым');
+
+    // Кламп последней порции при нечётном HP: 99 + 2 -> ровно 100, а не 101.
+    w.damagePlayer(p, 1, t0 + 20_000);
+    assert.equal(p.hp, 99);
+    w.step(STEP_SECONDS, t0 + 20_000 + 7499);
+    assert.equal(p.hp, 99, 'после повторного урона на 99 HP до +7499 мс хила нет');
+    w.step(STEP_SECONDS, t0 + 20_000 + 7500);
+    assert.equal(p.hp, 100, 'порция +2 при HP = 99 обрезается клампом ровно до 100 (не 101)');
     w.step(STEP_SECONDS, t0 + 30_000);
     assert.equal(p.hp, 100, 'HP никогда не превышает 100');
 });
 
-test('Регенерация HP: новый урон (прямой, нулевой и пулей) сбрасывает 6-секундный таймер', () => {
+test('Регенерация HP: новый урон (прямой, нулевой и пулей) сбрасывает 7,5-секундный таймер', () => {
     const w = makeCleanWorld(7);
     const p = placePlayer(w, 'regenReset', 3000, 3000);
-    w.damagePlayer(p, 40, 1000); // hp 60, первая порция была бы на 7000
+    w.damagePlayer(p, 40, 1000); // hp 60, первая порция была бы на 8500
     w.damagePlayer(p, 0, 3000); // нулевой урон — no-op, таймер не сбрасывает
-    w.damagePlayer(p, 10, 5000); // hp 50 в t + 4000: отсчёт заново с 5000 -> первая порция на 11000
+    w.damagePlayer(p, 10, 5000); // hp 50 в t + 4000: отсчёт заново с 5000 -> первая порция на 12500
     assert.equal(p.hp, 50);
 
-    w.step(STEP_SECONDS, 7000); // ровно +6000 от первого удара, но только +2000 от второго
-    assert.equal(p.hp, 50, 'на 7000 мс (первые 6 с от первого урона) хила нет');
-    w.step(STEP_SECONDS, 5000 + 5990);
-    assert.equal(p.hp, 50, 'на 9990 мс (+5990 от второго урона) хила нет');
-    w.step(STEP_SECONDS, 5000 + 6000);
-    assert.equal(p.hp, 54, 'на 11000 мс (+6000 от второго урона) приходит первая порция +4');
+    w.step(STEP_SECONDS, 8500); // ровно +7500 от первого удара, но только +3500 от второго
+    assert.equal(p.hp, 50, 'на 8500 мс (7,5 с от первого урона) хила нет — таймер сброшен');
+    w.step(STEP_SECONDS, 5000 + 7499);
+    assert.equal(p.hp, 50, 'на 12499 мс (+7499 от второго урона) хила нет');
+    w.step(STEP_SECONDS, 5000 + 7500);
+    assert.equal(p.hp, 52, 'на 12500 мс (+7500 от второго урона) приходит первая порция +2');
+    w.step(STEP_SECONDS, 5000 + 8000);
+    assert.equal(p.hp, 54, 'на 13000 мс (+8000 от второго урона) приходит вторая порция +2');
 
     // Повторный сценарий с реальной пулей: урон пули тоже проходит через damagePlayer и сбрасывает таймер.
     const wb = makeCleanWorld(7);
@@ -279,14 +289,14 @@ test('Регенерация HP: новый урон (прямой, нулево
         wb.step(STEP_SECONDS, t);
         if (pb.hp < hpBeforeBullet) hitAtMs = t;
     }
-    assert.ok(hitAtMs > 0 && hitAtMs < 7000, `пуля попала на ${hitAtMs} мс, hp=${pb.hp}`);
+    assert.ok(hitAtMs > 0 && hitAtMs < 8500, `пуля попала на ${hitAtMs} мс, hp=${pb.hp}`);
     assert.equal(pb.hp, 50, 'пуля нанесла ровно 10 урона');
-    wb.step(STEP_SECONDS, 7000); // момент первой порции от первого урона (1000 + 6000)
-    assert.equal(pb.hp, 50, 'после попадания пули первый таймер 1000+6000 уже не лечит');
-    wb.step(STEP_SECONDS, hitAtMs + 5990);
-    assert.equal(pb.hp, 50, 'после пули до +5990 мс от попадания хила нет');
-    wb.step(STEP_SECONDS, hitAtMs + 6000);
-    assert.equal(pb.hp, 54, 'после пули первая порция ровно на +6000 мс от попадания');
+    wb.step(STEP_SECONDS, 8500); // момент первой порции от первого урона (1000 + 7500)
+    assert.equal(pb.hp, 50, 'после попадания пули первый таймер 1000+7500 уже не лечит');
+    wb.step(STEP_SECONDS, hitAtMs + 7499);
+    assert.equal(pb.hp, 50, 'после пули до +7499 мс от попадания хила нет');
+    wb.step(STEP_SECONDS, hitAtMs + 7500);
+    assert.equal(pb.hp, 52, 'после пули первая порция +2 ровно на +7500 мс от попадания');
 });
 
 test('Регенерация HP: мёртвый не лечится (0 HP на +10 с и +30 с), респавн даёт 100 HP и сбрасывает таймеры', () => {
@@ -303,7 +313,7 @@ test('Регенерация HP: мёртвый не лечится (0 HP на +
     assert.equal(p.hp, 0, 'спустя 30 с после смерти hp остаётся 0');
     assert.equal(p.isDead, true);
 
-    // Респавн после respawnAtMs восстанавливает 100 HP, а последующий урон снова ждёт полные 6 с.
+    // Респавн после respawnAtMs восстанавливает 100 HP, а последующий урон снова ждёт полные 7,5 с.
     w.queueRespawn(p);
     w.step(STEP_SECONDS, Math.max(respawnAt, 10_000 + 30_000) + 100);
     assert.equal(p.isDead, false);
@@ -313,13 +323,13 @@ test('Регенерация HP: мёртвый не лечится (0 HP на +
     w.step(STEP_SECONDS, tHit);
     w.damagePlayer(p, 30, tHit);
     assert.equal(p.hp, 70);
-    w.step(STEP_SECONDS, tHit + 5990);
-    assert.equal(p.hp, 70, 'после респавна и нового урона до +5990 мс хила нет');
-    w.step(STEP_SECONDS, tHit + 6000);
-    assert.equal(p.hp, 74, 'после респавна и нового урона первая порция +4 ровно на +6000 мс');
+    w.step(STEP_SECONDS, tHit + 7499);
+    assert.equal(p.hp, 70, 'после респавна и нового урона до +7499 мс хила нет');
+    w.step(STEP_SECONDS, tHit + 7500);
+    assert.equal(p.hp, 72, 'после респавна и нового урона первая порция +2 ровно на +7500 мс');
 });
 
-test('Регенерация HP офлайн и при реконнекте: 20 с офлайна без хила и без мгновенной догонки до 100, +4 на +6000 мс', () => {
+test('Регенерация HP офлайн и при реконнекте: 20 с офлайна без хила и без мгновенной догонки до 100, +2 на +7500 мс', () => {
     const w = makeCleanWorld(7);
     const p = placePlayer(w, 'offRegen', 3000, 3000);
     const t0 = 50_000;
@@ -343,10 +353,12 @@ test('Регенерация HP офлайн и при реконнекте: 20 
     assert.equal(p.hp, 40, 'первый тик после реконнекта не догоняет пропущенные порции (нет мгновенного хила до 100)');
     w.step(STEP_SECONDS, reconnectBase + DT_MS);
     assert.equal(p.hp, 40, 'на следующем тике после реконнекта hp всё ещё 40');
-    w.step(STEP_SECONDS, reconnectBase + 5990);
-    assert.equal(p.hp, 40, 'до +5990 мс от реконнекта хила нет');
-    w.step(STEP_SECONDS, reconnectBase + 6000);
-    assert.equal(p.hp, 44, 'ровно на +6000 мс от реконнекта приходит одна порция +4 (HP = 44), а не догонка');
+    w.step(STEP_SECONDS, reconnectBase + 7499);
+    assert.equal(p.hp, 40, 'до +7499 мс от реконнекта хила нет');
+    w.step(STEP_SECONDS, reconnectBase + 7500);
+    assert.equal(p.hp, 42, 'ровно на +7500 мс от реконнекта приходит одна порция +2 (HP = 42), а не догонка');
+    w.step(STEP_SECONDS, reconnectBase + 8000);
+    assert.equal(p.hp, 44, 'на +8000 мс от реконнекта приходит следующая порция +2 (HP = 44)');
 });
 
 test('Смерть идемпотентна: тело сразу из engine.world, повторный урон/kill без новых событий и без сброса respawnAtMs', () => {
