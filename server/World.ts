@@ -505,6 +505,10 @@ export class World {
 
     setConnected(player: ServerPlayer, connected: boolean): void {
         if (connected) {
+            // После офлайна не догоняем пропущенные интервалы: ждём полную задержку от последнего тика симуляции.
+            if (!player.connected && Number.isFinite(player.nextRegenAtMs)) {
+                player.nextRegenAtMs = Math.max(player.nextRegenAtMs, this.lastNowMs + HEALTH_REGEN_DELAY_MS);
+            }
             player.connected = true;
             player.lastInputSeq = -1;
             if (!player.isDead && !player.inWorld) {
@@ -589,7 +593,7 @@ export class World {
         if (!player.connected || player.isDead || !player.inWorld || damage <= 0) return;
         player.hp = Math.max(0, player.hp - damage);
         player.lastDamageAtMs = nowMs;
-        player.nextRegenAtMs = nowMs + HEALTH_REGEN_DELAY_MS + HEALTH_REGEN_INTERVAL_MS;
+        player.nextRegenAtMs = nowMs + HEALTH_REGEN_DELAY_MS;
         this.events.push({
             type: 'playerDamaged',
             id: player.id,
@@ -607,6 +611,7 @@ export class World {
         player.hp = 0;
         player.isDead = true;
         player.respawnAtMs = nowMs + RESPAWN_DELAY_MS;
+        player.nextRegenAtMs = Number.POSITIVE_INFINITY;
         player.corpseRotation = player.body.angle;
         player.knockback = { x: 0, y: 0 };
         player.dashUntilMs = 0;

@@ -27,7 +27,7 @@ GameServer (server/GameServer.ts)
       3) updatePlayerMotion (стамина, дэш, лужи → velocity px/s ÷ 60 в Matter)
       4) Matter.Engine.update (гравитация 0, масса игрока 100) → возврат игроков и динамических объектов (box — OBB SAT, barrel/oilTank — resolveCircle) внутрь borderWallShapes с гашением скорости в стену
       5) stepGrenades (фитиль 2 с, торможение/останов 1 с, рикошеты resolveCircle) → stepBullets (swept-отрезки относительно движения целей, сортировка по t, hitIds, попадания по гранатам, урон/взрывы в очереди)
-      6) processExplosions и processGrenadeExplosions (очереди 60 мс итеративно) → ruptureOilTank (9 луж) → отброс/HP-регенерация → TTL → респавны объектов (бочки — не ближе 800 px к живым героям)
+      6) processExplosions и processGrenadeExplosions (очереди 60 мс итеративно) → ruptureOilTank (9 луж) → отброс/HP-регенерация (первая порция +4 HP ровно через HEALTH_REGEN_DELAY_MS = 6000 мс после damagePlayer, далее +4 каждые 500 мс до 100; новый урон сбрасывает таймер, мёртвые и офлайн не лечатся, при setConnected(true) конечный nextRegenAtMs не раньше lastNowMs + 6000 без офлайн-догонки) → TTL → респавны объектов (бочки — не ближе 800 px к живым героям)
   broadcast (30 Гц, BROADCAST_HZ): buildPlayerStates/buildObjectStates/drainEvents → RecipientDelta каждому сокету
         │  WebSocket JSON snapshot (30 Гц, на каждого свой радиус интереса)
         ▼
