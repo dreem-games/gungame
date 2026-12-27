@@ -218,3 +218,27 @@ hero_md7
   orig: 256, 187
   offset: 0, 0
   index: -1
+
+weapon_rifle_up
+  rotate: false
+  xy: 866, 575
+  size: 212, 152
+  orig: 212, 152
+  offset: 0, 0
+  index: -1
+
+weapon_assaultRifle_up
+  rotate: false
+  xy: 1082, 575
+  size: 212, 152
+  orig: 212, 152
+  offset: 0, 0
+  index: -1
+
+weapon_shotgun_up
+  rotate: false
+  xy: 1298, 575
+  size: 212, 152
+  orig: 212, 152
+  offset: 0, 0
+  index: -1

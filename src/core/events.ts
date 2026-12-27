@@ -12,7 +12,7 @@ export const HUD_EVENTS = {
     uiReady: 'uiReady'
 } as const;
 
-export type HudWeaponPayload = { weaponId: WeaponId; iconFrame: string; ammo: number };
+export type HudWeaponPayload = { weaponId: WeaponId; iconFrame: string; ammo: number; upgraded?: boolean };
 export type HudHealthPayload = { hp: number };
 export type HudStaminaPayload = { stamina: number };
 export type HudProgressPayload = {

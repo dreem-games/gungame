@@ -15,6 +15,7 @@ import type { ObjectState } from '../../shared/protocol.ts';
 import { mulberry32 } from '../../shared/rng.ts';
 import type { WeaponId } from '../../shared/weapons.ts';
 
+import { ensureUpgradedBulletTextures, upgradedBulletTextureKey } from './bulletUpTexture.ts';
 import { DEPTHS } from './depths.ts';
 import { hashId } from './fxMath.ts';
 
@@ -481,13 +482,18 @@ export class ObjectViewSync {
         const skins = SKINS[state.type];
         const isPuddle = state.type === 'oilPuddle';
         const h = skins || isPuddle ? hashId(state.id) : 0;
+        const upKey = state.type === 'projectile' ? upgradedBulletTextureKey(state) : null;
+        if (upKey !== null) ensureUpgradedBulletTextures(this.scene.textures);
         const texture = MIP_OBJECT_TYPES.has(state.type) ? ensureObjectsMipTexture(this.scene) : spec.texture;
-        const view = this.scene.add.image(
-            state.x,
-            state.y,
-            texture,
-            isPuddle ? PUDDLE_FRAMES[h % 3] : skins ? skins[h % 3] : spec.frame
-        );
+        const view =
+            upKey !== null
+                ? this.scene.add.image(state.x, state.y, upKey)
+                : this.scene.add.image(
+                      state.x,
+                      state.y,
+                      texture,
+                      isPuddle ? PUDDLE_FRAMES[h % 3] : skins ? skins[h % 3] : spec.frame
+                  );
         if (skins) view.setFlip((h & 256) !== 0, (h & 512) !== 0);
         if (isPuddle) {
             const hp = Math.imul(h ^ (h >>> 16), 0x85ebca6b) >>> 0;

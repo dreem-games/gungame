@@ -11,7 +11,14 @@ import {
     parseClientMessage,
     parseServerMessage
 } from '../../../shared/validators.ts';
-import { isWeaponId, START_WEAPON, WEAPON_IDS, WEAPONS, sampleSpreadRad } from '../../../shared/weapons.ts';
+import {
+    isWeaponId,
+    maxWeaponAmmo,
+    START_WEAPON,
+    WEAPON_IDS,
+    WEAPONS,
+    sampleSpreadRad
+} from '../../../shared/weapons.ts';
 import type { WeaponId } from '../../../shared/weapons.ts';
 
 const VALID_INPUT = {
@@ -338,7 +345,7 @@ test('parseServerMessage: players:[null], битые players/objects/removed*, �
 
 test('parseServerMessage: self проверяет ammo против maxAmmo каждого оружия и все служебные поля', () => {
     for (const weaponId of ['rifle', 'assaultRifle', 'shotgun'] as WeaponId[]) {
-        const maxAmmo = WEAPONS[weaponId].maxAmmo;
+        const maxAmmo = maxWeaponAmmo(weaponId);
         assert.ok(parseServerMessage(validSnapshot({ self: validSelf({ weaponId, ammo: maxAmmo }) })) !== null);
         assert.ok(parseServerMessage(validSnapshot({ self: validSelf({ weaponId, ammo: 0 }) })) !== null);
         assert.equal(parseServerMessage(validSnapshot({ self: validSelf({ weaponId, ammo: maxAmmo + 1 }) })), null);

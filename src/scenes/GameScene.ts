@@ -19,7 +19,7 @@ import {
 import { colliderFromState, muzzlePosition } from '../../shared/geometry.ts';
 import type { ColliderShape } from '../../shared/geometry.ts';
 import type { GameEvent, PlayerShotEvent, SnapshotMessage } from '../../shared/protocol.ts';
-import { START_WEAPON, WEAPON_IDS, WEAPONS } from '../../shared/weapons.ts';
+import { START_WEAPON, WEAPON_IDS, WEAPONS, weaponSpecFor } from '../../shared/weapons.ts';
 import type { WeaponId } from '../../shared/weapons.ts';
 import {
     emitHudGrenades,
@@ -66,6 +66,7 @@ export class GameScene extends Phaser.Scene {
     readonly remoteSprites = new Map<string, Phaser.GameObjects.Sprite>();
     private readonly remoteRigLayers = new Map<string, RemoteRigLayers>();
     private readonly remoteWeaponIds = new Map<string, WeaponId>();
+    private remoteWeaponUpgraded: Map<string, boolean> | undefined = new Map<string, boolean>();
     private readonly recoilByPlayer = new Map<string, number>();
     private localWalkAnim = new HeroWalkAnimator();
     private readonly remoteWalkAnims = new Map<string, HeroWalkAnimator>();
@@ -105,6 +106,7 @@ export class GameScene extends Phaser.Scene {
         this.remoteSprites.clear();
         this.remoteRigLayers.clear();
         this.remoteWeaponIds.clear();
+        this.remoteWeaponUpgraded?.clear();
         this.recoilByPlayer.clear();
         this.prevMap.clear();
         this.localPrev.teleportSeq = -1;
@@ -249,10 +251,12 @@ export class GameScene extends Phaser.Scene {
             switchRemainingMs: enabled && self ? self.switchRemainingMs : 0,
             recoil: this.recoilByPlayer.get(localPlayerId) ?? 0
         });
+        const selfUpgraded = self !== null && (self.upgradedWeaponIds?.includes(self.weaponId) ?? false);
         this.localHero.updateVisual(enabled, isDead, this.colliders, true, self?.rotation, {
             deadVariant: localDeadVariant,
             skinVariant: pickSkinVariant(localPlayerId),
             weaponId,
+            weaponUpgraded: selfUpgraded,
             rigPose
         });
         const sp = this.localHero.sprite;
@@ -296,6 +300,7 @@ export class GameScene extends Phaser.Scene {
             if (ev.type === 'playerShot' && ev.playerId !== BOSS_ID) {
                 this.recoilByPlayer.set(ev.playerId, 1);
                 this.remoteWeaponIds.set(ev.playerId, ev.weaponId);
+                (this.remoteWeaponUpgraded ??= new Map<string, boolean>()).set(ev.playerId, ev.upgraded === true);
             }
         }
         const nextColliders: ColliderShape[] = [];
@@ -307,9 +312,10 @@ export class GameScene extends Phaser.Scene {
 
         emitHudHealth(this.game, { hp: self.hp });
         emitHudStamina(this.game, { stamina: self.stamina });
+        const selfUpgraded = self.upgradedWeaponIds?.includes(self.weaponId) ?? false;
         emitHudProgress(this.game, {
             reloadRemainingMs: self.reloadRemainingMs,
-            reloadTotalMs: WEAPONS[self.weaponId].reloadMs,
+            reloadTotalMs: weaponSpecFor(self.weaponId, selfUpgraded).reloadMs,
             switchRemainingMs: self.switchRemainingMs,
             switchTotalMs: SWITCH_DELAY_MS
         });
@@ -344,7 +350,7 @@ export class GameScene extends Phaser.Scene {
             this.sound.play(Math.random() < 0.5 ? 'damage_1' : 'damage_2', { volume: damageSound.volume });
         }
 
-        const ammoKey = `${self.weaponId}:${self.ammo}:${self.grenadeAmmo}`;
+        const ammoKey = `${self.weaponId}:${self.ammo}:${self.grenadeAmmo}:${selfUpgraded}`;
         if (ammoKey !== this.lastAmmoKey) {
             this.lastAmmoKey = ammoKey;
             this.pushHud();
@@ -488,6 +494,7 @@ export class GameScene extends Phaser.Scene {
                     deadVariant: pickDeadVariant(r.id, r.teleportSeq),
                     skinVariant: pickSkinVariant(r.id),
                     weaponId: remoteWid,
+                    weaponUpgraded: this.remoteWeaponUpgraded?.get(r.id) === true,
                     pose: remotePose
                 }
             );
@@ -507,6 +514,7 @@ export class GameScene extends Phaser.Scene {
                 this.prevMap.delete(id);
                 this.remoteWalkAnims.delete(id);
                 this.remoteWeaponIds.delete(id);
+                this.remoteWeaponUpgraded?.delete(id);
                 this.recoilByPlayer.delete(id);
                 const extra = this.remoteRigLayers.get(id);
                 if (extra) {
@@ -543,7 +551,8 @@ export class GameScene extends Phaser.Scene {
         emitHudWeapon(this.game, {
             weaponId: self.weaponId,
             iconFrame: WEAPONS[self.weaponId].iconFrame,
-            ammo: self.ammo
+            ammo: self.ammo,
+            upgraded: self.upgradedWeaponIds?.includes(self.weaponId) ?? false
         });
         emitHudHealth(this.game, { hp: self.hp });
         emitHudStamina(this.game, { stamina: self.stamina });
@@ -589,6 +598,7 @@ export class GameScene extends Phaser.Scene {
         }
         this.remoteRigLayers.clear();
         this.remoteWeaponIds.clear();
+        this.remoteWeaponUpgraded?.clear();
         this.recoilByPlayer.clear();
         this.remoteSprites.clear();
         this.prevMap.clear();

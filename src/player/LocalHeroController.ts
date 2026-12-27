@@ -17,6 +17,7 @@ export type LocalRigFrameOptions = {
     deadVariant?: number;
     skinVariant?: number;
     weaponId?: WeaponId;
+    weaponUpgraded?: boolean;
     rigPose?: Readonly<RigPose>;
 };
 
@@ -130,6 +131,7 @@ export class LocalHeroController {
                 deadVariant: frameOpts.deadVariant,
                 skinVariant: frameOpts.skinVariant ?? 0,
                 weaponId: frameOpts.weaponId ?? START_WEAPON,
+                weaponUpgraded: frameOpts.weaponUpgraded,
                 pose
             }
         );
