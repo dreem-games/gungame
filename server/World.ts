@@ -65,6 +65,8 @@ import {
     THIN_WALL_HP,
     THIN_WALL_SEGMENT_SIZE,
     TICK_HZ,
+    WEAPON_BENCH_HEIGHT,
+    WEAPON_BENCH_WIDTH,
     WORLD_SIZE,
     clampViewRadius,
     explosionDamageAt,
@@ -231,7 +233,17 @@ export interface ServerBoss {
 interface HitCandidate {
     targetId: string;
     t: number;
-    kind: 'box' | 'bunker' | 'barrel' | 'oilTank' | 'thinWall' | 'player' | 'border' | 'grenade' | 'boss';
+    kind:
+        | 'box'
+        | 'bunker'
+        | 'barrel'
+        | 'oilTank'
+        | 'thinWall'
+        | 'player'
+        | 'border'
+        | 'grenade'
+        | 'boss'
+        | 'weaponBench';
     object?: WorldObject;
     player?: ServerPlayer;
     boss?: ServerBoss;
@@ -346,6 +358,14 @@ export class World {
             health = OIL_TANK_HP;
         } else if (template.type === 'bunker') {
             body = Matter.Bodies.rectangle(template.x, template.y, BUNKER_SIZE, BUNKER_SIZE, {
+                ...common,
+                isStatic: true,
+                friction: 0.5,
+                label: template.id
+            });
+            health = Infinity;
+        } else if (template.type === 'weaponBench') {
+            body = Matter.Bodies.rectangle(template.x, template.y, WEAPON_BENCH_WIDTH, WEAPON_BENCH_HEIGHT, {
                 ...common,
                 isStatic: true,
                 friction: 0.5,
@@ -1430,7 +1450,12 @@ export class World {
                     stopped = true;
                     break;
                 }
-                if (hit.kind === 'border' || hit.kind === 'box' || hit.kind === 'bunker') {
+                if (
+                    hit.kind === 'border' ||
+                    hit.kind === 'box' ||
+                    hit.kind === 'bunker' ||
+                    hit.kind === 'weaponBench'
+                ) {
                     stopped = true;
                     break;
                 }
@@ -1565,7 +1590,7 @@ export class World {
         });
 
         for (const obj of Array.from(this.worldObjects.values())) {
-            if (!obj.inWorld || obj.type === 'bunker') continue;
+            if (!obj.inWorld || obj.type === 'bunker' || obj.type === 'weaponBench') continue;
             const dx = obj.body.position.x - center.x;
             const dy = obj.body.position.y - center.y;
             const dist = Math.hypot(dx, dy);
@@ -1647,7 +1672,7 @@ export class World {
     // Общая поражающая волна бочки и смерти босса: отброс и урон объектам/игрокам, цепи бочек и гранат, урон живому боссу.
     private applyBlast(center: Point2D, sourceId: string, nowMs: number): void {
         for (const obj of Array.from(this.worldObjects.values())) {
-            if (!obj.inWorld || obj.id === sourceId || obj.type === 'bunker') continue;
+            if (!obj.inWorld || obj.id === sourceId || obj.type === 'bunker' || obj.type === 'weaponBench') continue;
             const dx = obj.body.position.x - center.x;
             const dy = obj.body.position.y - center.y;
             const dist = Math.hypot(dx, dy);
@@ -1886,6 +1911,20 @@ function intersectLocalShape(
     }
     if (type === 'bunker') {
         return segmentBoxT(x0, y0, x1, y1, 0, 0, BUNKER_SIZE / 2, BUNKER_SIZE / 2, BULLET_RADIUS, bodyAngle);
+    }
+    if (type === 'weaponBench') {
+        return segmentBoxT(
+            x0,
+            y0,
+            x1,
+            y1,
+            0,
+            0,
+            WEAPON_BENCH_WIDTH / 2,
+            WEAPON_BENCH_HEIGHT / 2,
+            BULLET_RADIUS,
+            bodyAngle
+        );
     }
     if (type === 'thinWall') {
         return segmentBoxT(

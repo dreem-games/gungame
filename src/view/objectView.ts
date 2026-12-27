@@ -7,11 +7,13 @@ import {
     GRENADE_DISPLAY_HEIGHT,
     OIL_TANK_RADIUS,
     SCORCH_RADIUS,
-    THIN_WALL_SEGMENT_SIZE
+    THIN_WALL_SEGMENT_SIZE,
+    WEAPON_BENCH_HEIGHT
 } from '../../shared/constants.ts';
 import { borderWallShapes } from '../../shared/geometry.ts';
 import type { ObjectState } from '../../shared/protocol.ts';
 import { mulberry32 } from '../../shared/rng.ts';
+import type { WeaponId } from '../../shared/weapons.ts';
 
 import { DEPTHS } from './depths.ts';
 import { hashId } from './fxMath.ts';
@@ -26,7 +28,14 @@ const SKINS: Partial<Record<ObjectState['type'], readonly string[]>> = {
 const PUDDLE_FRAMES = ['puddle1', 'puddle2', 'puddle3'];
 
 const OBJECTS_MIP_TEXTURE_KEY = 'level1-objects';
-const MIP_OBJECT_TYPES: ReadonlySet<ObjectState['type']> = new Set(['box', 'barrel', 'bunker', 'thinWall', 'oilTank']);
+const MIP_OBJECT_TYPES: ReadonlySet<ObjectState['type']> = new Set([
+    'box',
+    'barrel',
+    'bunker',
+    'thinWall',
+    'oilTank',
+    'weaponBench'
+]);
 
 // Отдельная текстура из того же HTMLImageElement с мипмапами для объектов; исходный level1 остаётся LINEAR.
 export function ensureObjectsMipTexture(scene: Phaser.Scene): string {
@@ -76,6 +85,12 @@ export type ObjectViewSpec = {
 export const OBJECT_VIEW: Record<ObjectState['type'], ObjectViewSpec> = {
     box: { texture: 'level1', frame: 'box', displaySize: BOX_SIZE, depth: DEPTHS.worldObject },
     bunker: { texture: 'level1', frame: 'bunker', displaySize: BUNKER_SIZE, depth: DEPTHS.worldObject },
+    weaponBench: {
+        texture: 'level1',
+        frame: 'upgrade_station',
+        height: WEAPON_BENCH_HEIGHT,
+        depth: DEPTHS.worldObject
+    },
     barrel: {
         texture: 'level1',
         frame: 'barrel',
@@ -411,6 +426,12 @@ export function drawArenaBackdrop(scene: Phaser.Scene, worldSize: number): void 
     );
     scene.add.image(half, half, groundKey).setDisplaySize(worldSize, worldSize).setDepth(dG);
     scene.add.image(half, half, perimeterKey).setDisplaySize(worldSize, worldSize).setDepth(DEPTHS.perimeterWall);
+}
+
+export function crateGunFrame(weaponId: WeaponId, upgraded: boolean): string {
+    const base =
+        weaponId === 'rifle' ? 'crate_gun_rifle' : weaponId === 'assaultRifle' ? 'crate_gun_smg' : 'crate_gun_shotgun';
+    return upgraded ? `${base}_up` : base;
 }
 
 export type ObjectViewObject = Phaser.GameObjects.Image;

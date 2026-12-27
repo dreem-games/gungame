@@ -60,7 +60,14 @@ const EXPECTED_SIZES: Record<string, number | readonly [number, number]> = {
     barrel_c: 224,
     box_b: 224,
     box_c: 224,
-    boss: [310, 224]
+    boss: [310, 224],
+    upgrade_station: [352, 220],
+    crate_gun_rifle: [144, 40],
+    crate_gun_smg: [144, 40],
+    crate_gun_shotgun: [144, 40],
+    crate_gun_rifle_up: [144, 40],
+    crate_gun_smg_up: [144, 40],
+    crate_gun_shotgun_up: [144, 40]
 };
 
 function assertNoOverlapWithGap(
@@ -102,12 +109,12 @@ function makeSyntheticWebp(fourcc: string, totalBytes: number, chunkSize: number
     return buf;
 }
 
-test('pack_textures.mjs: каталог FRAMES — 36 кадров (35 прежних + босс) с фиксированными именами и размерами', () => {
-    assert.equal(pack.FRAMES.length, 36);
+test('pack_textures.mjs: каталог FRAMES — 43 кадра (35 прежних, босс и 7 кадров станции) с фиксированными именами и размерами', () => {
+    assert.equal(pack.FRAMES.length, 43);
     assert.deepEqual(
         pack.FRAMES.map((f) => f.name),
         Object.keys(EXPECTED_SIZES),
-        'первые 4 старых кадра, затем 25 новых, 2 земли Э2, 4 скина Э4 и босс в конце'
+        'первые 36 кадров неизменны, затем 7 кадров станции модификации append-only в конце'
     );
     for (const f of pack.FRAMES) {
         const expected = EXPECTED_SIZES[f.name];
@@ -128,9 +135,11 @@ test('pack_textures.mjs: каталог FRAMES — 36 кадров (35 преж�
         [...histogram.entries()].toSorted((a, b) => b[0] - a[0]),
         [
             [512, 8],
+            [352, 1],
             [310, 1],
             [256, 17],
             [224, 4],
+            [144, 6],
             [128, 2],
             [64, 1],
             [32, 3]
@@ -148,7 +157,7 @@ test('pack_textures.mjs: computeAtlasLayout детерминирован, без
     const second = pack.computeAtlasLayout(pack.FRAMES);
     assert.notEqual(first, second);
     assert.deepEqual(first, second);
-    assert.equal(first.length, 36);
+    assert.equal(first.length, 43);
     assert.deepEqual(first[35], { name: 'boss', x: 4, y: 1820, width: 310, height: 224 });
     assertNoOverlapWithGap(first, pack.ATLAS_GAP, pack.ATLAS_WIDTH, pack.ATLAS_HEIGHT, pack.ATLAS_PAD);
 
@@ -286,7 +295,7 @@ test('pack_textures: закоммиченные level1.atlas, level1.webp и lev
     assert.deepEqual(
         fs.readdirSync(srcDir).toSorted(),
         pack.FRAMES.map((f) => `${f.name}.png`).toSorted(),
-        'в tools/art-src лежат ровно 36 плоских PNG исходников'
+        'в tools/art-src лежат ровно 43 плоских PNG исходника'
     );
 
     const check = pack.checkPackedLevel1(repoRoot);
@@ -309,7 +318,7 @@ test('pack_textures: закоммиченные level1.atlas, level1.webp и lev
     assert.deepEqual(
         Object.keys(frames).toSorted(),
         pack.FRAMES.map((f) => f.name).toSorted(),
-        'в level1.json ровно 36 ожидаемых имён без суффиксов _0'
+        'в level1.json ровно 43 ожидаемых имени без суффиксов _0'
     );
 
     const fromAtlas = convert.convertAtlasContent(atlasText).frames;

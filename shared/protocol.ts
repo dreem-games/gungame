@@ -33,7 +33,8 @@ export type ObjectType =
     | 'projectile'
     | 'oilPuddle'
     | 'scorch'
-    | 'grenade';
+    | 'grenade'
+    | 'weaponBench';
 
 export interface ObjectState {
     id: string;

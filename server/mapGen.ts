@@ -12,6 +12,9 @@ import {
     THIN_WALL_SEGMENTS,
     THIN_WALL_SEGMENT_SIZE,
     WALL_THICKNESS,
+    WEAPON_BENCH_COUNT,
+    WEAPON_BENCH_HEIGHT,
+    WEAPON_BENCH_WIDTH,
     WORLD_SIZE
 } from '../shared/constants.ts';
 import {
@@ -24,7 +27,7 @@ import {
 import { MAP_DATA, MIN_SPAWN_SEPARATION_PX, type Point2D } from '../shared/mapData.ts';
 import { mulberry32 } from '../shared/rng.ts';
 
-export type PhysicalObjectType = 'box' | 'bunker' | 'barrel' | 'oilTank' | 'thinWall';
+export type PhysicalObjectType = 'box' | 'bunker' | 'barrel' | 'oilTank' | 'thinWall' | 'weaponBench';
 
 export interface SpawnTemplate {
     id: string;
@@ -46,7 +49,8 @@ const DEFAULT_RESPAWN_MS: Record<PhysicalObjectType, number> = {
     bunker: 0,
     barrel: BARREL_RESPAWN_MS,
     oilTank: 60_000,
-    thinWall: 45_000
+    thinWall: 45_000,
+    weaponBench: 0
 };
 
 const FIXED_OIL_TANK: Point2D & { angle: number } = { x: 1680, y: 3950, angle: 0 };
@@ -181,6 +185,9 @@ function footprintShapes(spec: { type: PhysicalObjectType; x: number; y: number;
     }
     if (spec.type === 'bunker') {
         return [makeBoxShape('fp', spec.x, spec.y, BUNKER_SIZE / 2, BUNKER_SIZE / 2, spec.angle)];
+    }
+    if (spec.type === 'weaponBench') {
+        return [makeBoxShape('fp', spec.x, spec.y, WEAPON_BENCH_WIDTH / 2, WEAPON_BENCH_HEIGHT / 2, spec.angle)];
     }
     if (spec.type === 'barrel') {
         return [makeCircleShape('fp', spec.x, spec.y, BARREL_RADIUS)];
@@ -360,6 +367,11 @@ export function generateMap(seed: number, worldSize: number = WORLD_SIZE): Gener
     place('thinWall', 1, () => ({
         ...randomPoint(140),
         angle: rng() < 0.5 ? 0 : Math.PI / 2
+    }));
+    // Станция ставится последней и без rng на угол: последовательность rng прежних 128 шаблонов не меняется.
+    place('weaponBench', WEAPON_BENCH_COUNT, () => ({
+        ...randomPoint(Math.hypot(WEAPON_BENCH_WIDTH, WEAPON_BENCH_HEIGHT) / 2),
+        angle: 0
     }));
 
     return { templates, nextObjectSeq: seq };
