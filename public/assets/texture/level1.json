@@ -719,6 +719,146 @@
         "w": 310,
         "h": 224
       }
+    },
+    "upgrade_station": {
+      "frame": {
+        "x": 320,
+        "y": 1820,
+        "w": 352,
+        "h": 220
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 352,
+        "h": 220
+      },
+      "sourceSize": {
+        "w": 352,
+        "h": 220
+      }
+    },
+    "crate_gun_rifle": {
+      "frame": {
+        "x": 1820,
+        "y": 630,
+        "w": 144,
+        "h": 40
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 144,
+        "h": 40
+      },
+      "sourceSize": {
+        "w": 144,
+        "h": 40
+      }
+    },
+    "crate_gun_smg": {
+      "frame": {
+        "x": 1820,
+        "y": 676,
+        "w": 144,
+        "h": 40
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 144,
+        "h": 40
+      },
+      "sourceSize": {
+        "w": 144,
+        "h": 40
+      }
+    },
+    "crate_gun_shotgun": {
+      "frame": {
+        "x": 1820,
+        "y": 722,
+        "w": 144,
+        "h": 40
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 144,
+        "h": 40
+      },
+      "sourceSize": {
+        "w": 144,
+        "h": 40
+      }
+    },
+    "crate_gun_rifle_up": {
+      "frame": {
+        "x": 1826,
+        "y": 768,
+        "w": 144,
+        "h": 40
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 144,
+        "h": 40
+      },
+      "sourceSize": {
+        "w": 144,
+        "h": 40
+      }
+    },
+    "crate_gun_smg_up": {
+      "frame": {
+        "x": 1826,
+        "y": 814,
+        "w": 144,
+        "h": 40
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 144,
+        "h": 40
+      },
+      "sourceSize": {
+        "w": 144,
+        "h": 40
+      }
+    },
+    "crate_gun_shotgun_up": {
+      "frame": {
+        "x": 1826,
+        "y": 860,
+        "w": 144,
+        "h": 40
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 144,
+        "h": 40
+      },
+      "sourceSize": {
+        "w": 144,
+        "h": 40
+      }
     }
   }
 }

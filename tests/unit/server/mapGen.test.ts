@@ -21,6 +21,9 @@ import {
     THIN_WALL_SEGMENTS,
     THIN_WALL_SEGMENT_SIZE,
     WALL_THICKNESS,
+    WEAPON_BENCH_COUNT,
+    WEAPON_BENCH_HEIGHT,
+    WEAPON_BENCH_WIDTH,
     WORLD_SIZE
 } from '../../../shared/constants.ts';
 import {
@@ -41,6 +44,9 @@ import { MAP_DATA, MIN_SPAWN_SEPARATION_PX } from '../../../shared/mapData.ts';
 function templateShapes(t: SpawnTemplate): ColliderShape[] {
     if (t.type === 'box') return [makeBoxShape(t.id, t.x, t.y, BOX_SIZE / 2, BOX_SIZE / 2, t.angle)];
     if (t.type === 'bunker') return [makeBoxShape(t.id, t.x, t.y, BUNKER_SIZE / 2, BUNKER_SIZE / 2, t.angle)];
+    if (t.type === 'weaponBench') {
+        return [makeBoxShape(t.id, t.x, t.y, WEAPON_BENCH_WIDTH / 2, WEAPON_BENCH_HEIGHT / 2, t.angle)];
+    }
     if (t.type === 'barrel') return [makeCircleShape(t.id, t.x, t.y, BARREL_RADIUS)];
     if (t.type === 'oilTank') return [makeCircleShape(t.id, t.x, t.y, OIL_TANK_RADIUS)];
     return [makeBoxShape(t.id, t.x, t.y, THIN_WALL_SEGMENT_SIZE / 2, THIN_WALL_SEGMENT_SIZE / 2, t.angle)];
@@ -130,10 +136,17 @@ test('generateMap: ≥1000 seed (включая 0, 1, 0xFFFFFFFF) без пер�
     for (const seed of seeds) {
         const generated = generateMap(seed);
         const templates = generated.templates;
-        assert.equal(generated.nextObjectSeq, 128);
-        assert.equal(templates.length, 128); // 1 oilTank + 16 barrel + 75 box + 8 thinWall + 28 bunker
+        assert.equal(generated.nextObjectSeq, 128 + WEAPON_BENCH_COUNT);
+        assert.equal(templates.length, 128 + WEAPON_BENCH_COUNT); // 128 прежних + 1 weaponBench в конце
 
-        const counts: Record<string, number> = { oilTank: 0, barrel: 0, box: 0, thinWall: 0, bunker: 0 };
+        const counts: Record<string, number> = {
+            oilTank: 0,
+            barrel: 0,
+            box: 0,
+            thinWall: 0,
+            bunker: 0,
+            weaponBench: 0
+        };
         const ids = new Set<string>();
         const shapes: ColliderShape[] = [];
         for (const t of templates) {
@@ -144,8 +157,15 @@ test('generateMap: ≥1000 seed (включая 0, 1, 0xFFFFFFFF) без пер�
             if (t.type !== 'thinWall') assert.equal(t.segmentIndex, null);
             for (const shape of templateShapes(t)) shapes.push(shape);
         }
-        assert.deepEqual(counts, { oilTank: 1, barrel: 16, box: 75, thinWall: 8, bunker: 28 });
-        assert.equal(shapes.length, 128);
+        assert.deepEqual(counts, {
+            oilTank: 1,
+            barrel: 16,
+            box: 75,
+            thinWall: 8,
+            bunker: 28,
+            weaponBench: WEAPON_BENCH_COUNT
+        });
+        assert.equal(shapes.length, 128 + WEAPON_BENCH_COUNT);
 
         for (let i = 0; i < shapes.length; i++) {
             const shape = shapes[i];
@@ -287,7 +307,7 @@ test('POI bunker: ровно 28 на разных seed, зазор между л
         const { templates } = generateMap(seed);
         const bunkers = templates.filter((t) => t.type === 'bunker');
         assert.equal(bunkers.length, 28, `seed=${seed}: ожидается ровно 28 bunker`);
-        assert.equal(templates.length, 128);
+        assert.equal(templates.length, 128 + WEAPON_BENCH_COUNT);
         assert.equal(bunkers.length, new Set(bunkers.map((b) => b.id)).size);
 
         for (const b of bunkers) {
@@ -592,5 +612,68 @@ test('Плотность снапшота: не более 400 ObjectState в р
     // У всех шаблонов есть корректный ObjectState-коллайдер для физических типов.
     for (const t of templates) {
         assert.ok(colliderFromState({ id: t.id, type: t.type, x: t.x, y: t.y, rotation: t.angle }) !== null);
+    }
+});
+
+test('weaponBench: ровно 1 станция в конце templates на >1500 seed, angle 0, футпринт 192×120 без пересечений и у спавнов', () => {
+    assert.equal(WEAPON_BENCH_COUNT, 1);
+    const seeds = [
+        ...new Set([
+            0,
+            1,
+            42,
+            0xffffffff,
+            -1,
+            -42,
+            -1000,
+            0x7fffffff,
+            -0x80000000,
+            2 ** 32,
+            -(2 ** 32),
+            1000003,
+            999999937,
+            -999999937,
+            Number.MAX_SAFE_INTEGER,
+            Number.MIN_SAFE_INTEGER,
+            ...Array.from({ length: 1200 }, (_, i) => i),
+            ...Array.from({ length: 300 }, (_, i) => -(i + 1))
+        ])
+    ];
+    assert.ok(seeds.length >= 1500, `ожидается ≥1500 разных seed, получено ${seeds.length}`);
+    const spawnColliders = MAP_DATA.spawns.map((s) => makeCircleShape(`spawn-${s.x}`, s.x, s.y, PLAYER_RADIUS + 100));
+    const walls = borderWallShapes();
+
+    for (const seed of seeds) {
+        const { templates, nextObjectSeq } = generateMap(seed);
+        assert.equal(templates.length, 129, `seed=${seed}: всего должно быть 129 шаблонов`);
+        assert.equal(nextObjectSeq, 129, `seed=${seed}: nextObjectSeq должен быть 129`);
+        const benches = templates.filter((t) => t.type === 'weaponBench');
+        assert.equal(benches.length, 1, `seed=${seed}: ожидается ровно 1 weaponBench`);
+        assert.equal(benches.length, WEAPON_BENCH_COUNT);
+
+        // Станция дописана строго после всех 128 прежних шаблонов — RNG и порядок прежних объектов не сдвинуты.
+        assert.ok(templates.slice(0, 128).every((t) => t.type !== 'weaponBench'));
+        assert.ok(templates.slice(128).every((t) => t.type === 'weaponBench'));
+
+        const nonBenchShapes = allTemplateShapes(templates.slice(0, 128));
+        for (const b of benches) {
+            assert.equal(b.angle, 0, `seed=${seed} бенч ${b.id} angle !== 0`);
+            assert.equal(b.segmentIndex, null);
+            assert.equal(b.respawnMs, 0);
+            assert.equal(defaultRespawnMs('weaponBench'), 0);
+
+            const shapes = templateShapes(b);
+            assert.equal(shapes.length, 1, 'футпринт бенча — один box, а не сегменты thinWall');
+            const s = shapes[0];
+            assert.equal(s.kind, 'box');
+            assert.equal(s.halfW * 2, WEAPON_BENCH_WIDTH);
+            assert.equal(s.halfH * 2, WEAPON_BENCH_HEIGHT);
+
+            for (const w of walls) assert.equal(collidersOverlap(s, w, 0), false);
+            for (const sp of spawnColliders) assert.equal(collidersOverlap(s, sp, 0), false);
+            for (const other of nonBenchShapes) {
+                assert.equal(collidersOverlap(s, other, 0), false, `seed=${seed} бенч пересекает ${other.id}`);
+            }
+        }
     }
 });

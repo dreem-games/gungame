@@ -243,7 +243,8 @@ const OBJECT_TYPES = new Set<string>([
     'projectile',
     'oilPuddle',
     'scorch',
-    'grenade'
+    'grenade',
+    'weaponBench'
 ]);
 
 function parseObjectState(v: unknown): ObjectState | null {

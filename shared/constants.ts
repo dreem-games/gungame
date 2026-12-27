@@ -85,9 +85,9 @@ export const OIL_PUDDLE_RING_RADIUS = 210;
 export const SCORCH_TTL_MS = 60_000;
 
 export const RESPAWN_DELAY_MS = 2000;
-export const HEALTH_REGEN_DELAY_MS = 5000;
+export const HEALTH_REGEN_DELAY_MS = 7500;
 export const HEALTH_REGEN_INTERVAL_MS = 500;
-export const HEALTH_REGEN_AMOUNT = 5;
+export const HEALTH_REGEN_AMOUNT = 2;
 export const HEALTH_MAX = 100;
 
 // Босс-робот с двумя автоматами (1 по умолчанию в обычной игре, 0 в программных тестах без опции).
@@ -213,3 +213,10 @@ export function grenadeThrowSpeedPxPerSec(power: number): number {
 export function grenadeFreeTravelPx(speedPxPerSec: number): number {
     return 0.5 * speedPxPerSec * (GRENADE_STOP_MS / 1000);
 }
+
+// Станция модификации оружия weaponBench: физический размер, количество на карте и параметры цикла улучшения.
+export const WEAPON_BENCH_WIDTH = 192;
+export const WEAPON_BENCH_HEIGHT = 120;
+export const WEAPON_BENCH_COUNT = 1;
+export const WEAPON_BENCH_UPGRADE_MS = 7000;
+export const WEAPON_BENCH_INTERACT_RANGE = 200;

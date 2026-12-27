@@ -78,7 +78,7 @@
         - `outputs` содержит ровно ключи `frontend` и `backend`, оба значения проходят regex путей Nix store `/nix/store/<32 nix-base32 символа>-<допустимые символы>`;
         - `commitSha` входит в историю указанной ветки (для тегов — `origin/web`) и наследует deployment-baseline;
         - на коммите зелёные обязательные проверки `Quality` и `Nix packages` (`verifyRequiredChecks` через `gh api repos/<repo>/commits/<sha>/check-runs?per_page=100`): среди всех check-run с данным именем выбирается **самый последний по максимальному `id`** (защита от повторных запусков re-run, где старый failed не должен перекрывать новый success — и наоборот), и у каждого обязательного имени должно быть `status === 'completed'` и `conclusion === 'success'`.
-    5. `Publish verified release` — вычисляет `ref_type` и `ref_name` из уже проверенного `manifest.json` каталога артефакта и вызывает `bash scripts/publish_nix_release.sh` из checkout `web` с env `COMMIT_SHA`, `REF_TYPE`, `REF_NAME` и ранее выставленными `ASSET`/`CHECKSUM`/`GITHUB_REPOSITORY`.
+    5. `Publish verified release` — вычисляет `ref_type` и `ref_name` из уже проверенного `manifest.json` каталога артефакта и вызывает `bash scripts/publish_nix_release.sh` из checkout `web` с env `GH_TOKEN` (`${{ github.token }}`), `COMMIT_SHA`, `REF_TYPE`, `REF_NAME` и ранее выставленными `ASSET`/`CHECKSUM`/`GITHUB_REPOSITORY`.
 
 ### `.github/workflows/cleanup-build-releases.yml` — workflow `Cleanup build releases`
 

@@ -179,3 +179,13 @@ test('publish-release.yml uses verified artifact manifest commitSha instead of w
     const tagCheckIdx = yaml.indexOf('git rev-list -n 1 "refs/tags/$ref_name"');
     assert.ok(verifyIdx > 0 && publishIdx > verifyIdx && tagCheckIdx > verifyIdx && tagCheckIdx < publishIdx);
 });
+
+test('publish-release.yml passes GH_TOKEN to the publish step that runs gh release commands', () => {
+    const yaml = readFileSync(new URL('../.github/workflows/publish-release.yml', import.meta.url), 'utf8');
+    const stepIdx = yaml.indexOf('- name: Publish verified release');
+    assert.ok(stepIdx > 0);
+    const stepBlock = yaml.slice(stepIdx);
+    const tokenIdx = stepBlock.indexOf('GH_TOKEN: ${{ github.token }}');
+    const scriptIdx = stepBlock.indexOf('bash scripts/publish_nix_release.sh');
+    assert.ok(tokenIdx > 0 && scriptIdx > tokenIdx);
+});

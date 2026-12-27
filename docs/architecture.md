@@ -27,7 +27,7 @@ GameServer (server/GameServer.ts)
       3) updatePlayerMotion (стамина, дэш, лужи → velocity px/s ÷ 60 в Matter)
       4) Matter.Engine.update (гравитация 0, масса игрока 100) → возврат игроков и динамических объектов (box — OBB SAT, barrel/oilTank — resolveCircle) внутрь borderWallShapes с гашением скорости в стену
       5) stepGrenades (фитиль 2 с, торможение/останов 1 с, рикошеты resolveCircle) → stepBullets (swept-отрезки относительно движения целей, сортировка по t, hitIds, попадания по гранатам, урон/взрывы в очереди)
-      6) processExplosions и processGrenadeExplosions (очереди 60 мс итеративно) → ruptureOilTank (9 луж) → отброс/HP-регенерация → TTL → респавны объектов (бочки — не ближе 800 px к живым героям)
+      6) processExplosions и processGrenadeExplosions (очереди 60 мс итеративно) → ruptureOilTank (9 луж) → отброс/HP-регенерация (первая порция +2 HP ровно через HEALTH_REGEN_DELAY_MS = 7500 мс (7,5 с) после damagePlayer, далее +2 каждые 500 мс (4 HP/с) до 100; новый урон сбрасывает таймер, мёртвые и офлайн не лечатся, при setConnected(true) конечный nextRegenAtMs не раньше lastNowMs + 7500 без офлайн-догонки) → TTL → респавны объектов (бочки — не ближе 800 px к живым героям)
   broadcast (30 Гц, BROADCAST_HZ): buildPlayerStates/buildObjectStates/drainEvents → RecipientDelta каждому сокету
         │  WebSocket JSON snapshot (30 Гц, на каждого свой радиус интереса)
         ▼
@@ -60,7 +60,7 @@ GameServer (server/GameServer.ts)
 
 - `PlayerState`: `id`, `x`, `y`, `vx`, `vy` (скорости в **px/s**, округлены до целых), `rotation` (угол в радианах, округлён до 0.001; у мёртвого — `corpseRotation`), `hp`, `isDead`, `teleportSeq`.
 - `SelfState` (поле `self` — всегда про получателя и всегда полное): все поля `PlayerState` плюс `stamina` (0–100), `weaponId`, `ammo`, `reloadRemainingMs`, `switchRemainingMs`, `respawnRemainingMs` (мс остатка по `simulationTimeMs`), `grenadeAmmo` (целое 0–`GRENADE_AMMO_COUNT` = 2, число оставшихся гранат).
-- `ObjectState`: `id`, `type` (`box`, `bunker`, `barrel`, `oilTank`, `thinWall`, `projectile`, `oilPuddle`, `scorch`, `grenade`), `x`, `y`, `vx`, `vy` (px/s), `rotation`, опционально `radius` (лужи и следы). Пули и гранаты передаются в `objects` с `type: 'projectile'` и `'grenade'`, а их исчезновение — в `removedObjects` (или исчезают при `baseline`), потому что в `worldObjects` их нет. У бункера `bunker` нет `hp` и `radius` — только статичные координаты и `rotation` (протокол остаётся `v: 3`, синхронно расширен список допустимых типов в `shared/protocol.ts` и `OBJECT_TYPES` в `shared/validators.ts`).
+- `ObjectState`: `id`, `type` (`box`, `bunker`, `barrel`, `oilTank`, `thinWall`, `projectile`, `oilPuddle`, `scorch`, `grenade`, `weaponBench`), `x`, `y`, `vx`, `vy` (px/s), `rotation`, опционально `radius` (лужи и следы). Пули и гранаты передаются в `objects` с `type: 'projectile'` и `'grenade'`, а их исчезновение — в `removedObjects` (или исчезают при `baseline`), потому что в `worldObjects` их нет. У бункера `bunker` нет `hp` и `radius` — только статичные координаты и `rotation` (протокол остаётся `v: 3`, синхронно расширен список допустимых типов в `shared/protocol.ts` и `OBJECT_TYPES` в `shared/validators.ts`). Станция `weaponBench` — неуязвимая статичная станция модификации оружия 192×120 с бесконечным здоровьем (без `hp` и `radius` в снимке, `rotation` = 0), служит укрытием и останавливает пули.
 
 События `events` (одноразовые, фильтруются по радиусу интереса зрителя):
 
