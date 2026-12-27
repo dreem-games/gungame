@@ -19,6 +19,7 @@ import {
 import { colliderFromState, muzzlePosition } from '../../shared/geometry.ts';
 import type { ColliderShape } from '../../shared/geometry.ts';
 import type { GameEvent, PlayerShotEvent, SnapshotMessage } from '../../shared/protocol.ts';
+import { computeRequiredViewRadius } from '../../shared/viewRadius.ts';
 import { START_WEAPON, WEAPON_IDS, WEAPONS, weaponSpecFor } from '../../shared/weapons.ts';
 import type { WeaponId } from '../../shared/weapons.ts';
 import {
@@ -201,13 +202,18 @@ export class GameScene extends Phaser.Scene {
         this.inputAccumMs += delta;
         if (this.inputAccumMs >= 33 || (enabled && dashEdge)) {
             this.inputAccumMs = 0;
+            const wv = this.cameras.main.worldView;
+            const viewPos = this.localHero.predictor.visual();
+            let viewRadius = computeRequiredViewRadius(wv, viewPos.x, viewPos.y);
+            if (self) viewRadius = Math.max(viewRadius, computeRequiredViewRadius(wv, self.x, self.y));
             this.network.sendInput({
                 moveX: enabled ? this.inputManager.moveX : 0,
                 moveY: enabled ? this.inputManager.moveY : 0,
                 aimAngle: this.localHero.predictor.renderAngle,
                 running: enabled && this.inputManager.running,
                 trigger: enabled && this.inputManager.trigger,
-                dash: enabled && dashEdge
+                dash: enabled && dashEdge,
+                viewRadius
             });
         }
 

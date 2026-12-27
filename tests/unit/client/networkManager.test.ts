@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { INTERP_DELAY_MS } from '../../../shared/constants.ts';
+import { DEFAULT_VIEW_RADIUS, INTERP_DELAY_MS, MAX_VIEW_RADIUS, MIN_VIEW_RADIUS } from '../../../shared/constants.ts';
 import type { ObjectState, PlayerState, SelfState, SnapshotMessage } from '../../../shared/protocol.ts';
 import { createMemoryStorage, TOKEN_STORAGE_KEY } from '../../../shared/sessionEnv.ts';
 import type { TokenStorage } from '../../../shared/sessionEnv.ts';
@@ -369,7 +369,7 @@ test('NetworkManager: snapshot чужого self.id и players:[null] дропа
     s.receive(makeSnapshot({ baseline: true, objects: [makeObject('o9')] }));
     assert.deepEqual([...nm.objects.keys()], ['o9']);
 
-    // Новый sendInput после welcome шлёт seq 1,2 и клампит viewRadius в [1400, 2900].
+    // Новый sendInput после welcome шлёт seq 1,2 и клампит viewRadius в [MIN_VIEW_RADIUS, MAX_VIEW_RADIUS].
     assert.equal(
         nm.sendInput({
             moveX: 1,
@@ -382,11 +382,20 @@ test('NetworkManager: snapshot чужого self.id и players:[null] дропа
         }),
         true
     );
-    assert.equal(s.lastSentJson().viewRadius, 2900);
+    assert.equal(s.lastSentJson().viewRadius, MAX_VIEW_RADIUS);
     assert.equal(s.lastSentJson().seq, 1);
     nm.sendInput({ moveX: 0, moveY: 0, aimAngle: 0, running: false, trigger: false, dash: false, viewRadius: 10 });
-    assert.equal(s.lastSentJson().viewRadius, 1400);
+    assert.equal(s.lastSentJson().viewRadius, MIN_VIEW_RADIUS);
     assert.equal(s.lastSentJson().seq, 2);
+    // Большой промежуточный радиус (больше старого потолка 2900, но меньше нового) уходит без обрезания.
+    nm.sendInput({ moveX: 0, moveY: 0, aimAngle: 0, running: false, trigger: false, dash: false, viewRadius: 4500 });
+    assert.equal(s.lastSentJson().viewRadius, 4500);
+    nm.sendInput({ moveX: 0, moveY: 0, aimAngle: 0, running: false, trigger: false, dash: false, viewRadius: 999_999 });
+    assert.equal(s.lastSentJson().viewRadius, MAX_VIEW_RADIUS);
+    nm.sendInput({ moveX: 0, moveY: 0, aimAngle: 0, running: false, trigger: false, dash: false, viewRadius: NaN });
+    const nanClamped = s.lastSentJson().viewRadius as number;
+    assert.ok(Number.isFinite(nanClamped) && nanClamped >= MIN_VIEW_RADIUS && nanClamped <= MAX_VIEW_RADIUS);
+    assert.equal(nanClamped, DEFAULT_VIEW_RADIUS);
     nm.destroy();
 });
 

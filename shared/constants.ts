@@ -177,8 +177,11 @@ export const INPUT_BUCKET_RATE = 60;
 export const INPUT_BUCKET_BURST = 120;
 
 export const MIN_VIEW_RADIUS = 1400;
-export const MAX_VIEW_RADIUS = 2900;
+// Потолок клампа viewRadius: углы worldView в углу карты на 4K (3840×2160 при зуме 0.5, ~8596.7 px) + запас 256 → 8896.
+export const MAX_VIEW_RADIUS = 8896;
 export const DEFAULT_VIEW_RADIUS = 2715;
+export const VIEW_RADIUS_MARGIN_PX = 256;
+export const VIEW_RADIUS_STEP_PX = 64;
 
 export const MAX_PAYLOAD_BYTES = 16_384;
 export const MAX_WS_MESSAGE_BYTES = MAX_PAYLOAD_BYTES;
