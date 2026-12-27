@@ -12,6 +12,10 @@ import { alphaEnvelope, clampDtSec, dropSpec, ringIndex, sizeAt, splatParams, st
 // Единый пул 700 Image: зона 0 = индексы 0..479 (480 быстрых), зона 1 = индексы 480..699 (220 долгих под капли→splat).
 const POOL_SIZE = 700;
 const FAST_SLOTS = 480;
+const SHELL_POOL_SIZE = 256;
+const SHELL_TTL_SEC = 12;
+const SHELL_FADE_OUT_SEC = 1.2;
+const SHELL_DRAG = 5.5;
 const ZONE_START = [0, FAST_SLOTS];
 const ZONE_SIZE = [FAST_SLOTS, POOL_SIZE - FAST_SLOTS];
 const CULL_SQ = 2200 * 2200;
@@ -51,6 +55,15 @@ type FxSlot = {
     vy: number;
     spin: number;
     k: number;
+};
+
+type ShellSlot = {
+    img: Phaser.GameObjects.Image;
+    active: boolean;
+    age: number;
+    vx: number;
+    vy: number;
+    spin: number;
 };
 
 const basePreset = {
@@ -172,16 +185,6 @@ const P_SHOT_SMOKE: FxPreset = {
     grow: 1.7,
     k: 4.2
 };
-const P_SHELL: FxPreset = {
-    ...basePreset,
-    frame: 'shell',
-    depth: DEPTHS.shell,
-    alpha: 1,
-    fadeIn: 0,
-    fadeOut: 0.9,
-    k: 6,
-    spin: 12
-};
 const P_MUZZLE_GLOW: FxPreset = {
     ...P_GLOW,
     tint: 0xffb866,
@@ -212,6 +215,8 @@ const P_DASH_TRAIL: FxPreset = {
 
 export class EffectsManager {
     private readonly slots: FxSlot[] = [];
+    private readonly shells: ShellSlot[] = [];
+    private shellCursor = 0;
     private readonly cursors = [0, 0];
     private readonly rng: () => number;
     private readonly vel = { x: 0, y: 0 };
@@ -237,6 +242,18 @@ export class EffectsManager {
                 spin: 0,
                 k: 0
             });
+        }
+        for (let i = 0; i < SHELL_POOL_SIZE; i++) {
+            const img = scene.add
+                .image(0, 0, 'level1', 'shell')
+                .setScale(1)
+                .setDepth(DEPTHS.shell)
+                .setAlpha(1)
+                .setBlendMode('NORMAL')
+                .clearTint()
+                .setVisible(false)
+                .setActive(false);
+            this.shells.push({ img, active: false, age: 0, vx: 0, vy: 0, spin: 0 });
         }
     }
 
@@ -284,8 +301,26 @@ export class EffectsManager {
             const base = sizeAt(s.age, s.ttl, s.size, s.size * p.grow) / img.frame.realWidth;
             img.setScale(base * p.stretch, base).setAlpha(alphaEnvelope(s.age, s.ttl, p.fadeIn, p.fadeOut, p.alpha));
             if (p.aim) img.setRotation(Math.atan2(s.vy, s.vx));
-            else if (s.spin !== 0)
-                img.setRotation(img.rotation + s.spin * dt * (s.p === P_SHELL ? Math.exp(-s.age * 4) : 1));
+            else if (s.spin !== 0) img.setRotation(img.rotation + s.spin * dt);
+        }
+        for (const s of this.shells) {
+            if (!s.active) continue;
+            s.age += dt;
+            if (s.age >= SHELL_TTL_SEC) {
+                s.active = false;
+                s.img.setVisible(false).setActive(false);
+                continue;
+            }
+            if (s.vx !== 0 || s.vy !== 0) {
+                vel.x = s.vx;
+                vel.y = s.vy;
+                stepDrag(s.img, vel, SHELL_DRAG, deltaMs);
+                s.vx = vel.x;
+                s.vy = vel.y;
+            }
+            s.img
+                .setRotation(s.img.rotation + s.spin * dt * Math.exp(-s.age * 6))
+                .setAlpha(alphaEnvelope(s.age, SHELL_TTL_SEC, 0, SHELL_FADE_OUT_SEC, 1));
         }
     }
 
@@ -300,7 +335,10 @@ export class EffectsManager {
                 const visualKind = e.id === BOSS_ID ? 'grenade' : e.kind;
                 if (!far) this.spawnExplosionVisual(e.x, e.y, visualKind, e.radius);
             } else if (e.type === 'playerShot') {
-                if (e.playerId === selfId || !far) this.spawnShotVisual(e.x, e.y, e.angle, e.weaponId);
+                if (e.playerId === selfId || !far) {
+                    this.spawnShotVisual(e.x, e.y, e.angle, e.weaponId);
+                    if (e.playerId !== BOSS_ID) this.spawnShell(e.x, e.y, e.angle);
+                }
             } else if (e.type === 'playerDamaged' && dx * dx + dy * dy <= 1800 * 1800) {
                 for (let i = 0; i < 4; i++) {
                     const a = (i / 4) * TAU + (this.rng() - 0.5) * 0.6;
@@ -432,8 +470,31 @@ export class EffectsManager {
             );
         }
         this.emit(P_MUZZLE_GLOW, x, y, 40 + WEAPONS[weaponId].flashRadius * 0.14, angle, 0, 0.09);
-        const flight = angle - Math.PI / 2 + (rng() * 0.5 - 0.25);
-        this.emit(P_SHELL, x - ca * 60, y - sa * 60, 17, flight, 130 + rng() * 110, 3 + rng());
+    }
+
+    private spawnShell(x: number, y: number, angle: number): void {
+        const s = this.shells[ringIndex(this.shellCursor++, 0, SHELL_POOL_SIZE)];
+        const rng = this.rng;
+        const ca = Math.cos(angle);
+        const sa = Math.sin(angle);
+        const startX = x - ca * 58 - sa * 14;
+        const startY = y - sa * 58 + ca * 14;
+        // Локальный +Y героя в мире = (-sa, ca): бросок под angle + π/2 кладёт гильзу вбок от корпуса на открытую землю.
+        const dir = angle + Math.PI / 2 + (rng() * 0.36 - 0.18);
+        const speed = 210 + rng() * 60;
+        s.active = true;
+        s.age = 0;
+        s.vx = Math.cos(dir) * speed;
+        s.vy = Math.sin(dir) * speed;
+        s.spin = (10 + rng() * 4) * (rng() < 0.5 ? -1 : 1);
+        s.img
+            .setPosition(startX, startY)
+            .setRotation(rng() * TAU)
+            .setScale(1)
+            .setAlpha(1)
+            .setDepth(DEPTHS.shell)
+            .setActive(true)
+            .setVisible(true);
     }
 
     spawnHeroTrail(x: number, y: number, speedPxPerSec: number): void {
@@ -454,6 +515,12 @@ export class EffectsManager {
         this.destroyed = true;
         for (const s of this.slots) s.img.destroy();
         this.slots.length = 0;
+        for (const s of this.shells) {
+            s.active = false;
+            s.img.destroy();
+        }
+        this.shells.length = 0;
+        this.shellCursor = 0;
         this.cursors[0] = 0;
         this.cursors[1] = 0;
         this.dustAccum = 0;
