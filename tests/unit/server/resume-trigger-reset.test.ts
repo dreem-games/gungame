@@ -39,7 +39,7 @@ test('P2-1: resume на новый сокет без офлайна (замен�
 
         p.selectedWeapon = 'shotgun';
         p.upgradedByWeapon.shotgun = true;
-        p.ammoByWeapon.shotgun = UPGRADED_WEAPONS.shotgun.maxAmmo; // 3
+        p.ammoByWeapon.shotgun = UPGRADED_WEAPONS.shotgun.maxAmmo; // 12
         p.switchUntilMs = 0;
         p.nextFireAtMs = 0;
 
@@ -57,13 +57,13 @@ test('P2-1: resume на новый сокет без офлайна (замен�
 
         gs.world.step(STEP_SECONDS, 16);
         assert.equal(gs.world.shotsFired, 0, 'после активного resume до первого step нет выстрела (shotsFired = 0)');
-        assert.equal(p.ammoByWeapon.shotgun, UPGRADED_WEAPONS.shotgun.maxAmmo, 'ammo остаётся 3 (не 2)');
+        assert.equal(p.ammoByWeapon.shotgun, UPGRADED_WEAPONS.shotgun.maxAmmo, 'ammo остаётся 12 (не 11)');
 
         // Свежий клик после resume штатно стреляет ровно 1 раз.
         gs.world.applyInput(p, baseInput({ seq: 1, trigger: true }));
         gs.world.step(STEP_SECONDS, 1000);
         assert.equal(gs.world.shotsFired, 1, 'свежий клик после resume стреляет ровно 1 раз');
-        assert.equal(p.ammoByWeapon.shotgun, UPGRADED_WEAPONS.shotgun.maxAmmo - 1, 'ammo стало 2 после свежего клика');
+        assert.equal(p.ammoByWeapon.shotgun, UPGRADED_WEAPONS.shotgun.maxAmmo - 1, 'ammo стало 11 после свежего клика');
         gs.world.applyInput(p, baseInput({ seq: 2, trigger: false }));
         gs.world.step(STEP_SECONDS, 1300);
         assert.equal(gs.world.shotsFired, 1, 'после отпускания выстрелов больше нет');

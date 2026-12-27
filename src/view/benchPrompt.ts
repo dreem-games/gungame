@@ -9,6 +9,8 @@ export interface BenchPromptInput {
     playerX: number;
     playerY: number;
     serverNowMs: number;
+    weaponId?: WeaponId;
+    upgradedWeaponIds?: readonly WeaponId[];
 }
 
 export interface BenchPromptState {
@@ -28,7 +30,14 @@ export function computeBenchPrompt(input: BenchPromptInput): BenchPromptState {
     if (!(dist <= WEAPON_BENCH_INTERACT_RANGE)) return hidden;
 
     const upgrade = input.bench.upgrade;
-    if (!upgrade) return { text: '[E / X] Улучшить', visible: true, progressRatio: null };
+    if (!upgrade) {
+        const currentAlreadyUpgraded =
+            input.weaponId !== undefined && (input.upgradedWeaponIds?.includes(input.weaponId) ?? false);
+        if (currentAlreadyUpgraded) {
+            return { text: 'Это оружие нельзя улучшить', visible: true, progressRatio: null };
+        }
+        return { text: '[E / X] Улучшить', visible: true, progressRatio: null };
+    }
     if (upgrade.upgraded === false) {
         const readyAt = upgrade.readyAtMs;
         const progressRatio =

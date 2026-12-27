@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { BOSS_MAX_HP } from '../../../shared/constants.ts';
 import { PROTOCOL_VERSION } from '../../../shared/protocol.ts';
 import { parseServerMessage } from '../../../shared/validators.ts';
 import { UPGRADED_WEAPONS, WEAPON_IDS, WEAPONS, maxWeaponAmmo, weaponSpecFor } from '../../../shared/weapons.ts';
@@ -90,7 +91,8 @@ test('UPGRADED_WEAPONS: точные параметры трёх улучшен�
 
     const r = UPGRADED_WEAPONS.rifle;
     assert.equal(r.id, 'rifle');
-    assert.equal(r.damage, 110);
+    assert.equal(r.damage, 120);
+    assert.equal(BOSS_MAX_HP / r.damage, 10, 'по боссу 1200 HP ровно 10 попаданий винтовки+ (120) вместо 11');
     assert.equal(r.maxAmmo, 8);
     assert.equal(r.speedPxPerSec, 4500);
     assert.equal(r.fireIntervalMs, 1000);
@@ -110,7 +112,7 @@ test('UPGRADED_WEAPONS: точные параметры трёх улучшен�
     const ar = UPGRADED_WEAPONS.assaultRifle;
     assert.equal(ar.id, 'assaultRifle');
     assert.equal(ar.damage, 12);
-    assert.equal(ar.maxAmmo, 36);
+    assert.equal(ar.maxAmmo, 42);
     assert.equal(ar.speedPxPerSec, 2250);
     assert.equal(ar.fireIntervalMs, 1000 / 12);
     assert.equal(ar.pellets, 1);
@@ -126,7 +128,7 @@ test('UPGRADED_WEAPONS: точные параметры трёх улучшен�
     assert.equal(sg.id, 'shotgun');
     assert.equal(sg.damage, 5, 'урон одной дробины дробовика+ остаётся прежним 5');
     assert.equal(sg.pellets, 16);
-    assert.equal(sg.maxAmmo, 3);
+    assert.equal(sg.maxAmmo, 12);
     assert.equal(sg.speedPxPerSec, 1125);
     assert.deepEqual(sg.speedVariance, [0.8, 1.2]);
     assert.equal(sg.fireIntervalMs, 250);
@@ -143,15 +145,15 @@ test('UPGRADED_WEAPONS: точные параметры трёх улучшен�
         assert.equal(weaponSpecFor(id, true), UPGRADED_WEAPONS[id]);
     }
     assert.equal(maxWeaponAmmo('rifle'), 8);
-    assert.equal(maxWeaponAmmo('assaultRifle'), 36);
-    assert.equal(maxWeaponAmmo('shotgun'), 3);
+    assert.equal(maxWeaponAmmo('assaultRifle'), 42);
+    assert.equal(maxWeaponAmmo('shotgun'), 12);
 });
 
-test('parseServerMessage: потолок ammo maxWeaponAmmo (8/36/3), списки улучшений и 16 ключей дефолтного self', () => {
+test('parseServerMessage: потолок ammo maxWeaponAmmo (8/42/12), списки улучшений и 16 ключей дефолтного self', () => {
     const cases: Array<[WeaponId, number]> = [
         ['rifle', 8],
-        ['assaultRifle', 36],
-        ['shotgun', 3]
+        ['assaultRifle', 42],
+        ['shotgun', 12]
     ];
     for (const [weaponId, maxAmmo] of cases) {
         const other: WeaponId = weaponId === 'rifle' ? 'shotgun' : 'rifle';

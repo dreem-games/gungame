@@ -84,7 +84,7 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
 export const UPGRADED_WEAPONS: Record<WeaponId, WeaponSpec> = {
     rifle: {
         ...WEAPONS.rifle,
-        damage: 110,
+        damage: 120,
         maxAmmo: 8,
         speedPxPerSec: 4500,
         fireIntervalMs: 1000,
@@ -96,7 +96,7 @@ export const UPGRADED_WEAPONS: Record<WeaponId, WeaponSpec> = {
     assaultRifle: {
         ...WEAPONS.assaultRifle,
         damage: 12,
-        maxAmmo: 36,
+        maxAmmo: 42,
         speedPxPerSec: 2250,
         fireIntervalMs: 1000 / 12,
         pellets: 1,
@@ -107,7 +107,7 @@ export const UPGRADED_WEAPONS: Record<WeaponId, WeaponSpec> = {
         ...WEAPONS.shotgun,
         damage: 5,
         pellets: 16,
-        maxAmmo: 3,
+        maxAmmo: 12,
         speedPxPerSec: 1125,
         fireIntervalMs: 250,
         semiAuto: true,

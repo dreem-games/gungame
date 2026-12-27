@@ -173,7 +173,7 @@ function assertStraightAndGone(
     }
 }
 
-test('Константы рикошета и спавн: винтовка+ даёт damage 110, speed 4500, ricochetsLeft 1; база, ПП+, дробовик+ — без ricochetsLeft', () => {
+test('Константы рикошета и спавн: винтовка+ даёт damage 120, speed 4500, ricochetsLeft 1; база, ПП+, дробовик+ — без ricochetsLeft', () => {
     assert.equal(RICOCHET_MAX_PLANE_SIN, 0.5);
     assert.equal(RICOCHET_EPSILON_PX, 1);
 
@@ -185,7 +185,7 @@ test('Константы рикошета и спавн: винтовка+ да�
     shootOnce(rw, rp, 0, STEP_MS);
     const rBullets = [...rw.projectiles.values()];
     assert.equal(rBullets.length, 1, 'винтовка+ выпускает 1 пулю');
-    assert.equal(rBullets[0].damage, 110);
+    assert.equal(rBullets[0].damage, 120);
     assert.equal(rBullets[0].speedPxPerSec, 4500);
     assert.equal(rBullets[0].ricochetsLeft, 1);
     assert.equal(rBullets[0].upgraded, true);
@@ -352,8 +352,8 @@ test('Повёрнутый bunker (angle=0.37), все border-cut-* и осев�
     }
 });
 
-test('Урон рикошетной пули ровно 110 до и после отскока: игрок гибнет в одном тике (~30 px от стены), босс получает ровно -110', () => {
-    // Прямое попадание по игроку (контроль 110 до отскока).
+test('Урон рикошетной пули ровно 120 до и после отскока: игрок гибнет в одном тике (~30 px от стены), босс получает ровно -120', () => {
+    // Прямое попадание по игроку (контроль 120 до отскока).
     {
         const w = makeCleanWorld(401);
         const target = placePlayer(w, 'direct', 3260, 3000);
@@ -364,7 +364,7 @@ test('Урон рикошетной пули ровно 110 до и после �
         assert.equal(w.projectiles.has(b.id), false);
         const ev = w.drainEvents().filter((e) => e.type === 'playerDamaged' && e.id === target.id);
         assert.equal(ev.length, 1);
-        assert.equal(ev[0].type === 'playerDamaged' && ev[0].damage, 110);
+        assert.equal(ev[0].type === 'playerDamaged' && ev[0].damage, 120);
     }
 
     // Попадание по игроку на луче отражения в ~36 px от точки отскока (~30 px, внутри остатка шага) — уже после одного step.
@@ -402,11 +402,11 @@ test('Урон рикошетной пули ровно 110 до и после �
         assert.equal(w.projectiles.has(b.id), false, 'пуля удалена после попадания в игрока');
         const ev = w.drainEvents().filter((e) => e.type === 'playerDamaged' && e.id === target.id);
         assert.equal(ev.length, 1);
-        assert.equal(ev[0].type === 'playerDamaged' && ev[0].damage, 110, 'урон после отскока ровно 110, не ×4');
+        assert.equal(ev[0].type === 'playerDamaged' && ev[0].damage, 120, 'урон после отскока ровно 120, не ×4');
         assert.equal(bunker.health, Number.POSITIVE_INFINITY);
     }
 
-    // Босс: прямое попадание и попадание после рикошета снимают ровно одинаковые 110 HP.
+    // Босс: прямое попадание и попадание после рикошета снимают ровно одинаковые 120 HP.
     const directWorld = makeBossCleanWorld();
     placeBossAt(directWorld, 2400, 3200);
     const directBullet = injectRiflePlus(directWorld, { x: 2340, y: 3200, dirX: 1, dirY: 0 });
@@ -415,7 +415,7 @@ test('Урон рикошетной пули ровно 110 до и после �
     assert.ok(directBoss);
     assert.equal(directWorld.projectiles.has(directBullet.id), false);
     const directLoss = BOSS_MAX_HP - directBoss.hp;
-    assert.equal(directLoss, 110, 'прямое попадание винтовки+ снимает боссу ровно 110');
+    assert.equal(directLoss, 120, 'прямое попадание винтовки+ снимает боссу ровно 120');
 
     const bounceWorld = makeBossCleanWorld();
     bounceWorld.spawnObject('bunker', BX, BY, 0);
@@ -439,7 +439,7 @@ test('Урон рикошетной пули ровно 110 до и после �
     }
     assert.equal(bounceWorld.projectiles.has(bounceBullet.id), false, 'отскочившая пуля попала в босса и удалилась');
     const bounceLoss = BOSS_MAX_HP - boss.hp;
-    assert.equal(bounceLoss, 110, 'после рикошета урон по боссу ровно 110 (не 220 и не 55)');
+    assert.equal(bounceLoss, 120, 'после рикошета урон по боссу ровно 120 (не 240 и не 55)');
     assert.equal(bounceLoss, directLoss);
 });
 
@@ -483,7 +483,7 @@ test('Не-рикошетные поверхности под 10° к плоск
         assert.equal(bench.body.position.y, BY);
     }
 
-    // oilTank: получает 110 урона (HP 100 → разрыв по штатному правилу в этот же тик), пуля удаляется и не летит дальше.
+    // oilTank: получает 120 урона (HP 100 → разрыв по штатному правилу в этот же тик), пуля удаляется и не летит дальше.
     {
         const w = makeCleanWorld(503);
         const tank = w.spawnObject('oilTank', BX, BY);
@@ -499,7 +499,7 @@ test('Не-рикошетные поверхности под 10° к плоск
         assert.equal(w.projectiles.has(b.id), false, 'пуля удалена при попадании в масляный танк');
         assert.equal(b.dirX, origDirX, 'пуля не отскочила от танка по X');
         assert.equal(b.dirY, origDirY, 'пуля не отскочила от танка по Y');
-        assert.equal(w.worldObjects.has(tank.id), false, 'танк разорван уроном 110 при 100 HP');
+        assert.equal(w.worldObjects.has(tank.id), false, 'танк разорван уроном 120 при 100 HP');
         assert.equal(w.puddles.size, 9, 'штатные 9 масляных луж от разрыва танка');
         assert.ok(
             w.drainEvents().some((e) => e.type === 'explosion' && e.kind === 'oilTank' && e.id === tank.id),
@@ -551,7 +551,7 @@ function setupBunkerTopShotForExistingTop(world: World, halfExt: number) {
     return { startX, startY, dirX, dirY };
 }
 
-test('thinWall пробивается piercing (110 урона, разрушение), ricochetsLeft остаётся 1 и дальше бункер рикошетит эту пулю', () => {
+test('thinWall пробивается piercing (120 урона, разрушение), ricochetsLeft остаётся 1 и дальше бункер рикошетит эту пулю', () => {
     const w = makeCleanWorld(505);
     const bunker = w.spawnObject('bunker', 3500, BY, 0);
     const topY = BY - (BUNKER_HALF + BULLET_RADIUS);
@@ -568,7 +568,7 @@ test('thinWall пробивается piercing (110 урона, разрушен
     const b = injectRiflePlus(w, { x: startX, y: startY, dirX, dirY });
 
     w.step(STEP_SECONDS, STEP_MS);
-    assert.equal(w.worldObjects.has(wall.id), false, 'сегмент thinWall получил 110 урона (30 HP) и разрушен');
+    assert.equal(w.worldObjects.has(wall.id), false, 'сегмент thinWall получил 120 урона (30 HP) и разрушен');
     assert.ok(w.projectiles.has(b.id), 'пробившая дерево пуля продолжает полёт');
     assert.equal(b.ricochetsLeft, 1, 'после пробития thinWall запас рикошета всё ещё 1');
     assert.ok(b.hitIds.has(wall.id), 'id пробитого сегмента записан в hitIds');
@@ -601,7 +601,7 @@ test('Реальный выстрел винтовки+ под 10°: muzzleIgnor
     const bullets = [...w.projectiles.values()];
     assert.equal(bullets.length, 1, 'создана ровно одна пуля винтовки+');
     const b = bullets[0];
-    assert.equal(b.damage, 110);
+    assert.equal(b.damage, 120);
     assert.equal(b.speedPxPerSec, 4500);
     assert.equal(b.ricochetsLeft, 1, 'до контакта с бункером запас рикошета 1');
     assert.ok(b.ignoreIds, 'у реальной пули есть набор muzzleIgnoreIds');
@@ -619,7 +619,7 @@ test('Реальный выстрел винтовки+ под 10°: muzzleIgnor
     const expected = reflectUnit(preDirX, preDirY, 0, -1);
     assertDirNear(b.dirX, b.dirY, expected.x, expected.y, 1e-6, 'реальный выстрел винтовки+ отражение');
     assert.equal(b.ricochetsLeft, 0);
-    assert.equal(b.damage, 110);
+    assert.equal(b.damage, 120);
     assert.equal(b.speedPxPerSec, 4500);
     assert.equal(b.ignoreIds.has(bunker.id), false, 'отскочивший бункер не добавлен в muzzleIgnoreIds');
 });
@@ -727,7 +727,7 @@ test('Swept-остаток шага: цель в ~60 px при remDist = 20 px �
     }
     const events = w.drainEvents().filter((e) => e.type === 'playerDamaged' && e.id === target.id);
     assert.equal(events.length, 1, 'на следующем тике пуля долетает и попадает в цель один раз');
-    assert.equal(events[0].type === 'playerDamaged' && events[0].damage, 110, 'урон ровно 110');
+    assert.equal(events[0].type === 'playerDamaged' && events[0].damage, 120, 'урон ровно 120');
     assert.equal(target.hp, 0);
     assert.equal(target.isDead, true);
     assert.equal(w.projectiles.has(b.id), false, 'пуля удалена после попадания в цель');
@@ -790,7 +790,7 @@ test('Иммунитет владельца после отскока (пуля 
         assert.equal(w.projectiles.has(b.id), false, 'пуля удалена сразу после первого попадания');
         const ev = w.drainEvents().filter((e) => e.type === 'playerDamaged');
         assert.equal(ev.length, 1);
-        assert.equal(ev[0].type === 'playerDamaged' && ev[0].damage, 110);
+        assert.equal(ev[0].type === 'playerDamaged' && ev[0].damage, 120);
     }
 });
 

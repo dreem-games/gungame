@@ -13,6 +13,7 @@ import {
     emitUiReady,
     type HudProgressPayload
 } from '../core/events.ts';
+import { ensureUpgradedHudIcons, hudWeaponIconTextureKey } from '../view/gunIconUpTexture.ts';
 import { computeIconScale, ICON_DISPLAY_BOX } from '../view/iconLayout.ts';
 
 const BAR_WIDTH = 160;
@@ -21,7 +22,6 @@ const FONT = { fontFamily: 'Orbitron, Arial, sans-serif', color: '#ffffff' };
 
 export class UIScene extends Phaser.Scene {
     weaponIcon!: Phaser.GameObjects.Sprite;
-    weaponUpgradeFrame!: Phaser.GameObjects.Rectangle;
     ammoText!: Phaser.GameObjects.Text;
     healthBar!: Phaser.GameObjects.Rectangle;
     staminaBar!: Phaser.GameObjects.Rectangle;
@@ -58,12 +58,6 @@ export class UIScene extends Phaser.Scene {
             .rectangle(cx, top + 24, ICON_DISPLAY_BOX.w + 16, ICON_DISPLAY_BOX.h + 12, 0x000000, 0.35)
             .setOrigin(0, 0.5);
         this.weaponIcon = this.add.sprite(cx + 70, top + 22, 'guns', 'rifle').setName('weaponIcon');
-        this.weaponUpgradeFrame = this.add
-            .rectangle(cx + 70, top + 22, ICON_DISPLAY_BOX.w + 6, ICON_DISPLAY_BOX.h + 6)
-            .setOrigin(0.5)
-            .setStrokeStyle(2, 0x5ce1ff, 1)
-            .setName('weaponUpgradeFrame')
-            .setVisible(false);
         this.ammoText = this.add.text(cx, top + 52, '5 / ∞', { ...FONT, fontSize: '28px' }).setName('ammoText');
         this.healthBar = this.createBar(cx, top + 98, 14, 0xd83a3a, 'healthBar');
         this.staminaBar = this.createBar(cx, top + 118, 10, 0x4cd964, 'staminaBar');
@@ -120,13 +114,18 @@ export class UIScene extends Phaser.Scene {
         this.unsubscribers.push(
             () => this.scale.off('resize', this.onScaleResize),
             onHudWeapon(this.game, (p) => {
-                if (this.weaponIcon.frame.name !== p.iconFrame) this.weaponIcon.setFrame(p.iconFrame);
+                ensureUpgradedHudIcons(this.textures);
+                const upgraded = p.upgraded === true;
+                const texKey = hudWeaponIconTextureKey(p.weaponId, upgraded);
+                if (upgraded) {
+                    if (this.weaponIcon.texture.key !== texKey) this.weaponIcon.setTexture(texKey);
+                } else if (this.weaponIcon.texture.key !== texKey || this.weaponIcon.frame.name !== p.iconFrame) {
+                    this.weaponIcon.setTexture(texKey, p.iconFrame);
+                }
                 this.weaponIcon.setScale(
                     computeIconScale(this.weaponIcon.frame.realWidth, this.weaponIcon.frame.realHeight)
                 );
                 if (this.ammoText.text !== `${p.ammo} / ∞`) this.ammoText.setText(`${p.ammo} / ∞`);
-                const upgraded = p.upgraded === true;
-                this.weaponUpgradeFrame.setVisible(upgraded);
                 this.ammoText.setColor(upgraded ? '#5ce1ff' : FONT.color);
             }),
             onHudHealth(this.game, (p) => {

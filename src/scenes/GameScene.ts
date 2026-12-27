@@ -632,7 +632,8 @@ export class GameScene extends Phaser.Scene {
             bench: nearest,
             playerX,
             playerY,
-            serverNowMs: this.getServerNowMs()
+            serverNowMs: this.getServerNowMs(),
+            ...(self ? { weaponId: self.weaponId, upgradedWeaponIds: self.upgradedWeaponIds } : {})
         });
         const pct = prompt.progressRatio === null ? 'none' : String(Math.round(prompt.progressRatio * 100));
         const key = `${prompt.visible}:${prompt.text}:${pct}`;

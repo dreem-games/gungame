@@ -198,11 +198,11 @@ test('полный цикл rifle: кладка 7 с, инвариантный J
     assert.equal(a.selectedWeapon, 'rifle');
 });
 
-test('забор, когда базовый W уже в руках и идёт его перезарядка: релоад отменён, магазин 8/36/3 не перезаписывается', () => {
+test('забор, когда базовый W уже в руках и идёт его перезарядка: релоад отменён, магазин 8/42/12 не перезаписывается', () => {
     const cases: Array<[WeaponId, number]> = [
         ['rifle', 8],
-        ['assaultRifle', 36],
-        ['shotgun', 3]
+        ['assaultRifle', 42],
+        ['shotgun', 12]
     ];
     for (const [weaponId, expectedMax] of cases) {
         const world = makeCleanWorld(23);
@@ -259,7 +259,7 @@ test('идемпотентность повторного забора улуч�
     world.queueInteract(p);
     world.step(STEP_SECONDS, 18_000);
     assert.equal(p.upgradedByWeapon.shotgun, true);
-    assert.equal(p.ammoByWeapon.shotgun, 3);
+    assert.equal(p.ammoByWeapon.shotgun, 12);
     assert.equal(slotOf(bench), undefined);
 });
 
@@ -479,7 +479,7 @@ test('смерть/респавн/офлайн не удаляют предме�
     world.queueInteract(a);
     world.step(STEP_SECONDS, readyAtMs + 100);
     assert.equal(a.upgradedByWeapon.assaultRifle, true);
-    assert.equal(a.ammoByWeapon.assaultRifle, 36);
+    assert.equal(a.ammoByWeapon.assaultRifle, 42);
     assert.equal(a.selectedWeapon, 'assaultRifle');
     assert.equal(slotOf(bench), undefined);
 

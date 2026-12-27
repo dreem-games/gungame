@@ -17,6 +17,7 @@ import { emitHudAction, onHudAction } from '../../../src/core/events.ts';
 import type { HudActionPayload } from '../../../src/core/events.ts';
 
 import { loadSrcModule } from './srcModuleLoader.ts';
+import { makeUiStubScene, type StubObj } from './uiStubUtils.ts';
 
 const { DEPTHS } = await loadSrcModule<typeof import('../../../src/view/depths.ts')>('src/view/depths.ts');
 
@@ -810,4 +811,153 @@ test('Инвариант Canvas2D: в исходниках electricFx.ts и benc
         const source = fs.readFileSync(path, 'utf8');
         assert.equal(source.includes('setTint'), false, `${rel} не должен вызывать setTint`);
     }
+});
+
+test('computeBenchPrompt: idle с уже улучшенным в руках оружием → «Это оружие нельзя улучшить», зарядка/готовность и базовый слот прежние', () => {
+    const base = {
+        ready: true,
+        isDead: false,
+        bench: benchObj(1000, 1000),
+        playerX: 1000,
+        playerY: 1000,
+        serverNowMs: 0
+    };
+    const withUp = (extra: Record<string, unknown>, over: Record<string, unknown> = {}) => ({
+        ...base,
+        ...extra,
+        ...over
+    });
+
+    assert.deepEqual(
+        computeBenchPrompt(withUp({ weaponId: 'rifle', upgradedWeaponIds: ['rifle'] })),
+        { text: 'Это оружие нельзя улучшить', visible: true, progressRatio: null },
+        'idle + текущий rifle уже улучшен → надпись без клавиши E/X и без полосы'
+    );
+    assert.deepEqual(
+        computeBenchPrompt(withUp({ weaponId: 'shotgun', upgradedWeaponIds: ['rifle'] })),
+        { text: '[E / X] Улучшить', visible: true, progressRatio: null },
+        'улучшен другой слот (rifle), а в руках базовый shotgun → можно улучшать текущий'
+    );
+    assert.deepEqual(computeBenchPrompt(withUp({ weaponId: 'rifle', upgradedWeaponIds: [] })), {
+        text: '[E / X] Улучшить',
+        visible: true,
+        progressRatio: null
+    });
+
+    const charging = benchObj(1000, 1000, { weaponId: 'shotgun', upgraded: false, readyAtMs: 7000 });
+    const ch = computeBenchPrompt(
+        withUp({ weaponId: 'rifle', upgradedWeaponIds: ['rifle'] }, { bench: charging, serverNowMs: 3500 })
+    );
+    assert.equal(ch.text, 'Модификация…');
+    assert.equal(ch.visible, true);
+    assert.equal(ch.progressRatio, 0.5, 'зарядка с улучшенным в руках оружием не перекрывается');
+
+    const readyBench = benchObj(1000, 1000, { weaponId: 'shotgun', upgraded: true });
+    assert.deepEqual(
+        computeBenchPrompt(withUp({ weaponId: 'rifle', upgradedWeaponIds: ['rifle'] }, { bench: readyBench })),
+        { text: '[E / X] Забрать', visible: true, progressRatio: null },
+        'готовый станок показывает [E / X] Забрать независимо от улучшенного оружия в руках'
+    );
+
+    const hidden = { text: '', visible: false, progressRatio: null };
+    assert.deepEqual(
+        computeBenchPrompt(withUp({ weaponId: 'rifle', upgradedWeaponIds: ['rifle'] }, { ready: false })),
+        hidden
+    );
+    assert.deepEqual(
+        computeBenchPrompt(withUp({ weaponId: 'rifle', upgradedWeaponIds: ['rifle'] }, { isDead: true })),
+        hidden
+    );
+    assert.deepEqual(
+        computeBenchPrompt(
+            withUp(
+                { weaponId: 'rifle', upgradedWeaponIds: ['rifle'] },
+                { playerX: 1000 + WEAPON_BENCH_INTERACT_RANGE + 1 }
+            )
+        ),
+        hidden
+    );
+});
+
+test('GameScene → UIScene: смена «Модификация…»/база/улучшен у idle ящика без залипания lastActionKey, полоса скрывается', async () => {
+    const { UIScene } = await loadSrcModule<typeof import('../../../src/scenes/UIScene.ts')>('src/scenes/UIScene.ts');
+    const { GameScene } =
+        await loadSrcModule<typeof import('../../../src/scenes/GameScene.ts')>('src/scenes/GameScene.ts');
+    const uiH = makeUiStubScene(UIScene);
+    uiH.ui.create();
+
+    let benchState: ObjectState = benchObj(1000, 1000);
+    let serverNowMs = 0;
+    const baseSelf = {
+        id: 'p1',
+        x: 1000,
+        y: 1000,
+        vx: 0,
+        vy: 0,
+        rotation: 0,
+        hp: 100,
+        isDead: false,
+        teleportSeq: 0,
+        stamina: 100,
+        weaponId: 'rifle' as const,
+        ammo: 5,
+        reloadRemainingMs: 0,
+        switchRemainingMs: 0,
+        respawnRemainingMs: 0,
+        grenadeAmmo: 2
+    };
+    const network = {
+        self: { ...baseSelf, upgradedWeaponIds: [] } as SelfState,
+        isReady: () => true,
+        getVisibleObjects: () => [benchState],
+        getEstimatedServerNowMs: () => serverNowMs
+    };
+    const gs = Object.assign(Object.create(GameScene.prototype), {
+        game: uiH.game,
+        network,
+        lastActionKey: '',
+        localHero: { predictor: { visual: () => ({ x: 1000, y: 1000 }) } }
+    });
+    const pushPrompt = () => (gs as { pushBenchPrompt(): void }).pushBenchPrompt();
+
+    const actionText = (): StubObj => (uiH.ui as unknown as { actionText: StubObj }).actionText;
+
+    pushPrompt();
+    assert.equal(actionText().text, '[E / X] Улучшить');
+    assert.equal(actionText().visible, true);
+    assert.equal(uiH.bars().bg.visible, false);
+
+    benchState = benchObj(1000, 1000, { weaponId: 'shotgun', upgraded: false, readyAtMs: 7000 });
+    serverNowMs = 3500;
+    pushPrompt();
+    assert.equal(actionText().text, 'Модификация…');
+    assert.equal(uiH.bars().bg.visible, true, 'при зарядке полоса прогресса видима');
+    assert.equal(uiH.bars().fill.visible, true);
+
+    benchState = benchObj(1000, 1000);
+    serverNowMs = 0;
+    network.self = { ...baseSelf, weaponId: 'rifle', ammo: 8, upgradedWeaponIds: ['rifle'] };
+    pushPrompt();
+    assert.equal(actionText().text, 'Это оружие нельзя улучшить', 'точный текст владельца у idle станка');
+    assert.equal(actionText().visible, true);
+    assert.equal(uiH.bars().bg.visible, false, 'подложка полосы прогресса скрыта');
+    assert.equal(uiH.bars().fill.visible, false, 'заливка полосы прогресса скрыта');
+
+    network.self = { ...baseSelf, weaponId: 'shotgun', ammo: 1, upgradedWeaponIds: ['rifle'] };
+    pushPrompt();
+    assert.equal(
+        actionText().text,
+        '[E / X] Улучшить',
+        'переключение на базовый shotgun сразу меняет подсказку без сброса ключа снаружи'
+    );
+
+    network.self = { ...baseSelf, weaponId: 'rifle', ammo: 8, upgradedWeaponIds: ['rifle'] };
+    pushPrompt();
+    assert.equal(
+        actionText().text,
+        'Это оружие нельзя улучшить',
+        'обратное переключение на улучшенный rifle тоже обновляет HUD'
+    );
+
+    uiH.cleanup();
 });

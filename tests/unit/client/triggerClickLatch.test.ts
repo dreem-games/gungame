@@ -131,7 +131,7 @@ test('P1-1: короткий клик дробовика+ между отпра�
     assert.equal(
         h.player.ammoByWeapon.shotgun,
         UPGRADED_WEAPONS.shotgun.maxAmmo - 1,
-        'ammo убавился ровно на 1 (3 → 2)'
+        'ammo убавился ровно на 1 (12 → 11)'
     );
 
     // Ждём выхода за кулдаун выстрела дробовика+ (250 мс) — фронты внутри кулдауна по правилам сервера сгорают.
@@ -152,7 +152,7 @@ test('P1-1: короткий клик дробовика+ между отпра�
         1,
         'ещё ровно 1 playerShot на второй клик'
     );
-    assert.equal(h.player.ammoByWeapon.shotgun, UPGRADED_WEAPONS.shotgun.maxAmmo - 2, 'ammo 3 → 1 после двух кликов');
+    assert.equal(h.player.ammoByWeapon.shotgun, UPGRADED_WEAPONS.shotgun.maxAmmo - 2, 'ammo 12 → 10 после двух кликов');
 });
 
 test('P1-1: удержание триггера передаёт trigger:true во всех пакетах и сохраняет автоматический огонь ПП', () => {
