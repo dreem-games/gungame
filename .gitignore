@@ -4,6 +4,15 @@ build
 server.log
 ws.log
 test-results/
+playwright-report/
+blob-report/
+release-artifacts/
+incoming/
+tmp/
+result
+result-*
+.env
+.env.local
 .devenv
 .direnv
 devenv.local.nix

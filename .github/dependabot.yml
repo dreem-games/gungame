@@ -2,9 +2,16 @@ version: 2
 updates:
     - package-ecosystem: npm
       directory: /
+      target-branch: web
       schedule:
           interval: weekly
+      groups:
+          ws:
+              patterns:
+                  - ws
+                  - '@types/ws'
     - package-ecosystem: github-actions
       directory: /
+      target-branch: web
       schedule:
           interval: weekly

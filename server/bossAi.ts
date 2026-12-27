@@ -1,0 +1,858 @@
+import {
+    BOSS_AGGRO_RANGE,
+    BOSS_BULLET_SPEED,
+    BOSS_BURST_PAUSE_MS,
+    BOSS_BURST_SHOTS,
+    BOSS_ESCAPE_COMMIT_MS,
+    BOSS_FINAL_WAYPOINT_RADIUS,
+    BOSS_FIRE_ANGLE_TOLERANCE,
+    BOSS_FIRE_INTERVAL_MS,
+    BOSS_FIRE_RANGE,
+    BOSS_FLUSH_AFTER_MS,
+    BOSS_MAX_LEAD_SEC,
+    BOSS_FLUSH_DISTANCE,
+    BOSS_MAX_DISTANCE,
+    BOSS_MIN_DISTANCE,
+    BOSS_MOVE_SPEED,
+    BOSS_MUZZLE_LOCAL_X,
+    BOSS_MUZZLE_LOCAL_Y,
+    BOSS_NAV_CELL,
+    BOSS_NAV_CLEARANCE,
+    BOSS_PATH_GOAL_SHIFT,
+    BOSS_PATH_MAX_EXPANSIONS,
+    BOSS_PREFERRED_DISTANCE,
+    BOSS_RADIUS,
+    BOSS_REPATH_MS,
+    BOSS_REPOSITION_COMMIT_MS,
+    BOSS_RETARGET_CONE_COS,
+    BOSS_RETARGET_COOLDOWN_MS,
+    BOSS_REACTION_MS,
+    BOSS_SPREAD_RAD,
+    BOSS_STEER_LOOKAHEAD,
+    BOSS_STEER_SAMPLE_STEP,
+    BOSS_STUCK_CHECK_MS,
+    BOSS_STUCK_MIN_PROGRESS,
+    BOSS_STRAFE_SPEED,
+    BOSS_STRAFE_SWITCH_MS,
+    BOSS_THINK_INTERVAL_MS,
+    BOSS_TURN_RAD_PER_SEC,
+    BOSS_WAYPOINT_RADIUS,
+    BULLET_RADIUS,
+    RUN_SPEED,
+    WALL_THICKNESS
+} from '../shared/constants.ts';
+import { segmentShapeT, type ColliderShape, type Point } from '../shared/geometry.ts';
+import { canonicalAngle, turnTowards } from '../shared/movement.ts';
+
+const EPS_MS = 1e-4;
+
+export interface BossTargetState {
+    id: string;
+    x: number;
+    y: number;
+    vx: number; // px/s
+    vy: number; // px/s
+}
+
+export type BossMode = 'idle' | 'engage' | 'hunt' | 'flush' | 'reposition';
+
+export interface BossAiState {
+    targetId: string | null;
+    nextThinkAtMs: number;
+    blockedSinceMs: number | null;
+    retargetReadyAtMs: number;
+    strafeSign: -1 | 1;
+    strafeSwitchAtMs: number;
+    nextShotAtMs: number;
+    nextBarrelSign: -1 | 1;
+    burstLeft: number;
+    burstResumeAtMs: number;
+    path: Point[];
+    hasPathGoal: boolean;
+    pathGoalX: number;
+    pathGoalY: number;
+    repathAtMs: number;
+    progressX: number;
+    progressY: number;
+    progressAtMs: number;
+    flankSign: -1 | 1;
+    moveLos: boolean;
+    commitKind: 'none' | 'reposition' | 'escape';
+    commitVx: number;
+    commitVy: number;
+    commitUntilMs: number;
+}
+
+export interface BossAiInput {
+    x: number;
+    y: number;
+    rotation: number;
+    nowMs: number;
+    dtSeconds: number;
+    worldSize: number;
+    obstacles: readonly ColliderShape[]; // включает OBB границ и срезов (как physicalColliderShapes)
+    targets: readonly BossTargetState[]; // только живые подключённые игроки
+    rng: () => number;
+}
+
+export interface BossShotIntent {
+    x: number;
+    y: number;
+    angle: number;
+    dirX: number;
+    dirY: number;
+}
+
+export interface BossAiDecision {
+    vx: number; // px/s желаемая скорость корпуса без отброса
+    vy: number; // px/s
+    rotation: number; // новый угол корпуса
+    mode: BossMode;
+    shot: BossShotIntent | null;
+}
+
+export function createBossAiState(nowMs = 0): BossAiState {
+    return {
+        targetId: null,
+        nextThinkAtMs: nowMs,
+        blockedSinceMs: null,
+        retargetReadyAtMs: 0,
+        strafeSign: 1,
+        strafeSwitchAtMs: nowMs + BOSS_STRAFE_SWITCH_MS,
+        nextShotAtMs: nowMs,
+        nextBarrelSign: -1,
+        burstLeft: BOSS_BURST_SHOTS,
+        burstResumeAtMs: 0,
+        path: [],
+        hasPathGoal: false,
+        pathGoalX: 0,
+        pathGoalY: 0,
+        repathAtMs: 0,
+        progressX: 0,
+        progressY: 0,
+        progressAtMs: nowMs,
+        flankSign: 1,
+        moveLos: false,
+        commitKind: 'none',
+        commitVx: 0,
+        commitVy: 0,
+        commitUntilMs: 0
+    };
+}
+
+// sign = -1 — верхний на экране при rotation = 0 ствол (локальный y < 0), sign = +1 — нижний.
+export function bossMuzzlePosition(x: number, y: number, rotation: number, sign: -1 | 1): Point {
+    const ly = sign * BOSS_MUZZLE_LOCAL_Y;
+    const c = Math.cos(rotation);
+    const s = Math.sin(rotation);
+    return {
+        x: x + c * BOSS_MUZZLE_LOCAL_X - s * ly,
+        y: y + s * BOSS_MUZZLE_LOCAL_X + c * ly
+    };
+}
+
+export function isSegmentBlocked(
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    shapes: readonly ColliderShape[],
+    pad = 0
+): boolean {
+    for (const s of shapes) {
+        if (segmentShapeT(s, x0, y0, x1, y1, pad) !== null) return true;
+    }
+    return false;
+}
+
+// Проверка пути круга радиуса radius сэмплами каждые BOSS_STEER_SAMPLE_STEP px: точечные проверки не страдают
+// от t=0, когда старт касается раздутого бокса (в отличие от сегментного pad-теста от центра касающегося босса).
+// Огневая позиция для босса с длинными стволами: LOS центра и хотя бы один ствол без пересечения укрытий
+// при наведении корпуса на цель в пределах дальности огня (центр с LOS может иметь руки внутри соседнего бункера).
+export function isBossFiringSpot(
+    x: number,
+    y: number,
+    targetX: number,
+    targetY: number,
+    obstacles: readonly ColliderShape[]
+): boolean {
+    if (isSegmentBlocked(x, y, targetX, targetY, obstacles, BULLET_RADIUS)) return false;
+    const aimAngle = Math.atan2(targetY - y, targetX - x);
+    for (const sign of [-1, 1] as const) {
+        const m = bossMuzzlePosition(x, y, aimAngle, sign);
+        if (Math.hypot(targetX - m.x, targetY - m.y) > BOSS_FIRE_RANGE) continue;
+        if ((targetX - m.x) * Math.cos(aimAngle) + (targetY - m.y) * Math.sin(aimAngle) <= 0) continue;
+        if (isSegmentBlocked(x, y, m.x, m.y, obstacles, BULLET_RADIUS)) continue;
+        if (isSegmentBlocked(m.x, m.y, targetX, targetY, obstacles, BULLET_RADIUS)) continue;
+        return true;
+    }
+    return false;
+}
+
+export function isCirclePathClear(
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    radius: number,
+    obstacles: readonly ColliderShape[]
+): boolean {
+    const dist = Math.hypot(x1 - x0, y1 - y0);
+    const steps = Math.max(1, Math.ceil(dist / BOSS_STEER_SAMPLE_STEP));
+    for (let i = 1; i <= steps; i++) {
+        const t = i / steps;
+        const px = x0 + (x1 - x0) * t;
+        const py = y0 + (y1 - y0) * t;
+        for (const s of obstacles) {
+            if (segmentShapeT(s, px, py, px, py, radius) !== null) return false;
+        }
+    }
+    return true;
+}
+
+export function hasBossLineOfSight(
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    obstacles: readonly ColliderShape[]
+): boolean {
+    return !isSegmentBlocked(x0, y0, x1, y1, obstacles, BULLET_RADIUS);
+}
+
+function angleDiff(from: number, to: number): number {
+    return Math.atan2(Math.sin(to - from), Math.cos(to - from));
+}
+
+function minDistItem(items: readonly { t: BossTargetState; d: number }[], preferId?: string): BossTargetState | null {
+    let best: { t: BossTargetState; d: number } | null = null;
+    for (const item of items) {
+        if (!best) {
+            best = item;
+            continue;
+        }
+        if (item.d < best.d - 1e-6) best = item;
+        else if (Math.abs(item.d - best.d) <= 1e-6) {
+            if (preferId && item.t.id === preferId && best.t.id !== preferId) best = item;
+            else if (item.t.id < best.t.id && (!preferId || best.t.id !== preferId)) best = item;
+        }
+    }
+    return best ? best.t : null;
+}
+
+function applyTargetSwitch(ai: BossAiState, nextId: string | null, nowMs: number): void {
+    if (ai.targetId === nextId) return;
+    ai.targetId = nextId;
+    ai.blockedSinceMs = null;
+    ai.commitKind = 'none';
+    ai.commitUntilMs = 0;
+    ai.path.length = 0;
+    ai.hasPathGoal = false;
+    ai.repathAtMs = 0;
+    ai.nextShotAtMs = Math.max(ai.nextShotAtMs, nowMs + BOSS_REACTION_MS);
+}
+
+export function selectBossTarget(
+    ai: BossAiState,
+    x: number,
+    y: number,
+    obstacles: readonly ColliderShape[],
+    targets: readonly BossTargetState[],
+    nowMs: number
+): BossTargetState | null {
+    const current = ai.targetId !== null ? targets.find((t) => t.id === ai.targetId) : undefined;
+    if (current) return current;
+
+    const visibleNear: { t: BossTargetState; d: number }[] = [];
+    const near: { t: BossTargetState; d: number }[] = [];
+    const all: { t: BossTargetState; d: number }[] = [];
+    for (const t of targets) {
+        const d = Math.hypot(t.x - x, t.y - y);
+        all.push({ t, d });
+        if (d <= BOSS_AGGRO_RANGE) {
+            near.push({ t, d });
+            if (hasBossLineOfSight(x, y, t.x, t.y, obstacles)) visibleNear.push({ t, d });
+        }
+    }
+    const chosen = minDistItem(visibleNear) ?? minDistItem(near) ?? minDistItem(all);
+    applyTargetSwitch(ai, chosen ? chosen.id : null, nowMs);
+    return chosen;
+}
+
+// Если в босса попала пуля другого игрока: ближайший живой игрок в секторе ±45° откуда прилетела пуля
+// (исключая текущую цель); если сектор пуст — сам стрелок. Cooldown гасит дрожание цели от очередей.
+export function retargetBossOnHit(
+    ai: BossAiState,
+    nowMs: number,
+    bossX: number,
+    bossY: number,
+    bulletDirX: number,
+    bulletDirY: number,
+    attackerId: string,
+    targets: readonly BossTargetState[]
+): boolean {
+    if (ai.targetId === attackerId || nowMs + EPS_MS < ai.retargetReadyAtMs) return false;
+    const attacker = targets.find((t) => t.id === attackerId);
+
+    let incX = -bulletDirX;
+    let incY = -bulletDirY;
+    let incLen = Math.hypot(incX, incY);
+    if (incLen < 1e-6 && attacker) {
+        incX = attacker.x - bossX;
+        incY = attacker.y - bossY;
+        incLen = Math.hypot(incX, incY);
+    }
+
+    const inCone: { t: BossTargetState; d: number }[] = [];
+    if (incLen > 1e-6) {
+        for (const t of targets) {
+            if (t.id === ai.targetId) continue;
+            const dx = t.x - bossX;
+            const dy = t.y - bossY;
+            const d = Math.hypot(dx, dy);
+            if (d < 1e-6) continue;
+            if ((dx * incX + dy * incY) / (d * incLen) >= BOSS_RETARGET_CONE_COS) inCone.push({ t, d });
+        }
+    }
+
+    const chosen = minDistItem(inCone, attackerId) ?? attacker ?? null;
+    if (!chosen || chosen.id === ai.targetId) return false;
+    applyTargetSwitch(ai, chosen.id, nowMs);
+    ai.retargetReadyAtMs = nowMs + BOSS_RETARGET_COOLDOWN_MS;
+    return true;
+}
+
+interface HeapItem {
+    idx: number;
+    f: number;
+}
+
+function heapPush(heap: HeapItem[], item: HeapItem): void {
+    heap.push(item);
+    let i = heap.length - 1;
+    while (i > 0) {
+        const parent = (i - 1) >> 1;
+        const a = heap[i];
+        const b = heap[parent];
+        if (a.f < b.f - 1e-9 || (Math.abs(a.f - b.f) <= 1e-9 && a.idx < b.idx)) {
+            heap[i] = b;
+            heap[parent] = a;
+            i = parent;
+        } else break;
+    }
+}
+
+function heapPop(heap: HeapItem[]): HeapItem | undefined {
+    const top = heap[0];
+    const last = heap.pop();
+    if (!top || !last || heap.length === 0) return top;
+    heap[0] = last;
+    let i = 0;
+    for (;;) {
+        const l = i * 2 + 1;
+        const r = l + 1;
+        let best = i;
+        for (const j of [l, r]) {
+            if (j >= heap.length) continue;
+            const a = heap[j];
+            const b = heap[best];
+            if (a.f < b.f - 1e-9 || (Math.abs(a.f - b.f) <= 1e-9 && a.idx < b.idx)) best = j;
+        }
+        if (best === i) break;
+        const tmp = heap[i];
+        heap[i] = heap[best];
+        heap[best] = tmp;
+        i = best;
+    }
+    return top;
+}
+
+// A* по клеткам BOSS_NAV_CELL с запретом срезания диагональных углов и сглаживанием свободных прямых.
+// firingOnly=true: цель — ближайшая достижимая клетка с прострелом по (targetX, targetY) вне круга BOSS_FLUSH_DISTANCE.
+export function findBossPath(
+    startX: number,
+    startY: number,
+    targetX: number,
+    targetY: number,
+    obstacles: readonly ColliderShape[],
+    worldSize: number,
+    firingOnly = true
+): Point[] {
+    const cols = Math.max(1, Math.ceil(worldSize / BOSS_NAV_CELL));
+    const total = cols * cols;
+    const cell = BOSS_NAV_CELL;
+    const clearR = BOSS_RADIUS + BOSS_NAV_CLEARANCE;
+    const minB = WALL_THICKNESS + clearR;
+    const maxB = worldSize - WALL_THICKNESS - clearR;
+
+    const freeMemo = new Uint8Array(total); // 0 — неизвестно, 1 — свободна, 2 — занята
+    const centerOf = (idx: number): Point => ({
+        x: ((idx % cols) + 0.5) * cell,
+        y: (Math.floor(idx / cols) + 0.5) * cell
+    });
+    const isFree = (ix: number, iy: number): boolean => {
+        if (ix < 0 || iy < 0 || ix >= cols || iy >= cols) return false;
+        const idx = iy * cols + ix;
+        if (freeMemo[idx] !== 0) return freeMemo[idx] === 1;
+        const cx = (ix + 0.5) * cell;
+        const cy = (iy + 0.5) * cell;
+        const free =
+            cx >= minB && cx <= maxB && cy >= minB && cy <= maxB
+                ? !isSegmentBlocked(cx, cy, cx, cy, obstacles, clearR)
+                : false;
+        freeMemo[idx] = free ? 1 : 2;
+        return free;
+    };
+
+    const clampCell = (v: number): number => Math.max(0, Math.min(cols - 1, Math.floor(v / cell)));
+    const startIx = clampCell(startX);
+    const startIy = clampCell(startY);
+
+    const nearestFreeIndex = (ix0: number, iy0: number): number => {
+        if (isFree(ix0, iy0)) return iy0 * cols + ix0;
+        for (let r = 1; r < cols; r++) {
+            let bestIdx = -1;
+            let bestD = Infinity;
+            for (let dy = -r; dy <= r; dy++) {
+                for (let dx = -r; dx <= r; dx++) {
+                    if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
+                    const nx = ix0 + dx;
+                    const ny = iy0 + dy;
+                    if (!isFree(nx, ny)) continue;
+                    const d = dx * dx + dy * dy;
+                    if (d < bestD) {
+                        bestD = d;
+                        bestIdx = ny * cols + nx;
+                    }
+                }
+            }
+            if (bestIdx >= 0) return bestIdx;
+        }
+        return -1;
+    };
+
+    const targetIdx = nearestFreeIndex(clampCell(targetX), clampCell(targetY));
+    if (targetIdx < 0) return [];
+    const targetIx = targetIdx % cols;
+    const targetIy = Math.floor(targetIdx / cols);
+
+    const octile = (ix: number, iy: number, tx: number, ty: number): number => {
+        const dx = Math.abs(ix - tx);
+        const dy = Math.abs(iy - ty);
+        return cell * (Math.max(dx, dy) + (Math.SQRT2 - 1) * Math.min(dx, dy));
+    };
+    const hFor = (ix: number, iy: number): number =>
+        firingOnly
+            ? Math.max(0, octile(ix, iy, targetIx, targetIy) - BOSS_FLUSH_DISTANCE)
+            : octile(ix, iy, targetIx, targetIy);
+
+    const startIdx = startIy * cols + startIx;
+    const g = new Float64Array(total).fill(Infinity);
+    const came = new Int32Array(total).fill(-1);
+    const closed = new Uint8Array(total);
+    const heap: HeapItem[] = [];
+    g[startIdx] = 0;
+    heapPush(heap, { idx: startIdx, f: hFor(startIx, startIy) });
+
+    const dirs: ReadonlyArray<readonly [number, number, number]> = [
+        [-1, 0, cell],
+        [1, 0, cell],
+        [0, -1, cell],
+        [0, 1, cell],
+        [-1, -1, cell * Math.SQRT2],
+        [1, -1, cell * Math.SQRT2],
+        [-1, 1, cell * Math.SQRT2],
+        [1, 1, cell * Math.SQRT2]
+    ];
+
+    let foundIdx = -1;
+    let expansions = 0;
+    while (heap.length > 0 && expansions < BOSS_PATH_MAX_EXPANSIONS) {
+        const item = heapPop(heap);
+        if (!item) break;
+        const cur = item.idx;
+        if (closed[cur]) continue;
+        closed[cur] = 1;
+        expansions += 1;
+
+        const cx = cur % cols;
+        const cy = Math.floor(cur / cols);
+        const cc = centerOf(cur);
+        if (firingOnly) {
+            const dTarget = Math.hypot(cc.x - targetX, cc.y - targetY);
+            if (dTarget >= BOSS_FLUSH_DISTANCE && isBossFiringSpot(cc.x, cc.y, targetX, targetY, obstacles)) {
+                foundIdx = cur;
+                break;
+            }
+        } else if (cur === targetIdx) {
+            foundIdx = cur;
+            break;
+        }
+
+        for (const [dx, dy, cost] of dirs) {
+            const nx = cx + dx;
+            const ny = cy + dy;
+            if (!isFree(nx, ny)) continue;
+            if (dx !== 0 && dy !== 0 && (!isFree(cx + dx, cy) || !isFree(cx, cy + dy))) continue;
+            const nIdx = ny * cols + nx;
+            if (closed[nIdx]) continue;
+            const ng = g[cur] + cost;
+            if (ng < g[nIdx] - 1e-9) {
+                g[nIdx] = ng;
+                came[nIdx] = cur;
+                heapPush(heap, { idx: nIdx, f: ng + hFor(nx, ny) });
+            }
+        }
+    }
+
+    if (foundIdx < 0) {
+        if (firingOnly) return findBossPath(startX, startY, targetX, targetY, obstacles, worldSize, false);
+        return [];
+    }
+
+    const raw: Point[] = [];
+    if (foundIdx === startIdx) {
+        raw.push(centerOf(foundIdx));
+    } else {
+        let cur = foundIdx;
+        while (cur >= 0 && cur !== startIdx) {
+            raw.push(centerOf(cur));
+            cur = came[cur];
+        }
+    }
+    raw.reverse();
+
+    // String-pulling: пропускаем промежуточные узлы, если отрезок свободен для круга корпуса с запасом.
+    const out: Point[] = [];
+    let ax = startX;
+    let ay = startY;
+    let i = 0;
+    while (i < raw.length) {
+        let far = i;
+        for (let j = raw.length - 1; j > i; j--) {
+            if (!isSegmentBlocked(ax, ay, raw[j].x, raw[j].y, obstacles, clearR)) {
+                far = j;
+                break;
+            }
+        }
+        out.push(raw[far]);
+        ax = raw[far].x;
+        ay = raw[far].y;
+        i = far + 1;
+    }
+    return out;
+}
+
+function computeLeadPoint(fromX: number, fromY: number, target: BossTargetState): Point {
+    const flight = Math.min(BOSS_MAX_LEAD_SEC, Math.hypot(target.x - fromX, target.y - fromY) / BOSS_BULLET_SPEED);
+    const speed = Math.hypot(target.vx, target.vy);
+    const scale = speed > RUN_SPEED ? RUN_SPEED / speed : 1;
+    return {
+        x: target.x + target.vx * scale * flight,
+        y: target.y + target.vy * scale * flight
+    };
+}
+
+function barrelClearForTarget(
+    x: number,
+    y: number,
+    rotation: number,
+    sign: -1 | 1,
+    target: BossTargetState,
+    obstacles: readonly ColliderShape[],
+    enforceRange = true
+): Point | null {
+    const m = bossMuzzlePosition(x, y, rotation, sign);
+    if (isSegmentBlocked(x, y, m.x, m.y, obstacles, BULLET_RADIUS)) return null;
+    const aim = computeLeadPoint(m.x, m.y, target);
+    const dist = Math.hypot(aim.x - m.x, aim.y - m.y);
+    if (enforceRange && dist > BOSS_FIRE_RANGE) return null;
+    const fx = Math.cos(rotation);
+    const fy = Math.sin(rotation);
+    if ((aim.x - m.x) * fx + (aim.y - m.y) * fy <= 0) return null;
+    if (isSegmentBlocked(m.x, m.y, aim.x, aim.y, obstacles, BULLET_RADIUS)) return null;
+    return m;
+}
+
+function steerVelocity(
+    x: number,
+    y: number,
+    wantX: number,
+    wantY: number,
+    speed: number,
+    strafeSign: -1 | 1,
+    obstacles: readonly ColliderShape[],
+    keepLosTo?: Point
+): Point {
+    const len = Math.hypot(wantX, wantY);
+    if (len < 1e-6 || speed <= 0) return { x: 0, y: 0 };
+    const base = Math.atan2(wantY, wantX);
+    const offsets = [0, 0.55, -0.55, 1.1, -1.1, 1.75, -1.75];
+    const passes = keepLosTo ? 2 : 1;
+    for (let pass = 0; pass < passes; pass++) {
+        const requireLos = pass === 0;
+        for (const rawOff of offsets) {
+            const a = base + rawOff * strafeSign;
+            const ux = Math.cos(a);
+            const uy = Math.sin(a);
+            const lx = x + ux * BOSS_STEER_LOOKAHEAD;
+            const ly = y + uy * BOSS_STEER_LOOKAHEAD;
+            if (!isCirclePathClear(x, y, lx, ly, BOSS_RADIUS + BOSS_NAV_CLEARANCE, obstacles)) continue;
+            if (
+                requireLos &&
+                keepLosTo &&
+                isSegmentBlocked(lx, ly, keepLosTo.x, keepLosTo.y, obstacles, BULLET_RADIUS)
+            ) {
+                continue;
+            }
+            return { x: ux * speed, y: uy * speed };
+        }
+    }
+    return { x: 0, y: 0 };
+}
+
+export function stepBossAi(ai: BossAiState, input: BossAiInput): BossAiDecision {
+    const { x, y, nowMs, dtSeconds, obstacles, targets } = input;
+    if (nowMs + EPS_MS >= ai.strafeSwitchAtMs) {
+        ai.strafeSign = ai.strafeSign === 1 ? -1 : 1;
+        ai.strafeSwitchAtMs = nowMs + BOSS_STRAFE_SWITCH_MS;
+    }
+
+    let target = ai.targetId !== null ? (targets.find((t) => t.id === ai.targetId) ?? null) : null;
+    if (!target || nowMs + EPS_MS >= ai.nextThinkAtMs) {
+        if (target) {
+            ai.nextThinkAtMs = nowMs + BOSS_THINK_INTERVAL_MS;
+        } else {
+            target = selectBossTarget(ai, x, y, obstacles, targets, nowMs);
+            ai.nextThinkAtMs = nowMs + BOSS_THINK_INTERVAL_MS;
+        }
+    }
+
+    if (!target) {
+        ai.blockedSinceMs = null;
+        ai.commitKind = 'none';
+        ai.commitUntilMs = 0;
+        ai.progressX = x;
+        ai.progressY = y;
+        ai.progressAtMs = nowMs;
+        return { vx: 0, vy: 0, rotation: input.rotation, mode: 'idle', shot: null };
+    }
+
+    const dx = target.x - x;
+    const dy = target.y - y;
+    const dist = Math.max(1e-6, Math.hypot(dx, dy));
+    const ux = dx / dist;
+    const uy = dy / dist;
+    const canSee = hasBossLineOfSight(x, y, target.x, target.y, obstacles);
+    if (canSee) ai.blockedSinceMs = null;
+    else if (ai.blockedSinceMs === null) ai.blockedSinceMs = nowMs;
+
+    const barrelTopClear = canSee ? barrelClearForTarget(x, y, input.rotation, -1, target, obstacles, false) : null;
+    const barrelBotClear = canSee ? barrelClearForTarget(x, y, input.rotation, 1, target, obstacles, false) : null;
+    const anyBarrelClear = barrelTopClear !== null || barrelBotClear !== null;
+
+    let mode: BossMode = 'idle';
+    let vx = 0;
+    let vy = 0;
+    const perpX = -uy * ai.strafeSign;
+    const perpY = ux * ai.strafeSign;
+
+    const followPath = (): Point => {
+        const goalShifted = Math.hypot(target.x - ai.pathGoalX, target.y - ai.pathGoalY) > BOSS_PATH_GOAL_SHIFT;
+        const first = ai.path[0];
+        const waypointBlocked = first ? !isCirclePathClear(x, y, first.x, first.y, BOSS_RADIUS, obstacles) : false;
+        const hasPath = ai.path.length > 0 && ai.hasPathGoal;
+        if (nowMs + EPS_MS >= ai.repathAtMs && (!hasPath || goalShifted || waypointBlocked)) {
+            ai.path = findBossPath(x, y, target.x, target.y, obstacles, input.worldSize, true);
+            ai.hasPathGoal = true;
+            ai.pathGoalX = target.x;
+            ai.pathGoalY = target.y;
+            ai.repathAtMs = nowMs + BOSS_REPATH_MS;
+        }
+        while (ai.path.length > 0) {
+            const wp = ai.path[0];
+            const reach = ai.path.length > 1 ? BOSS_WAYPOINT_RADIUS : BOSS_FINAL_WAYPOINT_RADIUS;
+            if (Math.hypot(wp.x - x, wp.y - y) > reach) break;
+            ai.path.shift();
+        }
+        const wp = ai.path[0];
+        // Путь исчерпан — стоим до следующего перестроения, а не идём вслепую прямо на цель за укрытием.
+        if (!wp) return { x: 0, y: 0 };
+        const wdx = wp.x - x;
+        const wdy = wp.y - y;
+        const wLen = Math.hypot(wdx, wdy);
+        if (wLen < 1e-6) return { x: 0, y: 0 };
+        // Точный шаг без перелёта через точку пути: последний шаг сокращается ровно до остатка.
+        const dt = input.dtSeconds > 1e-6 ? input.dtSeconds : 1 / 60;
+        const stepPx = Math.min(BOSS_MOVE_SPEED * dt, wLen);
+        return { x: ((wdx / wLen) * stepPx) / dt, y: ((wdy / wLen) * stepPx) / dt };
+    };
+
+    if (canSee && anyBarrelClear) {
+        mode = 'engage';
+        const approaching = dist > BOSS_MAX_DISTANCE;
+        let wantX: number;
+        let wantY: number;
+        let speed: number;
+        if (approaching) {
+            wantX = ux + perpX * 0.35;
+            wantY = uy + perpY * 0.35;
+            speed = BOSS_MOVE_SPEED;
+        } else if (dist < BOSS_MIN_DISTANCE) {
+            wantX = -ux + perpX * 0.75;
+            wantY = -uy + perpY * 0.75;
+            speed = BOSS_MOVE_SPEED;
+        } else {
+            const bandErr = Math.max(
+                -1,
+                Math.min(1, (BOSS_PREFERRED_DISTANCE - dist) / (BOSS_PREFERRED_DISTANCE - BOSS_MIN_DISTANCE))
+            );
+            wantX = perpX + ux * bandErr;
+            wantY = perpY + uy * bandErr;
+            speed = BOSS_STRAFE_SPEED;
+        }
+        const steered = steerVelocity(x, y, wantX, wantY, speed, ai.strafeSign, obstacles, {
+            x: target.x,
+            y: target.y
+        });
+        // В фазе сближения начатый путь A* или закрытая для корпуса прямая идут через followPath до конца пути:
+        // иначе локальный lookahead 96 px перебивал бы маршрут каждые 1–2 шага и качался у кармана.
+        const straightBlocked = !isCirclePathClear(
+            x,
+            y,
+            x + ux * BOSS_STEER_LOOKAHEAD,
+            y + uy * BOSS_STEER_LOOKAHEAD,
+            BOSS_RADIUS,
+            obstacles
+        );
+        const usePath =
+            approaching &&
+            (ai.path.length > 0 || (steered.x === 0 && steered.y === 0) || straightBlocked) &&
+            dist > BOSS_FLUSH_DISTANCE;
+        if (usePath) {
+            const fp = followPath();
+            vx = fp.x;
+            vy = fp.y;
+        } else {
+            vx = steered.x;
+            vy = steered.y;
+            ai.path.length = 0;
+            ai.hasPathGoal = false;
+            if (vx === 0 && vy === 0 && dist > BOSS_FLUSH_DISTANCE) {
+                const fp = followPath();
+                vx = fp.x;
+                vy = fp.y;
+            }
+        }
+    } else if (canSee) {
+        // Корпус видит цель, но длинные стволы задевают укрытие: идём по A* к ближайшей реально стреляющей точке.
+        mode = 'reposition';
+        const fp = followPath();
+        vx = fp.x;
+        vy = fp.y;
+        if (vx === 0 && vy === 0) {
+            if (ai.commitKind !== 'reposition') {
+                const side = steerVelocity(x, y, perpX, perpY, BOSS_MOVE_SPEED, ai.strafeSign, obstacles);
+                ai.commitKind = 'reposition';
+                ai.commitVx = side.x;
+                ai.commitVy = side.y;
+                ai.commitUntilMs = nowMs + BOSS_REPOSITION_COMMIT_MS;
+            }
+            vx = ai.commitVx;
+            vy = ai.commitVy;
+        }
+    } else {
+        mode = ai.blockedSinceMs !== null && nowMs - ai.blockedSinceMs >= BOSS_FLUSH_AFTER_MS ? 'flush' : 'hunt';
+        if (ai.moveLos) {
+            ai.path.length = 0;
+            ai.hasPathGoal = false;
+            ai.repathAtMs = 0;
+        }
+        const fp = followPath();
+        vx = fp.x;
+        vy = fp.y;
+    }
+    ai.moveLos = canSee;
+
+    // Удерживаемый боковой сдвиг (reposition) или выход из застревания (escape): направление не дёргается каждый тик.
+    if (ai.commitKind === 'reposition' && !(canSee && !anyBarrelClear && nowMs + EPS_MS < ai.commitUntilMs)) {
+        ai.commitKind = 'none';
+        ai.commitUntilMs = 0;
+    } else if (ai.commitKind === 'escape' && nowMs + EPS_MS >= ai.commitUntilMs) {
+        ai.commitKind = 'none';
+        ai.commitUntilMs = 0;
+    }
+    if (ai.commitKind !== 'none') {
+        vx = ai.commitVx;
+        vy = ai.commitVy;
+    }
+
+    // Застревание: за окно BOSS_STUCK_CHECK_MS корпус с намерением идти почти не сдвинулся → выход на окно commit.
+    if (nowMs + EPS_MS >= ai.progressAtMs + BOSS_STUCK_CHECK_MS) {
+        const moved = Math.hypot(x - ai.progressX, y - ai.progressY);
+        const wantsMove = Math.hypot(vx, vy) > 1;
+        if (wantsMove && moved < BOSS_STUCK_MIN_PROGRESS) {
+            ai.strafeSign = ai.strafeSign === 1 ? -1 : 1;
+            ai.flankSign = ai.flankSign === 1 ? -1 : 1;
+            ai.path.length = 0;
+            ai.hasPathGoal = false;
+            ai.repathAtMs = 0;
+            const base = Math.atan2(vy, vx) + ai.flankSign * 1.35;
+            const escape = steerVelocity(
+                x,
+                y,
+                Math.cos(base),
+                Math.sin(base),
+                BOSS_MOVE_SPEED,
+                ai.strafeSign,
+                obstacles
+            );
+            ai.commitKind = 'escape';
+            ai.commitVx = escape.x;
+            ai.commitVy = escape.y;
+            ai.commitUntilMs = nowMs + BOSS_ESCAPE_COMMIT_MS;
+            vx = ai.commitVx;
+            vy = ai.commitVy;
+        }
+        ai.progressX = x;
+        ai.progressY = y;
+        ai.progressAtMs = nowMs;
+    }
+
+    const aimBody = computeLeadPoint(x, y, target);
+    const angleToAim = Math.atan2(aimBody.y - y, aimBody.x - x);
+    let desiredAngle = angleToAim;
+    if (!canSee && Math.hypot(vx, vy) > 1 && ai.path.length > 1) {
+        desiredAngle = Math.atan2(vy, vx);
+    }
+    const rotation = turnTowards(input.rotation, desiredAngle, BOSS_TURN_RAD_PER_SEC * dtSeconds);
+
+    // Условие прострела хотя бы одного ствола для реакционной паузы при выходе из-за укрытия.
+    const aimTop = barrelClearForTarget(x, y, rotation, -1, target, obstacles);
+    const aimBot = barrelClearForTarget(x, y, rotation, 1, target, obstacles);
+    const hasFireLos = aimTop !== null || aimBot !== null;
+
+    let shot: BossShotIntent | null = null;
+    if (ai.burstLeft <= 0 && nowMs + EPS_MS >= ai.burstResumeAtMs) {
+        ai.burstLeft = BOSS_BURST_SHOTS;
+    }
+
+    const angleOk = Math.abs(angleDiff(rotation, angleToAim)) <= BOSS_FIRE_ANGLE_TOLERANCE;
+    if (angleOk && nowMs + EPS_MS >= ai.nextShotAtMs && ai.burstLeft > 0 && hasFireLos) {
+        const preferred = ai.nextBarrelSign;
+        const other: -1 | 1 = preferred === 1 ? -1 : 1;
+        const chosenSign = (preferred === -1 ? aimTop : aimBot) !== null ? preferred : other;
+        const m = bossMuzzlePosition(x, y, rotation, chosenSign);
+        const lead = computeLeadPoint(m.x, m.y, target);
+        const shotAngle = Math.atan2(lead.y - m.y, lead.x - m.x);
+        const spread = (input.rng() + input.rng() - 1) * BOSS_SPREAD_RAD;
+        const angle = canonicalAngle(shotAngle + spread);
+        ai.nextBarrelSign = chosenSign === 1 ? -1 : 1;
+        ai.burstLeft -= 1;
+        if (ai.burstLeft <= 0) ai.burstResumeAtMs = nowMs + BOSS_BURST_PAUSE_MS;
+        ai.nextShotAtMs = nowMs + BOSS_FIRE_INTERVAL_MS;
+        shot = { x: m.x, y: m.y, angle, dirX: Math.cos(angle), dirY: Math.sin(angle) };
+    }
+
+    return { vx, vy, rotation, mode, shot };
+}

@@ -1,68 +1,107 @@
 name: CI
 
-on:
+'on':
     push:
+        branches:
+            - web
     pull_request:
+    workflow_dispatch:
 
 permissions:
     contents: read
 
 concurrency:
-    group: ci-${{ github.workflow }}-${{ github.ref }}
-    cancel-in-progress: true
+    group: ${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
     quality:
         name: Quality
         runs-on: ubuntu-latest
-        timeout-minutes: 10
-
+        timeout-minutes: 15
         steps:
             - name: Checkout
-              uses: actions/checkout@v7
-
-            - name: Setup Node.js
-              uses: actions/setup-node@v7
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+            - name: Setup Node 26
+              uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
               with:
-                  node-version: 24
-                  cache: npm
-
+                  node-version: '26'
+                  cache: 'npm'
             - name: Install dependencies
               run: npm ci
-
-            - name: Typecheck and build
-              run: npm run build
-
-            - name: Lint
-              run: npm run lintcheck
-
-            - name: Check formatting
-              run: npm run format:check
-
-            - name: Check release scripts
-              run: bash -n scripts/build_nix_release.sh
-
-            - name: Server tests
-              run: npm run test:shared-ws && npm run test:server && npm run test:load
+            - name: Check Node major
+              run: node -e 'if (Number(process.versions.node.split(".")[0]) !== 26) process.exitCode = 1'
+            - name: Run checks
+              run: npm run check
+            - name: Audit production dependencies
+              run: npm audit --omit=dev --audit-level=high
+            - name: Audit all dependencies
+              run: npm audit --audit-level=high
 
     nix:
         name: Nix packages
         runs-on: ubuntu-latest
         timeout-minutes: 20
-
         steps:
             - name: Checkout
-              uses: actions/checkout@v7
-
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
             - name: Install Nix
-              uses: cachix/install-nix-action@v31
-
-            - name: Check flake
+              uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+            - name: Flake check
               run: nix flake check --print-build-logs
-
-            - name: Evaluate deployment architectures
+            - name: Build server package and check footprint
               run: |
-                  nix eval .#packages.x86_64-linux.gungame-server.drvPath
-                  nix eval .#packages.x86_64-linux.gungame-frontend.drvPath
-                  nix eval .#packages.aarch64-linux.gungame-server.drvPath
-                  nix eval .#packages.aarch64-linux.gungame-frontend.drvPath
+                  out="$(nix build --no-link --print-out-paths .#gungame-server)"
+                  bytes="$(du -sb "$out/lib/gungame/node_modules" | cut -f1)"
+                  echo "Server node_modules size: $bytes bytes"
+                  if (( bytes >= 10 * 1024 * 1024 )); then
+                      echo "Server node_modules exceeds 10 MiB budget" >&2
+                      exit 1
+                  fi
+            - name: Smoke boot packaged server outside sandbox
+              run: |
+                  out="$(nix build --no-link --print-out-paths .#gungame-server)"
+                  log="$(mktemp)"
+                  PORT=0 HOST=127.0.0.1 "$out/bin/gungame-server" > "$log" 2>&1 &
+                  pid=$!
+                  trap 'kill "$pid" 2>/dev/null || true; rm -f "$log"' EXIT
+                  ready=0
+                  for _ in $(seq 1 50); do
+                      if grep -q '"event":"listening"' "$log"; then ready=1; break; fi
+                      sleep 0.2
+                  done
+                  cat "$log"
+                  if (( ready != 1 )); then exit 1; fi
+            - name: Eval aarch64-linux derivations
+              run: |
+                  nix eval --raw .#packages.aarch64-linux.gungame-server.drvPath
+                  nix eval --raw .#packages.aarch64-linux.gungame-frontend.drvPath
+
+    e2e:
+        name: E2E
+        runs-on: ubuntu-latest
+        timeout-minutes: 20
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+            - name: Setup Node 26
+              uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+              with:
+                  node-version: '26'
+                  cache: 'npm'
+            - name: Install dependencies
+              run: npm ci
+            - name: Install Chromium for Playwright
+              run: npx --no-install playwright install --with-deps chromium
+            - name: Run E2E tests
+              run: npm run test:e2e
+            - name: Upload Playwright report on failure
+              if: failure()
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+              with:
+                  name: playwright-report-${{ github.run_id }}
+                  path: |
+                      playwright-report/
+                      test-results/
+                  retention-days: 7
+                  if-no-files-found: ignore

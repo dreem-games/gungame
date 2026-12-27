@@ -1,0 +1,541 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import Matter from 'matter-js';
+
+import { World } from '../../../server/World.ts';
+import {
+    BLAST_PUSH_RADIUS,
+    BOSS_BULLET_DAMAGE,
+    BOSS_BULLET_SPEED,
+    BOSS_ID,
+    BOSS_MAX_HP,
+    BOSS_RADIUS,
+    BOSS_RESPAWN_MIN_DIST,
+    BOSS_RESPAWN_MS,
+    HEALTH_MAX,
+    RESPAWN_DELAY_MS,
+    STEP_MS,
+    STEP_SECONDS,
+    WALL_THICKNESS
+} from '../../../shared/constants.ts';
+import { parseServerMessage } from '../../../shared/validators.ts';
+
+import { bodyInEngine, countBodyInEngine, injectBullet, placePlayer } from './worldTestUtils.ts';
+
+function makeBossWorld(bossCount: 0 | 1 = 1, seed = 11): World {
+    const world = new World({ seed, mapSeed: 42, bossCount });
+    for (const id of world.worldObjects.keys()) world.removeWorldObjectNow(id);
+    world.respawning.clear();
+    world.drainEvents();
+    return world;
+}
+
+function placeBoss(world: World, x: number, y: number, angle = 0): void {
+    const boss = world.boss;
+    assert.ok(boss);
+    if (!boss.inWorld) {
+        Matter.Composite.add(world.engine.world, boss.body);
+        boss.inWorld = true;
+        boss.everSpawned = true;
+    }
+    Matter.Body.setPosition(boss.body, { x, y });
+    Matter.Body.setVelocity(boss.body, { x: 0, y: 0 });
+    boss.body.force.x = 0;
+    boss.body.force.y = 0;
+    Matter.Body.setAngle(boss.body, angle);
+    boss.hp = BOSS_MAX_HP;
+    boss.knockback = { x: 0, y: 0 };
+}
+
+function stepTicks(world: World, count: number, startMs: number): number {
+    let nowMs = startMs;
+    for (let i = 1; i <= count; i++) {
+        nowMs = startMs + i * STEP_MS;
+        world.step(STEP_SECONDS, nowMs);
+    }
+    return nowMs;
+}
+
+test('World босс: по умолчанию выключен в чистом World, при bossCount=1 одно тело и вне players', () => {
+    const plain = makeBossWorld(0);
+    assert.equal(plain.boss, null);
+    stepTicks(plain, 10, 0);
+    assert.equal(plain.buildPlayerStates().length, 0);
+
+    const world = makeBossWorld(1);
+    assert.ok(world.boss);
+    assert.equal(world.boss.inWorld, false, 'до первого тика тело ещё не добавлено');
+    const p = placePlayer(world, 'p1', 3000, 3000);
+    stepTicks(world, 5, 0);
+
+    const boss = world.boss;
+    assert.ok(boss && boss.inWorld && boss.everSpawned);
+    assert.equal(world.players.has(BOSS_ID), false);
+    assert.equal(world.players.size, 1);
+    assert.equal(countBodyInEngine(world, boss.body), 1);
+    assert.equal(boss.body.circleRadius, BOSS_RADIUS);
+    assert.equal(boss.hp, BOSS_MAX_HP);
+
+    const distToPlayer = Math.hypot(boss.body.position.x - 3000, boss.body.position.y - 3000);
+    assert.ok(distToPlayer >= BOSS_RESPAWN_MIN_DIST, `первый спавн далеко от игрока: ${distToPlayer}`);
+    assert.ok(boss.body.position.x >= WALL_THICKNESS + BOSS_RADIUS - 1);
+
+    const states = world.buildPlayerStates();
+    assert.equal(states.length, 2);
+    const bs = states.find((s) => s.id === BOSS_ID);
+    assert.ok(bs);
+    assert.equal(bs.hp, 100);
+    assert.equal(bs.isDead, false);
+    assert.equal(bs.teleportSeq, boss.teleportSeq);
+    assert.ok(p.hp >= 0);
+});
+
+test('World босс: бесконечный боезапас без перезарядки, чередование стволов и убийство 4 попаданиями', () => {
+    assert.ok(4 * BOSS_BULLET_DAMAGE >= HEALTH_MAX && 3 * BOSS_BULLET_DAMAGE < HEALTH_MAX);
+
+    const world = makeBossWorld(1);
+    const player = placePlayer(world, 'p1', 3000, 3000);
+    world.step(STEP_SECONDS, STEP_MS);
+    placeBoss(world, 2300, 3000, 0);
+    Matter.Body.setPosition(player.body, { x: 3000, y: 3000 });
+
+    const localLats: number[] = [];
+    let nowMs = STEP_MS;
+    let deathAtMs = -1;
+    let firstShotAtMs = -1;
+    let lastShotMs = -1;
+    let maxShotGapMs = 0;
+    let shotsInSixSec = 0;
+
+    for (let i = 1; i <= 360; i++) {
+        nowMs += STEP_MS;
+        // Первые 6 с поддерживаем игрока живым, проверяя отсутствие магазина и долгой перезарядки.
+        if (player.isDead) {
+            player.isDead = false;
+            player.inWorld = true;
+            Matter.Composite.add(world.engine.world, player.body);
+        }
+        player.hp = 100;
+        player.input.trigger = false;
+        world.step(STEP_SECONDS, nowMs);
+
+        for (const ev of world.drainEvents()) {
+            if (ev.type !== 'playerShot' || ev.playerId !== BOSS_ID) continue;
+            if (lastShotMs >= 0) maxShotGapMs = Math.max(maxShotGapMs, nowMs - lastShotMs);
+            lastShotMs = nowMs;
+            shotsInSixSec += 1;
+            const boss = world.boss;
+            assert.ok(boss);
+            const ang = boss.body.angle;
+            localLats.push(
+                -(ev.x - boss.body.position.x) * Math.sin(ang) + (ev.y - boss.body.position.y) * Math.cos(ang)
+            );
+        }
+    }
+    assert.ok(shotsInSixSec > 40, `за 6 с без перезарядки много выстрелов: ${shotsInSixSec}`);
+    assert.ok(maxShotGapMs < 1000, `максимальный интервал ${maxShotGapMs} мс — без 2700 мс перезарядки`);
+    assert.ok(localLats.length >= 4);
+    for (let i = 1; i < Math.min(localLats.length, 30); i++) {
+        assert.notEqual(
+            Math.sign(localLats[i]),
+            Math.sign(localLats[i - 1]),
+            'стрельба чередует верхний и нижний стволы'
+        );
+    }
+
+    // Чистый бой без подкрутки HP: смерть за 4 попадания быстро после начала очереди.
+    const lethalWorld = makeBossWorld(1, 17);
+    const lp = placePlayer(lethalWorld, 'lp', 3000, 3000);
+    lethalWorld.step(STEP_SECONDS, STEP_MS);
+    placeBoss(lethalWorld, 2300, 3000, 0);
+    Matter.Body.setPosition(lp.body, { x: 3000, y: 3000 });
+    let lNow = STEP_MS;
+    for (let i = 1; i <= 180 && !lp.isDead; i++) {
+        lNow += STEP_MS;
+        lethalWorld.step(STEP_SECONDS, lNow);
+        for (const ev of lethalWorld.drainEvents()) {
+            if (ev.type === 'playerShot' && ev.playerId === BOSS_ID && firstShotAtMs < 0) firstShotAtMs = lNow;
+        }
+        if (lp.isDead) deathAtMs = lNow;
+    }
+    assert.ok(firstShotAtMs > 0, 'босс начал стрелять по видимому игроку');
+    assert.ok(
+        deathAtMs > 0 && deathAtMs - firstShotAtMs <= 2000,
+        `убил игрока за ${deathAtMs - firstShotAtMs} мс от первого выстрела`
+    );
+    assert.equal(lp.hp, 0);
+
+    // Ровно 4 попадания: 3 попадания оставляют 22 HP, 4-е убивает.
+    const world2 = makeBossWorld(1);
+    const target = placePlayer(world2, 'victim', 3000, 3000);
+    placeBoss(world2, 1800, 4500, 0); // дальше BOSS_FIRE_RANGE — сам босс не стреляет по жертве
+    for (let hit = 1; hit <= 4; hit++) {
+        injectBullet(world2, {
+            x: 2930,
+            y: 3000,
+            dirX: 1,
+            dirY: 0,
+            speedPxPerSec: BOSS_BULLET_SPEED,
+            damage: BOSS_BULLET_DAMAGE,
+            ownerId: BOSS_ID
+        });
+        const boss = world2.boss;
+        assert.ok(boss);
+        Matter.Body.setPosition(boss.body, { x: 1800, y: 4500 });
+        world2.step(STEP_SECONDS, hit * STEP_MS * 2);
+        if (hit < 4) {
+            assert.equal(target.hp, HEALTH_MAX - hit * BOSS_BULLET_DAMAGE);
+            assert.equal(target.isDead, false);
+        }
+    }
+    assert.equal(target.hp, 0);
+    assert.equal(target.isDead, true);
+
+    // Человеческий респавн работает штатно.
+    world2.queueRespawn(target);
+    world2.step(STEP_SECONDS, 4 * STEP_MS * 2 + RESPAWN_DELAY_MS + STEP_MS);
+    assert.equal(target.isDead, false);
+    assert.equal(target.hp, 100);
+});
+
+test('World босс: пули игроков ранят босса, свои пули нет, укрытия и отсутствие регенерации', () => {
+    const world = makeBossWorld(1);
+    placePlayer(world, 'shooter', 1000, 1000); // далеко — босс охотится, но позицию босса держим вручную
+    stepTicks(world, 2, 0);
+    const boss = world.boss;
+    assert.ok(boss);
+    placeBoss(world, 3000, 3000, 0);
+
+    const pin = (x: number, y: number) => () => {
+        Matter.Body.setPosition(boss.body, { x, y });
+        boss.knockback.x = 0;
+        boss.knockback.y = 0;
+    };
+    const keepAt = pin(3000, 3000);
+
+    // 1) Пуля игрока попадает в босса (55 урона винтовки).
+    let t = 1000;
+    const hpBefore = boss.hp;
+    injectBullet(world, {
+        x: 2700,
+        y: 3000,
+        dirX: 1,
+        dirY: 0,
+        speedPxPerSec: 3600,
+        damage: 55,
+        ownerId: 'shooter',
+        piercing: true
+    });
+    for (let k = 0; k < 20 && boss.hp === hpBefore; k++) {
+        keepAt();
+        t += STEP_MS;
+        world.step(STEP_SECONDS, t);
+    }
+    assert.equal(boss.hp, hpBefore - 55);
+    const normalized = world.buildPlayerStates().find((s) => s.id === BOSS_ID);
+    assert.ok(normalized);
+    assert.equal(normalized.hp, Math.ceil(((hpBefore - 55) * 100) / BOSS_MAX_HP));
+
+    // 2) Своя пуля босса не ранит его самого.
+    const ownHp = boss.hp;
+    for (let k = 0; k < 10; k++) {
+        injectBullet(world, { x: 2920, y: 3000, dirX: 1, dirY: 0, speedPxPerSec: 3600, damage: 50, ownerId: BOSS_ID });
+        keepAt();
+        t += STEP_MS;
+        world.step(STEP_SECONDS, t);
+    }
+    assert.equal(boss.hp, ownHp);
+
+    // 3) Новое попадание игрока ранит снова, затем 10 с без целей рядом — HP не растёт.
+    injectBullet(world, { x: 2920, y: 3000, dirX: 1, dirY: 0, speedPxPerSec: 3600, damage: 50, ownerId: 'shooter' });
+    for (let k = 0; k < 10 && boss.hp === ownHp; k++) {
+        keepAt();
+        t += STEP_MS;
+        world.step(STEP_SECONDS, t);
+    }
+    assert.equal(boss.hp, ownHp - 50);
+    const afterHits = boss.hp;
+    // Убираем стрелка из мира — босс в idle не двигается и не получает реген.
+    world.setConnected(world.players.get('shooter')!, false);
+    for (let i = 1; i <= 600; i++) {
+        keepAt();
+        world.step(STEP_SECONDS, t + i * STEP_MS);
+    }
+    assert.equal(boss.hp, afterHits, 'у босса нет пассивной регенерации HP');
+
+    // 4) Бункер между стрелком и боссом останавливает пулю.
+    world.spawnObject('bunker', 2880, 3000);
+    const hpBeforeCover = boss.hp;
+    injectBullet(world, { x: 2780, y: 3000, dirX: 1, dirY: 0, speedPxPerSec: 3600, damage: 55, ownerId: 'shooter' });
+    for (let k = 0; k < 10; k++) {
+        keepAt();
+        world.step(STEP_SECONDS, 20_000 + k * STEP_MS);
+    }
+    assert.equal(boss.hp, hpBeforeCover);
+
+    // 5) Боссовая пуля (не piercing) останавливается о thinWall и наносит ему урон.
+    const clean = makeBossWorld(1);
+    const tw = clean.spawnObject('thinWall', 3200, 3000);
+    placeBoss(clean, 3000, 3000, 0);
+    const thp = tw.health;
+    injectBullet(clean, {
+        x: 3150,
+        y: 3000,
+        dirX: 1,
+        dirY: 0,
+        speedPxPerSec: BOSS_BULLET_SPEED,
+        damage: BOSS_BULLET_DAMAGE,
+        ownerId: BOSS_ID
+    });
+    stepTicks(clean, 3, 50_000);
+    assert.ok(tw.health < thp || !clean.worldObjects.has(tw.id), 'деревянная стена получила урон от пули босса');
+});
+
+test('World босс: переключение цели при попадании пули другого игрока через stepBullets', () => {
+    const world = makeBossWorld(1);
+    placePlayer(world, 'eastTarget', 3600, 3000);
+    placePlayer(world, 'southAttacker', 3000, 3900);
+    placePlayer(world, 'southNear', 3000, 3450);
+    stepTicks(world, 1, 0);
+    const boss = world.boss;
+    assert.ok(boss);
+    placeBoss(world, 3000, 3000, 0);
+    boss.ai.targetId = 'eastTarget';
+    boss.ai.retargetReadyAtMs = 0;
+
+    injectBullet(world, {
+        x: 3000,
+        y: 3250,
+        dirX: 0,
+        dirY: -1,
+        speedPxPerSec: 2400,
+        damage: 55,
+        ownerId: 'southAttacker'
+    });
+    let t = 0;
+    for (let k = 0; k < 10 && boss.ai.targetId !== 'southNear'; k++) {
+        Matter.Body.setPosition(boss.body, { x: 3000, y: 3000 });
+        t += STEP_MS;
+        world.step(STEP_SECONDS, t);
+    }
+
+    assert.equal(boss.ai.targetId, 'southNear', 'переключился на ближайшего игрока со стороны прилёта пули');
+});
+
+test('World босс: смерть от реальной пули — ровно 1 взрыв, урон/отброс, копоть, удаление тела и респавн вдали', () => {
+    const world = makeBossWorld(1);
+    const shooter = placePlayer(world, 'shooter', 2650, 3000);
+    stepTicks(world, 2, 0);
+    const boss = world.boss;
+    assert.ok(boss);
+    placeBoss(world, 3000, 3000, 0);
+    const bunker = world.spawnObject('bunker', 3000 + 180, 3000);
+    boss.hp = 30;
+    world.drainEvents();
+
+    injectBullet(world, {
+        x: 2850,
+        y: 3000,
+        dirX: 1,
+        dirY: 0,
+        speedPxPerSec: 3600,
+        damage: 55,
+        ownerId: shooter.id
+    });
+    let now = 1000;
+    for (let k = 0; k < 10 && boss.inWorld; k++) {
+        Matter.Body.setPosition(boss.body, { x: 3000, y: 3000 });
+        now += STEP_MS;
+        world.step(STEP_SECONDS, now);
+    }
+
+    assert.equal(boss.inWorld, false);
+    assert.equal(boss.hp, 0);
+    assert.equal(bodyInEngine(world, boss.body), false);
+    assert.equal(
+        world.buildPlayerStates().some((s) => s.id === BOSS_ID),
+        false
+    );
+
+    const allEv = world.drainEvents();
+    assert.equal(allEv.filter((e) => e.type === 'explosion' && e.id === BOSS_ID).length, 1, 'ровно один взрыв босса');
+    assert.equal(world.scorches.size, 1);
+    assert.ok(world.scorches.has('scorch-boss-1'));
+    assert.ok(bunker.inWorld && world.worldObjects.has(bunker.id), 'бункер неуязвим для взрыва босса');
+
+    // Чистый замер урона/отброса ближнего и неуязвимости дальнего при взрыве босса.
+    const worldB = makeBossWorld(1, 21);
+    const pNear = placePlayer(worldB, 'pNear', 3300, 3000);
+    const pFar = placePlayer(worldB, 'pFar', 3000 + BLAST_PUSH_RADIUS + 400, 3000);
+    worldB.step(STEP_SECONDS, STEP_MS);
+    placeBoss(worldB, 3000, 3000, 0);
+    worldB.projectiles.clear();
+    worldB.drainEvents();
+    const hpNearBefore = pNear.hp;
+    worldB.damageBoss(BOSS_MAX_HP + 10, 2000);
+
+    const deathEvents = worldB.drainEvents();
+    assert.equal(deathEvents.filter((e) => e.type === 'explosion' && e.id === BOSS_ID).length, 1);
+    assert.ok(pNear.hp < hpNearBefore, 'ближний игрок получил взрывной урон при смерти босса');
+    assert.ok(Math.hypot(pNear.knockback.x, pNear.knockback.y) > 100, 'ближний игрок получил отброс');
+    assert.equal(pFar.hp, 100, 'дальний игрок за пределами радиуса не получил урона');
+
+    // Повторный урон мёртвому боссу — строгий no-op без второго взрыва.
+    const scorchCountAfterFirst = worldB.scorches.size;
+    worldB.drainEvents();
+    worldB.damageBoss(500, 2001);
+    assert.equal(worldB.drainEvents().length, 0);
+    assert.equal(worldB.scorches.size, scorchCountAfterFirst);
+
+    // Респавн не раньше BOSS_RESPAWN_MS и вдали от живых игроков, с полным HP и новым teleportSeq.
+    const seqBefore = boss.teleportSeq;
+    const bAfterShort = worldB.boss;
+    assert.ok(bAfterShort);
+    stepTicks(worldB, Math.floor((BOSS_RESPAWN_MS - 400) / STEP_MS), 2001);
+    assert.equal(bAfterShort.inWorld, false, 'до истечения BOSS_RESPAWN_MS респавна нет');
+
+    let respawnMs = 2001 + Math.floor((BOSS_RESPAWN_MS - 400) / STEP_MS) * STEP_MS;
+    for (let i = 0; i < 120 && !bAfterShort.inWorld; i++) {
+        Matter.Body.setPosition(pNear.body, { x: 3300, y: 3000 });
+        Matter.Body.setPosition(pFar.body, { x: 3000 + BLAST_PUSH_RADIUS + 400, y: 3000 });
+        pNear.hp = 100;
+        pFar.hp = 100;
+        respawnMs += STEP_MS;
+        worldB.step(STEP_SECONDS, respawnMs);
+    }
+    assert.equal(bAfterShort.inWorld, true, 'после задержки босс возродился');
+    assert.equal(bAfterShort.hp, BOSS_MAX_HP);
+    assert.ok(bAfterShort.teleportSeq > seqBefore, 'teleportSeq вырос — клиент сделает snap');
+    assert.equal(countBodyInEngine(worldB, bAfterShort.body), 1, 'тело ровно одно в Composite');
+    for (const st of [pNear, pFar]) {
+        assert.ok(st.inWorld);
+        const d = Math.hypot(
+            bAfterShort.body.position.x - st.body.position.x,
+            bAfterShort.body.position.y - st.body.position.y
+        );
+        assert.ok(d >= BOSS_RESPAWN_MIN_DIST - 1, `респавн далеко от игрока ${st.id}: ${d}`);
+    }
+
+    // Вторая смерть даёт НОВЫЙ scorch id — старое подгоревшее пятно не телепортируется.
+    const firstScorch = [...worldB.scorches.values()][0];
+    const firstScorchPos = { x: firstScorch.x, y: firstScorch.y };
+    worldB.damageBoss(BOSS_MAX_HP + 10, respawnMs + 10);
+    assert.equal(worldB.scorches.size, 2, 'два разных следа от двух смертей босса');
+    assert.deepEqual(
+        { x: worldB.scorches.get(firstScorch.id)?.x, y: worldB.scorches.get(firstScorch.id)?.y },
+        firstScorchPos
+    );
+});
+
+test('World босс: взрывы бочек ранят и отбрасывают босса, а взрыв босса вызывает цепной взрыв бочек', () => {
+    const world = makeBossWorld(1);
+    stepTicks(world, 1, 0);
+    placeBoss(world, 3000, 3000, 0);
+    const boss = world.boss;
+    assert.ok(boss);
+
+    const barrel = world.spawnObject('barrel', 3000 + 80, 3000);
+    const hpBefore = boss.hp;
+    world.queueExplosion(barrel.id, world.lastNowMs + 1);
+    world.step(STEP_SECONDS, world.lastNowMs + 10);
+    assert.ok(boss.hp < hpBefore, `взрыв бочки ранит босса: было ${hpBefore}, стало ${boss.hp}`);
+    assert.ok(Math.hypot(boss.knockback.x, boss.knockback.y) > 0, 'взрыв бочки отбрасывает босса');
+
+    const clean = makeBossWorld(1, 33);
+    clean.step(STEP_SECONDS, STEP_MS);
+    placeBoss(clean, 4000, 4000, 0);
+    const chainBarrel = clean.spawnObject('barrel', 4000 + 120, 4000);
+    clean.drainEvents();
+    const b = clean.boss;
+    assert.ok(b);
+    clean.damageBoss(b.hp + 1, 100);
+    assert.equal(chainBarrel.inWorld, true, 'соседняя бочка ещё не взорвалась мгновенно — ждёт очередь цепи');
+    stepTicks(clean, 10, 100);
+    assert.equal(clean.worldObjects.has(chainBarrel.id), false, 'соседняя бочка взорвалась в цепочке от босса');
+});
+
+test('World босс (реальная карта mapSeed=42, настоящая физика): стоящий игрок убит во всех ранее зацикленных точках', () => {
+    const spots: ReadonlyArray<readonly [number, number, number]> = [
+        [1900, 4900, 12345],
+        [2500, 1900, 12345],
+        [3100, 2500, 12345],
+        [3072, 1000, 77],
+        [5664, 2451, 7]
+    ];
+    for (const [px, py, seed] of spots) {
+        const world = new World({ seed, mapSeed: 42, bossCount: 1 });
+        const player = placePlayer(world, 'p1', px, py);
+        let nowMs = 0;
+        let killMs = -1;
+        const maxMs = 75_000;
+        for (let i = 1; i <= Math.ceil(maxMs / STEP_MS); i++) {
+            nowMs += STEP_MS;
+            if (seed === 77) Matter.Body.setPosition(player.body, { x: px, y: py });
+            world.step(STEP_SECONDS, nowMs);
+            world.drainEvents();
+            if (player.isDead) {
+                killMs = nowMs;
+                break;
+            }
+        }
+        assert.ok(
+            killMs > 0 && killMs <= 60_000,
+            `игрок (${px}, ${py}) seed ${seed} убит за ${killMs} мс вместо лайвлока`
+        );
+        assert.equal(player.hp, 0);
+        assert.equal(world.boss?.inWorld, true, 'босс жив после убийства');
+    }
+});
+
+test('Валидатор v3 принимает босса в players, его выстрелы и взрыв с id босса', () => {
+    const msg = {
+        v: 3,
+        type: 'snapshot',
+        baseline: true,
+        tick: 10,
+        serverTimeMs: 166,
+        self: {
+            id: 'p1',
+            x: 3000,
+            y: 3000,
+            vx: 0,
+            vy: 0,
+            rotation: 0,
+            hp: 74,
+            isDead: false,
+            teleportSeq: 0,
+            stamina: 100,
+            weaponId: 'rifle',
+            ammo: 5,
+            reloadRemainingMs: 0,
+            switchRemainingMs: 0,
+            respawnRemainingMs: 0,
+            grenadeAmmo: 2
+        },
+        players: [
+            {
+                id: BOSS_ID,
+                x: 3500,
+                y: 3000,
+                vx: 120,
+                vy: 0,
+                rotation: 0.5,
+                hp: 88,
+                isDead: false,
+                teleportSeq: 1
+            }
+        ],
+        objects: [],
+        removedPlayers: [],
+        removedObjects: [],
+        events: [
+            { type: 'playerShot', playerId: BOSS_ID, weaponId: 'assaultRifle', x: 3650, y: 2920, angle: 0.4 },
+            { type: 'explosion', id: BOSS_ID, kind: 'barrel', x: 3500, y: 3000, radius: 500 }
+        ]
+    };
+    const parsed = parseServerMessage(msg);
+    assert.ok(parsed && parsed.type === 'snapshot');
+    assert.equal(parsed.players[0].id, BOSS_ID);
+    assert.equal(parsed.events.length, 2);
+});
