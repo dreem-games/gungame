@@ -721,3 +721,106 @@ test('createCacheRefreshingReload: fetch HTML перед reload, идемпот�
     await s3.advance(10_000);
     assert.equal(reloads3, 1);
 });
+
+test('stop() во время in-flight fetch не даёт позднему ответу перезагрузить страницу и не планирует новые fetch', async () => {
+    const scheduler = new FakeScheduler();
+    const deferred = Promise.withResolvers<string | null>();
+    let fetchCalls = 0;
+    let reloads = 0;
+    const r = new AutoReloader({
+        currentBuild: 'build-a',
+        fetchBuild: () => {
+            fetchCalls += 1;
+            return deferred.promise;
+        },
+        reload: () => {
+            reloads += 1;
+        },
+        storage: createMemoryStorage(),
+        now: () => scheduler.nowMs,
+        setTimeoutFn: scheduler.setTimeoutFn,
+        clearTimeoutFn: scheduler.clearTimeoutFn,
+        setIntervalFn: scheduler.setIntervalFn,
+        clearIntervalFn: scheduler.clearIntervalFn
+    });
+    try {
+        r.start();
+        await scheduler.advance(AUTO_RELOAD_INITIAL_CHECK_MS);
+        assert.equal(fetchCalls, 1, 'плановый таймер запустил первый fetch');
+        assert.ok(scheduler.activeCount > 0);
+
+        r.stop();
+        assert.equal(scheduler.activeCount, 0, 'stop снял все таймеры');
+
+        deferred.resolve('build-b');
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+        assert.equal(reloads, 0, 'после stop() завершившийся fetch не перезагружает страницу');
+
+        await scheduler.advance(600_000);
+        assert.equal(fetchCalls, 1, 'после stop() новые fetch не планируются');
+        assert.equal(reloads, 0);
+    } finally {
+        r.stop();
+    }
+});
+
+test('stop(); start() во время старого fetch: новый fetch не блокируется, старый не зовёт reload и не сбрасывает чужой inFlight', async () => {
+    const scheduler = new FakeScheduler();
+    const deferreds = [Promise.withResolvers<string | null>(), Promise.withResolvers<string | null>()];
+    let fetchCalls = 0;
+    let reloads = 0;
+    const r = new AutoReloader({
+        currentBuild: 'build-a',
+        fetchBuild: () => {
+            const idx = fetchCalls++;
+            return deferreds[idx]?.promise ?? Promise.resolve('build-a');
+        },
+        reload: () => {
+            reloads += 1;
+        },
+        storage: createMemoryStorage(),
+        now: () => scheduler.nowMs,
+        setTimeoutFn: scheduler.setTimeoutFn,
+        clearTimeoutFn: scheduler.clearTimeoutFn,
+        setIntervalFn: scheduler.setIntervalFn,
+        clearIntervalFn: scheduler.clearIntervalFn
+    });
+    try {
+        r.start();
+        const p1 = r.checkVersionNow(true);
+        assert.equal(fetchCalls, 1);
+
+        r.stop();
+        r.start();
+
+        // Новый внешний вызов стартует новый fetch, хотя старый ещё летит.
+        const p2 = r.checkVersionNow(true);
+        assert.equal(fetchCalls, 2, 'после stop(); start() новый fetch не блокируется старым');
+
+        assert.equal(await r.checkVersionNow(true), false);
+        assert.equal(fetchCalls, 2, 'параллельный вызов в новом запуске не пускает третий fetch');
+
+        // Старый fetch завершается новым build — reload НЕ вызывается и токен нового fetch НЕ сбрасывается.
+        deferreds[0].resolve('build-b');
+        assert.equal(await p1, false);
+        assert.equal(reloads, 0, 'старый fetch из прошлого запуска не перезагружает страницу');
+
+        assert.equal(await r.checkVersionNow(true), false);
+        assert.equal(
+            fetchCalls,
+            2,
+            'пока летит новый fetch, параллельный вызов после финала старого не пускает третий fetch'
+        );
+        scheduler.advanceClock(AUTO_RELOAD_MIN_FETCH_GAP_MS);
+        assert.equal(await r.checkVersionNow(false), false);
+        assert.equal(fetchCalls, 2);
+
+        deferreds[1].resolve('build-b');
+        assert.equal(await p2, true);
+        assert.equal(reloads, 1, 'новый fetch перезагружает ровно один раз');
+    } finally {
+        r.stop();
+    }
+});

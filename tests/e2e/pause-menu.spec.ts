@@ -447,3 +447,139 @@ test('5. Под открытым меню отпускание уже заряж
 
     expectNoErrors(errors);
 });
+
+interface MenuObjectBounds {
+    visible: boolean;
+    left: number;
+    top: number;
+    right: number;
+    bottom: number;
+    width: number;
+    height: number;
+}
+
+type MenuBoundsSet = {
+    bg: MenuObjectBounds;
+    title: MenuObjectBounds;
+    body: MenuObjectBounds;
+    footer: MenuObjectBounds;
+};
+
+async function readMenuBounds(page: Page): Promise<MenuBoundsSet | null> {
+    return page.evaluate(() => {
+        const game = window.__GAME__;
+        if (!game) return null;
+        const ui = game.scene.getScene('UIScene') as UIScene | null;
+        if (!ui) return null;
+        const read = (name: string): MenuObjectBounds | null => {
+            const obj = ui.children.getByName(name) as unknown as {
+                visible: boolean;
+                getBounds(): MenuObjectBounds;
+            } | null;
+            if (!obj) return null;
+            const b = obj.getBounds();
+            return {
+                visible: obj.visible,
+                left: b.left,
+                top: b.top,
+                right: b.right,
+                bottom: b.bottom,
+                width: b.width,
+                height: b.height
+            };
+        };
+        const bg = read('pauseMenuBg');
+        const title = read('pauseMenuTitle');
+        const body = read('pauseMenuBody');
+        const footer = read('pauseMenuFooter');
+        if (!bg || !title || !body || !footer) return null;
+        return { bg, title, body, footer };
+    });
+}
+
+function expectPauseMenuGeometry(m: MenuBoundsSet, vw: number, vh: number): void {
+    for (const [name, b] of Object.entries(m)) {
+        expect(b.visible, `${name}.visible === true`).toBe(true);
+        expect(b.width, `${name} width > 0`).toBeGreaterThan(0);
+        expect(b.height, `${name} height > 0`).toBeGreaterThan(0);
+    }
+    expect(m.footer.top - m.body.bottom, 'низ body выше верха footer с зазором ≥ 4 px').toBeGreaterThanOrEqual(4);
+    expect(m.title.top, 'верх title внутри bg').toBeGreaterThanOrEqual(m.bg.top - 1);
+    expect(m.footer.bottom, 'низ footer внутри bg (допуск 2 px)').toBeLessThanOrEqual(m.bg.bottom + 2);
+    expect(m.body.left, 'левый край body внутри bg').toBeGreaterThanOrEqual(m.bg.left - 1);
+    expect(m.body.right, 'правый край body внутри bg').toBeLessThanOrEqual(m.bg.right + 1);
+    expect(m.bg.left, 'bg.left >= 0').toBeGreaterThanOrEqual(0);
+    expect(m.bg.right, `bg.right <= ${vw}`).toBeLessThanOrEqual(vw);
+    expect(m.bg.top, 'bg.top >= 0').toBeGreaterThanOrEqual(0);
+    expect(m.bg.bottom, `bg.bottom <= ${vh}`).toBeLessThanOrEqual(vh);
+}
+
+test('6. Справка «Управление» на 480×640 не перекрывает footer и не вылезает за фон/окно, а resize перестраивает меню', async ({
+    page,
+    errors
+}) => {
+    test.setTimeout(60_000);
+    await page.setViewportSize({ width: 480, height: 640 });
+    await openAndWaitReady(page);
+
+    await tapKey(page, 'Escape');
+    await expectMenuOpen(page);
+    await tapKey(page, 'ArrowDown');
+    await tapKey(page, 'Enter');
+    await expect.poll(async () => (await readMenuUi(page))?.title ?? '').toBe('Управление');
+
+    await expect
+        .poll(
+            async () => {
+                const m = await readMenuBounds(page);
+                if (!m) return false;
+                return (
+                    m.footer.top - m.body.bottom >= 4 &&
+                    m.footer.bottom <= m.bg.bottom + 2 &&
+                    m.title.top >= m.bg.top - 1
+                );
+            },
+            { message: 'На 480×640 body, footer и title уложены внутри фона меню без наложения' }
+        )
+        .toBe(true);
+
+    const narrow = await readMenuBounds(page);
+    expect(narrow).not.toBeNull();
+    if (!narrow) throw new Error('pauseMenu объекты не найдены на 480×640');
+    expectPauseMenuGeometry(narrow, 480, 640);
+
+    // Меню остаётся открытым: перерисовка на resize должна перецентрировать фон в (512, 384) и переложить текст.
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await expect
+        .poll(
+            async () => {
+                const m = await readMenuBounds(page);
+                if (!m) return false;
+                return (
+                    Math.abs((m.bg.left + m.bg.right) / 2 - 512) < 2 &&
+                    Math.abs((m.bg.top + m.bg.bottom) / 2 - 384) < 2 &&
+                    m.footer.top - m.body.bottom >= 4 &&
+                    m.footer.bottom <= m.bg.bottom + 2 &&
+                    m.title.top >= m.bg.top - 1
+                );
+            },
+            { timeout: 5000, message: 'После resize фон меню центрируется в (512, 384), а тексты не накладываются' }
+        )
+        .toBe(true);
+
+    const wide = await readMenuBounds(page);
+    expect(wide).not.toBeNull();
+    if (!wide) throw new Error('pauseMenu объекты не найдены на 1024×768');
+    expect(Math.abs((wide.bg.left + wide.bg.right) / 2 - 512)).toBeLessThan(2);
+    expect(Math.abs((wide.bg.top + wide.bg.bottom) / 2 - 384)).toBeLessThan(2);
+    expectPauseMenuGeometry(wide, 1024, 768);
+
+    // Esc на странице справки возвращает в корень (меню открыто), повторный Esc закрывает меню.
+    await tapKey(page, 'Escape');
+    await expect.poll(async () => (await readMenuUi(page))?.title ?? '').toBe(MENU_TITLE);
+    expect((await readMenuUi(page))?.bgVisible).toBe(true);
+    await tapKey(page, 'Escape');
+    await expect.poll(async () => (await readMenuUi(page))?.bgVisible ?? true).toBe(false);
+
+    expectNoErrors(errors);
+});

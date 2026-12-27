@@ -5,14 +5,18 @@ import test from 'node:test';
 import type Phaser from 'phaser';
 
 import type { InputPayload, ObjectState, SelfState } from '../../../shared/protocol.ts';
+import { createMemoryStorage } from '../../../shared/sessionEnv.ts';
 import type { HudActionPayload, HudMenuPayload, UiOverlayPayload } from '../../../src/core/events.ts';
 import type { PadButtonLike, PadLike } from '../../../src/core/InputManager.ts';
+import type { WebSocketLike } from '../../../src/core/NetworkManager.ts';
 
 import { loadSrcModule } from './srcModuleLoader.ts';
 
 const { InputManager } =
     await loadSrcModule<typeof import('../../../src/core/InputManager.ts')>('src/core/InputManager.ts');
 const { GameScene } = await loadSrcModule<typeof import('../../../src/scenes/GameScene.ts')>('src/scenes/GameScene.ts');
+const { NetworkManager } =
+    await loadSrcModule<typeof import('../../../src/core/NetworkManager.ts')>('src/core/NetworkManager.ts');
 const { onHudMenu, onHudAction, onUiOverlay } =
     await loadSrcModule<typeof import('../../../src/core/events.ts')>('src/core/events.ts');
 
@@ -575,4 +579,198 @@ test('GameScene меню: геймпад Start (9) открывает меню, 
         !h.sounds.some((s) => s === 'dash_1' || s === 'dash_2'),
         'звук дэша не играет при закрытии меню кнопкой B'
     );
+});
+
+class MenuFakeSocket implements WebSocketLike {
+    readyState = 0;
+    onopen: ((ev?: unknown) => void) | null = null;
+    onmessage: ((ev: { data: unknown }) => void) | null = null;
+    onclose: ((ev: { code: number; reason?: string }) => void) | null = null;
+    onerror: ((ev?: unknown) => void) | null = null;
+    readonly sent: string[] = [];
+
+    open(): void {
+        this.readyState = 1;
+        this.onopen?.({});
+    }
+
+    send(data: string): void {
+        this.sent.push(data);
+    }
+
+    close(code = 1000): void {
+        if (this.readyState === 3) return;
+        this.readyState = 3;
+        this.onclose?.({ code });
+    }
+
+    serverClose(code: number): void {
+        this.readyState = 3;
+        this.onclose?.({ code });
+    }
+
+    receive(payload: unknown): void {
+        this.onmessage?.({ data: JSON.stringify(payload) });
+    }
+}
+
+function makeRealNetworkMenuHarness() {
+    const h = makeGameHarness();
+    const sockets: MenuFakeSocket[] = [];
+    const timers = new Map<number, { dueMs: number; cb: () => void }>();
+    let nextTimerId = 1;
+    let nowMs = 10_000;
+    let closeCalls = 0;
+    const retryResults: boolean[] = [];
+
+    const nm = new NetworkManager({
+        url: 'ws://127.0.0.1/ws',
+        wsFactory: () => {
+            const s = new MenuFakeSocket();
+            sockets.push(s);
+            return s;
+        },
+        storage: createMemoryStorage(),
+        now: () => nowMs,
+        setTimer: (cb, ms) => {
+            const id = nextTimerId++;
+            timers.set(id, { dueMs: nowMs + ms, cb });
+            return id;
+        },
+        clearTimer: (handle) => {
+            if (typeof handle === 'number') timers.delete(handle);
+        }
+    });
+    const origClose = nm.closeSocketForReload.bind(nm);
+    const origRetry = nm.retryNow.bind(nm);
+    nm.closeSocketForReload = (): void => {
+        closeCalls += 1;
+        origClose();
+    };
+    nm.retryNow = (): boolean => {
+        const res = origRetry();
+        retryResults.push(res);
+        return res;
+    };
+
+    Object.assign(h.scene as unknown as Record<string, unknown>, { network: nm });
+    nm.onStateChange = () => (h.scene as unknown as { pushOverlay(): void }).pushOverlay();
+
+    const handshake = (): void => {
+        sockets.at(-1)?.open();
+        sockets.at(-1)?.receive({ v: 3, type: 'welcome', id: 'p1', sessionToken: 'tok-1' });
+    };
+    const chooseDisconnect = (): void => {
+        h.tapKey('ESC');
+        h.tapKey('DOWN');
+        h.tapKey('DOWN');
+        h.tapKey('ENTER');
+    };
+
+    return {
+        h,
+        nm,
+        sockets,
+        timers,
+        handshake,
+        chooseDisconnect,
+        closeCalls: () => closeCalls,
+        retryResults,
+        advanceTimers(ms: number) {
+            nowMs += ms;
+            for (const [id, t] of timers) {
+                if (t.dueMs <= nowMs) {
+                    timers.delete(id);
+                    t.cb();
+                }
+            }
+        }
+    };
+}
+
+for (const terminal of [
+    {
+        code: 4001,
+        state: 'replaced',
+        text: 'Сессия открыта в другом подключении — обновите страницу (F5), чтобы вернуться'
+    },
+    {
+        code: 4002,
+        state: 'version-mismatch',
+        text: 'Версия игры обновилась — обновите страницу (F5)'
+    }
+] as const) {
+    test(`GameScene меню: «Отключиться» из терминального ${terminal.state} (${terminal.code}) не снимает запрет retryNow и сохраняет оверлей F5`, () => {
+        const r = makeRealNetworkMenuHarness();
+        try {
+            r.handshake();
+            assert.equal(r.nm.isReady(), true);
+            r.sockets[0].serverClose(terminal.code);
+            assert.equal(r.nm.connectionState, terminal.state, 'предусловие: сервер закрыл сокет терминальным кодом');
+            assert.equal(r.h.overlays.at(-1)?.text, terminal.text);
+
+            r.chooseDisconnect();
+            assert.equal(r.h.isMenuOpen(), false, 'меню закрылось после Отключиться');
+            assert.equal(r.h.menus.at(-1)?.visible, false);
+            assert.equal(r.closeCalls(), 0, 'closeSocketForReload в терминальном состоянии не вызывался');
+            assert.equal(
+                r.nm.connectionState,
+                terminal.state,
+                'терминальный connectionState не подменён на reconnecting'
+            );
+            assert.equal(
+                (r.h.scene as unknown as { manualDisconnect: boolean }).manualDisconnect,
+                false,
+                'manualDisconnect не выставился'
+            );
+
+            (r.h.scene as unknown as { pushOverlay(): void }).pushOverlay();
+            assert.deepEqual(
+                r.h.overlays.at(-1),
+                { text: terminal.text, visible: true },
+                'оверлей остался терминальным F5'
+            );
+            assert.ok(!r.h.overlays.at(-1)?.text.includes('Вы отключились'), 'нет текста ручного отключения');
+            assert.equal(r.sockets.length, 1, 'новых сокетов после Отключиться не создано');
+
+            // Enter после закрытия меню: retryNow() вызывается, но сам возвращает false из терминального state и не открывает сокет.
+            r.h.tapKey('ENTER');
+            assert.equal(r.retryResults.at(-1), false, 'retryNow() вернул false из терминального состояния');
+            assert.equal(r.sockets.length, 1, 'Enter не создал новый сокет');
+            assert.equal(r.nm.connectionState, terminal.state);
+
+            r.advanceTimers(60_000);
+            assert.equal(r.sockets.length, 1, 'авто-переподключения тоже нет');
+            assert.equal(r.h.overlays.at(-1)?.text, terminal.text);
+        } finally {
+            r.nm.destroy();
+        }
+    });
+}
+
+test('GameScene меню: «Отключиться» из обычного reconnecting вызывает closeSocketForReload, снимает авто-реконнект и ждёт Enter', () => {
+    const r = makeRealNetworkMenuHarness();
+    try {
+        r.handshake();
+        r.sockets[0].serverClose(1006);
+        assert.equal(r.nm.connectionState, 'reconnecting');
+        assert.equal(r.timers.size, 1, 'при обычном обрыве планировался таймер авто-реконнекта');
+
+        r.chooseDisconnect();
+        assert.equal(r.h.isMenuOpen(), false);
+        assert.equal(r.closeCalls(), 1, 'closeSocketForReload вызван ровно 1 раз');
+        assert.equal(r.nm.connectionState, 'reconnecting');
+        assert.equal((r.h.scene as unknown as { manualDisconnect: boolean }).manualDisconnect, true);
+        assert.equal(r.h.overlays.at(-1)?.text, 'Вы отключились — нажмите ENTER или A на геймпаде, чтобы вернуться');
+
+        r.advanceTimers(60_000);
+        assert.equal(r.sockets.length, 1, 'авто-реконнект отменён: за 60 с новый сокет сам не открылся');
+        assert.equal(r.retryResults.length, 0, 'retryNow сам не вызывался');
+
+        r.h.tapKey('ENTER');
+        assert.deepEqual(r.retryResults, [true], 'Enter вызвал retryNow и он разрешён');
+        assert.equal(r.sockets.length, 2, 'Enter открыл ровно один новый сокет');
+    } finally {
+        r.nm.destroy();
+    }
 });

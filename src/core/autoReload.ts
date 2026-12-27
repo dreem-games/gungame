@@ -47,7 +47,9 @@ export class AutoReloader {
     private readonly clearIntervalFn: (handle: unknown) => void;
 
     private running = false;
-    private inFlight = false;
+    // Токен активного fetch (вместо boolean): finally снимает только свой токен, не затирая чужой из нового запуска.
+    private inFlightToken: object | null = null;
+    private runId = 0;
     private lastFetchAtMs: number | null = null;
     private initialTimer: unknown = null;
     private pollTimer: unknown = null;
@@ -71,6 +73,7 @@ export class AutoReloader {
     start(): void {
         if (this.running) return;
         this.running = true;
+        this.runId += 1;
         this.initialTimer = this.setTimeoutFn(() => {
             this.initialTimer = null;
             if (!this.running) return;
@@ -89,7 +92,9 @@ export class AutoReloader {
 
     stop(): void {
         this.running = false;
-        this.inFlight = false;
+        // Инвалидируем летящий fetch (runId) и освобождаем слот для будущего запуска; его finally токен не тронет.
+        this.runId += 1;
+        this.inFlightToken = null;
         if (this.initialTimer !== null) {
             this.clearTimeoutFn(this.initialTimer);
             this.initialTimer = null;
@@ -105,7 +110,7 @@ export class AutoReloader {
     }
 
     async checkVersionNow(force = false): Promise<boolean> {
-        if (this.inFlight) return false;
+        if (this.inFlightToken !== null) return false;
         if (
             !force &&
             this.lastFetchAtMs !== null &&
@@ -113,16 +118,19 @@ export class AutoReloader {
         ) {
             return false;
         }
-        this.inFlight = true;
+        const gen = this.runId;
+        const token = {};
+        this.inFlightToken = token;
         this.lastFetchAtMs = this.now();
         try {
             const build = await this.fetchBuild();
+            if (gen !== this.runId) return false;
             if (typeof build !== 'string' || build.length === 0 || build === this.currentBuild) return false;
             return this.requestReload(build);
         } catch {
             return false;
         } finally {
-            this.inFlight = false;
+            if (this.inFlightToken === token) this.inFlightToken = null;
         }
     }
 

@@ -199,8 +199,12 @@ export class GameScene extends Phaser.Scene {
                 this.grenadeChargeMs = 0;
             }
             if (step.action === 'disconnect') {
-                this.manualDisconnect = true;
-                this.network.closeSocketForReload();
+                const state = this.network.connectionState;
+                // В терминальных 4001/4002 сокет уже закрыт: не сбрасываем state на reconnecting (иначе откроется retryNow).
+                if (state !== 'replaced' && state !== 'version-mismatch') {
+                    this.manualDisconnect = true;
+                    this.network.closeSocketForReload();
+                }
             }
             this.pushMenu();
         }
@@ -732,7 +736,7 @@ export class GameScene extends Phaser.Scene {
             isReady: this.network.isReady(),
             isDead: Boolean(self?.isDead),
             respawnRemainingMs: self ? Math.max(0, self.respawnRemainingMs - this.network.getSnapshotAgeMs()) : 0,
-            manualDisconnect: this.manualDisconnect
+            manualDisconnect: this.manualDisconnect && this.network.connectionState === 'reconnecting'
         });
         if (next.text !== this.lastOverlay.text || next.visible !== this.lastOverlay.visible) {
             this.lastOverlay = next;

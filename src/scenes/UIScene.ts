@@ -21,6 +21,10 @@ const BAR_WIDTH = 160;
 const ACTION_BAR_WIDTH = 220;
 const FONT = { fontFamily: 'Orbitron, Arial, sans-serif', color: '#ffffff' };
 
+function measuredHeight(obj: Phaser.GameObjects.Text, fallback: number): number {
+    return Number.isFinite(obj.height) && obj.height > 0 ? obj.height : fallback;
+}
+
 export class UIScene extends Phaser.Scene {
     weaponIcon!: Phaser.GameObjects.Sprite;
     ammoText!: Phaser.GameObjects.Text;
@@ -39,7 +43,10 @@ export class UIScene extends Phaser.Scene {
     private pauseMenuBody!: Phaser.GameObjects.Text;
     private pauseMenuFooter!: Phaser.GameObjects.Text;
     private actionRatio: number | null = null;
-    private readonly onScaleResize = (): void => this.layoutActionPrompt();
+    private readonly onScaleResize = (): void => {
+        this.layoutActionPrompt();
+        this.layoutPauseMenu();
+    };
 
     private progress: HudProgressPayload = {
         reloadRemainingMs: 0,
@@ -151,6 +158,7 @@ export class UIScene extends Phaser.Scene {
         this.pauseMenuFooter.setDepth?.(21);
 
         this.layoutActionPrompt();
+        this.layoutPauseMenu();
         this.scale.on('resize', this.onScaleResize);
 
         this.unsubscribers.push(
@@ -216,6 +224,7 @@ export class UIScene extends Phaser.Scene {
                 this.pauseMenuTitle.setVisible(p.visible);
                 this.pauseMenuBody.setVisible(p.visible);
                 this.pauseMenuFooter.setVisible(p.visible);
+                this.layoutPauseMenu();
             })
         );
         this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.cleanup, this);
@@ -248,6 +257,54 @@ export class UIScene extends Phaser.Scene {
         this.actionText.setPosition(actionX, actionY);
         this.actionBarBg.setPosition(actionX, actionY + 18);
         this.actionBarFill.setPosition(actionX - ACTION_BAR_WIDTH / 2, actionY + 18);
+    }
+
+    private layoutPauseMenu(): void {
+        const w = this.scale.width;
+        const h = this.scale.height;
+        const cx = w / 2;
+        const cy = h / 2;
+        const bgW = Math.max(280, Math.min(720, w - 24));
+        const wrapW = Math.max(180, bgW - 40);
+        const narrow = bgW < 560 || h < 560;
+        const maxBgH = Math.max(120, h - 24);
+
+        this.pauseMenuFooter.setStyle?.({
+            fontSize: narrow ? '13px' : '14px',
+            lineSpacing: 2,
+            wordWrap: { width: Math.max(160, bgW - 24) }
+        });
+
+        const baseFont = bgW < 400 ? 14 : narrow ? 16 : 19;
+        const baseSpacing = narrow ? 4 : 6;
+        const sizes = [...new Set([baseFont, Math.max(13, baseFont - 3), 13])];
+        const titleH = measuredHeight(this.pauseMenuTitle, 32);
+        const bodyTopOffset = 14 + titleH + 10;
+        let bodyHeight = 0;
+        let footerHeight = measuredHeight(this.pauseMenuFooter, narrow ? 34 : 24);
+        for (let i = 0; i < sizes.length; i++) {
+            const fontSize = sizes[i];
+            const lineSpacing = fontSize === baseFont ? baseSpacing : 2;
+            this.pauseMenuBody.setStyle?.({
+                fontSize: `${fontSize}px`,
+                lineSpacing,
+                wordWrap: { width: wrapW }
+            });
+            const lineCount = Math.max(1, this.pauseMenuBody.text.split('\n').length);
+            bodyHeight = measuredHeight(this.pauseMenuBody, Math.ceil(lineCount * 1.3) * (fontSize + lineSpacing));
+            footerHeight = measuredHeight(this.pauseMenuFooter, narrow ? 34 : 24);
+            if (bodyTopOffset + bodyHeight + 12 + footerHeight + 12 <= maxBgH || i === sizes.length - 1) break;
+        }
+
+        const neededH = bodyTopOffset + bodyHeight + 12 + footerHeight + 12;
+        const bgH = Math.min(maxBgH, Math.max(Math.min(280, maxBgH), neededH));
+        const bgTop = cy - bgH / 2;
+
+        this.pauseMenuBg.setPosition(cx, cy);
+        this.pauseMenuBg.setSize?.(bgW, bgH);
+        this.pauseMenuTitle.setPosition(cx, bgTop + 14);
+        this.pauseMenuBody.setPosition(cx - bgW / 2 + 20, bgTop + bodyTopOffset);
+        this.pauseMenuFooter.setPosition(cx, bgTop + bodyTopOffset + bodyHeight + 12);
     }
 
     private cleanup(): void {
