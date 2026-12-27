@@ -70,7 +70,14 @@ export const FRAMES = [
     { name: 'barrel_c', width: 224, height: 224, srcFile: 'tools/art-src/barrel_c.png' },
     { name: 'box_b', width: 224, height: 224, srcFile: 'tools/art-src/box_b.png' },
     { name: 'box_c', width: 224, height: 224, srcFile: 'tools/art-src/box_c.png' },
-    { name: 'boss', width: 310, height: 224, srcFile: 'tools/art-src/boss.png' }
+    { name: 'boss', width: 310, height: 224, srcFile: 'tools/art-src/boss.png' },
+    { name: 'upgrade_station', width: 352, height: 220, srcFile: 'tools/art-src/upgrade_station.png' },
+    { name: 'crate_gun_rifle', width: 144, height: 40, srcFile: 'tools/art-src/crate_gun_rifle.png' },
+    { name: 'crate_gun_smg', width: 144, height: 40, srcFile: 'tools/art-src/crate_gun_smg.png' },
+    { name: 'crate_gun_shotgun', width: 144, height: 40, srcFile: 'tools/art-src/crate_gun_shotgun.png' },
+    { name: 'crate_gun_rifle_up', width: 144, height: 40, srcFile: 'tools/art-src/crate_gun_rifle_up.png' },
+    { name: 'crate_gun_smg_up', width: 144, height: 40, srcFile: 'tools/art-src/crate_gun_smg_up.png' },
+    { name: 'crate_gun_shotgun_up', width: 144, height: 40, srcFile: 'tools/art-src/crate_gun_shotgun_up.png' }
 ];
 
 /**

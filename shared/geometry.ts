@@ -11,6 +11,8 @@ import {
     PLAYER_RADIUS,
     THIN_WALL_SEGMENT_SIZE,
     WALL_THICKNESS,
+    WEAPON_BENCH_HEIGHT,
+    WEAPON_BENCH_WIDTH,
     WORLD_SIZE
 } from './constants.ts';
 
@@ -409,6 +411,8 @@ export function colliderFromState(o: {
             return boxShape(o.id, o.x, o.y, BOX_HALF, BOX_HALF, o.rotation);
         case 'bunker':
             return boxShape(o.id, o.x, o.y, BUNKER_SIZE / 2, BUNKER_SIZE / 2, o.rotation);
+        case 'weaponBench':
+            return boxShape(o.id, o.x, o.y, WEAPON_BENCH_WIDTH / 2, WEAPON_BENCH_HEIGHT / 2, o.rotation);
         case 'thinWall':
             return boxShape(o.id, o.x, o.y, THIN_WALL_SEGMENT_SIZE / 2, THIN_WALL_SEGMENT_SIZE / 2, o.rotation);
         case 'barrel':

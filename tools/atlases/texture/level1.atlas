@@ -255,3 +255,52 @@ boss
   orig: 310, 224
   offset: 0, 0
   index: -1
+upgrade_station
+  rotate: false
+  xy: 320, 1820
+  size: 352, 220
+  orig: 352, 220
+  offset: 0, 0
+  index: -1
+crate_gun_rifle
+  rotate: false
+  xy: 1820, 630
+  size: 144, 40
+  orig: 144, 40
+  offset: 0, 0
+  index: -1
+crate_gun_smg
+  rotate: false
+  xy: 1820, 676
+  size: 144, 40
+  orig: 144, 40
+  offset: 0, 0
+  index: -1
+crate_gun_shotgun
+  rotate: false
+  xy: 1820, 722
+  size: 144, 40
+  orig: 144, 40
+  offset: 0, 0
+  index: -1
+crate_gun_rifle_up
+  rotate: false
+  xy: 1826, 768
+  size: 144, 40
+  orig: 144, 40
+  offset: 0, 0
+  index: -1
+crate_gun_smg_up
+  rotate: false
+  xy: 1826, 814
+  size: 144, 40
+  orig: 144, 40
+  offset: 0, 0
+  index: -1
+crate_gun_shotgun_up
+  rotate: false
+  xy: 1826, 860
+  size: 144, 40
+  orig: 144, 40
+  offset: 0, 0
+  index: -1

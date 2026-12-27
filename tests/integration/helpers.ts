@@ -17,7 +17,14 @@ import type { RawData } from 'ws';
 import { createGameServer } from '../../server/GameServer.ts';
 import type { GameServer, GameServerOptions, SessionEntry } from '../../server/GameServer.ts';
 import type { ServerPlayer, World } from '../../server/World.ts';
-import { BARREL_LOCAL_Y, BUNKER_SIZE, PLAYER_RADIUS, WALL_THICKNESS } from '../../shared/constants.ts';
+import {
+    BARREL_LOCAL_Y,
+    BUNKER_SIZE,
+    PLAYER_RADIUS,
+    WALL_THICKNESS,
+    WEAPON_BENCH_HEIGHT,
+    WEAPON_BENCH_WIDTH
+} from '../../shared/constants.ts';
 import type { GameEvent, SelfState, SnapshotMessage, WelcomeMessage } from '../../shared/protocol.ts';
 import { parseServerMessage } from '../../shared/validators.ts';
 
@@ -954,6 +961,7 @@ export function pointToSegmentDistance(px: number, py: number, x1: number, y1: n
 function approxObjectRadius(type: string): number {
     if (type === 'box') return 92;
     if (type === 'bunker') return (BUNKER_SIZE * Math.SQRT2) / 2;
+    if (type === 'weaponBench') return Math.hypot(WEAPON_BENCH_WIDTH, WEAPON_BENCH_HEIGHT) / 2;
     if (type === 'barrel') return 66;
     if (type === 'oilTank') return 105;
     return 24;
