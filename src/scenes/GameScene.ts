@@ -27,6 +27,7 @@ import {
     emitHudAction,
     emitHudGrenades,
     emitHudHealth,
+    emitHudMenu,
     emitHudProgress,
     emitHudStamina,
     emitHudWeapon,
@@ -37,6 +38,7 @@ import { FlashManager } from '../core/FlashManager.ts';
 import { InputManager } from '../core/InputManager.ts';
 import { NetworkManager, type RemotePlayerViewState } from '../core/NetworkManager.ts';
 import { computeOverlayState } from '../core/overlay.ts';
+import { computePauseMenuView, initialPauseMenuState, stepPauseMenu, type PauseMenuState } from '../core/pauseMenu.ts';
 import { pickDeadVariant, pickSkinVariant } from '../player/heroFrame.ts';
 import { createHeroLegSprites } from '../player/heroLegs.ts';
 import { LocalHeroController } from '../player/LocalHeroController.ts';
@@ -97,6 +99,9 @@ export class GameScene extends Phaser.Scene {
     private electricFx: ElectricFxManager | null = null;
     private benchOverlay: WeaponBenchOverlay | null = null;
     private lastActionKey = '';
+    private pauseMenu: PauseMenuState = initialPauseMenuState();
+    private lastMenuKey = '';
+    private manualDisconnect = false;
 
     get objectViews(): Map<string, ObjectViewObject> {
         return this.objectViewSync.views;
@@ -117,6 +122,9 @@ export class GameScene extends Phaser.Scene {
         this.electricFx = null;
         this.benchOverlay = null;
         this.lastActionKey = '';
+        this.pauseMenu = initialPauseMenuState();
+        this.lastMenuKey = '';
+        this.manualDisconnect = false;
         this.lastOverlay = { text: '', visible: false };
         this.remoteSprites.clear();
         this.remoteRigLayers.clear();
@@ -151,7 +159,10 @@ export class GameScene extends Phaser.Scene {
 
         this.network.onSnapshot = (msg) => this.handleSnapshot(msg);
         this.network.onStateChange = () => this.pushOverlay();
-        this.unsubscribeUiReady = onUiReady(this.game, () => this.pushHud());
+        this.unsubscribeUiReady = onUiReady(this.game, () => {
+            this.pushHud();
+            this.pushMenu(true);
+        });
         if (!this.scene.isActive('UIScene')) this.scene.launch('UIScene');
 
         if (this.network.self) {
@@ -159,6 +170,7 @@ export class GameScene extends Phaser.Scene {
             this.localHero.predictor.reconcile(this.network.self, 0);
         }
         this.pushHud();
+        this.pushMenu(true);
         this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.cleanupScene, this);
     }
 
@@ -166,15 +178,47 @@ export class GameScene extends Phaser.Scene {
         this.inputManager.update();
         this.inputManager.updateTrigger(this.input.activePointer.leftButtonDown());
 
+        const menuToggle = this.inputManager.consumeMenuToggle?.() ?? false;
+        const menuUp = this.inputManager.consumeMenuUp?.() ?? false;
+        const menuDown = this.inputManager.consumeMenuDown?.() ?? false;
+        const menuBack = this.inputManager.consumeMenuBack?.() ?? false;
+        const confirmEdge = this.inputManager.consumeConfirm();
+        const menuWasOpen = this.pauseMenu.open;
+        const step = stepPauseMenu(this.pauseMenu, {
+            toggle: menuToggle,
+            up: menuUp,
+            down: menuDown,
+            back: menuBack,
+            confirm: menuWasOpen ? confirmEdge : false
+        });
+        if (step.state !== this.pauseMenu || step.action !== 'none') {
+            this.pauseMenu = step.state;
+            if (step.action === 'opened' || step.action === 'disconnect') {
+                this.triggerPressedSinceInput = false;
+                this.prevTriggerLevel = false;
+                this.grenadeChargeMs = 0;
+            }
+            if (step.action === 'disconnect') {
+                this.manualDisconnect = true;
+                this.network.closeSocketForReload();
+            }
+            this.pushMenu();
+        }
+
         const self = this.network.self;
         const ready = this.network.isReady();
+        if (ready && this.manualDisconnect) this.manualDisconnect = false;
         if (!ready && this.reloadSoundState?.playing) {
             this.sound.removeByKey('reload');
             this.reloadSoundState.playing = false;
         }
         const enabled = ready && self !== null && !self.isDead;
+        const inputEnabled = enabled && !this.pauseMenu.open && step.action !== 'opened';
         const triggerNow = this.inputManager.trigger;
-        if (!enabled || (self !== null && this.triggerWeaponId !== null && self.weaponId !== this.triggerWeaponId)) {
+        if (
+            !inputEnabled ||
+            (self !== null && this.triggerWeaponId !== null && self.weaponId !== this.triggerWeaponId)
+        ) {
             this.triggerPressedSinceInput = false;
             this.prevTriggerLevel = false;
         } else {
@@ -182,7 +226,8 @@ export class GameScene extends Phaser.Scene {
             this.prevTriggerLevel = triggerNow;
         }
         this.triggerWeaponId = self ? self.weaponId : null;
-        const dashEdge = this.inputManager.consumeDash();
+        // Кадр закрытия меню по B (кнопка 1) не должен одновременно давать рывок.
+        const dashEdge = this.inputManager.consumeDash() && !menuWasOpen;
         const reloadEdge = this.inputManager.consumeReload();
         const interactEdge = this.inputManager.consumeInteract();
         const grenadeStartEdge = this.inputManager.consumeGrenadeStart();
@@ -190,20 +235,25 @@ export class GameScene extends Phaser.Scene {
         const directWeaponSlot = this.inputManager.hasDirectWeaponSlot();
         const weaponDelta = this.inputManager.consumeWeaponDelta(this.inputManager.getSelectedSlot());
 
-        if (this.inputManager.consumeConfirm()) {
-            if (!ready) this.network.retryNow();
-            else if (self?.isDead) this.network.sendRespawn();
+        if (confirmEdge && !menuWasOpen) {
+            if (!ready) {
+                this.manualDisconnect = false;
+                this.network.retryNow();
+            } else if (self?.isDead) {
+                this.network.sendRespawn();
+            }
         }
-        if (enabled && reloadEdge) this.network.sendReload();
-        if (enabled && interactEdge) this.network.sendInteract();
-        if (enabled && grenadeStartEdge && self && self.grenadeAmmo > 0) this.network.sendGrenadeStart();
+        if (inputEnabled && reloadEdge) this.network.sendReload();
+        if (inputEnabled && interactEdge) this.network.sendInteract();
+        if (inputEnabled && grenadeStartEdge && self && self.grenadeAmmo > 0) this.network.sendGrenadeStart();
+        // Отпускание G шлём и в открытом меню, иначе начатая до меню зарядка на сервере зависнет.
         if (enabled && grenadeEndEdge) this.network.sendGrenadeEnd();
-        if (enabled && self && self.grenadeAmmo > 0 && this.inputManager.grenadeHeld) {
+        if (inputEnabled && self && self.grenadeAmmo > 0 && this.inputManager.grenadeHeld) {
             this.grenadeChargeMs += delta > 0 ? delta : 0;
         } else {
             this.grenadeChargeMs = 0;
         }
-        if (enabled && weaponDelta !== null && self) {
+        if (inputEnabled && weaponDelta !== null && self) {
             const next = nextAvailableWeaponId(self.weaponId, self.benchedWeaponIds, weaponDelta, directWeaponSlot);
             if (next !== null && next !== self.weaponId) this.network.sendSwitchWeapon(next);
         }
@@ -216,32 +266,34 @@ export class GameScene extends Phaser.Scene {
         this.localHero.applyPendingReconcile();
         const dashStarted = this.localHero.predictor.advance(
             delta / 1000,
-            { x: enabled ? this.inputManager.moveX : 0, y: enabled ? this.inputManager.moveY : 0 },
-            enabled && this.inputManager.running,
+            { x: inputEnabled ? this.inputManager.moveX : 0, y: inputEnabled ? this.inputManager.moveY : 0 },
+            inputEnabled && this.inputManager.running,
             aimTarget,
             this.colliders,
             WORLD_SIZE,
-            enabled,
-            enabled && dashEdge,
+            inputEnabled,
+            inputEnabled && dashEdge,
             slowed ? OIL_SLOW_MULTIPLIER : 1
         );
         if (dashStarted) this.sound.play(Math.random() < 0.5 ? 'dash_1' : 'dash_2');
-        this.updateGrenadeIndicator(enabled && Boolean(self && self.grenadeAmmo > 0 && this.inputManager.grenadeHeld));
+        this.updateGrenadeIndicator(
+            inputEnabled && Boolean(self && self.grenadeAmmo > 0 && this.inputManager.grenadeHeld)
+        );
 
         this.inputAccumMs += delta;
-        if (this.inputAccumMs >= 33 || (enabled && dashEdge)) {
+        if (this.inputAccumMs >= 33 || (inputEnabled && dashEdge) || step.action === 'opened') {
             this.inputAccumMs = 0;
             const wv = this.cameras.main.worldView;
             const viewPos = this.localHero.predictor.visual();
             let viewRadius = Math.max(DEFAULT_VIEW_RADIUS, computeRequiredViewRadius(wv, viewPos.x, viewPos.y));
             if (self) viewRadius = Math.max(viewRadius, computeRequiredViewRadius(wv, self.x, self.y));
             this.network.sendInput({
-                moveX: enabled ? this.inputManager.moveX : 0,
-                moveY: enabled ? this.inputManager.moveY : 0,
+                moveX: inputEnabled ? this.inputManager.moveX : 0,
+                moveY: inputEnabled ? this.inputManager.moveY : 0,
                 aimAngle: this.localHero.predictor.renderAngle,
-                running: enabled && this.inputManager.running,
-                trigger: enabled && (triggerNow || this.triggerPressedSinceInput),
-                dash: enabled && dashEdge,
+                running: inputEnabled && this.inputManager.running,
+                trigger: inputEnabled && (triggerNow || this.triggerPressedSinceInput),
+                dash: inputEnabled && dashEdge,
                 viewRadius
             });
             this.triggerPressedSinceInput = false;
@@ -327,7 +379,7 @@ export class GameScene extends Phaser.Scene {
             fxNowMs,
             this.cameras.main.worldView
         );
-        this.pushBenchPrompt();
+        this.pushBenchPrompt(this.pauseMenu.open);
         this.music?.update({
             deltaMs: delta,
             self,
@@ -664,13 +716,23 @@ export class GameScene extends Phaser.Scene {
         this.pushBenchPrompt();
     }
 
+    private pushMenu(force = false): void {
+        const view = computePauseMenuView(this.pauseMenu);
+        const key = JSON.stringify(view);
+        if (force || key !== this.lastMenuKey) {
+            this.lastMenuKey = key;
+            emitHudMenu(this.game, view);
+        }
+    }
+
     private pushOverlay(): void {
         const self = this.network.self;
         const next = computeOverlayState({
             state: this.network.connectionState,
             isReady: this.network.isReady(),
             isDead: Boolean(self?.isDead),
-            respawnRemainingMs: self ? Math.max(0, self.respawnRemainingMs - this.network.getSnapshotAgeMs()) : 0
+            respawnRemainingMs: self ? Math.max(0, self.respawnRemainingMs - this.network.getSnapshotAgeMs()) : 0,
+            manualDisconnect: this.manualDisconnect
         });
         if (next.text !== this.lastOverlay.text || next.visible !== this.lastOverlay.visible) {
             this.lastOverlay = next;
@@ -689,6 +751,10 @@ export class GameScene extends Phaser.Scene {
         this.benchOverlay = null;
         this.pushBenchPrompt(true);
         this.lastActionKey = '';
+        this.pauseMenu = initialPauseMenuState();
+        this.manualDisconnect = false;
+        this.lastMenuKey = '';
+        emitHudMenu(this.game, computePauseMenuView(this.pauseMenu));
         this.triggerPressedSinceInput = false;
         this.prevTriggerLevel = false;
         this.triggerWeaponId = null;

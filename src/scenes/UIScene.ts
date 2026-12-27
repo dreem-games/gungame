@@ -6,6 +6,7 @@ import {
     onHudAction,
     onHudGrenades,
     onHudHealth,
+    onHudMenu,
     onHudProgress,
     onHudStamina,
     onHudWeapon,
@@ -33,6 +34,10 @@ export class UIScene extends Phaser.Scene {
     actionText!: Phaser.GameObjects.Text;
     private actionBarBg!: Phaser.GameObjects.Rectangle;
     private actionBarFill!: Phaser.GameObjects.Rectangle;
+    private pauseMenuBg!: Phaser.GameObjects.Rectangle;
+    private pauseMenuTitle!: Phaser.GameObjects.Text;
+    private pauseMenuBody!: Phaser.GameObjects.Text;
+    private pauseMenuFooter!: Phaser.GameObjects.Text;
     private actionRatio: number | null = null;
     private readonly onScaleResize = (): void => this.layoutActionPrompt();
 
@@ -108,6 +113,43 @@ export class UIScene extends Phaser.Scene {
             .setName('actionBarFill')
             .setVisible(false);
 
+        const menuW = Math.min(720, this.scale.width - 40);
+        const menuCx = this.scale.width / 2,
+            menuCy = this.scale.height / 2;
+        this.pauseMenuBg = this.add
+            .rectangle(menuCx, menuCy, menuW, 460, 0x0b1018, 0.92)
+            .setName('pauseMenuBg')
+            .setVisible(false);
+        this.pauseMenuTitle = this.add
+            .text(menuCx, menuCy - 200, '', { ...FONT, fontSize: '26px' })
+            .setOrigin(0.5, 0)
+            .setName('pauseMenuTitle')
+            .setVisible(false);
+        this.pauseMenuBody = this.add
+            .text(menuCx - menuW / 2 + 32, menuCy - 152, '', {
+                ...FONT,
+                fontSize: '19px',
+                lineSpacing: 10,
+                wordWrap: { width: menuW - 64 }
+            })
+            .setOrigin(0, 0)
+            .setName('pauseMenuBody')
+            .setVisible(false);
+        this.pauseMenuFooter = this.add
+            .text(menuCx, menuCy + 185, '', {
+                ...FONT,
+                fontSize: '15px',
+                color: '#b8c4d0',
+                wordWrap: { width: menuW - 24 }
+            })
+            .setOrigin(0.5, 0)
+            .setName('pauseMenuFooter')
+            .setVisible(false);
+        this.pauseMenuBg.setDepth?.(20);
+        this.pauseMenuTitle.setDepth?.(21);
+        this.pauseMenuBody.setDepth?.(21);
+        this.pauseMenuFooter.setDepth?.(21);
+
         this.layoutActionPrompt();
         this.scale.on('resize', this.onScaleResize);
 
@@ -165,6 +207,15 @@ export class UIScene extends Phaser.Scene {
                     this.actionBarFill.setScale(ratio, 1);
                 }
                 this.actionRatio = ratio;
+            }),
+            onHudMenu(this.game, (p) => {
+                if (this.pauseMenuTitle.text !== p.title) this.pauseMenuTitle.setText(p.title);
+                if (this.pauseMenuBody.text !== p.body) this.pauseMenuBody.setText(p.body);
+                if (this.pauseMenuFooter.text !== p.footer) this.pauseMenuFooter.setText(p.footer);
+                this.pauseMenuBg.setVisible(p.visible);
+                this.pauseMenuTitle.setVisible(p.visible);
+                this.pauseMenuBody.setVisible(p.visible);
+                this.pauseMenuFooter.setVisible(p.visible);
             })
         );
         this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.cleanup, this);

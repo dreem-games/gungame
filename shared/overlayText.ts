@@ -1,5 +1,11 @@
 export type OverlayState = { text: string; visible: boolean };
-export type OverlayInput = { state: string; isReady: boolean; isDead: boolean; respawnRemainingMs: number };
+export type OverlayInput = {
+    state: string;
+    isReady: boolean;
+    isDead: boolean;
+    respawnRemainingMs: number;
+    manualDisconnect?: boolean;
+};
 
 export function computeOverlayState(input: OverlayInput): OverlayState {
     if (!input.isReady) {
@@ -12,6 +18,8 @@ export function computeOverlayState(input: OverlayInput): OverlayState {
             return { text: 'Версия игры обновилась — обновите страницу (F5)', visible: true };
         if (input.state === 'server-full')
             return { text: 'Сервер переполнен — нажмите ENTER или A, чтобы повторить', visible: true };
+        if (input.manualDisconnect)
+            return { text: 'Вы отключились — нажмите ENTER или A на геймпаде, чтобы вернуться', visible: true };
         if (input.state === 'reconnecting')
             return { text: 'Соединение потеряно — нажмите ENTER или A на геймпаде', visible: true };
         return { text: 'Подключение к серверу…', visible: true };
