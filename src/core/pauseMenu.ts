@@ -1,11 +1,11 @@
 import type { HudMenuPayload } from './events.ts';
 
-export const PAUSE_MENU_ITEMS = ['Продолжить', 'Управление', 'Отключиться'] as const;
+export const PAUSE_MENU_ITEMS = ['Продолжить', 'Управление'] as const;
 
 export type PauseMenuPage = 'menu' | 'controls';
 export type PauseMenuState = { open: boolean; page: PauseMenuPage; selectedIndex: number };
 export type PauseMenuEvent = { toggle?: boolean; up?: boolean; down?: boolean; back?: boolean; confirm?: boolean };
-export type PauseMenuAction = 'none' | 'opened' | 'closed' | 'disconnect';
+export type PauseMenuAction = 'none' | 'opened' | 'closed';
 export type PauseMenuStep = { state: PauseMenuState; action: PauseMenuAction };
 
 export function initialPauseMenuState(): PauseMenuState {
@@ -25,10 +25,10 @@ export function stepPauseMenu(state: PauseMenuState, ev: PauseMenuEvent): PauseM
     }
     if (ev.toggle || ev.back) return { state: initialPauseMenuState(), action: 'closed' };
 
-    const idx = Math.max(0, Math.min(PAUSE_MENU_ITEMS.length - 1, state.selectedIndex));
+    const count = PAUSE_MENU_ITEMS.length;
+    const idx = Math.max(0, Math.min(count - 1, state.selectedIndex));
     if (ev.confirm) {
         if (idx === 1) return { state: { open: true, page: 'controls', selectedIndex: 1 }, action: 'none' };
-        if (idx === 2) return { state: initialPauseMenuState(), action: 'disconnect' };
         return { state: initialPauseMenuState(), action: 'closed' };
     }
     const dir = (ev.down ? 1 : 0) - (ev.up ? 1 : 0);
@@ -36,7 +36,7 @@ export function stepPauseMenu(state: PauseMenuState, ev: PauseMenuEvent): PauseM
         return { state: idx === state.selectedIndex ? state : { ...state, selectedIndex: idx }, action: 'none' };
     }
     return {
-        state: { ...state, selectedIndex: (idx + dir + PAUSE_MENU_ITEMS.length) % PAUSE_MENU_ITEMS.length },
+        state: { ...state, selectedIndex: (((idx + dir) % count) + count) % count },
         action: 'none'
     };
 }

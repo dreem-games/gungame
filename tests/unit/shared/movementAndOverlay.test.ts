@@ -152,38 +152,6 @@ test('computeOverlayState: точные тексты и видимость ов�
     assert.ok(deadCanRespawn.text.includes('ENTER') && deadCanRespawn.text.includes('A'));
 });
 
-test('computeOverlayState: manualDisconnect даёт текст ручного отключения при reconnecting, без флага прежний текст', () => {
-    const base = { state: 'reconnecting', isReady: false, isDead: false, respawnRemainingMs: 0 };
-    const manualText = 'Вы отключились — нажмите ENTER или A на геймпаде, чтобы вернуться';
-
-    assert.deepEqual(computeOverlayState({ ...base, manualDisconnect: true }), {
-        text: manualText,
-        visible: true
-    });
-    assert.deepEqual(computeOverlayState(base), {
-        text: 'Соединение потеряно — нажмите ENTER или A на геймпаде',
-        visible: true
-    });
-    assert.deepEqual(computeOverlayState({ ...base, manualDisconnect: false }), {
-        text: 'Соединение потеряно — нажмите ENTER или A на геймпаде',
-        visible: true
-    });
-
-    // Терминальные состояния и готовое соединение не перекрываются флагом ручного отключения.
-    const replaced = computeOverlayState({ ...base, state: 'replaced', manualDisconnect: true });
-    assert.ok(replaced.text.includes('обновите страницу'));
-    assert.deepEqual(
-        computeOverlayState({
-            state: 'ready',
-            isReady: true,
-            isDead: false,
-            respawnRemainingMs: 0,
-            manualDisconnect: true
-        }),
-        { text: '', visible: false }
-    );
-});
-
 test('rng/sessionEnv: mulberry32 детерминирован в [0,1), хранилище токена и URL без секретов', () => {
     for (const seed of [0, 1, 7, 0xffffffff]) {
         const a = mulberry32(seed);

@@ -486,6 +486,7 @@ test('GameScene меню: Enter на «Продолжить» закрывает
     assert.equal(h.isMenuOpen(), false, 'Enter на пункте «Продолжить» закрыл меню');
     assert.equal(h.counts.respawn, 0, 'Enter, закрывший меню, не должен в том же кадре вызвать respawn');
     assert.equal(h.counts.retryNow, 0);
+    assert.equal(h.counts.closeSocket, 0, 'закрытие меню не вызывает closeSocketForReload');
 
     // Повторное нажатие Enter уже при закрытом меню и мёртвом герое — обычный respawn.
     h.keys.ENTER.isDown = false;
@@ -512,41 +513,36 @@ test('GameScene меню: отпускание гранаты в открыто�
     assert.equal(h.counts.grenadeEnd, 1, 'отпускание G в меню шлёт grenadeEnd на сервер');
 });
 
-test('GameScene меню: «Отключиться» зовёт closeSocketForReload без авто-реконнекта, честный оверлей и возврат по Enter через retryNow', () => {
+test('GameScene меню: ни один шаг навигации и подтверждения в 2-пунктном меню не зовёт closeSocketForReload и не рвёт связь', () => {
     const h = makeGameHarness();
     h.tapKey('ESC');
     assert.equal(h.isMenuOpen(), true);
+    assert.equal(h.menus.at(-1)?.body, '▸ Продолжить\n  Управление');
 
     h.tapKey('DOWN');
+    assert.equal(h.menus.at(-1)?.body, '  Продолжить\n▸ Управление');
     h.tapKey('DOWN');
-    assert.ok(
-        h.menus.at(-1)?.body.includes('▸ Отключиться'),
-        `ожидали выделение Отключиться, body=${h.menus.at(-1)?.body}`
-    );
+    assert.equal(h.menus.at(-1)?.body, '▸ Продолжить\n  Управление', 'down с индекса 1 циклически возвращает на 0');
+    h.tapKey('UP');
+    assert.equal(h.menus.at(-1)?.body, '  Продолжить\n▸ Управление', 'up с индекса 0 циклически ведёт на 1');
+    assert.ok(!h.menus.some((m) => m.body.includes('Отключиться')), 'ни в одном кадре меню не было «Отключиться»');
 
     h.tapKey('ENTER');
-    assert.equal(h.counts.closeSocket, 1, '«Отключиться» вызвало closeSocketForReload ровно 1 раз');
+    assert.equal(h.menus.at(-1)?.page, 'controls');
+    assert.equal(h.isMenuOpen(), true);
+
+    h.tapKey('ESC');
+    assert.equal(h.menus.at(-1)?.page, 'menu', 'Esc из справки вернул в корень');
+    assert.equal(h.menus.at(-1)?.body, '  Продолжить\n▸ Управление');
+    h.tapKey('UP');
+    assert.equal(h.menus.at(-1)?.body, '▸ Продолжить\n  Управление');
+    h.tapKey('ENTER');
+    assert.equal(h.isMenuOpen(), false, 'Enter на «Продолжить» закрыл меню');
+
+    assert.equal(h.counts.closeSocket, 0, 'closeSocketForReload не вызывался ни разу');
     assert.equal(h.counts.retryNow, 0);
-    assert.equal(h.isMenuOpen(), false, 'меню закрылось после Отключиться');
-    assert.equal(h.menus.at(-1)?.visible, false);
-
-    const manualText = 'Вы отключились — нажмите ENTER или A на геймпаде, чтобы вернуться';
-    assert.equal(h.overlays.at(-1)?.visible, true);
-    assert.equal(h.overlays.at(-1)?.text, manualText, 'оверлей сразу показывает текст ручного отключения');
-
-    for (let i = 0; i < 10; i++) h.frame(16);
-    assert.equal(h.counts.retryNow, 0, 'при ручном отключении авто-реконнекта и retryNow нет');
-    assert.equal(h.overlays.at(-1)?.text, manualText, 'текст ручного отключения держится на всех кадрах ожидания');
-
-    // Enter при закрытом меню запускает retryNow и сбрасывает manualDisconnect.
-    h.tapKey('ENTER');
-    assert.equal(h.counts.retryNow, 1, 'Enter после ручного отключения вызвал retryNow');
-    assert.notEqual(h.overlays.at(-1)?.text, manualText, 'manualDisconnect сброшен при retryNow');
-
-    // Возврат welcome (isReady=true) оставляет manualDisconnect=false и скрывает оверлей.
-    h.setReady(true);
-    h.frame();
-    assert.equal(h.overlays.at(-1)?.visible, false);
+    assert.equal(h.counts.respawn, 0);
+    assert.equal(h.network.isReady(), true, 'соединение осталось готовым на всех шагах меню');
 });
 
 test('GameScene меню: геймпад Start (9) открывает меню, B (1) из справки назад в корень и закрывает без рывка героя', () => {
@@ -604,11 +600,6 @@ class MenuFakeSocket implements WebSocketLike {
         this.onclose?.({ code });
     }
 
-    serverClose(code: number): void {
-        this.readyState = 3;
-        this.onclose?.({ code });
-    }
-
     receive(payload: unknown): void {
         this.onmessage?.({ data: JSON.stringify(payload) });
     }
@@ -619,9 +610,8 @@ function makeRealNetworkMenuHarness() {
     const sockets: MenuFakeSocket[] = [];
     const timers = new Map<number, { dueMs: number; cb: () => void }>();
     let nextTimerId = 1;
-    let nowMs = 10_000;
+    const nowMs = 10_000;
     let closeCalls = 0;
-    const retryResults: boolean[] = [];
 
     const nm = new NetworkManager({
         url: 'ws://127.0.0.1/ws',
@@ -642,15 +632,9 @@ function makeRealNetworkMenuHarness() {
         }
     });
     const origClose = nm.closeSocketForReload.bind(nm);
-    const origRetry = nm.retryNow.bind(nm);
     nm.closeSocketForReload = (): void => {
         closeCalls += 1;
         origClose();
-    };
-    nm.retryNow = (): boolean => {
-        const res = origRetry();
-        retryResults.push(res);
-        return res;
     };
 
     Object.assign(h.scene as unknown as Record<string, unknown>, { network: nm });
@@ -660,116 +644,86 @@ function makeRealNetworkMenuHarness() {
         sockets.at(-1)?.open();
         sockets.at(-1)?.receive({ v: 3, type: 'welcome', id: 'p1', sessionToken: 'tok-1' });
     };
-    const chooseDisconnect = (): void => {
-        h.tapKey('ESC');
-        h.tapKey('DOWN');
-        h.tapKey('DOWN');
-        h.tapKey('ENTER');
-    };
 
     return {
         h,
         nm,
         sockets,
-        timers,
         handshake,
-        chooseDisconnect,
-        closeCalls: () => closeCalls,
-        retryResults,
-        advanceTimers(ms: number) {
-            nowMs += ms;
-            for (const [id, t] of timers) {
-                if (t.dueMs <= nowMs) {
-                    timers.delete(id);
-                    t.cb();
-                }
-            }
-        }
+        closeCalls: () => closeCalls
     };
 }
 
-for (const terminal of [
-    {
-        code: 4001,
-        state: 'replaced',
-        text: 'Сессия открыта в другом подключении — обновите страницу (F5), чтобы вернуться'
-    },
-    {
-        code: 4002,
-        state: 'version-mismatch',
-        text: 'Версия игры обновилась — обновите страницу (F5)'
-    }
-] as const) {
-    test(`GameScene меню: «Отключиться» из терминального ${terminal.state} (${terminal.code}) не снимает запрет retryNow и сохраняет оверлей F5`, () => {
-        const r = makeRealNetworkMenuHarness();
-        try {
-            r.handshake();
-            assert.equal(r.nm.isReady(), true);
-            r.sockets[0].serverClose(terminal.code);
-            assert.equal(r.nm.connectionState, terminal.state, 'предусловие: сервер закрыл сокет терминальным кодом');
-            assert.equal(r.h.overlays.at(-1)?.text, terminal.text);
-
-            r.chooseDisconnect();
-            assert.equal(r.h.isMenuOpen(), false, 'меню закрылось после Отключиться');
-            assert.equal(r.h.menus.at(-1)?.visible, false);
-            assert.equal(r.closeCalls(), 0, 'closeSocketForReload в терминальном состоянии не вызывался');
-            assert.equal(
-                r.nm.connectionState,
-                terminal.state,
-                'терминальный connectionState не подменён на reconnecting'
-            );
-            assert.equal(
-                (r.h.scene as unknown as { manualDisconnect: boolean }).manualDisconnect,
-                false,
-                'manualDisconnect не выставился'
-            );
-
-            (r.h.scene as unknown as { pushOverlay(): void }).pushOverlay();
-            assert.deepEqual(
-                r.h.overlays.at(-1),
-                { text: terminal.text, visible: true },
-                'оверлей остался терминальным F5'
-            );
-            assert.ok(!r.h.overlays.at(-1)?.text.includes('Вы отключились'), 'нет текста ручного отключения');
-            assert.equal(r.sockets.length, 1, 'новых сокетов после Отключиться не создано');
-
-            // Enter после закрытия меню: retryNow() вызывается, но сам возвращает false из терминального state и не открывает сокет.
-            r.h.tapKey('ENTER');
-            assert.equal(r.retryResults.at(-1), false, 'retryNow() вернул false из терминального состояния');
-            assert.equal(r.sockets.length, 1, 'Enter не создал новый сокет');
-            assert.equal(r.nm.connectionState, terminal.state);
-
-            r.advanceTimers(60_000);
-            assert.equal(r.sockets.length, 1, 'авто-переподключения тоже нет');
-            assert.equal(r.h.overlays.at(-1)?.text, terminal.text);
-        } finally {
-            r.nm.destroy();
-        }
-    });
-}
-
-test('GameScene меню: «Отключиться» из обычного reconnecting вызывает closeSocketForReload, снимает авто-реконнект и ждёт Enter', () => {
+test('GameScene меню + реальный NetworkManager: Продолжить, Управление, Esc, B, Start и A никогда не рвут сокет', () => {
     const r = makeRealNetworkMenuHarness();
     try {
         r.handshake();
-        r.sockets[0].serverClose(1006);
-        assert.equal(r.nm.connectionState, 'reconnecting');
-        assert.equal(r.timers.size, 1, 'при обычном обрыве планировался таймер авто-реконнекта');
+        assert.equal(r.nm.isReady(), true);
 
-        r.chooseDisconnect();
-        assert.equal(r.h.isMenuOpen(), false);
-        assert.equal(r.closeCalls(), 1, 'closeSocketForReload вызван ровно 1 раз');
-        assert.equal(r.nm.connectionState, 'reconnecting');
-        assert.equal((r.h.scene as unknown as { manualDisconnect: boolean }).manualDisconnect, true);
-        assert.equal(r.h.overlays.at(-1)?.text, 'Вы отключились — нажмите ENTER или A на геймпаде, чтобы вернуться');
+        const assertConnected = (label: string): void => {
+            assert.equal(r.closeCalls(), 0, `${label}: closeSocketForReload не вызывался`);
+            assert.equal(r.nm.isReady(), true, `${label}: network.isReady() === true`);
+            assert.equal(r.sockets.length, 1, `${label}: новых WebSocket не создано`);
+            assert.equal(r.sockets[0].readyState, 1, `${label}: исходный сокет остаётся OPEN`);
+            assert.ok(!r.h.menus.at(-1)?.body.includes('Отключиться'), `${label}: в меню нет «Отключиться»`);
+        };
 
-        r.advanceTimers(60_000);
-        assert.equal(r.sockets.length, 1, 'авто-реконнект отменён: за 60 с новый сокет сам не открылся');
-        assert.equal(r.retryResults.length, 0, 'retryNow сам не вызывался');
+        // Клавиатура: Esc → цикл ↓/↑ между 2 пунктами → Enter в «Управление» → Esc назад → Enter на «Продолжить».
+        r.h.tapKey('ESC');
+        assert.equal(r.h.isMenuOpen(), true);
+        assert.equal(r.h.menus.at(-1)?.body, '▸ Продолжить\n  Управление');
+        assertConnected('после Esc');
+
+        r.h.tapKey('DOWN');
+        assert.equal(r.h.menus.at(-1)?.body, '  Продолжить\n▸ Управление');
+        assertConnected('после первого DOWN');
+        r.h.tapKey('DOWN');
+        assert.equal(r.h.menus.at(-1)?.body, '▸ Продолжить\n  Управление');
+        assertConnected('после циклического DOWN');
+        r.h.tapKey('UP');
+        assert.equal(r.h.menus.at(-1)?.body, '  Продолжить\n▸ Управление');
+        assertConnected('после циклического UP');
 
         r.h.tapKey('ENTER');
-        assert.deepEqual(r.retryResults, [true], 'Enter вызвал retryNow и он разрешён');
-        assert.equal(r.sockets.length, 2, 'Enter открыл ровно один новый сокет');
+        assert.equal(r.h.menus.at(-1)?.page, 'controls');
+        assertConnected('после Enter на «Управление»');
+        r.h.tapKey('ESC');
+        assert.equal(r.h.menus.at(-1)?.page, 'menu');
+        assert.equal(r.h.menus.at(-1)?.body, '  Продолжить\n▸ Управление');
+        assertConnected('после Esc из справки');
+
+        r.h.tapKey('UP');
+        r.h.tapKey('ENTER');
+        assert.equal(r.h.isMenuOpen(), false);
+        assertConnected('после Enter на «Продолжить»');
+
+        // Геймпад: Start (9) → D-pad ↓ (13) → A (0) → B (1) → B (1) закрывает без рывка и разрыва.
+        r.h.tapPadButton(9);
+        assert.equal(r.h.isMenuOpen(), true);
+        r.h.tapPadButton(13);
+        assert.equal(r.h.menus.at(-1)?.body, '  Продолжить\n▸ Управление');
+        r.h.tapPadButton(0);
+        assert.equal(r.h.menus.at(-1)?.page, 'controls');
+        assertConnected('после геймпад A на «Управление»');
+
+        r.h.tapPadButton(1);
+        assert.equal(r.h.menus.at(-1)?.page, 'menu', 'B из справки вернул в корень');
+        assertConnected('после B в справке');
+
+        r.h.advances.length = 0;
+        r.h.tapPadButton(1);
+        assert.equal(r.h.isMenuOpen(), false, 'B в корне закрыл меню');
+        assert.ok(
+            r.h.advances.every((a) => a.dash === false),
+            'закрытие меню кнопкой B не вызывает дэш'
+        );
+        assertConnected('после B в корне');
+
+        // Открыть по Start и закрыть по Start — связь всё ещё та же.
+        r.h.tapPadButton(9);
+        r.h.tapPadButton(9);
+        assert.equal(r.h.isMenuOpen(), false);
+        assertConnected('после повторного Start');
     } finally {
         r.nm.destroy();
     }

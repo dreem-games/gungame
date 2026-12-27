@@ -128,16 +128,17 @@ export class UIScene extends Phaser.Scene {
             .setName('pauseMenuBg')
             .setVisible(false);
         this.pauseMenuTitle = this.add
-            .text(menuCx, menuCy - 200, '', { ...FONT, fontSize: '26px' })
+            .text(menuCx, menuCy - 200, '', { ...FONT, color: '#ffffff', fontSize: '26px' })
             .setOrigin(0.5, 0)
             .setName('pauseMenuTitle')
             .setVisible(false);
         this.pauseMenuBody = this.add
-            .text(menuCx - menuW / 2 + 32, menuCy - 152, '', {
+            .text(menuCx - menuW / 2 + 16, menuCy - 152, '', {
                 ...FONT,
+                color: '#ffffff',
                 fontSize: '19px',
-                lineSpacing: 10,
-                wordWrap: { width: menuW - 64 }
+                lineSpacing: 5,
+                wordWrap: { width: Math.max(200, menuW - 32) }
             })
             .setOrigin(0, 0)
             .setName('pauseMenuBody')
@@ -146,8 +147,9 @@ export class UIScene extends Phaser.Scene {
             .text(menuCx, menuCy + 185, '', {
                 ...FONT,
                 fontSize: '15px',
-                color: '#b8c4d0',
-                wordWrap: { width: menuW - 24 }
+                color: '#e8eef5',
+                lineSpacing: 3,
+                wordWrap: { width: Math.max(160, menuW - 24) }
             })
             .setOrigin(0.5, 0)
             .setName('pauseMenuFooter')
@@ -262,49 +264,58 @@ export class UIScene extends Phaser.Scene {
     private layoutPauseMenu(): void {
         const w = this.scale.width;
         const h = this.scale.height;
-        const cx = w / 2;
-        const cy = h / 2;
-        const bgW = Math.max(280, Math.min(720, w - 24));
-        const wrapW = Math.max(180, bgW - 40);
-        const narrow = bgW < 560 || h < 560;
-        const maxBgH = Math.max(120, h - 24);
+        const cx = Math.round(w / 2);
+        const cy = Math.round(h / 2);
+        const bgW = Math.round(Math.max(280, Math.min(720, Math.round(w) - 24)));
+        const wrapW = Math.max(200, bgW - 32);
+        const maxBgH = Math.max(120, Math.round(h) - 16);
 
+        this.pauseMenuTitle.setStyle?.({ fontSize: '26px', color: FONT.color });
         this.pauseMenuFooter.setStyle?.({
-            fontSize: narrow ? '13px' : '14px',
-            lineSpacing: 2,
+            fontSize: '15px',
+            color: '#e8eef5',
+            lineSpacing: 3,
             wordWrap: { width: Math.max(160, bgW - 24) }
         });
 
-        const baseFont = bgW < 400 ? 14 : narrow ? 16 : 19;
-        const baseSpacing = narrow ? 4 : 6;
-        const sizes = [...new Set([baseFont, Math.max(13, baseFont - 3), 13])];
-        const titleH = measuredHeight(this.pauseMenuTitle, 32);
-        const bodyTopOffset = 14 + titleH + 10;
-        let bodyHeight = 0;
-        let footerHeight = measuredHeight(this.pauseMenuFooter, narrow ? 34 : 24);
-        for (let i = 0; i < sizes.length; i++) {
-            const fontSize = sizes[i];
-            const lineSpacing = fontSize === baseFont ? baseSpacing : 2;
+        // Кегль справки снижается только если реальная высота текста не влезает в maxBgH на большем кегле.
+        const candidates = [
+            { fontSize: 19, lineSpacing: 5 },
+            { fontSize: 18, lineSpacing: 4 },
+            { fontSize: 17, lineSpacing: 3 }
+        ];
+        const titleH = Math.round(measuredHeight(this.pauseMenuTitle, 34));
+        let bodyH = 0;
+        let footerH = Math.round(measuredHeight(this.pauseMenuFooter, 22));
+        let neededH = maxBgH;
+        for (let i = 0; i < candidates.length; i++) {
+            const { fontSize, lineSpacing } = candidates[i];
             this.pauseMenuBody.setStyle?.({
                 fontSize: `${fontSize}px`,
+                color: FONT.color,
                 lineSpacing,
                 wordWrap: { width: wrapW }
             });
             const lineCount = Math.max(1, this.pauseMenuBody.text.split('\n').length);
-            bodyHeight = measuredHeight(this.pauseMenuBody, Math.ceil(lineCount * 1.3) * (fontSize + lineSpacing));
-            footerHeight = measuredHeight(this.pauseMenuFooter, narrow ? 34 : 24);
-            if (bodyTopOffset + bodyHeight + 12 + footerHeight + 12 <= maxBgH || i === sizes.length - 1) break;
+            bodyH = Math.round(
+                measuredHeight(this.pauseMenuBody, Math.ceil(lineCount * 1.3) * (fontSize + lineSpacing))
+            );
+            footerH = Math.round(measuredHeight(this.pauseMenuFooter, 22));
+            neededH = 12 + titleH + 10 + bodyH + 12 + footerH + 12;
+            if (neededH <= maxBgH || i === candidates.length - 1) break;
         }
 
-        const neededH = bodyTopOffset + bodyHeight + 12 + footerHeight + 12;
-        const bgH = Math.min(maxBgH, Math.max(Math.min(280, maxBgH), neededH));
-        const bgTop = cy - bgH / 2;
+        const bgH = Math.round(Math.min(maxBgH, Math.max(120, neededH)));
+        const bgTop = Math.round(cy - bgH / 2);
+        const titleY = bgTop + 12;
+        const bodyY = titleY + titleH + 10;
+        const footerY = Math.round(bgTop + bgH - 12 - footerH);
 
-        this.pauseMenuBg.setPosition(cx, cy);
+        this.pauseMenuBg.setPosition(Math.round(cx), Math.round(cy));
         this.pauseMenuBg.setSize?.(bgW, bgH);
-        this.pauseMenuTitle.setPosition(cx, bgTop + 14);
-        this.pauseMenuBody.setPosition(cx - bgW / 2 + 20, bgTop + bodyTopOffset);
-        this.pauseMenuFooter.setPosition(cx, bgTop + bodyTopOffset + bodyHeight + 12);
+        this.pauseMenuTitle.setPosition(Math.round(cx), titleY);
+        this.pauseMenuBody.setPosition(Math.round(cx - bgW / 2 + 16), bodyY);
+        this.pauseMenuFooter.setPosition(Math.round(cx), footerY);
     }
 
     private cleanup(): void {

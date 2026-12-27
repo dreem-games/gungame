@@ -35,8 +35,9 @@ function deepFreeze<T>(value: T): T {
     return value;
 }
 
-test('pauseMenu: начальное состояние, пункты меню и закрытое меню игнорирует всё кроме toggle', () => {
-    assert.deepEqual(PAUSE_MENU_ITEMS, ['Продолжить', 'Управление', 'Отключиться']);
+test('pauseMenu: начальное состояние, ровно 2 пункта меню и закрытое меню игнорирует всё кроме toggle', () => {
+    assert.deepEqual(PAUSE_MENU_ITEMS, ['Продолжить', 'Управление']);
+    assert.equal(PAUSE_MENU_ITEMS.length, 2);
     assert.deepEqual(initialPauseMenuState(), { open: false, page: 'menu', selectedIndex: 0 });
     assert.notEqual(initialPauseMenuState(), initialPauseMenuState(), 'каждый вызов возвращает новый объект');
 
@@ -61,37 +62,39 @@ test('pauseMenu: начальное состояние, пункты меню и
     }
 });
 
-test('pauseMenu: циклическая навигация up/down, одновременные up+down и выход за диапазон индекса', () => {
+test('pauseMenu: циклическая навигация up/down между 0 и 1, одновременные up+down и выход за диапазон индекса', () => {
     let s: MenuState = { open: true, page: 'menu', selectedIndex: 0 };
 
     s = stepPauseMenu(s, { up: true }).state;
-    assert.deepEqual(s, { open: true, page: 'menu', selectedIndex: 2 }, 'up с 0 циклически ведёт на 2');
-    s = stepPauseMenu(s, { up: true }).state;
-    assert.equal(s.selectedIndex, 1);
+    assert.deepEqual(
+        s,
+        { open: true, page: 'menu', selectedIndex: 1 },
+        'up с 0 циклически ведёт на 1 (последний из 2 пунктов)'
+    );
     s = stepPauseMenu(s, { up: true }).state;
     assert.equal(s.selectedIndex, 0);
 
     s = stepPauseMenu(s, { down: true }).state;
     assert.equal(s.selectedIndex, 1);
     s = stepPauseMenu(s, { down: true }).state;
-    assert.equal(s.selectedIndex, 2);
-    s = stepPauseMenu(s, { down: true }).state;
-    assert.equal(s.selectedIndex, 0, 'down с 2 циклически ведёт на 0');
+    assert.equal(s.selectedIndex, 0, 'down с 1 циклически ведёт на 0');
 
     const both = stepPauseMenu(s, { up: true, down: true });
     assert.equal(both.action, 'none');
     assert.equal(both.state, s, 'up+down одновременно — нулевой dir без смены state');
 
-    for (const weird of [-5, 99, 3]) {
-        const nav = stepPauseMenu({ open: true, page: 'menu', selectedIndex: weird }, { down: true });
-        assert.ok(
-            nav.state.selectedIndex >= 0 && nav.state.selectedIndex <= 2,
-            `индекс ${weird} после навигации приведён в 0..2 (${nav.state.selectedIndex})`
-        );
+    for (const weird of [-5, 99, 2, 3]) {
+        for (const ev of [{ down: true }, { up: true }]) {
+            const nav = stepPauseMenu({ open: true, page: 'menu', selectedIndex: weird }, ev);
+            assert.ok(
+                nav.state.selectedIndex === 0 || nav.state.selectedIndex === 1,
+                `индекс ${weird} после ${JSON.stringify(ev)} приведён в 0..1 (${nav.state.selectedIndex})`
+            );
+        }
     }
 });
 
-test('pauseMenu: confirm по пунктам 0/1/2 и toggle/back закрывают или ведут в справку', () => {
+test('pauseMenu: confirm только по 0 («Продолжить») и 1 («Управление»), action никогда не disconnect', () => {
     assert.deepEqual(stepPauseMenu({ open: true, page: 'menu', selectedIndex: 0 }, { confirm: true }), {
         state: { open: false, page: 'menu', selectedIndex: 0 },
         action: 'closed'
@@ -100,20 +103,48 @@ test('pauseMenu: confirm по пунктам 0/1/2 и toggle/back закрыва
         state: { open: true, page: 'controls', selectedIndex: 1 },
         action: 'none'
     });
+    // Выход за диапазон selectedIndex клампится в 0..1: confirm на клампнутом 1 ведёт в справку, а не в отключение.
     assert.deepEqual(stepPauseMenu({ open: true, page: 'menu', selectedIndex: 2 }, { confirm: true }), {
-        state: { open: false, page: 'menu', selectedIndex: 0 },
-        action: 'disconnect'
+        state: { open: true, page: 'controls', selectedIndex: 1 },
+        action: 'none'
     });
 
-    for (const ev of [{ toggle: true }, { back: true }, { toggle: true, confirm: true, down: true }]) {
-        const res = stepPauseMenu({ open: true, page: 'menu', selectedIndex: 2 }, ev);
-        assert.deepEqual(res, {
-            state: { open: false, page: 'menu', selectedIndex: 0 },
-            action: 'closed'
-        });
+    for (const selectedIndex of [0, 1, 2]) {
+        for (const ev of [{ toggle: true }, { back: true }, { toggle: true, confirm: true, down: true }]) {
+            const res = stepPauseMenu({ open: true, page: 'menu', selectedIndex }, ev);
+            assert.deepEqual(res, {
+                state: { open: false, page: 'menu', selectedIndex: 0 },
+                action: 'closed'
+            });
+        }
     }
 
-    // Повторное нажатие confirm в корне при уже выделенном «Отключиться» после возврата из справки — снова disconnect.
+    // Перебор всех комбинаций состояний и событий: action строго из 'none' | 'opened' | 'closed'.
+    const allowedActions = new Set(['none', 'opened', 'closed']);
+    for (const open of [false, true]) {
+        for (const page of ['menu', 'controls'] as const) {
+            for (const selectedIndex of [-1, 0, 1, 2, 7]) {
+                for (const ev of [
+                    {},
+                    { toggle: true },
+                    { up: true },
+                    { down: true },
+                    { back: true },
+                    { confirm: true },
+                    { confirm: true, down: true },
+                    { confirm: true, back: true },
+                    { toggle: true, confirm: true, up: true, down: true, back: true }
+                ]) {
+                    const res = stepPauseMenu({ open, page, selectedIndex }, ev);
+                    assert.ok(
+                        allowedActions.has(res.action),
+                        `недопустимый action "${res.action}" при state=${JSON.stringify({ open, page, selectedIndex })} ev=${JSON.stringify(ev)}`
+                    );
+                }
+            }
+        }
+    }
+
     const toControls = stepPauseMenu({ open: true, page: 'menu', selectedIndex: 1 }, { confirm: true }).state;
     assert.equal(toControls.page, 'controls');
 });
@@ -145,7 +176,7 @@ test('pauseMenu: stepPauseMenu не мутирует замороженный в
     stepPauseMenu(closed, { confirm: true, up: true });
     stepPauseMenu(closed, { toggle: true });
 
-    for (const selectedIndex of [0, 1, 2]) {
+    for (const selectedIndex of [0, 1, 2, -1]) {
         const openMenu = mk({ open: true, page: 'menu', selectedIndex });
         for (const ev of [
             { toggle: true },
@@ -171,8 +202,8 @@ test('pauseMenu: stepPauseMenu не мутирует замороженный в
     for (const { state, snapshot } of snapshots) assert.equal(JSON.stringify(state), snapshot);
 });
 
-test('computePauseMenuView: точные title/body/footer для скрытого меню, 3 индексов и страницы справки', () => {
-    assert.deepEqual(computePauseMenuView({ open: false, page: 'menu', selectedIndex: 2 }), {
+test('computePauseMenuView: точные title/body/footer для скрытого меню, 2 пунктов и страницы справки', () => {
+    assert.deepEqual(computePauseMenuView({ open: false, page: 'menu', selectedIndex: 1 }), {
         visible: false,
         page: 'menu',
         title: '',
@@ -187,19 +218,23 @@ test('computePauseMenuView: точные title/body/footer для скрытог
         footer: ''
     });
 
-    const expectedBodies = [
-        '▸ Продолжить\n  Управление\n  Отключиться',
-        '  Продолжить\n▸ Управление\n  Отключиться',
-        '  Продолжить\n  Управление\n▸ Отключиться'
-    ];
-    for (let i = 0; i < 3; i++) {
-        assert.deepEqual(computePauseMenuView({ open: true, page: 'menu', selectedIndex: i }), {
+    const expectedBodies = ['▸ Продолжить\n  Управление', '  Продолжить\n▸ Управление'];
+    for (let i = 0; i < 2; i++) {
+        const view = computePauseMenuView({ open: true, page: 'menu', selectedIndex: i });
+        assert.deepEqual(view, {
             visible: true,
             page: 'menu',
             title: 'Меню (сервер не на паузе)',
             body: expectedBodies[i],
             footer: '↑/↓ — выбор · Enter / A — действие · Esc / Start — закрыть'
         });
+        assert.equal(view.body.split('\n').length, 2, 'в body корня ровно 2 строки');
+        assert.ok(!view.body.includes('Отключиться'), 'в корне меню нет пункта «Отключиться»');
+    }
+    for (const selectedIndex of [2, -1, 99]) {
+        const view = computePauseMenuView({ open: true, page: 'menu', selectedIndex });
+        assert.equal(view.body.split('\n').length, 2);
+        assert.ok(!view.body.includes('Отключиться'));
     }
 
     const controlsView = computePauseMenuView({ open: true, page: 'controls', selectedIndex: 1 });
@@ -275,4 +310,129 @@ test('UIScene: событие hudMenu показывает/прячет 4 име
         h.cleanup();
         assert.equal(h.gameEvents.listenerCount('hudMenu'), 0, `цикл ${i}: 0 подписок после cleanup`);
     }
+});
+
+type StyledStub = StubObj & {
+    height?: number;
+    setStyle?: (style: {
+        fontSize?: string;
+        color?: string;
+        lineSpacing?: number;
+        wordWrap?: { width?: number };
+    }) => void;
+};
+
+function attachMeasuredText(obj: StubObj, initialFontSize: number): { fontSize: () => string; color: () => string } {
+    let fontSize = initialFontSize;
+    let lineSpacing = 5;
+    let color = '#ffffff';
+    let wrapWidth = 424;
+    const s = obj as StyledStub;
+    const compute = (): void => {
+        const charsPerLine = Math.max(8, Math.floor(wrapWidth / (fontSize * 0.62)));
+        const lines = (obj.text || ' ').split('\n');
+        const visualLines = lines.reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / charsPerLine)), 0);
+        s.height = Math.round(visualLines * fontSize * 1.32 + Math.max(0, visualLines - 1) * lineSpacing);
+    };
+    s.setStyle = (style) => {
+        if (style.fontSize) fontSize = Number.parseFloat(style.fontSize);
+        if (style.color) color = style.color;
+        if (typeof style.lineSpacing === 'number') lineSpacing = style.lineSpacing;
+        if (style.wordWrap?.width) wrapWidth = style.wordWrap.width;
+        compute();
+    };
+    s.setText = (t: string) => {
+        obj.text = t;
+        compute();
+        return obj;
+    };
+    compute();
+    return { fontSize: () => `${fontSize}px`, color: () => color };
+}
+
+test('UIScene layoutPauseMenu: кегль body ≥ 18px на 480×640, белый текст, светлый footer ≥ 15px и целые координаты', () => {
+    const h = makeUiStubScene(UIScene, 480, 640);
+    h.ui.create();
+
+    const byName = (name: string): StyledStub => {
+        const obj = h.createdObjects.find((o) => o.name === name) as StyledStub | undefined;
+        assert.ok(obj !== undefined, `создан ${name}`);
+        return obj;
+    };
+    const bg = byName('pauseMenuBg') as StyledStub & {
+        width?: number;
+        bgHeight?: number;
+        setSize?: (w: number, h: number) => void;
+    };
+    let bgW = 456;
+    let bgH = 300;
+    bg.setSize = (w: number, ht: number) => {
+        bgW = w;
+        bgH = ht;
+    };
+    const title = byName('pauseMenuTitle');
+    const body = byName('pauseMenuBody');
+    const footer = byName('pauseMenuFooter');
+
+    const titleStyle = attachMeasuredText(title, 26);
+    const bodyStyle = attachMeasuredText(body, 19);
+    const footerStyle = attachMeasuredText(footer, 15);
+
+    const checkSharpAndInteger = (label: string): void => {
+        for (const [name, o] of [
+            ['pauseMenuBg', bg],
+            ['pauseMenuTitle', title],
+            ['pauseMenuBody', body],
+            ['pauseMenuFooter', footer]
+        ] as const) {
+            assert.ok(
+                Number.isInteger(o.x) && Number.isInteger(o.y),
+                `${label}: ${name} имеет целые x/y (${o.x}, ${o.y})`
+            );
+        }
+        assert.ok(
+            Number.parseFloat(bodyStyle.fontSize()) >= 18,
+            `${label}: кегль pauseMenuBody ≥ 18px (фактически ${bodyStyle.fontSize()})`
+        );
+        assert.equal(bodyStyle.color(), '#ffffff', `${label}: цвет pauseMenuBody белый`);
+        assert.ok(Number.parseFloat(titleStyle.fontSize()) >= 26, `${label}: кегль title ≥ 26px`);
+        assert.ok(Number.parseFloat(footerStyle.fontSize()) >= 15, `${label}: кегль footer ≥ 15px`);
+        assert.equal(footerStyle.color(), '#e8eef5', `${label}: цвет footer светлый #e8eef5`);
+        const titleH = title.height ?? 0;
+        const bodyH = body.height ?? 0;
+        const footerH = footer.height ?? 0;
+        assert.ok(title.y + titleH <= body.y, `${label}: title не пересекается с body`);
+        assert.ok(footer.y - (body.y + bodyH) >= 4, `${label}: зазор body → footer ≥ 4px`);
+        const bgTop = bg.y - bgH / 2;
+        const bgBottom = bg.y + bgH / 2;
+        assert.ok(title.y >= bgTop - 1, `${label}: title внутри bg сверху`);
+        assert.ok(footer.y + footerH <= bgBottom + 2, `${label}: footer внутри bg снизу`);
+        assert.ok(
+            bgW > 0 && bg.x - bgW / 2 >= 0 && bg.x + bgW / 2 <= h.scaleEmitter.width,
+            `${label}: bg внутри окна по X`
+        );
+        assert.ok(bgTop >= 0 && bgBottom <= h.scaleEmitter.height, `${label}: bg внутри окна по Y`);
+    };
+
+    const controlsView = computePauseMenuView({ open: true, page: 'controls', selectedIndex: 1 });
+    emitHudMenu(h.game, controlsView);
+    checkSharpAndInteger('480×640 справка');
+
+    emitHudMenu(h.game, computePauseMenuView({ open: true, page: 'menu', selectedIndex: 0 }));
+    checkSharpAndInteger('480×640 корень');
+
+    for (const [w, ht] of [
+        [1367, 773],
+        [1024, 768],
+        [481, 639],
+        [480, 640]
+    ]) {
+        h.scaleEmitter.width = w;
+        h.scaleEmitter.height = ht;
+        h.scaleEmitter.emit('resize', h.scaleEmitter);
+        emitHudMenu(h.game, controlsView);
+        checkSharpAndInteger(`${w}×${ht} справка`);
+    }
+
+    h.cleanup();
 });

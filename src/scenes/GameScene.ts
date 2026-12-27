@@ -101,7 +101,6 @@ export class GameScene extends Phaser.Scene {
     private lastActionKey = '';
     private pauseMenu: PauseMenuState = initialPauseMenuState();
     private lastMenuKey = '';
-    private manualDisconnect = false;
 
     get objectViews(): Map<string, ObjectViewObject> {
         return this.objectViewSync.views;
@@ -124,7 +123,6 @@ export class GameScene extends Phaser.Scene {
         this.lastActionKey = '';
         this.pauseMenu = initialPauseMenuState();
         this.lastMenuKey = '';
-        this.manualDisconnect = false;
         this.lastOverlay = { text: '', visible: false };
         this.remoteSprites.clear();
         this.remoteRigLayers.clear();
@@ -193,25 +191,16 @@ export class GameScene extends Phaser.Scene {
         });
         if (step.state !== this.pauseMenu || step.action !== 'none') {
             this.pauseMenu = step.state;
-            if (step.action === 'opened' || step.action === 'disconnect') {
+            if (step.action === 'opened') {
                 this.triggerPressedSinceInput = false;
                 this.prevTriggerLevel = false;
                 this.grenadeChargeMs = 0;
-            }
-            if (step.action === 'disconnect') {
-                const state = this.network.connectionState;
-                // В терминальных 4001/4002 сокет уже закрыт: не сбрасываем state на reconnecting (иначе откроется retryNow).
-                if (state !== 'replaced' && state !== 'version-mismatch') {
-                    this.manualDisconnect = true;
-                    this.network.closeSocketForReload();
-                }
             }
             this.pushMenu();
         }
 
         const self = this.network.self;
         const ready = this.network.isReady();
-        if (ready && this.manualDisconnect) this.manualDisconnect = false;
         if (!ready && this.reloadSoundState?.playing) {
             this.sound.removeByKey('reload');
             this.reloadSoundState.playing = false;
@@ -240,12 +229,8 @@ export class GameScene extends Phaser.Scene {
         const weaponDelta = this.inputManager.consumeWeaponDelta(this.inputManager.getSelectedSlot());
 
         if (confirmEdge && !menuWasOpen) {
-            if (!ready) {
-                this.manualDisconnect = false;
-                this.network.retryNow();
-            } else if (self?.isDead) {
-                this.network.sendRespawn();
-            }
+            if (!ready) this.network.retryNow();
+            else if (self?.isDead) this.network.sendRespawn();
         }
         if (inputEnabled && reloadEdge) this.network.sendReload();
         if (inputEnabled && interactEdge) this.network.sendInteract();
@@ -735,8 +720,7 @@ export class GameScene extends Phaser.Scene {
             state: this.network.connectionState,
             isReady: this.network.isReady(),
             isDead: Boolean(self?.isDead),
-            respawnRemainingMs: self ? Math.max(0, self.respawnRemainingMs - this.network.getSnapshotAgeMs()) : 0,
-            manualDisconnect: this.manualDisconnect && this.network.connectionState === 'reconnecting'
+            respawnRemainingMs: self ? Math.max(0, self.respawnRemainingMs - this.network.getSnapshotAgeMs()) : 0
         });
         if (next.text !== this.lastOverlay.text || next.visible !== this.lastOverlay.visible) {
             this.lastOverlay = next;
@@ -756,7 +740,6 @@ export class GameScene extends Phaser.Scene {
         this.pushBenchPrompt(true);
         this.lastActionKey = '';
         this.pauseMenu = initialPauseMenuState();
-        this.manualDisconnect = false;
         this.lastMenuKey = '';
         emitHudMenu(this.game, computePauseMenuView(this.pauseMenu));
         this.triggerPressedSinceInput = false;
