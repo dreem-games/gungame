@@ -14,6 +14,8 @@ const { DEPTHS } = await loadSrcModule<DepthsModule>('src/view/depths.ts');
 
 const POOL_SIZE = 700;
 const SHELL_POOL_SIZE = 256;
+const SCALE_RIFLE = 1 / 1.5;
+const SCALE_SMG = 0.5;
 const STEP_MS = 1000 / 60;
 
 interface MockImage {
@@ -24,10 +26,14 @@ interface MockImage {
     alpha: number;
     rotation: number;
     depth: number;
+    originX: number;
+    originY: number;
     visible: boolean;
     active: boolean;
     scaleX: number;
     scaleY: number;
+    setScaleCalls: number;
+    setFrameCalls: number;
     tint: number | null;
     blendMode: string | number;
     flipX: boolean;
@@ -58,20 +64,26 @@ function makeMockImage(texture: string, frameName: string): MockImage {
         alpha: 1,
         rotation: 0,
         depth: 0,
+        originX: 0.5,
+        originY: 0.5,
         visible: true,
         active: true,
         scaleX: 1,
         scaleY: 1,
+        setScaleCalls: 0,
+        setFrameCalls: 0,
         tint: null,
         blendMode: 'NORMAL',
         flipX: false,
         flipY: false,
         destroyed: false,
         setFrame(name) {
+            img.setFrameCalls++;
             img.frame = { name, realWidth: name === 'ring' ? 256 : 32, realHeight: name === 'ring' ? 256 : 32 };
             return img;
         },
         setScale(x, y = x) {
+            img.setScaleCalls++;
             img.scaleX = x;
             img.scaleY = y;
             return img;
@@ -156,36 +168,73 @@ function shot(playerId: string, x: number, y: number, angle = 0, weaponId: Weapo
     return { type: 'playerShot', playerId, weaponId, x, y, angle };
 }
 
-test('EffectsManager гильзы: 1 свой выстрел → 1 видимая гильза кадра shell, depth < 2, scale 1', () => {
-    const h = makeHarness();
-    assert.equal(h.visibleShells().length, 0, 'до выстрелов видимых гильз нет');
+test('EffectsManager гильзы: масштаб по оружию (ПП 0.5, винтовка 1/1.5, дробовик 1) ставится только при спавне', () => {
+    // Уменьшение размера латуни по прямому требованию владельца: у ПП 24×8 мира × 0.5 = 12×4 мира (~5,5×2 экранных px при зуме 0.5).
+    const cases: Array<[WeaponId, number]> = [
+        ['assaultRifle', SCALE_SMG],
+        ['rifle', SCALE_RIFLE],
+        ['shotgun', 1]
+    ];
+    for (const [weaponId, expectedScale] of cases) {
+        const h = makeHarness();
+        assert.equal(h.visibleShells().length, 0, 'до выстрелов видимых гильз нет');
+        h.mgr.handleEvents([shot('p1', 1000, 1000, 0.3, weaponId)], { x: 1000, y: 1000 }, 'p1');
+        const shells = h.visibleShells();
+        assert.equal(shells.length, 1, `${weaponId}: один свой выстрел даёт ровно 1 видимую активную гильзу`);
+        const s = shells[0];
+        assert.equal(s.frame.name, 'shell');
+        assert.equal(s.texture, 'level1');
+        assert.equal(s.visible, true);
+        assert.equal(s.active, true);
+        assert.equal(s.alpha, 1);
+        assert.equal(s.depth, DEPTHS.shell);
+        assert.ok(s.depth < 2, `глубина гильзы ${s.depth} < 2`);
+        assert.equal(s.scaleX, expectedScale, `${weaponId}: scaleX на спавне равен ${expectedScale}`);
+        assert.equal(s.scaleY, expectedScale, `${weaponId}: scaleY на спавне равен ${expectedScale}`);
+        assert.equal(s.originX, 0.5, 'origin не смещён — вращение идёт вокруг центра гильзы');
+        assert.equal(s.originY, 0.5);
+        assert.equal(s.tint, null, 'гильза без тинта одинаково видна в WebGL и Canvas2D');
 
-    h.mgr.handleEvents([shot('p1', 1000, 1000, 0.3)], { x: 1000, y: 1000 }, 'p1');
-    const shells = h.visibleShells();
-    assert.equal(shells.length, 1, 'один свой выстрел даёт ровно 1 видимую активную гильзу');
-    const s = shells[0];
-    assert.equal(s.frame.name, 'shell');
-    assert.equal(s.texture, 'level1');
-    assert.equal(s.visible, true);
-    assert.equal(s.active, true);
-    assert.equal(s.alpha, 1);
-    assert.equal(s.depth, DEPTHS.shell);
-    assert.ok(s.depth < 2, `глубина гильзы ${s.depth} < 2`);
-    assert.equal(s.scaleX, 1, 'гильза 32×32 при scale 1 без микроскопического уменьшения');
-    assert.equal(s.scaleY, 1);
-    assert.equal(s.tint, null, 'гильза без тинта одинаково видна в WebGL и Canvas2D');
+        const scaleCallsAfterSpawn = s.setScaleCalls;
+        const frameCallsAfterSpawn = s.setFrameCalls;
+        h.advance(11.5); // весь полёт и плато + начало исхода: update не трогает scale и frame
+        assert.equal(s.setScaleCalls, scaleCallsAfterSpawn, `${weaponId}: в update 0 вызовов setScale`);
+        assert.equal(s.setFrameCalls, frameCallsAfterSpawn, `${weaponId}: в update 0 вызовов setFrame`);
+        assert.equal(s.scaleX, expectedScale, `${weaponId}: scale не меняется со временем`);
+        assert.equal(s.scaleY, expectedScale);
+    }
+
+    // Переиспользование слота кольца другим оружием обязано переставить scale при спавне.
+    const r = makeHarness();
+    const hero = { x: 1000, y: 1000 };
+    for (let i = 0; i < SHELL_POOL_SIZE; i++) {
+        r.mgr.handleEvents([shot('p1', hero.x, hero.y, 0, 'shotgun')], hero, 'p1');
+    }
+    const shells = r.images.filter((i) => i.frame.name === 'shell');
+    const slot0 = shells[0];
+    const slot1 = shells[1];
+    assert.ok(slot0 && slot1);
+    assert.equal(slot0.scaleX, 1, 'первый круг заполнен дробовиком со scale 1');
+    r.mgr.handleEvents([shot('p1', hero.x, hero.y, 0, 'assaultRifle')], hero, 'p1');
+    assert.equal(slot0.scaleX, SCALE_SMG, 'после переполнения кольца тот же слот получил scale ПП 0.5');
+    r.mgr.handleEvents([shot('p1', hero.x, hero.y, 0, 'rifle')], hero, 'p1');
+    assert.equal(slot1.scaleX, SCALE_RIFLE, 'следующий слот получил scale винтовки 1/1.5');
 });
 
 test('EffectsManager гильзы: 6 гильз переживают >1000 эмиссий дыма/искр/взрывов в зону 0 и 5 с симуляции', () => {
     const h = makeHarness();
     const hero = { x: 3000, y: 3000 };
+    const weapons = ['assaultRifle', 'rifle', 'shotgun'] as const;
+    const expectedScales = [SCALE_SMG, SCALE_RIFLE, 1];
     const fired: MockImage[] = [];
     for (let i = 0; i < 6; i++) {
-        h.mgr.handleEvents([shot('p1', hero.x, hero.y, i * 0.4)], hero, 'p1');
+        h.mgr.handleEvents([shot('p1', hero.x, hero.y, i * 0.4, weapons[i % 3])], hero, 'p1');
         const cur = h.visibleShells();
         for (const s of cur) if (!fired.includes(s)) fired.push(s);
     }
     assert.equal(fired.length, 6, '6 разных гильз выпущено до шторма эффектов');
+    const scaleCallsBefore = fired.map((s) => s.setScaleCalls);
+    const frameCallsBefore = fired.map((s) => s.setFrameCalls);
 
     // 60 кадров шторма: взрывы танка/бочек + искры урона + чужие выстрелы дают тысячи эмиссий в зону 0.
     const storm: GameEvent[] = [];
@@ -211,7 +260,10 @@ test('EffectsManager гильзы: 6 гильз переживают >1000 эм�
         assert.equal(s.frame.name, 'shell', `гильза #${i} не перезаписана другим кадром`);
         assert.equal(s.alpha, 1, `гильза #${i} на плато alpha === 1 через 5 с`);
         assert.equal(s.depth, DEPTHS.shell, `гильза #${i} сохранила глубину DEPTHS.shell`);
-        assert.equal(s.scaleX, 1, `гильза #${i} не уменьшилась в конце жизни`);
+        assert.equal(s.scaleX, expectedScales[i % 3], `гильза #${i} сохранила свой оружейный scale`);
+        assert.equal(s.scaleY, expectedScales[i % 3]);
+        assert.equal(s.setScaleCalls, scaleCallsBefore[i], `гильза #${i}: 0 вызовов setScale после спавна`);
+        assert.equal(s.setFrameCalls, frameCallsBefore[i], `гильза #${i}: 0 вызовов setFrame после спавна`);
     }
 });
 
@@ -256,9 +308,10 @@ test('EffectsManager гильзы: вылет за пределы силуэта
         const mx = px + ca * BARREL_LOCAL_X - sa * BARREL_LOCAL_Y;
         const my = py + sa * BARREL_LOCAL_X + ca * BARREL_LOCAL_Y;
 
-        h.mgr.handleEvents([shot('p1', mx, my, a)], { x: px, y: py }, 'p1');
+        h.mgr.handleEvents([shot('p1', mx, my, a, 'assaultRifle')], { x: px, y: py }, 'p1');
         assert.equal(h.visibleShells().length, 1);
         const s = h.visibleShells()[0];
+        const scaleCallsAfterSpawn = s.setScaleCalls;
 
         h.advance(2);
         const rotAt2 = s.rotation;
@@ -275,7 +328,9 @@ test('EffectsManager гильзы: вылет за пределы силуэта
         const localY = -dx * sa + dy * ca;
         assert.ok(localY > 75, `a=${a}: локальный y=${localY.toFixed(2)} > 75 (вне торса и перчаток)`);
         assert.equal(s.alpha, 1);
-        assert.equal(s.scaleX, 1);
+        assert.equal(s.scaleX, SCALE_SMG, `a=${a}: масштаб ПП 0.5 не влияет на баллистику точки и не меняется`);
+        assert.equal(s.originX, 0.5);
+        assert.equal(s.originY, 0.5);
 
         h.advance(7.5); // t = 10.5 с — ещё внутри плато 10,8 с
         assert.equal(s.alpha, 1, `a=${a}: на t=10.5 с полное плато alpha === 1`);
@@ -288,6 +343,7 @@ test('EffectsManager гильзы: вылет за пределы силуэта
         h.advance(0.75); // t = 12.25 с — после ttl 12 с
         assert.equal(s.visible, false, `a=${a}: после 12 с гильза скрыта`);
         assert.equal(s.active, false, `a=${a}: после 12 с гильза неактивна`);
+        assert.equal(s.setScaleCalls, scaleCallsAfterSpawn, `a=${a}: за всю жизнь 0 вызовов setScale в update`);
     }
 });
 

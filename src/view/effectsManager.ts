@@ -16,6 +16,8 @@ const SHELL_POOL_SIZE = 256;
 const SHELL_TTL_SEC = 12;
 const SHELL_FADE_OUT_SEC = 1.2;
 const SHELL_DRAG = 5.5;
+const SHELL_SCALE_RIFLE = 1 / 1.5;
+const SHELL_SCALE_SMG = 0.5;
 const ZONE_START = [0, FAST_SLOTS];
 const ZONE_SIZE = [FAST_SLOTS, POOL_SIZE - FAST_SLOTS];
 const CULL_SQ = 2200 * 2200;
@@ -337,7 +339,7 @@ export class EffectsManager {
             } else if (e.type === 'playerShot') {
                 if (e.playerId === selfId || !far) {
                     this.spawnShotVisual(e.x, e.y, e.angle, e.weaponId);
-                    if (e.playerId !== BOSS_ID) this.spawnShell(e.x, e.y, e.angle);
+                    if (e.playerId !== BOSS_ID) this.spawnShell(e.x, e.y, e.angle, e.weaponId);
                 }
             } else if (e.type === 'playerDamaged' && dx * dx + dy * dy <= 1800 * 1800) {
                 for (let i = 0; i < 4; i++) {
@@ -472,7 +474,7 @@ export class EffectsManager {
         this.emit(P_MUZZLE_GLOW, x, y, 40 + WEAPONS[weaponId].flashRadius * 0.14, angle, 0, 0.09);
     }
 
-    private spawnShell(x: number, y: number, angle: number): void {
+    private spawnShell(x: number, y: number, angle: number, weaponId: WeaponId): void {
         const s = this.shells[ringIndex(this.shellCursor++, 0, SHELL_POOL_SIZE)];
         const rng = this.rng;
         const ca = Math.cos(angle);
@@ -482,6 +484,7 @@ export class EffectsManager {
         // Локальный +Y героя в мире = (-sa, ca): бросок под angle + π/2 кладёт гильзу вбок от корпуса на открытую землю.
         const dir = angle + Math.PI / 2 + (rng() * 0.36 - 0.18);
         const speed = 210 + rng() * 60;
+        const scale = weaponId === 'assaultRifle' ? SHELL_SCALE_SMG : weaponId === 'rifle' ? SHELL_SCALE_RIFLE : 1;
         s.active = true;
         s.age = 0;
         s.vx = Math.cos(dir) * speed;
@@ -490,7 +493,7 @@ export class EffectsManager {
         s.img
             .setPosition(startX, startY)
             .setRotation(rng() * TAU)
-            .setScale(1)
+            .setScale(scale)
             .setAlpha(1)
             .setDepth(DEPTHS.shell)
             .setActive(true)
