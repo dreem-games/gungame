@@ -53,7 +53,7 @@ test('weaponBench в протоколе и валидаторе: ObjectType пр
     assert.equal(PROTOCOL_VERSION, 3);
     assert.equal(WEAPON_BENCH_WIDTH, 192);
     assert.equal(WEAPON_BENCH_HEIGHT, 120);
-    assert.equal(WEAPON_BENCH_COUNT, 8);
+    assert.equal(WEAPON_BENCH_COUNT, 1);
     assert.equal(WEAPON_BENCH_UPGRADE_MS, 7000);
     assert.equal(WEAPON_BENCH_INTERACT_RANGE, 200);
 

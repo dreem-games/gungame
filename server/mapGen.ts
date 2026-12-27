@@ -368,7 +368,7 @@ export function generateMap(seed: number, worldSize: number = WORLD_SIZE): Gener
         ...randomPoint(140),
         angle: rng() < 0.5 ? 0 : Math.PI / 2
     }));
-    // Станции ставятся последними и без rng на угол: последовательность rng прежних 128 шаблонов не меняется.
+    // Станция ставится последней и без rng на угол: последовательность rng прежних 128 шаблонов не меняется.
     place('weaponBench', WEAPON_BENCH_COUNT, () => ({
         ...randomPoint(Math.hypot(WEAPON_BENCH_WIDTH, WEAPON_BENCH_HEIGHT) / 2),
         angle: 0

@@ -46,11 +46,11 @@ function benchShapeOf(obj: {
     return shape;
 }
 
-test('weaponBench на карте World: ровно 8 станций, статика 192×120, health Infinity, валидный снапшот и respawnMs 0', () => {
+test('weaponBench на карте World: ровно 1 станция, статика 192×120, health Infinity, валидный снапшот и respawnMs 0', () => {
     assert.equal(defaultRespawnMs('weaponBench'), 0);
     const world = new World({ seed: 11, mapSeed: 42 });
     const benches = [...world.worldObjects.values()].filter((o) => o.type === 'weaponBench');
-    assert.equal(benches.length, 8);
+    assert.equal(benches.length, 1);
 
     for (const b of benches) {
         assert.equal(b.inWorld, true);
@@ -113,7 +113,7 @@ test('weaponBench на карте World: ровно 8 станций, стати
     const parsed = parseServerMessage(snapshot);
     assert.ok(parsed !== null && parsed.type === 'snapshot', 'полный снапшот с weaponBench валиден');
     const parsedBenches = parsed.objects.filter((o) => o.type === 'weaponBench');
-    assert.equal(parsedBenches.length, 8);
+    assert.equal(parsedBenches.length, 1);
     for (const pb of parsedBenches) {
         assert.equal(pb.vx, 0);
         assert.equal(pb.vy, 0);

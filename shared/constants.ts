@@ -217,6 +217,6 @@ export function grenadeFreeTravelPx(speedPxPerSec: number): number {
 // Станция модификации оружия weaponBench: физический размер, количество на карте и параметры цикла улучшения.
 export const WEAPON_BENCH_WIDTH = 192;
 export const WEAPON_BENCH_HEIGHT = 120;
-export const WEAPON_BENCH_COUNT = 8;
+export const WEAPON_BENCH_COUNT = 1;
 export const WEAPON_BENCH_UPGRADE_MS = 7000;
 export const WEAPON_BENCH_INTERACT_RANGE = 200;
