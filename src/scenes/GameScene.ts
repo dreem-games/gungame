@@ -598,23 +598,24 @@ export class GameScene extends Phaser.Scene {
         }
         const self = this.network.self;
         const objects = typeof this.network.getVisibleObjects === 'function' ? this.network.getVisibleObjects() : [];
-        const visual = this.localHero ? this.localHero.predictor.visual() : { x: self?.x ?? 0, y: self?.y ?? 0 };
+        const playerX = self?.x ?? 0;
+        const playerY = self?.y ?? 0;
         let nearest: ObjectState | null = null;
         let bestDist = Number.POSITIVE_INFINITY;
         for (const o of objects) {
             if (o.type !== 'weaponBench') continue;
-            const d = Math.hypot(o.x - visual.x, o.y - visual.y);
+            const d = Math.hypot(o.x - playerX, o.y - playerY);
             if (d <= WEAPON_BENCH_INTERACT_RANGE && d < bestDist) {
                 bestDist = d;
                 nearest = o;
             }
         }
         const prompt = computeBenchPrompt({
-            ready: this.network.isReady(),
+            ready: this.network.isReady() && self !== null,
             isDead: Boolean(self?.isDead),
             bench: nearest,
-            playerX: visual.x,
-            playerY: visual.y,
+            playerX,
+            playerY,
             serverNowMs: this.getServerNowMs()
         });
         const pct = prompt.progressRatio === null ? 'none' : String(Math.round(prompt.progressRatio * 100));
@@ -642,6 +643,7 @@ export class GameScene extends Phaser.Scene {
             emitHudStamina(this.game, { stamina: self.stamina });
             emitHudGrenades(this.game, { grenadeAmmo: self.grenadeAmmo });
         }
+        this.lastActionKey = '';
         this.pushBenchPrompt();
     }
 

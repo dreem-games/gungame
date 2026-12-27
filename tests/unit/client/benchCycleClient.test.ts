@@ -12,7 +12,7 @@ import {
     WEAPON_BENCH_UPGRADE_MS,
     WEAPON_BENCH_WIDTH
 } from '../../../shared/constants.ts';
-import type { ObjectState } from '../../../shared/protocol.ts';
+import type { ObjectState, SelfState } from '../../../shared/protocol.ts';
 import { emitHudAction, onHudAction } from '../../../src/core/events.ts';
 import type { HudActionPayload } from '../../../src/core/events.ts';
 
@@ -661,6 +661,141 @@ test('WeaponBenchOverlay: idle — только свечение синих; з�
     assert.equal(images.length + rects.length, totalObjects, 'после destroy() повторный update не создаёт новых слоёв');
 
     assert.equal(rects.length > 0, true);
+});
+
+interface BenchSceneMock {
+    scene: {
+        pushHud(): void;
+        pushBenchPrompt(forceHidden?: boolean): void;
+        lastActionKey: string;
+    };
+    actions: HudActionPayload[];
+    setSelf(next: SelfState | null): void;
+    predictorVisualCalls(): number;
+}
+
+async function makeBenchSceneMock(
+    self: SelfState | null,
+    objects: ObjectState[],
+    visualPoint: { x: number; y: number }
+): Promise<BenchSceneMock> {
+    const mod = await loadSrcModule<typeof import('../../../src/scenes/GameScene.ts')>('src/scenes/GameScene.ts');
+    const emitter = new EventEmitter();
+    const game = { events: emitter } as unknown as Phaser.Game;
+    const actions: HudActionPayload[] = [];
+    onHudAction(game, (p) => actions.push(p));
+    let visualCalls = 0;
+    const scene = Object.assign(Object.create(mod.GameScene.prototype), {
+        game,
+        network: {
+            self,
+            isReady: () => true,
+            getVisibleObjects: () => objects,
+            getEstimatedServerNowMs: () => 0
+        },
+        localHero: {
+            predictor: {
+                visual: () => {
+                    visualCalls += 1;
+                    return visualPoint;
+                }
+            }
+        },
+        lastActionKey: ''
+    }) as unknown as BenchSceneMock['scene'];
+    return {
+        scene,
+        actions,
+        setSelf(next) {
+            (scene as unknown as { network: { self: SelfState | null } }).network.self = next;
+        },
+        predictorVisualCalls: () => visualCalls
+    };
+}
+
+function selfAt(x: number, y: number, isDead = false): SelfState {
+    return {
+        id: 'p1',
+        x,
+        y,
+        vx: 0,
+        vy: 0,
+        rotation: 0,
+        hp: 100,
+        isDead,
+        teleportSeq: 0,
+        stamina: 100,
+        weaponId: 'rifle',
+        ammo: 5,
+        reloadRemainingMs: 0,
+        switchRemainingMs: 0,
+        respawnRemainingMs: 0,
+        grenadeAmmo: 2
+    };
+}
+
+test('GameScene.pushHud: повторный pushHud/onUiReady пересылает актуальную подсказку при неизменном ящике, дедуп и скрытие вне радиуса сохранены', async () => {
+    const bench = benchObj(1000, 1000);
+    const h = await makeBenchSceneMock(selfAt(1000 + WEAPON_BENCH_INTERACT_RANGE, 1000), [bench], {
+        x: 1000,
+        y: 1000
+    });
+    const promptPayload: HudActionPayload = { text: '[E / X] Улучшить', visible: true, progressRatio: null };
+
+    h.scene.pushHud();
+    assert.deepEqual(h.actions, [promptPayload]);
+    assert.notEqual(h.scene.lastActionKey, '', 'после отправки ключ дедупликации выставлен');
+
+    h.scene.pushBenchPrompt();
+    assert.equal(h.actions.length, 1, 'покадровый pushBenchPrompt без изменений дедуплицируется');
+
+    h.scene.pushHud();
+    assert.deepEqual(
+        h.actions,
+        [promptPayload, promptPayload],
+        'повторный pushHud (onUiReady) пересылает ту же подсказку'
+    );
+
+    h.setSelf(selfAt(1000 + WEAPON_BENCH_INTERACT_RANGE + 0.5, 1000));
+    h.scene.pushBenchPrompt();
+    assert.equal(h.actions.length, 3, 'выход из радиуса отправляет скрытие');
+    assert.deepEqual(h.actions[2], { text: '', visible: false, progressRatio: null });
+
+    h.scene.pushBenchPrompt();
+    assert.equal(h.actions.length, 3, 'повторное скрытие вне радиуса дедуплицируется');
+
+    h.setSelf(selfAt(1000 + WEAPON_BENCH_INTERACT_RANGE, 1000));
+    h.scene.pushBenchPrompt();
+    assert.equal(h.actions.length, 4, 'возврат в радиус снова показывает подсказку');
+    assert.deepEqual(h.actions[3], promptPayload);
+});
+
+test('GameScene.pushBenchPrompt: позиция из серверного self, а не predictor.visual(), и скрытие при self === null или смерти', async () => {
+    const bench = benchObj(1000, 1000);
+    const h = await makeBenchSceneMock(null, [bench], { x: 1000, y: 1000 });
+    const hidden: HudActionPayload = { text: '', visible: false, progressRatio: null };
+
+    h.scene.pushHud();
+    assert.deepEqual(h.actions.at(-1), hidden, 'isReady=true, но self === null → подсказки нет');
+
+    // Серверная позиция внутри радиуса, сглаженный visual() далеко: prompt виден и predictor.visual() не вызывается.
+    h.setSelf(selfAt(1000 + WEAPON_BENCH_INTERACT_RANGE - 1, 1000));
+    h.scene.pushHud();
+    assert.deepEqual(h.actions.at(-1), {
+        text: '[E / X] Улучшить',
+        visible: true,
+        progressRatio: null
+    });
+    assert.equal(h.predictorVisualCalls(), 0, 'позиция подсказки не берётся из predictor.visual()');
+
+    // Обратная граница: visual() стоит на ящике, серверный self уже снаружи → скрыто.
+    h.setSelf(selfAt(1000 + WEAPON_BENCH_INTERACT_RANGE + 1, 1000));
+    h.scene.pushHud();
+    assert.deepEqual(h.actions.at(-1), hidden);
+
+    h.setSelf(selfAt(1000, 1000, true));
+    h.scene.pushHud();
+    assert.deepEqual(h.actions.at(-1), hidden, 'мёртвый self не видит подсказку');
 });
 
 test('Инвариант Canvas2D: в исходниках electricFx.ts и benchOverlay.ts нет вызовов setTint, глубины DEPTHS согласованы', async () => {

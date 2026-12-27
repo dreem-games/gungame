@@ -1648,7 +1648,7 @@ export class World {
             if (t !== null) hits.push({ targetId: obj.id, t, kind: obj.type, object: obj });
         }
 
-        // Блок держит 16-пробельный отступ аргументов иглы M-tunnel из tests/load/mutants.test.ts без её правки.
+        // Блок сохраняет отступы иглы M-tunnel из tests/load/mutants.test.ts без её правки (16 пробелов у вызова segmentCircleT(, 20 у аргументов).
         {
             for (const player of this.players.values()) {
                 if (!player.connected || player.isDead || !player.inWorld || player.id === bullet.ownerId) continue;
