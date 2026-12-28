@@ -1,4 +1,12 @@
-import { GRENADE_AMMO_COUNT, MAX_OBJECTS_PER_SNAPSHOT, WORLD_SIZE } from './constants.ts';
+import {
+    HORDE_DURATION_MS,
+    GRENADE_AMMO_COUNT,
+    MAX_EVENTS_PER_SNAPSHOT,
+    MAX_OBJECTS_PER_SNAPSHOT,
+    MAX_PLAYERS_PER_SNAPSHOT,
+    MAX_VIEW_RADIUS,
+    WORLD_SIZE
+} from './constants.ts';
 import { canonicalAngle, normalizeMove } from './movement.ts';
 import {
     PROTOCOL_VERSION,
@@ -13,9 +21,8 @@ import {
 } from './protocol.ts';
 import { WEAPON_IDS, isWeaponId, maxWeaponAmmo, type WeaponId } from './weapons.ts';
 
-export const MAX_PLAYERS_PER_SNAPSHOT = 128;
+export { MAX_EVENTS_PER_SNAPSHOT, MAX_PLAYERS_PER_SNAPSHOT };
 export const MAX_REMOVED_PER_SNAPSHOT = 2048;
-export const MAX_EVENTS_PER_SNAPSHOT = 256;
 
 export type ClientParseResult =
     | { ok: true; command: ClientCommand }
@@ -90,6 +97,8 @@ export function parseClientCommand(raw: unknown): ClientParseResult {
             };
         }
         case 'input': {
+            const hasHalfW = raw.viewHalfWidth !== undefined;
+            const hasHalfH = raw.viewHalfHeight !== undefined;
             if (
                 !Number.isSafeInteger(raw.seq) ||
                 (raw.seq as number) < 0 ||
@@ -100,35 +109,34 @@ export function parseClientCommand(raw: unknown): ClientParseResult {
                 typeof raw.running !== 'boolean' ||
                 typeof raw.trigger !== 'boolean' ||
                 typeof raw.dash !== 'boolean' ||
-                (raw.viewRadius !== undefined && !isFiniteNumber(raw.viewRadius))
+                (raw.viewRadius !== undefined && !isFiniteNumber(raw.viewRadius)) ||
+                hasHalfW !== hasHalfH ||
+                (hasHalfW &&
+                    (!isFiniteNumber(raw.viewHalfWidth) ||
+                        !isFiniteNumber(raw.viewHalfHeight) ||
+                        raw.viewHalfWidth <= 0 ||
+                        raw.viewHalfHeight <= 0 ||
+                        raw.viewHalfWidth > MAX_VIEW_RADIUS ||
+                        raw.viewHalfHeight > MAX_VIEW_RADIUS))
             ) {
                 return { ok: false, reason: 'invalid' };
             }
             const move = normalizeMove(raw.moveX, raw.moveY);
             const aimAngle = canonicalAngle(raw.aimAngle);
-            const command: ClientCommand =
-                raw.viewRadius === undefined
-                    ? {
-                          type: 'input',
-                          seq: raw.seq as number,
-                          moveX: move.x,
-                          moveY: move.y,
-                          aimAngle,
-                          running: raw.running,
-                          trigger: raw.trigger,
-                          dash: raw.dash
-                      }
-                    : {
-                          type: 'input',
-                          seq: raw.seq as number,
-                          moveX: move.x,
-                          moveY: move.y,
-                          aimAngle,
-                          running: raw.running,
-                          trigger: raw.trigger,
-                          dash: raw.dash,
-                          viewRadius: raw.viewRadius as number
-                      };
+            const command: ClientCommand = {
+                type: 'input',
+                seq: raw.seq as number,
+                moveX: move.x,
+                moveY: move.y,
+                aimAngle,
+                running: raw.running,
+                trigger: raw.trigger,
+                dash: raw.dash,
+                ...(raw.viewRadius !== undefined ? { viewRadius: raw.viewRadius as number } : {}),
+                ...(hasHalfW && hasHalfH
+                    ? { viewHalfWidth: raw.viewHalfWidth as number, viewHalfHeight: raw.viewHalfHeight as number }
+                    : {})
+            };
             return { ok: true, command };
         }
         case 'reload':
@@ -205,6 +213,17 @@ function parseWeaponIdList(raw: unknown): WeaponId[] | null {
 
 function parseSelfState(v: unknown): SelfState | null {
     if (!isRecord(v) || !isPlayerShape(v) || !isWeaponId(v.weaponId)) return null;
+    let hordeRemainingMs: number | undefined;
+    if (v.hordeRemainingMs !== undefined) {
+        if (
+            !isFiniteNumber(v.hordeRemainingMs) ||
+            v.hordeRemainingMs < 0 ||
+            v.hordeRemainingMs > HORDE_DURATION_MS + 60_000
+        ) {
+            return null;
+        }
+        hordeRemainingMs = v.hordeRemainingMs;
+    }
     const upgradedIds = parseWeaponIdList(v.upgradedWeaponIds);
     const benchedIds = parseWeaponIdList(v.benchedWeaponIds);
     if (!upgradedIds || !benchedIds) return null;
@@ -234,7 +253,8 @@ function parseSelfState(v: unknown): SelfState | null {
         respawnRemainingMs: v.respawnRemainingMs,
         grenadeAmmo: v.grenadeAmmo as number,
         ...(upgradedIds.length > 0 ? { upgradedWeaponIds: upgradedIds } : {}),
-        ...(benchedIds.length > 0 ? { benchedWeaponIds: benchedIds } : {})
+        ...(benchedIds.length > 0 ? { benchedWeaponIds: benchedIds } : {}),
+        ...(hordeRemainingMs !== undefined ? { hordeRemainingMs } : {})
     };
 }
 
@@ -326,6 +346,25 @@ function parseGameEvent(v: unknown): GameEvent | null {
     if (v.type === 'playerDamaged') {
         if (!isIdString(v.id) || !isNonNegFinite(v.damage) || !isCoord(v.x) || !isCoord(v.y)) return null;
         return { type: 'playerDamaged', id: v.id, damage: v.damage, x: v.x, y: v.y };
+    }
+    if (v.type === 'zombieAttack') {
+        if (!isIdString(v.id) || !isCoord(v.x) || !isCoord(v.y) || !isRotation(v.angle)) return null;
+        return { type: 'zombieAttack', id: v.id, x: v.x, y: v.y, angle: v.angle };
+    }
+    if (v.type === 'zombieAggro') {
+        if (!isIdString(v.id) || !isCoord(v.x) || !isCoord(v.y)) return null;
+        return { type: 'zombieAggro', id: v.id, x: v.x, y: v.y };
+    }
+    if (v.type === 'impact') {
+        if (
+            !isIdString(v.id) ||
+            !isCoord(v.x) ||
+            !isCoord(v.y) ||
+            (v.surface !== 'flesh' && v.surface !== 'metal' && v.surface !== 'wood' && v.surface !== 'concrete')
+        ) {
+            return null;
+        }
+        return { type: 'impact', id: v.id, x: v.x, y: v.y, surface: v.surface };
     }
     if (v.type === 'explosion') {
         if (

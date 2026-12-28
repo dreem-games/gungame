@@ -396,6 +396,19 @@ test('NetworkManager: snapshot чужого self.id и players:[null] дропа
     const nanClamped = s.lastSentJson().viewRadius as number;
     assert.ok(Number.isFinite(nanClamped) && nanClamped >= MIN_VIEW_RADIUS && nanClamped <= MAX_VIEW_RADIUS);
     assert.equal(nanClamped, DEFAULT_VIEW_RADIUS);
+    nm.sendInput({
+        moveX: 0,
+        moveY: 0,
+        aimAngle: 0,
+        running: false,
+        trigger: false,
+        dash: false,
+        viewRadius: 2715,
+        viewHalfWidth: 1280,
+        viewHalfHeight: 720
+    });
+    assert.equal(s.lastSentJson().viewHalfWidth, 1280);
+    assert.equal(s.lastSentJson().viewHalfHeight, 720);
     nm.destroy();
 });
 

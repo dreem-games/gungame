@@ -13,7 +13,7 @@ import {
     clampViewRadius
 } from '../../../shared/constants.ts';
 import { parseClientCommand } from '../../../shared/validators.ts';
-import { computeRequiredViewRadius } from '../../../shared/viewRadius.ts';
+import { computeClampedWorldViewRect, computeRequiredViewRadius } from '../../../shared/viewRadius.ts';
 import { baseInput, makeCleanWorld, placePlayer } from '../server/worldTestUtils.ts';
 
 const ZOOM = 0.5;
@@ -243,4 +243,72 @@ test('parseClientCommand: валидатор viewRadius пропускает л�
     }
     const hugeJson = JSON.stringify({ ...base, viewRadius: 1000 }).replace('"viewRadius":1000', '"viewRadius":1e999');
     assert.deepEqual(parseClientCommand(JSON.parse(hugeJson)), { ok: false, reason: 'invalid' });
+});
+
+// Независимая эталонная реализация по исходникам Phaser BaseCamera.clampX/Y + Camera.preRender (не вызывает общий код):
+function phaserPreRenderReference(
+    fx: number,
+    fy: number,
+    hw: number,
+    hh: number,
+    zoom: number,
+    worldSize: number
+): { x: number; y: number; width: number; height: number } {
+    const originXRel = 0.5;
+    const width = 2 * hw * zoom;
+    const height = 2 * hh * zoom;
+    const originX = width * originXRel;
+    const originY = height * originXRel;
+    const dw = width / zoom;
+    const dh = height / zoom;
+    const clampAxis = (x: number, d: number, span: number): number => {
+        const bx = (d - span) / 2;
+        const bw = Math.max(bx, bx + worldSize - d);
+        if (x < bx) return bx;
+        if (x > bw) return bw;
+        return x;
+    };
+    const sx = clampAxis(fx - originX, dw, width);
+    const sy = clampAxis(fy - originY, dh, height);
+    const vwx = sx + originX - originX / zoom;
+    const vwy = sy + originY - originY / zoom;
+    return { x: vwx, y: vwy, width: dw, height: dh };
+}
+
+test('computeClampedWorldViewRect: независимая сверка с алгеброй BaseCamera.clampX/Y + Camera.preRender (Phaser 4) по свипу', () => {
+    const hwValues = [320, 720, 1280, 2560, 4000]; // 2*4000 = 8000 > WORLD_SIZE (ширина экрана больше арены)
+    const hhValues = [180, 360, 720, 1440, 3300]; // 2*3300 = 6600 > WORLD_SIZE
+    const zoomValues = [0.5, 0.75, 1];
+    let checks = 0;
+    let maxAbsErr = 0;
+    for (const hw of hwValues) {
+        for (const hh of hhValues) {
+            for (const zoom of zoomValues) {
+                const xs = [-500, 0, hw, WORLD_SIZE - hw, WORLD_SIZE, WORLD_SIZE + 500];
+                for (let x = -500; x <= WORLD_SIZE + 500; x += 137) xs.push(x);
+                const ys = [-500, 0, hh, WORLD_SIZE - hh, WORLD_SIZE, WORLD_SIZE + 500, 500, 3072, 5700];
+                for (const fx of xs) {
+                    for (const fy of ys) {
+                        const got = computeClampedWorldViewRect(fx, fy, hw, hh, WORLD_SIZE);
+                        const ref = phaserPreRenderReference(fx, fy, hw, hh, zoom, WORLD_SIZE);
+                        const ex = Math.abs(got.x - ref.x);
+                        const ey = Math.abs(got.y - ref.y);
+                        maxAbsErr = Math.max(maxAbsErr, ex, ey);
+                        assert.ok(
+                            ex <= 1e-9 && ey <= 1e-9,
+                            `расхождение с Phaser preRender при fx=${fx}, fy=${fy}, hw=${hw}, hh=${hh}, zoom=${zoom}: got=${JSON.stringify(got)} ref=${JSON.stringify(ref)}`
+                        );
+                        assert.equal(got.width, 2 * hw);
+                        assert.equal(got.height, 2 * hh);
+                        checks++;
+                    }
+                }
+            }
+        }
+    }
+    assert.ok(checks > 20_000, `массовый свип выполнен: ${checks} точек, maxAbsErr=${maxAbsErr}`);
+
+    const r = computeClampedWorldViewRect(1100, 1100, 2560, 1440, WORLD_SIZE);
+    assert.deepEqual(r, { x: 0, y: 0, width: 5120, height: 2880 });
+    assert.equal(computeRequiredViewRadius(r, 1100, 1100), 4672);
 });

@@ -29,13 +29,8 @@ interface ConvertAtlasExports {
 
 const require = createRequire(import.meta.url);
 const convert = require('../../../scripts/convert_atlas.js') as unknown as ConvertAtlasExports;
-const {
-    evaluateAssetBudgets,
-    INITIAL_JS_GZIP_MAX_BYTES,
-    PUBLIC_ASSETS_MAX_BYTES,
-    DIST_MAX_BYTES,
-    GUNS_IMAGE_MAX_BYTES
-} = budgetsModule;
+const { evaluateAssetBudgets, INITIAL_JS_GZIP_MAX_BYTES, CRITICAL_PRELOAD_MAX_BYTES, GUNS_IMAGE_MAX_BYTES } =
+    budgetsModule;
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 
@@ -139,9 +134,11 @@ test('convert_atlas.js: --check на временной копии не пише
 
 function validMetrics() {
     return {
-        publicAssetsBytes: 1000,
-        distBytes: 1000,
-        soundDirBytes: 1000,
+        criticalPreloadBytes: 1000,
+        publicAssetsBytes: 50_000_000,
+        distBytes: 50_000_000,
+        soundDirBytes: 20_000_000,
+        musicDirBytes: 20_000_000,
         gunsImageBytes: 1000,
         initialJsGzipBytes: INITIAL_JS_GZIP_MAX_BYTES,
         wavInDistCount: 0,
@@ -150,32 +147,63 @@ function validMetrics() {
     };
 }
 
-test('check_budgets.mjs: evaluateAssetBudgets ловит превышения лимитов и пустой список JS', () => {
-    assert.equal(evaluateAssetBudgets(validMetrics()).ok, true);
+test('check_budgets.mjs: политика «бюджет только на критический путь» — лимиты только criticalPreload и JS gzip, вес музыки/общих папок не валит', () => {
+    assert.equal(CRITICAL_PRELOAD_MAX_BYTES, 4_194_304, 'CRITICAL_PRELOAD_MAX_BYTES = 4 * 1024 * 1024');
+    assert.equal(INITIAL_JS_GZIP_MAX_BYTES, 1_048_576);
+    assert.equal(GUNS_IMAGE_MAX_BYTES, 128 * 1024);
 
-    // Граница gzip 1024*1024 проходит ровно, +1 байт падает.
-    assert.equal(INITIAL_JS_GZIP_MAX_BYTES, 1024 * 1024);
+    // Даже огромные музыка и общие каталоги НЕ ломают evaluateAssetBudgets (у них нет капов).
+    assert.equal(evaluateAssetBudgets(validMetrics()).ok, true);
+    assert.equal(
+        evaluateAssetBudgets({
+            ...validMetrics(),
+            publicAssetsBytes: 500 * 1024 * 1024,
+            distBytes: 500 * 1024 * 1024,
+            musicDirBytes: 200 * 1024 * 1024,
+            soundDirBytes: 100 * 1024 * 1024
+        }).ok,
+        true,
+        'размеры music/, sound/, public/assets и dist — только информационные метрики без капов'
+    );
+
+    // Граница criticalPreload 4 MiB проходит ровно, +1 байт падает.
+    assert.equal(
+        evaluateAssetBudgets({ ...validMetrics(), criticalPreloadBytes: CRITICAL_PRELOAD_MAX_BYTES }).ok,
+        true
+    );
+    const overPreload = evaluateAssetBudgets({
+        ...validMetrics(),
+        criticalPreloadBytes: CRITICAL_PRELOAD_MAX_BYTES + 1
+    });
+    assert.equal(overPreload.ok, false);
+    assert.ok(overPreload.failures.some((f: string) => f.includes('critical preload')));
+
     assert.equal(evaluateAssetBudgets({ ...validMetrics(), initialJsGzipBytes: 1024 * 1024 }).ok, true);
     const overJs = evaluateAssetBudgets({ ...validMetrics(), initialJsGzipBytes: 1024 * 1024 + 1 });
     assert.equal(overJs.ok, false);
     assert.ok(overJs.failures.some((f: string) => f.includes('initial JS gzip')));
 
-    // 0 JS-файлов при 0 байт — провал.
+    for (const bad of [
+        { criticalPreloadBytes: undefined },
+        { criticalPreloadBytes: Number.NaN },
+        { initialJsGzipBytes: undefined, jsGzipBytes: undefined },
+        { initialJsGzipBytes: Number.NaN },
+        { gunsImageBytes: undefined }
+    ]) {
+        assert.equal(
+            evaluateAssetBudgets({ ...validMetrics(), ...bad }).ok,
+            false,
+            `отсутствующая/NaN метрика бюджета обязана падать: ${JSON.stringify(bad)}`
+        );
+    }
+
     const noJs = evaluateAssetBudgets({ ...validMetrics(), initialJsGzipBytes: 0, jsFileCount: 0 });
     assert.equal(noJs.ok, false);
     assert.ok(noJs.failures.some((f: string) => f.includes('no JS bundles')));
 
-    assert.equal(PUBLIC_ASSETS_MAX_BYTES, 3 * 1024 * 1024);
-    assert.equal(DIST_MAX_BYTES, 5 * 1024 * 1024);
-    assert.equal(evaluateAssetBudgets({ ...validMetrics(), publicAssetsBytes: PUBLIC_ASSETS_MAX_BYTES }).ok, true);
-    assert.equal(evaluateAssetBudgets({ ...validMetrics(), distBytes: DIST_MAX_BYTES }).ok, true);
-    assert.equal(GUNS_IMAGE_MAX_BYTES, 128 * 1024);
-    assert.equal(evaluateAssetBudgets({ ...validMetrics(), gunsImageBytes: GUNS_IMAGE_MAX_BYTES }).ok, true);
-
     const cases: Array<Partial<ReturnType<typeof validMetrics>>> = [
-        { publicAssetsBytes: PUBLIC_ASSETS_MAX_BYTES + 1 },
-        { distBytes: DIST_MAX_BYTES + 1 },
-        { soundDirBytes: 260 * 1024 + 1 },
+        { criticalPreloadBytes: CRITICAL_PRELOAD_MAX_BYTES + 1 },
+        { initialJsGzipBytes: INITIAL_JS_GZIP_MAX_BYTES + 1 },
         { gunsImageBytes: GUNS_IMAGE_MAX_BYTES + 1 },
         { wavInDistCount: 1 },
         { atlasInDistCount: 2 }

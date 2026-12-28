@@ -128,6 +128,8 @@ export const BOSS_BURST_PAUSE_MS = 350;
 export const BOSS_REACTION_MS = 220;
 
 export const BOSS_AGGRO_RANGE = 2600;
+// Зомби босс замечает и атакует только близко к себе (в пределах BOSS_FIRE_RANGE = 1250), за далёкими зомби не идёт.
+export const BOSS_ZOMBIE_AGGRO_RANGE = 1200;
 export const BOSS_MIN_DISTANCE = 580;
 export const BOSS_PREFERRED_DISTANCE = 800;
 export const BOSS_MAX_DISTANCE = 980;
@@ -162,9 +164,83 @@ export const BOSS_CRITICAL_HP_RATIO = 0.2;
 export const BOSS_SPARK_INTERVAL_MS = 200;
 export const BOSS_SPARK_DURATION_MS = 70;
 export const BOSS_SMOKE_CYCLE_MS = 1600;
-export const BOSS_HP_BAR_WIDTH = 152;
-export const BOSS_HP_BAR_HEIGHT = 10;
-export const BOSS_HP_BAR_GAP = 18;
+
+// Зомби-преследователи (пачка по 3 в разнесённых точках вдали от игроков; по умолчанию включены в server/main.ts и Vite gameWs).
+export const ZOMBIE_ID_PREFIX = 'zombie-';
+export const ZOMBIE_GROUP_SIZE = 3;
+export const ZOMBIE_MAX_GROUP_SIZE = 32;
+export const ZOMBIE_MAX_HP = 100;
+export const ZOMBIE_RADIUS = 28;
+export const ZOMBIE_MASS = 90;
+export const ZOMBIE_MOVE_SPEED = 315;
+export const ZOMBIE_TURN_RAD_PER_SEC = 5.5;
+export const ZOMBIE_KNOCKBACK_FACTOR = 0.8;
+export const ZOMBIE_DAMAGE = 14;
+export const ZOMBIE_ATTACK_RANGE = 86;
+export const ZOMBIE_ATTACK_INTERVAL_MS = 850;
+export const ZOMBIE_WINDUP_MS = 240;
+export const ZOMBIE_BITE_STRIKE_MS = 130;
+export const ZOMBIE_BITE_RECOVER_MS = 230;
+export const ZOMBIE_BITE_ANIM_MS = ZOMBIE_WINDUP_MS + ZOMBIE_BITE_STRIKE_MS + ZOMBIE_BITE_RECOVER_MS;
+export const ZOMBIE_WAVE_DELAY_MS = 8000;
+export const ZOMBIE_VIEW_INPUT_WAIT_MAX_MS = 1500; // максимальное ожидание первого конечного input.viewRadius от клиента перед спавном обычной группы (по nowMs шага, не системных часов)
+export const ZOMBIE_RESPAWN_MIN_DIST = 2400;
+export const ZOMBIE_RESPAWN_IDEAL_DIST = 2650;
+export const ZOMBIE_SPAWN_CLEARANCE = 16;
+export const ZOMBIE_SPAWN_MIN_SEPARATION = 1400;
+export const ZOMBIE_SPAWN_VIEW_MARGIN = 96; // запас вне viewRadius: поглощает сдвиг resolveCircle и дискретность шага viewRadius (64)
+export const ZOMBIE_SPAWN_RANDOM_CANDIDATES = 256;
+export const ZOMBIE_SPAWN_GRID_STEP = 384;
+export const ZOMBIE_AI_STAGGER_MS = 173;
+// Зрение — небольшая дистанция + прямая видимость (меньше MIN_VIEW_RADIUS = 1400: игрок видит зомби раньше).
+export const ZOMBIE_VISION_RANGE = 1000;
+// Слух реагирует только на реальные выстрелы людей (не босса) и даёт память о позиции выстрела, а не wallhack.
+export const ZOMBIE_GUNSHOT_HEARING_RANGE = 3600;
+export const ZOMBIE_TARGET_MEMORY_MS = 5000;
+export const ZOMBIE_MEMORY_ARRIVE_RADIUS = 72;
+export const ZOMBIE_NAV_CLEARANCE = 4;
+export const ZOMBIE_REPATH_MS = 700;
+export const ZOMBIE_WAYPOINT_RADIUS = 42;
+export const ZOMBIE_PATH_GOAL_SHIFT = 160;
+export const ZOMBIE_STUCK_CHECK_MS = 900;
+export const ZOMBIE_STUCK_MIN_PROGRESS = 26;
+export const ZOMBIE_ESCAPE_COMMIT_MS = 380;
+export const ZOMBIE_STEER_LOOKAHEAD = 80;
+// Мёртвая запись зомби (труп без тела Matter) остаётся в players столько мс; волна спавнится раньше через ZOMBIE_WAVE_DELAY_MS.
+export const ZOMBIE_CORPSE_SNAPSHOT_MS = 30_000;
+// Две позы трупа на общем кропе (поэтому origin 0.5/0.5 и единый ZOMBIE_CORPSE_SCALE без скачка центра/пропорций).
+export const ZOMBIE_CORPSE_TEXTURE_KEYS = ['zombie-corpse-1', 'zombie-corpse-2'] as const;
+export const ZOMBIE_CORPSE_WEBP_WIDTH = 576;
+export const ZOMBIE_CORPSE_WEBP_HEIGHT = 330;
+// 576*0.3 = 172.8 px охват по кадру, 330*0.3 = 99 px высота кадра; равномерный setScale(0.3), пропорция 1920:1100 строго сохранена.
+export const ZOMBIE_CORPSE_SCALE = 0.3;
+export const ZOMBIE_CORPSE_ANGLE_JITTER_RAD = 0.18;
+// Фаза орды после гибели босса: трек horde_battle.ogg длится ~181.185 с, орда спавнится первые 156 с (2.6 мин),
+// босс не возрождается до конца саундтрека (hordeEndMs = hordeStartMs + HORDE_DURATION_MS).
+export const HORDE_SPAWN_DURATION_MS = 156_000;
+export const HORDE_MUSIC_DURATION_MS = 181_200;
+export const HORDE_DURATION_MS = HORDE_MUSIC_DURATION_MS;
+export const HORDE_ROAR_DELAY_MS = 1000;
+export const HORDE_AUDIO_RETRY_MS = 3_000; // кулдаун повтора фоновой загрузки аудио орды на ключ после ошибки и троттлинг повторного start()
+export const HORDE_SPAWN_INTERVAL_MS = 5000;
+export const HORDE_SPAWN_BATCH_SIZE = 10;
+export const HORDE_MAX_ALIVE = 40;
+export const HORDE_SPAWN_CLUSTER_RADIUS = 180;
+export const HORDE_VIEW_RECT_MARGIN_PX = 320; // запас отступа яруса «вне клампнутого worldView»: покрывает расхождение предиктора камеры и серверного тела до ~304 px (дэш/отброс/сеть)
+export const ZOMBIE_HORDE_SPEED_MIN_MULT = 1.2;
+export const ZOMBIE_HORDE_SPEED_MAX_MULT = 2;
+// Пробитие одного героя/зомби пулей прокачанной винтовки (не босса и не укрытий).
+export const UPGRADED_RIFLE_PIERCE_BODIES = 1;
+// Крик аггро и смерти (zombie_scream.ogg 1.50 с): серверный zombieAggro доходит дальше viewRadius до SCREAM_MAX_HEAR_DIST.
+export const ZOMBIE_SCREAM_MAX_HEAR_DIST = 4000;
+export const ZOMBIE_AGGRO_EVENT_COOLDOWN_MS = 12_000;
+// При минимальном rate 0.95 длина крика 1.50 / 0.95 ≈ 1.58 с < 1.65 с — повторные крики аггро не накладываются.
+export const ZOMBIE_AGGRO_SCREAM_INTERVAL_MS = 1650;
+export const ZOMBIE_SCREAM_VOLUME = 0.95;
+export const ZOMBIE_SCREAM_FAR_RATIO = 0.32;
+// Звуки замаха и щелчка укуса (ZombieView) слышны близко, без жёсткого потолка 2200 px computeShotVolume.
+export const ZOMBIE_MELEE_SOUND_MAX_DIST = 2800;
+export const ZOMBIE_MELEE_SOUND_FAR_RATIO = 0.2;
 
 export const BARREL_RESPAWN_MS = 50_000;
 // Минимальная дистанция от центра живого героя до центра возрождаемой бочки (вне урона/отброса её взрыва, не «вплотную»).
@@ -174,6 +250,8 @@ export const OIL_TANK_RESPAWN_MS = 60_000;
 export const SWITCH_DELAY_MS = 250;
 
 export const MAX_PLAYERS = 100;
+// Потолок players в кадре: 99 чужих людей + босс + 32 зомби (живые или трупы в окне корпуса) = 132, +2 запаса; выше держит бюджет RecipientDelta.
+export const MAX_PLAYERS_PER_SNAPSHOT = MAX_PLAYERS + ZOMBIE_MAX_GROUP_SIZE + 2;
 export const MAX_IDLE_SESSIONS = 300;
 export const SESSION_GRACE_MS = 15_000;
 export const HELLO_TIMEOUT_MS = 5000;
@@ -186,13 +264,34 @@ export const MIN_VIEW_RADIUS = 1400;
 // Потолок клампа viewRadius: углы worldView в углу карты на 4K (3840×2160 при зуме 0.5, ~8596.7 px) + запас 256 → 8896.
 export const MAX_VIEW_RADIUS = 8896;
 export const DEFAULT_VIEW_RADIUS = 2715;
+export const RENDER_MAX_DPR = 2; // потолок плотности буфера рендерера (DPR > 2 не раздувает буфер в 9 раз)
+export const CAMERA_BASE_ZOOM = 0.5; // базовый мировой зум камеры героя; эффективный zoom = CAMERA_BASE_ZOOM * effDpr
 export const VIEW_RADIUS_MARGIN_PX = 256;
 export const VIEW_RADIUS_STEP_PX = 64;
+
+// Косметические события impact пуль: лимит за тик и резерв слотов под важные события (не вытесняют playerShot/playerDamaged).
+export const IMPACT_EVENTS_MAX_PER_TICK = 12;
+export const IMPACT_EVENT_IMPORTANT_RESERVE = 64;
+// Потолок слышимости impact на клиенте не выше DEFAULT_VIEW_RADIUS (события вне viewRadius отсекаются в RecipientDelta).
+export const IMPACT_SOUND_MAX_DIST = DEFAULT_VIEW_RADIUS;
+export const IMPACT_SOUND_FAR_RATIO = 0.18;
+export const ADAPTIVE_VOLUME_KNEE_RATIO = 0.85;
+export const IMPACT_FLESH_INTERVAL_MS = 60;
+export const IMPACT_METAL_INTERVAL_MS = 90;
+export const IMPACT_WOOD_INTERVAL_MS = 70;
+export const IMPACT_FLESH_VOLUME = 0.85;
+export const IMPACT_METAL_VOLUME = 0.8;
+export const IMPACT_WOOD_VOLUME = 0.85;
+export const IMPACT_CONCRETE_INTERVAL_MS = 80;
+export const IMPACT_CONCRETE_VOLUME = 0.85;
+export const HORDE_MUSIC_VOLUME = 0.45;
+export const HORDE_ROAR_VOLUME = 0.9;
 
 export const MAX_PAYLOAD_BYTES = 16_384;
 export const MAX_WS_MESSAGE_BYTES = MAX_PAYLOAD_BYTES;
 export const MAX_BUFFERED_BYTES = 65_536;
 export const MAX_PENDING_EVENTS = 1000;
+export const MAX_EVENTS_PER_SNAPSHOT = 256;
 export const HEARTBEAT_INTERVAL_MS = 30_000;
 
 export const INTERP_DELAY_MS = 100;
@@ -202,6 +301,10 @@ export const MAX_EXTRAPOLATION_MS = 50;
 export const SNAPSHOT_EXTRAPOLATION_MAX_MS = 100;
 export const MAX_TURN_RAD_PER_SEC = 18;
 export const MAX_OBJECTS_PER_SNAPSHOT = 2000;
+
+export function isZombieId(id: string): boolean {
+    return id.startsWith(ZOMBIE_ID_PREFIX);
+}
 
 export function clampViewRadius(radius: number): number {
     if (!Number.isFinite(radius)) return DEFAULT_VIEW_RADIUS;

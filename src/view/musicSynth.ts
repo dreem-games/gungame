@@ -25,6 +25,7 @@ export interface MusicSynthUpdate {
     dashStarted: boolean;
     remotes: readonly MusicThreat[];
     heroPos: { x: number; y: number };
+    suppressed?: boolean; // во время саундтрека орды процедурный синтез замолкает, чтобы не мешать треку
 }
 
 interface MusicGraph {
@@ -196,9 +197,10 @@ export class MusicSynth {
         });
         this.pendingPeak = 0;
 
+        if (input.suppressed) this.mood.master = 0;
         this.applyLayerParams(this.graph, now);
 
-        if (!active) {
+        if (!active || input.suppressed) {
             if (this.wasScheduling) this.cancelFutureVoices(now);
             this.wasScheduling = false;
             this.nextNoteTime = 0;

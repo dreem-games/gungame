@@ -1,6 +1,8 @@
 import Phaser from 'phaser';
 
-const AUDIO_KEYS = [
+import { computeRenderResolution, getBrowserDevicePixelRatio } from '../core/renderResolution.ts';
+
+export const AUDIO_KEYS = [
     'rifle_shot_sound',
     'smg_shot_sound',
     'shotgun_shot_sound',
@@ -11,7 +13,13 @@ const AUDIO_KEYS = [
     'damage_1',
     'damage_2',
     'dash_1',
-    'dash_2'
+    'dash_2',
+    'zombie_growl',
+    'zombie_scream',
+    'impact_flesh',
+    'impact_metal',
+    'impact_wood',
+    'impact_concrete'
 ] as const;
 
 export class PreloadScene extends Phaser.Scene {
@@ -31,11 +39,15 @@ export class PreloadScene extends Phaser.Scene {
             this.load.atlas(key, `${base}assets/texture/${key}.webp${v}`, `${base}assets/texture/${key}.json${v}`);
         }
         this.load.atlas('guns', `${base}assets/ui/guns.webp${v}`, `${base}assets/ui/guns.json${v}`);
+        for (const part of ['torso', 'arm-u', 'arm-l', 'head', 'corpse-1', 'corpse-2']) {
+            this.load.image(`zombie-${part}`, `${base}assets/texture/zombie-${part}.webp${v}`);
+        }
         for (const key of AUDIO_KEYS) this.load.audio(key, `${base}assets/sound/${key}.ogg${v}`);
     }
 
     create(): void {
         if (this.loadFailed) {
+            const effDpr = computeRenderResolution(getBrowserDevicePixelRatio());
             this.add
                 .text(
                     this.scale.width / 2,
@@ -46,10 +58,11 @@ export class PreloadScene extends Phaser.Scene {
                         fontSize: '24px',
                         color: '#ffcc99',
                         align: 'center',
-                        wordWrap: { width: this.scale.width - 80 }
+                        wordWrap: { width: (this.scale.width - 80) / effDpr }
                     }
                 )
                 .setOrigin(0.5)
+                .setScale(effDpr)
                 .setName('loadErrorText');
             return;
         }

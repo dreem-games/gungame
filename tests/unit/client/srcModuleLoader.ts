@@ -18,6 +18,7 @@ function buildModuleUrl(absPath: string): string {
     if (cached !== undefined) return cached;
     const source = readFileSync(absPath, 'utf8');
     let code = stripTypeScriptTypes(source, { mode: 'strip' });
+    code = code.replace(/import\.meta\.env/g, '({ BASE_URL: "/", VITE_ASSET_VERSION: "test" })');
     const dir = dirname(absPath);
     code = code.replace(
         /((?:from|import)\s*["'])([^"']+)(["'])/g,

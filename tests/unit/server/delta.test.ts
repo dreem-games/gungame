@@ -11,7 +11,7 @@ import {
 } from '../../../shared/constants.ts';
 import type { GameEvent, ObjectState, PlayerState, SelfState, SnapshotMessage } from '../../../shared/protocol.ts';
 import { mulberry32 } from '../../../shared/rng.ts';
-import { MAX_EVENTS_PER_SNAPSHOT, parseServerMessage } from '../../../shared/validators.ts';
+import { MAX_EVENTS_PER_SNAPSHOT, MAX_PLAYERS_PER_SNAPSHOT, parseServerMessage } from '../../../shared/validators.ts';
 import { WEAPONS, WEAPON_IDS } from '../../../shared/weapons.ts';
 
 function makeSelf(patch: Partial<SelfState> = {}): SelfState {
@@ -306,6 +306,91 @@ test('RecipientDelta: объекты, срезанные бюджетом кад
     assert.equal(client.size, MAX_OBJECTS_PER_SNAPSHOT);
     assert.ok(m2.removedObjects.length > 0, 'вытесненные бюджетом объекты должны быть в removedObjects');
 });
+test('RecipientDelta: бюджет players не превышает MAX_PLAYERS_PER_SNAPSHOT, выборка стабильна, вытесненные уходят через removedPlayers без призраков', () => {
+    const total = MAX_PLAYERS_PER_SNAPSHOT + 40;
+    const basePlayers = Array.from({ length: total + 1 }, (_, i) => {
+        if (i === 0) return makePlayerState('p1', 1000, 1000); // self получателя
+        return makePlayerState(`other-${i}`, 1000 + (i % 20), 1000 + (i % 17));
+    });
+    const baseEntries = basePlayers.map(toPlayerEntry);
+
+    const clientPlayers = new Map<string, string>();
+    const applyAndCommit = (delta: RecipientDelta, input: DeltaBuildInput, label: string): SnapshotMessage => {
+        const built = delta.buildJson(input);
+        assert.ok(built !== null, `${label}: buildJson не null`);
+        const parsed = parseServerMessage(JSON.parse(built.json));
+        assert.ok(parsed !== null && parsed.type === 'snapshot', `${label}: снимок проходит parseServerMessage`);
+        assert.ok(parsed.players.length <= MAX_PLAYERS_PER_SNAPSHOT, `${label}: players <= потолка`);
+        assert.ok(!parsed.players.some((p) => p.id === 'p1'), `${label}: self не попадает в players`);
+
+        if (parsed.baseline) clientPlayers.clear();
+        for (const p of parsed.players) clientPlayers.set(p.id, canonP(p));
+        for (const id of parsed.removedPlayers) {
+            assert.notEqual(id, 'p1');
+            clientPlayers.delete(id);
+        }
+        delta.commitAfterSend(input);
+
+        assert.equal(delta.prevPlayers.size, clientPlayers.size, `${label}: prevPlayers размер равен клиентской Map`);
+        assert.ok(delta.prevPlayers.size <= MAX_PLAYERS_PER_SNAPSHOT, `${label}: prevPlayers не выше потолка`);
+        for (const [id, val] of clientPlayers) {
+            const prevJson = delta.prevPlayers.get(id);
+            assert.ok(prevJson !== undefined, `${label}: prevPlayers содержит ${id}`);
+            assert.equal(
+                canonP(JSON.parse(prevJson) as PlayerState),
+                val,
+                `${label}: prevPlayers[id] совпадает с клиентом`
+            );
+        }
+        assert.deepEqual([...clientPlayers.keys()].toSorted(), [...delta.prevPlayers.keys()].toSorted());
+        return parsed;
+    };
+
+    const delta = new RecipientDelta();
+    const in1 = makeInput({ players: baseEntries, radius: 1400 });
+    const m1 = applyAndCommit(delta, in1, 'baseline');
+    assert.equal(m1.baseline, true);
+    assert.equal(m1.players.length, MAX_PLAYERS_PER_SNAPSHOT, 'baseline заполняет ровно бюджет первых видимых');
+    assert.equal(clientPlayers.size, MAX_PLAYERS_PER_SNAPSHOT);
+
+    // Кадр 2: ротация входного массива — новые id входят в первые по бюджету, часть старых вытесняется бюджетом, но не выходила из radius.
+    const rotated = [...baseEntries.slice(41), ...baseEntries.slice(0, 41)];
+    const in2 = makeInput({ players: rotated, radius: 1400, tick: 2 });
+    const m2 = applyAndCommit(delta, in2, 'rotated delta');
+    assert.equal(m2.baseline, false);
+    assert.ok(
+        m2.removedPlayers.length > 0,
+        'вытесненные бюджетом игроки, остававшиеся в radius, пришли в removedPlayers'
+    );
+    assert.equal(clientPlayers.size, MAX_PLAYERS_PER_SNAPSHOT);
+
+    // Кадр 3: тот же порядок и неизменные состояния — выборка стабильна, ни спама в players, ни вытеснений в removedPlayers.
+    const in3 = makeInput({ players: rotated, radius: 1400, tick: 3 });
+    const m3 = applyAndCommit(delta, in3, 'stable repeat');
+    assert.equal(m3.players.length, 0, 'неизменные выбранные игроки не пересылаются каждый кадр');
+    assert.equal(m3.removedPlayers.length, 0, 'при стабильном порядке бюджет не переключает подмножества туда-сюда');
+
+    // Кадр 4: снимаем первые 50 игроков из входа (ушли/погибли) — освободившийся бюджет отдаёт место ранее отсечённым id,
+    // и они ДОЛЖНЫ прийти полными объектами в players (раньше их не было в prevPlayers, а не просто отфильтрованы как unchanged).
+    const survivors = rotated.slice(50);
+    const in4 = makeInput({ players: survivors, radius: 1400, tick: 4 });
+    const m4 = applyAndCommit(delta, in4, 'after removing head entries');
+    assert.ok(m4.players.length > 0, 'ранее отсечённые бюджетом id прислали свои состояния в players');
+    const expectedBudgetIds = survivors
+        .filter((e) => e.id !== 'p1')
+        .slice(0, MAX_PLAYERS_PER_SNAPSHOT)
+        .map((e) => e.id)
+        .toSorted();
+    assert.deepEqual([...clientPlayers.keys()].toSorted(), expectedBudgetIds);
+
+    // Кадр 5: backpressure skip при неизменном входе — prevPlayers и клиент не расходятся, baseline восстанавливает точное зеркало.
+    delta.markBackpressureSkipped();
+    const in5 = makeInput({ players: survivors, radius: 1400, tick: 5 });
+    const m5 = applyAndCommit(delta, in5, 'post-backpressure baseline');
+    assert.equal(m5.baseline, true);
+    assert.deepEqual([...clientPlayers.keys()].toSorted(), expectedBudgetIds);
+});
+
 test('Свойство дельта ≡ baseline: 200 seed × 100 шагов, модель клиента побитово совпадает с видимостью сервера (<3000мс)', () => {
     const tStart = performance.now();
     const objTypes = ['box', 'barrel', 'oilTank', 'thinWall', 'projectile', 'oilPuddle', 'scorch'] as const;

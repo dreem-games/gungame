@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { GRENADE_AMMO_COUNT, MAX_OBJECTS_PER_SNAPSHOT } from '../../../shared/constants.ts';
+import { GRENADE_AMMO_COUNT, MAX_OBJECTS_PER_SNAPSHOT, MAX_VIEW_RADIUS } from '../../../shared/constants.ts';
 import { PROTOCOL_VERSION } from '../../../shared/protocol.ts';
 import { mulberry32 } from '../../../shared/rng.ts';
 import {
@@ -214,6 +214,79 @@ test('parseClientCommand: input отклоняет NaN/Infinity, 1e999 из JSON
     }
 });
 
+test('parseClientCommand: input viewHalfWidth/viewHalfHeight опциональны строго парой, валидируются > 0 и <= MAX_VIEW_RADIUS', () => {
+    // Валидная пара сохраняется:
+    const okRes = parseClientCommand({ ...VALID_INPUT, viewRadius: 2715, viewHalfWidth: 1280, viewHalfHeight: 720 });
+    assert.equal(okRes.ok, true);
+    if (okRes.ok && okRes.command.type === 'input') {
+        assert.deepEqual(okRes.command, {
+            type: 'input',
+            seq: 0,
+            moveX: 0,
+            moveY: 0,
+            aimAngle: 0,
+            running: false,
+            trigger: false,
+            dash: false,
+            viewRadius: 2715,
+            viewHalfWidth: 1280,
+            viewHalfHeight: 720
+        });
+    }
+
+    // Отсутствие обоих полей — ключи в распарсенной команде отсутствуют, объект бит-в-бит прежний:
+    const plainRes = parseClientCommand(VALID_INPUT);
+    assert.equal(plainRes.ok, true);
+    if (plainRes.ok && plainRes.command.type === 'input') {
+        assert.equal('viewHalfWidth' in plainRes.command, false);
+        assert.equal('viewHalfHeight' in plainRes.command, false);
+        assert.deepEqual(plainRes.command, {
+            type: 'input',
+            seq: VALID_INPUT.seq,
+            moveX: 0,
+            moveY: 0,
+            aimAngle: 0,
+            running: false,
+            trigger: false,
+            dash: false
+        });
+    }
+
+    // Только одно из двух полей — отклоняется:
+    assert.deepEqual(parseClientCommand({ ...VALID_INPUT, viewHalfWidth: 1280 }), { ok: false, reason: 'invalid' });
+    assert.deepEqual(parseClientCommand({ ...VALID_INPUT, viewHalfHeight: 720 }), { ok: false, reason: 'invalid' });
+
+    // Невалидные значения любого из полей отклоняют команду целиком:
+    for (const bad of [
+        Number.NaN,
+        Number.POSITIVE_INFINITY,
+        Number.NEGATIVE_INFINITY,
+        0,
+        -10,
+        '1280',
+        null,
+        MAX_VIEW_RADIUS + 1
+    ]) {
+        assert.deepEqual(
+            parseClientCommand({ ...VALID_INPUT, viewHalfWidth: bad, viewHalfHeight: 720 }),
+            { ok: false, reason: 'invalid' },
+            `bad viewHalfWidth=${String(bad)}`
+        );
+        assert.deepEqual(
+            parseClientCommand({ ...VALID_INPUT, viewHalfWidth: 1280, viewHalfHeight: bad }),
+            { ok: false, reason: 'invalid' },
+            `bad viewHalfHeight=${String(bad)}`
+        );
+    }
+
+    const jsonBad = JSON.stringify({ ...VALID_INPUT, viewHalfWidth: 1280, viewHalfHeight: 720 }).replace(
+        '"viewHalfWidth":1280',
+        '"viewHalfWidth":1e999'
+    );
+    assert.ok(jsonBad.includes('1e999'));
+    assert.deepEqual(parseClientCommand(JSON.parse(jsonBad)), { ok: false, reason: 'invalid' });
+});
+
 test('parseClientCommand: нормализация move, канонический aimAngle (-π, π] и срезание лишних полей', () => {
     const res = parseClientCommand({
         ...VALID_INPUT,
@@ -391,21 +464,58 @@ test('parseServerMessage: self проверяет ammo против maxAmmo ка
     }
 });
 
-test('parseServerMessage: принимает 3 типа GameEvent (explosion barrel/oilTank/grenade) и отклоняет чужие/Infinity', () => {
+test('parseServerMessage: принимает 6 типов GameEvent (включая impact 4 поверхностей и zombieAggro) и отклоняет битые', () => {
+    const impactEvents = (['flesh', 'metal', 'wood', 'concrete'] as const).map((surface, i) => ({
+        type: 'impact',
+        id: `t-${surface}`,
+        x: 10 + i,
+        y: 20 + i,
+        surface
+    }));
     const goodEvents = [
         { type: 'playerShot', playerId: 'p1', weaponId: 'shotgun', x: 1, y: 2, angle: 0.3 },
         { type: 'playerDamaged', id: 'p1', damage: 10, x: 1, y: 2 },
+        { type: 'zombieAttack', id: 'zombie-1', x: 30, y: 40, angle: -0.7 },
+        { type: 'zombieAggro', id: 'zombie-2', x: 3100, y: 3200 },
+        ...impactEvents,
         { type: 'explosion', id: 'b1', kind: 'oilTank', x: 5, y: 6, radius: 500 },
         { type: 'explosion', id: 'g1', kind: 'grenade', x: 7, y: 8, radius: 400 }
     ];
-    assert.ok(parseServerMessage(validSnapshot({ events: goodEvents })) !== null);
+    const parsed = parseServerMessage(
+        validSnapshot({
+            events: [...goodEvents, { ...impactEvents[0], id: 'with-extra', extra: 123, damage: 50 }]
+        })
+    );
+    assert.ok(parsed !== null && parsed.type === 'snapshot');
+    assert.deepEqual(parsed.events[2], goodEvents[2]);
+    assert.deepEqual(parsed.events[3], goodEvents[3]);
+    assert.deepEqual(parsed.events[4], impactEvents[0]);
+    assert.deepEqual(
+        parsed.events[parsed.events.length - 1],
+        { ...impactEvents[0], id: 'with-extra' },
+        'лишние поля impact срезаются'
+    );
+    const zombieAggroParsed = parseServerMessage(validSnapshot({ events: [{ ...goodEvents[3], extra: 'noise' }] }));
+    assert.ok(zombieAggroParsed !== null && zombieAggroParsed.type === 'snapshot');
+    assert.deepEqual(zombieAggroParsed.events[0], goodEvents[3], 'лишние поля zombieAggro срезаются');
 
     const badEvents: unknown[][] = [
         [{ type: 'kill', id: 'p1' }],
+        [{ ...goodEvents[2], angle: Infinity }],
+        [{ ...goodEvents[2], id: '' }],
+        [{ type: 'zombieAggro', id: '', x: 1, y: 2 }],
+        [{ type: 'zombieAggro', id: 'z1', x: Infinity, y: 2 }],
+        [{ type: 'zombieAggro', id: 'z1', x: 1 }],
+        [{ type: 'impact', id: 'z1', x: 1, y: 2, surface: 'stone' }],
+        [{ type: 'impact', id: 'z1', x: 1, y: 2, surface: 'brick' }],
+        [{ type: 'impact', id: 'z1', x: 1, y: 2, surface: 'bunker' }],
+        [{ type: 'impact', id: '', x: 1, y: 2, surface: 'flesh' }],
+        [{ type: 'impact', id: 'z1', x: Infinity, y: 2, surface: 'metal' }],
+        [{ type: 'impact', id: 'z1', x: 1, y: NaN, surface: 'wood' }],
         [{ ...goodEvents[1], damage: Infinity }],
         [{ ...goodEvents[1], damage: -1 }],
-        [{ ...goodEvents[2], kind: 'nuke' }],
-        [{ ...goodEvents[2], radius: 0 }],
+        [{ ...goodEvents[8], kind: 'nuke' }],
+        [{ ...goodEvents[8], radius: 0 }],
         [{ ...goodEvents[0], weaponId: 'bad' }],
         [{ ...goodEvents[0], x: NaN }],
         [{ foo: 'bar' }],

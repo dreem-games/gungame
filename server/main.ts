@@ -1,10 +1,11 @@
-import { createGameServer, parseAllowedOrigins } from './GameServer.ts';
+import { createGameServer, parseAllowedOrigins, zombieCountFromEnv } from './GameServer.ts';
 
 const gameServer = createGameServer({
     host: process.env.HOST ?? '127.0.0.1',
     port: process.env.PORT !== undefined ? Number(process.env.PORT) : 8080,
     allowedOrigins: parseAllowedOrigins(process.env.ALLOWED_ORIGINS),
-    bossCount: process.env.GUNGAME_BOSSES === '0' ? 0 : 1
+    bossCount: process.env.GUNGAME_BOSSES === '0' ? 0 : 1,
+    zombieCount: zombieCountFromEnv()
 });
 
 let shuttingDown = false;

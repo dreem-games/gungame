@@ -97,6 +97,46 @@ test(
 );
 
 test(
+    'WS input viewHalfWidth/viewHalfHeight доходят через GameServer до Player (пара валидируется, null fallback, self 16 ключей)',
+    { timeout: 20_000 },
+    async (t) => {
+        const bag = new SocketBag();
+        t.after(() => bag.cleanup());
+        const { server, url } = await startTestServer({}, bag);
+        const client = await connectWelcomed(url, {}, bag);
+        const player = server.world.players.get(client.id!)!;
+        assert.equal(player.viewHalfWidth, null);
+        assert.equal(player.viewHalfHeight, null);
+
+        // Валидная пара проходит всю цепочку parseClientCommand -> GameServer -> World.applyInput:
+        client.sendJson(inputPayload(1, { viewRadius: 2715, viewHalfWidth: 1280, viewHalfHeight: 720 }));
+        await waitFor(() => player.viewHalfWidth === 1280 && player.viewHalfHeight === 720);
+
+        // Невалидные (одиночное поле, 0, строка, null) игнорируются после сессии без закрытия сокета и не затирают поля:
+        client.sendJson(inputPayload(2, { viewHalfWidth: 900 }));
+        client.sendJson(inputPayload(3, { viewHalfWidth: 0, viewHalfHeight: 720 }));
+        client.sendJson(inputPayload(4, { viewHalfWidth: '1280', viewHalfHeight: 720 }));
+        client.sendJson(inputPayload(5, { viewHalfWidth: null, viewHalfHeight: 720 }));
+        client.sendJson(inputPayload(6, { viewHalfWidth: 640, viewHalfHeight: 360 }));
+        await waitFor(() => player.viewHalfWidth === 640 && player.viewHalfHeight === 360);
+        assert.equal(client.closed, false, 'невалидные input после сессии не закрывают сокет');
+        assert.equal(player.lastInputSeq, 6, 'невалидные кадры отброшены валидатором до applyInput (lastInputSeq = 6)');
+
+        // Отсутствие полей возвращает оба в null (консервативный круг viewRadius):
+        client.sendJson(inputPayload(7, { viewRadius: 3000 }));
+        await waitFor(() => player.viewHalfWidth === null && player.viewHalfHeight === null);
+        assert.equal(player.viewRadius, 3000);
+
+        await waitFor(() => client.lastSnapshot !== null);
+        assert.equal(
+            Object.keys(client.lastSnapshot!.self).length,
+            16,
+            'self вне орды по реальному WS остаётся 16 ключей'
+        );
+    }
+);
+
+test(
     'viewRadius clamps to [MIN_VIEW_RADIUS, MAX_VIEW_RADIUS], defaults to 2715 and snapshots filter distant players/objects',
     { timeout: 20_000 },
     async (t) => {

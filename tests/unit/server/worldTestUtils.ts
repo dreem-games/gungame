@@ -23,6 +23,16 @@ export function placePlayer(world: World, id: string, x: number, y: number): Ser
     return player;
 }
 
+// Штатный клиент протокола v:3 шлёт конечный viewRadius в каждом input с первого кадра. Этот хелпер для тестов обычных
+// волн/боя моделирует такого клиента: один applyInput с текущим p.viewRadius (значение не меняется, seq = lastInputSeq + 1 = 0).
+export function placePlayerWithViewRadius(world: World, id: string, x: number, y: number): ServerPlayer {
+    const p = placePlayer(world, id, x, y);
+    if (!p.hasViewRadiusInput) {
+        world.applyInput(p, { ...baseInput({ seq: p.lastInputSeq + 1 }), viewRadius: p.viewRadius });
+    }
+    return p;
+}
+
 export function baseInput(overrides: Partial<ServerInput> = {}): ServerInput {
     return {
         seq: 1,

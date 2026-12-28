@@ -14,6 +14,11 @@ import {
     emitUiReady,
     type HudProgressPayload
 } from '../core/events.ts';
+import {
+    computeLogicalViewport,
+    computeRenderResolution,
+    getBrowserDevicePixelRatio
+} from '../core/renderResolution.ts';
 import { ensureUpgradedHudIcons, hudWeaponIconTextureKey } from '../view/gunIconUpTexture.ts';
 import { computeIconScale, ICON_DISPLAY_BOX } from '../view/iconLayout.ts';
 
@@ -43,10 +48,28 @@ export class UIScene extends Phaser.Scene {
     private pauseMenuBody!: Phaser.GameObjects.Text;
     private pauseMenuFooter!: Phaser.GameObjects.Text;
     private actionRatio: number | null = null;
+    private effectiveDpr = 1;
     private readonly onScaleResize = (): void => {
+        this.syncUiCameraDpr();
         this.layoutActionPrompt();
         this.layoutPauseMenu();
     };
+
+    private uiLogicalSize(): { width: number; height: number } {
+        return computeLogicalViewport(this.scale.width, this.scale.height, this.effectiveDpr);
+    }
+
+    private syncUiCameraDpr(): void {
+        this.effectiveDpr = computeRenderResolution(getBrowserDevicePixelRatio());
+        const bw = this.scale.baseSize?.width ?? this.uiLogicalSize().width;
+        const bh = this.scale.baseSize?.height ?? this.uiLogicalSize().height;
+        for (const c of this.cameras?.cameras ?? []) {
+            c.setSize(bw, bh);
+            c.setOrigin(0, 0);
+            c.setScroll(0, 0);
+            c.setZoom(this.effectiveDpr);
+        }
+    }
 
     private progress: HudProgressPayload = {
         reloadRemainingMs: 0,
@@ -63,6 +86,7 @@ export class UIScene extends Phaser.Scene {
 
     create(): void {
         this.unsubscribers.length = 0;
+        this.syncUiCameraDpr();
         this.actionRatio = null;
         const cx = 24,
             top = 16;
@@ -86,24 +110,24 @@ export class UIScene extends Phaser.Scene {
         this.grenadeIcon.setScale(26 / this.grenadeIcon.frame.realHeight);
         this.grenadeText = this.add.text(cx + 40, top + 149, '2', { ...FONT, fontSize: '22px' }).setName('grenadeText');
 
-        const cxS = this.scale.width / 2,
-            cyS = this.scale.height / 2;
+        const cxS = this.uiLogicalSize().width / 2,
+            cyS = this.uiLogicalSize().height / 2;
         this.overlayBg = this.add
-            .rectangle(cxS, cyS, Math.min(900, this.scale.width - 40), 96, 0x000000, 0.72)
+            .rectangle(cxS, cyS, Math.min(900, this.uiLogicalSize().width - 40), 96, 0x000000, 0.72)
             .setVisible(false);
         this.overlayText = this.add
             .text(cxS, cyS, '', {
                 ...FONT,
                 fontSize: '22px',
                 align: 'center',
-                wordWrap: { width: Math.min(860, this.scale.width - 60) }
+                wordWrap: { width: Math.min(860, this.uiLogicalSize().width - 60) }
             })
             .setOrigin(0.5)
             .setName('overlayText')
             .setVisible(false);
 
-        const actionX = this.scale.width / 2;
-        const actionY = this.scale.height - 48;
+        const actionX = this.uiLogicalSize().width / 2;
+        const actionY = this.uiLogicalSize().height - 48;
         this.actionText = this.add
             .text(actionX, actionY, '', { ...FONT, fontSize: '20px' })
             .setOrigin(0.5)
@@ -120,9 +144,9 @@ export class UIScene extends Phaser.Scene {
             .setName('actionBarFill')
             .setVisible(false);
 
-        const menuW = Math.min(720, this.scale.width - 40);
-        const menuCx = this.scale.width / 2,
-            menuCy = this.scale.height / 2;
+        const menuW = Math.min(720, this.uiLogicalSize().width - 40);
+        const menuCx = this.uiLogicalSize().width / 2,
+            menuCy = this.uiLogicalSize().height / 2;
         this.pauseMenuBg = this.add
             .rectangle(menuCx, menuCy, menuW, 460, 0x0b1018, 0.92)
             .setName('pauseMenuBg')
@@ -254,16 +278,16 @@ export class UIScene extends Phaser.Scene {
     }
 
     private layoutActionPrompt(): void {
-        const actionX = this.scale.width / 2;
-        const actionY = this.scale.height - 48;
+        const actionX = this.uiLogicalSize().width / 2;
+        const actionY = this.uiLogicalSize().height - 48;
         this.actionText.setPosition(actionX, actionY);
         this.actionBarBg.setPosition(actionX, actionY + 18);
         this.actionBarFill.setPosition(actionX - ACTION_BAR_WIDTH / 2, actionY + 18);
     }
 
     private layoutPauseMenu(): void {
-        const w = this.scale.width;
-        const h = this.scale.height;
+        const w = this.uiLogicalSize().width;
+        const h = this.uiLogicalSize().height;
         const cx = Math.round(w / 2);
         const cy = Math.round(h / 2);
         const bgW = Math.round(Math.max(280, Math.min(720, Math.round(w) - 24)));

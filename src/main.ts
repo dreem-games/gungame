@@ -4,6 +4,7 @@ import { defaultTokenStorage } from '../shared/sessionEnv.ts';
 
 import { AutoReloader, createCacheRefreshingReload } from './core/autoReload';
 import { isSoftwareWebGLRenderer, probeWebGLRendererName } from './core/rendererType';
+import { applyScaleBufferDpr, getBrowserDevicePixelRatio } from './core/renderResolution';
 import { BootScene } from './scenes/BootScene';
 import { GameScene } from './scenes/GameScene';
 import { PreloadScene } from './scenes/PreloadScene';
@@ -71,16 +72,37 @@ const onVisibilityChange = (): void => {
 };
 document.addEventListener('visibilitychange', onVisibilityChange);
 
+// Буфер рендера в физических пикселях экрана (effDpr = clamp(dpr, 1, RENDER_MAX_DPR)), логический размер камер неизменен.
+const applyDprRenderSize = (): void => {
+    if (!game.scale?.canvas) return;
+    applyScaleBufferDpr(game.scale, window.innerWidth, window.innerHeight, getBrowserDevicePixelRatio());
+};
+applyDprRenderSize();
+game.events.once('ready', applyDprRenderSize);
+
+let dprMedia: MediaQueryList | null = null;
+const onDprMediaChange = (): void => {
+    applyDprRenderSize();
+    bindDprMediaListener();
+};
+function bindDprMediaListener(): void {
+    dprMedia?.removeEventListener('change', onDprMediaChange);
+    dprMedia = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+    dprMedia.addEventListener('change', onDprMediaChange);
+}
+bindDprMediaListener();
+
+window.addEventListener('resize', applyDprRenderSize);
+
 if (import.meta.hot) {
     import.meta.hot.dispose(() => {
         document.removeEventListener('visibilitychange', onVisibilityChange);
+        window.removeEventListener('resize', applyDprRenderSize);
+        dprMedia?.removeEventListener('change', onDprMediaChange);
+        dprMedia = null;
         reloader.stop();
     });
 }
-
-window.addEventListener('resize', () => {
-    game.scale.resize(window.innerWidth, window.innerHeight);
-});
 
 if (import.meta.env.DEV) {
     window.__GAME__ = game;

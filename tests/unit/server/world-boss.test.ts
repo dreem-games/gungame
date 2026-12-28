@@ -13,6 +13,7 @@ import {
     BOSS_RADIUS,
     BOSS_RESPAWN_MIN_DIST,
     BOSS_RESPAWN_MS,
+    HORDE_DURATION_MS,
     HEALTH_MAX,
     RESPAWN_DELAY_MS,
     STEP_MS,
@@ -388,44 +389,66 @@ test('World босс: смерть от реальной пули — ровно
     assert.equal(worldB.drainEvents().length, 0);
     assert.equal(worldB.scorches.size, scorchCountAfterFirst);
 
-    // Респавн не раньше BOSS_RESPAWN_MS и вдали от живых игроков, с полным HP и новым teleportSeq.
+    // По новому правилу после гибели босса начинается фаза орды/саундтрека (HORDE_DURATION_MS = 181.2 с):
+    // до конца саундтрека босс НЕ респавнится (даже после старого BOSS_RESPAWN_MS = 12 с), а после hordeEndMs — штатно.
     const seqBefore = boss.teleportSeq;
     const bAfterShort = worldB.boss;
     assert.ok(bAfterShort);
-    stepTicks(worldB, Math.floor((BOSS_RESPAWN_MS - 400) / STEP_MS), 2001);
-    assert.equal(bAfterShort.inWorld, false, 'до истечения BOSS_RESPAWN_MS респавна нет');
+    const tDeathMs = 2000;
+    const respawnBeforeHordeEnd = tDeathMs + BOSS_RESPAWN_MS + 500; // 12.5 с > старого BOSS_RESPAWN_MS
+    const keepBothAlive = (): void => {
+        for (const st of [pNear, pFar]) {
+            st.isDead = false;
+            st.hp = 100;
+            if (!st.inWorld) {
+                Matter.Composite.add(worldB.engine.world, st.body);
+                st.inWorld = true;
+            }
+        }
+    };
+    for (const stepTo of [tDeathMs + 200, respawnBeforeHordeEnd, tDeathMs + HORDE_DURATION_MS - 50]) {
+        keepBothAlive();
+        worldB.step(STEP_SECONDS, stepTo);
+        assert.equal(
+            bAfterShort.inWorld,
+            false,
+            `босс не возрождается до конца саундтрека (проверка t=${stepTo - tDeathMs} мс)`
+        );
+    }
+    assert.ok(HORDE_DURATION_MS > BOSS_RESPAWN_MS, 'длительность саундтрека длиннее прежних 12 с');
 
-    let respawnMs = 2001 + Math.floor((BOSS_RESPAWN_MS - 400) / STEP_MS) * STEP_MS;
+    let respawnMs = tDeathMs + HORDE_DURATION_MS - 50;
     for (let i = 0; i < 120 && !bAfterShort.inWorld; i++) {
+        keepBothAlive();
         Matter.Body.setPosition(pNear.body, { x: 3300, y: 3000 });
         Matter.Body.setPosition(pFar.body, { x: 3000 + BLAST_PUSH_RADIUS + 400, y: 3000 });
-        pNear.hp = 100;
-        pFar.hp = 100;
         respawnMs += STEP_MS;
         worldB.step(STEP_SECONDS, respawnMs);
     }
-    assert.equal(bAfterShort.inWorld, true, 'после задержки босс возродился');
+    assert.ok(respawnMs >= tDeathMs + HORDE_DURATION_MS - 1, 'респавн наступил не раньше конца саундтрека');
+    assert.equal(bAfterShort.inWorld, true, 'после окончания саундтрека босс возродился');
     assert.equal(bAfterShort.hp, BOSS_MAX_HP);
     assert.ok(bAfterShort.teleportSeq > seqBefore, 'teleportSeq вырос — клиент сделает snap');
     assert.equal(countBodyInEngine(worldB, bAfterShort.body), 1, 'тело ровно одно в Composite');
     for (const st of [pNear, pFar]) {
-        assert.ok(st.inWorld);
+        assert.ok(st.inWorld, `игрок ${st.id} жив при проверке точки респавна`);
         const d = Math.hypot(
             bAfterShort.body.position.x - st.body.position.x,
             bAfterShort.body.position.y - st.body.position.y
         );
-        assert.ok(d >= BOSS_RESPAWN_MIN_DIST - 1, `респавн далеко от игрока ${st.id}: ${d}`);
+        assert.ok(d >= BOSS_RESPAWN_MIN_DIST - 1, `респавн далеко от живого игрока ${st.id}: ${d}`);
     }
 
-    // Вторая смерть даёт НОВЫЙ scorch id — старое подгоревшее пятно не телепортируется.
-    const firstScorch = [...worldB.scorches.values()][0];
-    const firstScorchPos = { x: firstScorch.x, y: firstScorch.y };
+    // Вторая смерть даёт НОВЫЙ уникальный scorch id по новому lifeSeq (первое пятно за 181 с истекло по TTL = 60 с — штатно).
+    const lifeSeqBeforeSecond = bAfterShort.lifeSeq;
+    const posSecondDeath = { x: bAfterShort.body.position.x, y: bAfterShort.body.position.y };
     worldB.damageBoss(BOSS_MAX_HP + 10, respawnMs + 10);
-    assert.equal(worldB.scorches.size, 2, 'два разных следа от двух смертей босса');
-    assert.deepEqual(
-        { x: worldB.scorches.get(firstScorch.id)?.x, y: worldB.scorches.get(firstScorch.id)?.y },
-        firstScorchPos
-    );
+    assert.ok(bAfterShort.lifeSeq > lifeSeqBeforeSecond, 'lifeSeq вырос');
+    const secondScorchId = `scorch-boss-${bAfterShort.lifeSeq}`;
+    assert.notEqual(secondScorchId, 'scorch-boss-1');
+    const secondScorch = worldB.scorches.get(secondScorchId);
+    assert.ok(secondScorch, `создан новый след ${secondScorchId}`);
+    assert.ok(Math.abs(secondScorch.x - posSecondDeath.x) < 0.2 && Math.abs(secondScorch.y - posSecondDeath.y) < 0.2);
 });
 
 test('World босс: взрывы бочек ранят и отбрасывают босса, а взрыв босса вызывает цепной взрыв бочек', () => {
