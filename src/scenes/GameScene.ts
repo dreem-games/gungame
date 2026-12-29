@@ -561,7 +561,7 @@ export class GameScene extends Phaser.Scene {
             });
         }
         for (const r of remotes) bloodEntities.push(r);
-        this.bloodFx?.update(fxNowMs, bloodEntities);
+        this.bloodFx?.update(fxNowMs, bloodEntities, this.objectViewSync.views);
         this.pushBenchPrompt(this.pauseMenu.open, visibleObjects);
         // Пока музыка/рык не в общем cache.audio — повторный start() с троттлингом HORDE_AUDIO_RETRY_MS (общий реестр и кулдаун внутри).
         if (this.hordeAudioPrefetch && !this.hordeAudioPrefetch.isReady()) {
@@ -711,7 +711,7 @@ export class GameScene extends Phaser.Scene {
             }
         }
         const nowPerfMs = performance.now();
-        this.bloodFx?.handleEvents(msg.events, nowPerfMs);
+        this.bloodFx?.handleEvents(msg.events, nowPerfMs, this.colliders);
         for (const ev of msg.events) {
             if (ev.type !== 'zombieAttack') continue;
             this.zombieViews.get(ev.id)?.queueBite(nowPerfMs);

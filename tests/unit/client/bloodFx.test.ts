@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { BOSS_ID } from '../../../shared/constants.ts';
+import { BOSS_ID, WALL_THICKNESS } from '../../../shared/constants.ts';
+import { makeBoxShape } from '../../../shared/geometry.ts';
 import type { GameEvent } from '../../../shared/protocol.ts';
 
 import { loadSrcModule } from './srcModuleLoader.ts';
@@ -375,4 +376,218 @@ test('струи крови при пробитии винтовкой+: тол�
         beforeDestroyCount,
         'после destroy() ни update, ни handleEvents не создают новых Image'
     );
+});
+
+test('пробитие на открытой земле: след остаётся на земле после исчезновения струи и держится до TTL с плавным затуханием', () => {
+    const { scene, images } = makeMockScene();
+    const fx = new mod.BloodFxManager(scene);
+    const t0 = 300_000;
+    const angle = 0.35;
+    const sx = 3000;
+    const sy = 3000;
+
+    fx.handleEvents([{ type: 'impact', id: 'p1', x: sx, y: sy, surface: 'flesh', pierce: true, angle }], t0, []);
+    const bursts = images.filter((i) => i.name === 'bloodPierce');
+    const stains = images.filter((i) => i.name === 'bloodStain');
+    assert.equal(bursts.length, 1, 'короткая вспышка струи поверх тела сохраняется');
+    assert.ok(stains.length >= 5, `на земле появляется разлитый след из нескольких пятен (${stains.length})`);
+
+    for (const s of stains) {
+        assert.equal(s.depth, DEPTHS.bloodSplatter, 'след лежит на земляном слое крови');
+        assert.ok(
+            DEPTHS.bloodSplatter > DEPTHS.oilPuddle &&
+                DEPTHS.bloodSplatter > DEPTHS.bloodPool &&
+                DEPTHS.bloodSplatter < DEPTHS.zombieCorpse &&
+                DEPTHS.bloodSplatter < DEPTHS.worldObject,
+            `глубина следа ${s.depth} на земле ниже ящиков (1), трупов (0.75) и тел (2)`
+        );
+        assert.ok(s.visible && s.alpha > 0.5);
+        assert.ok(Math.abs(s.scaleX - s.scaleY) < 1e-12, 'равномерный масштаб без искажения кадров');
+        // Проекция пятна на луч пули положительна и в пределах дальности разлёта.
+        const along = (s.x - sx) * Math.cos(angle) + (s.y - sy) * Math.sin(angle);
+        assert.ok(
+            along > 0 && along <= mod.BLOOD_PIERCE_REACH_PX,
+            `пятно лежит по ходу пули (along=${along.toFixed(1)})`
+        );
+    }
+    const maxAlong = Math.max(...stains.map((s) => (s.x - sx) * Math.cos(angle) + (s.y - sy) * Math.sin(angle)));
+    assert.ok(maxAlong > 300, `след тянется далеко за спину жертвы (${maxAlong.toFixed(1)} px)`);
+    const positions = stains.map((s) => ({ s, x: s.x, y: s.y }));
+
+    // После TTL струи (650 мс) струя погасла, а кровь на земле осталась на тех же координатах.
+    fx.update(t0 + mod.BLOOD_PIERCE_TTL_MS + 50, [], new Map());
+    assert.ok(
+        bursts.every((b) => !b.visible && !b.active),
+        'мгновенная струя погасла по своему TTL'
+    );
+    for (const p of positions) {
+        assert.ok(p.s.visible && p.s.active, 'пятно крови на земле не исчезло вместе со струёй');
+        assert.equal(p.s.x, p.x, 'кровь лежит на месте на земле, а не двигается');
+        assert.equal(p.s.y, p.y);
+        assert.ok(p.s.alpha > 0.8, 'за пределами fade-in след полной видимости');
+    }
+
+    // К концу длинного TTL следа кровь плавно тает и к концу TTL скрывается.
+    fx.update(t0 + mod.BLOOD_STAIN_TTL_MS - mod.BLOOD_STAIN_FADE_MS / 2, [], new Map());
+    assert.ok(
+        stains.every((s) => s.visible && s.alpha > 0.2 && s.alpha < 0.8),
+        'в конце жизни след плавно затухает'
+    );
+    fx.update(t0 + mod.BLOOD_STAIN_TTL_MS + 10, [], new Map());
+    assert.ok(
+        stains.every((s) => !s.visible && !s.active),
+        'после TTL след окончательно гаснет'
+    );
+
+    fx.destroy();
+    fx.destroy();
+});
+
+test('пятна на ящике: внутри габаритов ящика поверх него, земля обрезана перед ящиком, пятна едут с ящиком и тают без него, земля остаётся', () => {
+    const { scene, images } = makeMockScene();
+    const fx = new mod.BloodFxManager(scene);
+    const t0 = 400_000;
+    // Ящик 128×128 с центром (3200, 3000): ближняя грань x = 3136. Точка входа пули (3000, 3000) → до ящика 136 px.
+    const box = makeBoxShape('box-77', 3200, 3000, 64, 64, 0);
+    const objectViews = new Map([['box-77', { x: 3200, y: 3000, rotation: 0 }]]);
+
+    fx.handleEvents(
+        [{ type: 'impact', id: 'zombie-4', x: 3000, y: 3000, surface: 'flesh', pierce: true, angle: 0 }],
+        t0,
+        [box]
+    );
+    const toCrateLocal = (img: { x: number; y: number }) => {
+        const v = objectViews.get('box-77');
+        if (!v) throw new Error('crate view missing');
+        const dx = img.x - v.x;
+        const dy = img.y - v.y;
+        const c = Math.cos(v.rotation);
+        const s = Math.sin(v.rotation);
+        return { lx: dx * c + dy * s, ly: -dx * s + dy * c };
+    };
+
+    fx.update(t0 + 150, [], objectViews);
+    const stains = images.filter((i) => i.name === 'bloodStain' && i.visible);
+    const onCrate = stains.filter((i) => i.depth === DEPTHS.bloodObject);
+    const onGround = stains.filter((i) => i.depth !== DEPTHS.bloodObject);
+    assert.ok(onCrate.length >= 3, `на корпусе ящика есть и веер, и капли крови (${onCrate.length})`);
+    assert.ok(onGround.length >= 4, `на земле перед ящиком остаётся кровь (${onGround.length})`);
+
+    assert.ok(DEPTHS.bloodObject > DEPTHS.worldObject && DEPTHS.bloodObject < DEPTHS.heroLegs);
+    for (const img of onCrate) {
+        const { lx, ly } = toCrateLocal(img);
+        assert.ok(
+            Math.abs(lx) < 64 - 1 && Math.abs(ly) < 64 - 1,
+            `центр пятна на ящике внутри его OBB (lx=${lx.toFixed(1)}, ly=${ly.toFixed(1)})`
+        );
+        assert.ok(img.x > 3136, 'пятно на корпусе ящика не висит в воздухе перед ящиком');
+    }
+    for (const img of onGround) {
+        assert.ok(img.depth < DEPTHS.worldObject, 'земляное пятно строго ниже спрайта ящика');
+        assert.ok(img.x < 3136, `земляное пятно не заползает под ящик (x=${img.x.toFixed(1)} < 3136)`);
+        if (img.originX < 0.5) {
+            // Веер с узким кончиком: его дальний правый край тоже не должен перелезать за грань ящика.
+            const farEdge = img.x + (1 - img.originX) * img.displayWidth;
+            assert.ok(farEdge <= 3136 + 1, `веер на земле обрезан перед ящиком (край ${farEdge.toFixed(1)})`);
+        }
+    }
+
+    // Ящик сдвинулся и повернулся: пятна на корпусе следуют за ним, пятна на земле стоят на месте.
+    const groundBefore = onGround.map((g) => ({ g, x: g.x, y: g.y }));
+    const crateLocalBefore = onCrate.map((c) => ({ c, rot: c.rotation, ...toCrateLocal(c) }));
+    objectViews.set('box-77', { x: 3280, y: 3090, rotation: 0.4 });
+    fx.update(t0 + 200, [], objectViews);
+    for (const b of groundBefore) {
+        assert.equal(b.g.x, b.x, 'кровь на земле не поехала за ящиком');
+        assert.equal(b.g.y, b.y);
+    }
+    for (const b of crateLocalBefore) {
+        const after = toCrateLocal(b.c);
+        assert.ok(Math.hypot(after.lx - b.lx, after.ly - b.ly) < 1e-6, 'пятно держится на том же месте корпуса ящика');
+        const dr = Math.atan2(Math.sin(b.c.rotation - b.rot - 0.4), Math.cos(b.c.rotation - b.rot - 0.4));
+        assert.ok(Math.abs(dr) < 1e-6, 'поворот пятна повторяет поворот ящика');
+    }
+
+    // Ящик взорвался / исчез из видимых: пятна на нём быстро тают, кровь на земле остаётся.
+    objectViews.clear();
+    fx.update(t0 + 250, [], objectViews);
+    fx.update(t0 + 250 + mod.BLOOD_STAIN_DETACH_FADE_MS + 20, [], objectViews);
+    assert.ok(
+        onCrate.every((c) => !c.visible && !c.active),
+        'кровь с уничтоженного ящика исчезла вместе с ним'
+    );
+    assert.ok(
+        onGround.every((g) => g.visible && g.active),
+        'кровь на земле осталась лежать после взрыва/ухода ящика'
+    );
+
+    fx.destroy();
+});
+
+test('периметр, кольцо ограниченного размера, фильтр событий и детерминизм planPierceBloodStains', () => {
+    // Чистый планировщик детерминирован и не рисует луч через стену периметра.
+    const borderSpecs = mod.planPierceBloodStains(200, 3000, Math.PI, 'p1', [], 's1');
+    assert.deepEqual(mod.planPierceBloodStains(200, 3000, Math.PI, 'p1', [], 's1'), borderSpecs);
+    assert.ok(borderSpecs.length > 0);
+    for (const spec of borderSpecs) {
+        assert.equal(spec.objectId, null, 'на периметре нет прикреплённого объекта');
+        assert.ok(spec.x >= WALL_THICKNESS - 1e-6, `пятно не за стеной периметра (x=${spec.x})`);
+    }
+
+    // Узкое укрытие вплотную к жертве: пятна не пролезают сквозь него, кровь садится на укрытие.
+    const wall = makeBoxShape('thinWall-9', 3090, 3000, 16, 16, 0);
+    const closeSpecs = mod.planPierceBloodStains(3000, 3000, 0, 'zombie-2', [wall], 'close');
+    assert.ok(
+        closeSpecs.some((s) => s.objectId === 'thinWall-9'),
+        'при укрытии вплотную кровь есть на укрытии'
+    );
+    for (const s of closeSpecs.filter((sp) => sp.objectId === null)) {
+        assert.ok(s.x < 3074, `пятно на земле не пересекает тонкую стенку (x=${s.x})`);
+    }
+
+    const { scene, images } = makeMockScene();
+    const fx = new mod.BloodFxManager(scene);
+    // Фильтр событий: только pierce:true + surface flesh + конечный angle.
+    fx.handleEvents(
+        [
+            { type: 'impact', id: 'p1', x: 3000, y: 3000, surface: 'flesh' },
+            { type: 'impact', id: 'p2', x: 3000, y: 3000, surface: 'metal', pierce: true, angle: 0 },
+            { type: 'impact', id: 'p3', x: 3000, y: 3000, surface: 'flesh', pierce: true, angle: Number.NaN },
+            { type: 'playerDamaged', id: 'p4', damage: 10, x: 3000, y: 3000 }
+        ],
+        500_000,
+        []
+    );
+    assert.equal(
+        images.filter((i) => i.name === 'bloodStain').length,
+        0,
+        'обычные попадания не создают стойкий след пробития'
+    );
+
+    // Кольцо ограничено BLOOD_STAIN_RING_SIZE Image при сотнях пробитий подряд, слоты переиспользуются.
+    for (let batch = 0; batch < 40; batch++) {
+        const evs: GameEvent[] = Array.from({ length: 8 }, (_, i) => ({
+            type: 'impact',
+            id: `zombie-${batch}-${i}`,
+            x: 3000 + i * 10,
+            y: 3000 + batch * 3,
+            surface: 'flesh',
+            pierce: true,
+            angle: 0.2
+        }));
+        fx.handleEvents(evs, 510_000 + batch * 50, []);
+    }
+    const stainImages = images.filter((i) => i.name === 'bloodStain');
+    assert.ok(
+        stainImages.length <= mod.BLOOD_STAIN_RING_SIZE && stainImages.length > 64,
+        `кольцо пятен ограничено ${mod.BLOOD_STAIN_RING_SIZE} Image, фактически ${stainImages.length}`
+    );
+    const beforeDestroy = images.length;
+    fx.destroy();
+    fx.handleEvents(
+        [{ type: 'impact', id: 'p9', x: 3000, y: 3000, surface: 'flesh', pierce: true, angle: 0 }],
+        600_000,
+        []
+    );
+    assert.equal(images.length, beforeDestroy, 'после destroy() пятна не создаются');
 });
