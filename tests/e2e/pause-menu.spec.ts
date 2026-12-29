@@ -824,6 +824,7 @@ interface GraphicsLiveSample {
     worldViewWidth: number;
     hasEffects: boolean;
     flashTexWidth: number;
+    flashOriginX: number;
     stored: string | null;
 }
 
@@ -832,13 +833,15 @@ async function readGraphicsSample(page: Page): Promise<GraphicsLiveSample | null
         const game = window.__GAME__;
         if (!game) return null;
         const gs = game.scene.getScene('GameScene') as GameScene | null;
-        if (!gs) return null;
+        if (!gs || !gs.flashManager) return null;
+        const fm = gs.flashManager as unknown as { slots: Array<{ sprite: { displayOriginX: number } }> };
         return {
             canvasWidth: game.canvas.width,
             cssWidth: Math.round(game.canvas.getBoundingClientRect().width),
             worldViewWidth: gs.cameras.main.worldView.width,
             hasEffects: gs.effects !== null,
             flashTexWidth: (game.textures.get('flash_0').source[0] as { width?: number } | undefined)?.width ?? 0,
+            flashOriginX: fm.slots[0]?.sprite.displayOriginX ?? 0,
             stored: localStorage.getItem('gungame.graphicsQuality')
         };
     });
@@ -865,6 +868,7 @@ test('8. «Графика: Обычная / Низкая» переключае�
         expect(initial?.worldViewWidth ?? 0).toBeCloseTo(2560, 1);
         expect(initial?.hasEffects).toBe(true);
         expect(initial?.flashTexWidth).toBe(512);
+        expect(initial?.flashOriginX).toBe(256);
         expect(initial?.stored).toBeNull();
 
         await tapKey(page, 'Escape');
@@ -886,6 +890,7 @@ test('8. «Графика: Обычная / Низкая» переключае�
                     worldViewWidth: Math.round(s?.worldViewWidth ?? 0),
                     hasEffects: s?.hasEffects,
                     flashTexWidth: s?.flashTexWidth,
+                    flashOriginX: s?.flashOriginX,
                     stored: s?.stored
                 };
             })
@@ -895,6 +900,7 @@ test('8. «Графика: Обычная / Низкая» переключае�
                 worldViewWidth: 2560,
                 hasEffects: false,
                 flashTexWidth: 256,
+                flashOriginX: 128,
                 stored: 'low'
             });
 
@@ -920,9 +926,9 @@ test('8. «Графика: Обычная / Низкая» переключае�
         await expect
             .poll(async () => {
                 const s = await readGraphicsSample(page);
-                return s ? [s.canvasWidth, s.hasEffects, s.flashTexWidth, s.stored] : null;
+                return s ? [s.canvasWidth, s.hasEffects, s.flashTexWidth, s.flashOriginX, s.stored] : null;
             })
-            .toEqual([2560, true, 512, 'normal']);
+            .toEqual([2560, true, 512, 256, 'normal']);
 
         // Переключаем обратно в «Низкая» и проверяем применение на свежей сцене после F5.
         await tapKey(page, 'ArrowLeft');
@@ -935,9 +941,11 @@ test('8. «Графика: Обычная / Низкая» переключае�
             .poll(async () => {
                 const ready = await isNetworkReady(page);
                 const s = await readGraphicsSample(page);
-                return ready && s !== null ? [s.canvasWidth, s.hasEffects, s.flashTexWidth, s.stored] : null;
+                return ready && s !== null
+                    ? [s.canvasWidth, s.hasEffects, s.flashTexWidth, s.flashOriginX, s.stored]
+                    : null;
             })
-            .toEqual([1280, false, 256, 'low']);
+            .toEqual([1280, false, 256, 128, 'low']);
 
         expectNoErrors(errors);
     } finally {

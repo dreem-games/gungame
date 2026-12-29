@@ -131,6 +131,9 @@ test('FlashManager: в обычном режиме 512²/25 лучей, в ни�
         setOrigin() {
             return sprite;
         },
+        setFrame() {
+            return sprite;
+        },
         setName() {
             return sprite;
         },
@@ -198,6 +201,150 @@ test('FlashManager: в обычном режиме 512²/25 лучей, в ни�
     flash.createShotFlash(100, 100, 0, 200);
     assert.equal(textures.get('flash_0')?.width, 512);
     assert.equal(lineToCount, 25);
+    flash.destroy();
+});
+
+test('FlashManager: после живого setLowQuality и возврата центр вспышки на текстуре остаётся в точке дула', () => {
+    const textures = new Map<string, { width: number; height: number; context: Record<string, unknown> }>();
+    const ctx = {
+        save() {},
+        restore() {},
+        clearRect() {},
+        beginPath() {},
+        moveTo() {},
+        lineTo() {},
+        closePath() {},
+        clip() {},
+        createRadialGradient: () => ({ addColorStop() {} }),
+        createConicGradient: () => ({ addColorStop() {} }),
+        fillRect() {},
+        globalCompositeOperation: 'source-over',
+        fillStyle: null as unknown
+    };
+    const texFor = (key: string) => textures.get(key)!;
+
+    // Модель Origin/Texture компонентов Phaser: displayOrigin кэшируется и пересчитывается только setOrigin/setFrame,
+    // а CanvasTexture.setSize меняет размер текстуры и кадра, но не трогает существующие Sprite.
+    const sprite = {
+        x: 0,
+        y: 0,
+        width: 0,
+        height: 0,
+        scaleX: 1,
+        scaleY: 1,
+        originX: 0.5,
+        originY: 0.5,
+        displayOriginX: 0,
+        displayOriginY: 0,
+        updateDisplayOrigin() {
+            this.displayOriginX = this.originX * this.width;
+            this.displayOriginY = this.originY * this.height;
+        },
+        setOrigin(x: number, y: number) {
+            this.originX = x;
+            this.originY = y;
+            this.updateDisplayOrigin();
+            return this;
+        },
+        setFrame() {
+            this.width = texFor('flash_0').width;
+            this.height = texFor('flash_0').height;
+            this.updateDisplayOrigin();
+            return this;
+        },
+        setName() {
+            return this;
+        },
+        setDepth() {
+            return this;
+        },
+        setBlendMode() {
+            return this;
+        },
+        setVisible() {
+            return this;
+        },
+        setActive() {
+            return this;
+        },
+        setPosition(x: number, y: number) {
+            this.x = x;
+            this.y = y;
+            return this;
+        },
+        setRotation() {
+            return this;
+        },
+        setScale(s: number) {
+            this.scaleX = s;
+            this.scaleY = s;
+            return this;
+        },
+        setAlpha() {
+            return this;
+        },
+        destroy() {}
+    };
+
+    const scene = {
+        textures: {
+            exists: (k: string) => textures.has(k),
+            remove: (k: string) => void textures.delete(k),
+            createCanvas: (k: string, w: number, h: number) => {
+                const tex = {
+                    width: w,
+                    height: h,
+                    context: ctx,
+                    setSize(nw: number, nh: number) {
+                        tex.width = nw;
+                        tex.height = nh;
+                    },
+                    refresh() {}
+                };
+                textures.set(k, tex);
+                return tex;
+            }
+        },
+        add: {
+            sprite: () => {
+                sprite.width = 512;
+                sprite.height = 512;
+                return sprite;
+            }
+        },
+        tweens: {
+            killTweensOf() {},
+            add: (cfg: { scaleX?: number; scaleY?: number }) => {
+                sprite.scaleX = cfg.scaleX ?? sprite.scaleX;
+                sprite.scaleY = cfg.scaleY ?? sprite.scaleY;
+            }
+        },
+        events: { on() {}, off() {} }
+    } as unknown as Phaser.Scene;
+
+    const flash = new FlashManager(scene, () => []);
+    const checkCentered = (label: string) => {
+        const tex = texFor('flash_0');
+        const half = tex.width / 2;
+        // Точка (half, half) в канвасе (вершина конуса и центр ореола) проецируется в мировые координаты через спрайт:
+        const worldX = sprite.x + (half - sprite.displayOriginX) * sprite.scaleX;
+        const worldY = sprite.y + (half - sprite.displayOriginY) * sprite.scaleY;
+        assert.ok(
+            Math.abs(worldX - 1000) < 1e-6 && Math.abs(worldY - 2000) < 1e-6,
+            `${label}: центр вспышки оказался в (${worldX.toFixed(1)}, ${worldY.toFixed(1)}) вместо дула (1000, 2000)`
+        );
+    };
+
+    flash.createShotFlash(1000, 2000, 0, 500);
+    checkCentered('normal');
+
+    flash.setLowQuality(true);
+    flash.createShotFlash(1000, 2000, 0, 500);
+    checkCentered('после setLowQuality(true)');
+
+    flash.setLowQuality(false);
+    flash.createShotFlash(1000, 2000, 0, 500);
+    checkCentered('после возврата setLowQuality(false)');
     flash.destroy();
 });
 
