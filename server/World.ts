@@ -2879,11 +2879,13 @@ function pushBoxOutOfWall(box: ColliderShape, wall: ColliderShape): { x: number;
     return { x: nx * len, y: ny * len };
 }
 
+// Для боксов — описанный радиус РАЗДУТОГО на BULLET_RADIUS локального бокса (segmentBoxT проверяет halfW+pad, halfH+pad):
+// квадратный AABB ±reach вокруг центра содержит эту окружность при любом повороте, включая вершины под 45°.
 const OBJECT_BULLET_BROADPHASE_R: Record<PhysicalObjectType, number> = {
-    box: Math.hypot(BOX_SIZE / 2, BOX_SIZE / 2) + BULLET_RADIUS,
-    bunker: Math.hypot(BUNKER_SIZE / 2, BUNKER_SIZE / 2) + BULLET_RADIUS,
-    weaponBench: Math.hypot(WEAPON_BENCH_WIDTH / 2, WEAPON_BENCH_HEIGHT / 2) + BULLET_RADIUS,
-    thinWall: Math.hypot(THIN_WALL_SEGMENT_SIZE / 2, THIN_WALL_SEGMENT_SIZE / 2) + BULLET_RADIUS,
+    box: Math.hypot(BOX_SIZE / 2 + BULLET_RADIUS, BOX_SIZE / 2 + BULLET_RADIUS),
+    bunker: Math.hypot(BUNKER_SIZE / 2 + BULLET_RADIUS, BUNKER_SIZE / 2 + BULLET_RADIUS),
+    weaponBench: Math.hypot(WEAPON_BENCH_WIDTH / 2 + BULLET_RADIUS, WEAPON_BENCH_HEIGHT / 2 + BULLET_RADIUS),
+    thinWall: Math.hypot(THIN_WALL_SEGMENT_SIZE / 2 + BULLET_RADIUS, THIN_WALL_SEGMENT_SIZE / 2 + BULLET_RADIUS),
     barrel: BARREL_RADIUS + BULLET_RADIUS,
     oilTank: OIL_TANK_RADIUS + BULLET_RADIUS
 };

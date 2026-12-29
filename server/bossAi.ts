@@ -263,7 +263,7 @@ export function isCirclePathClear(
         // Отсечение отрезка t ∈ [0, 1] полосами [minX, maxX] и [minY, maxY] (без поворотов и без вызовов геометрии).
         let t0 = 0;
         let t1 = 1;
-        if (Math.abs(dx) < 1e-12) {
+        if (dx === 0) {
             if (x0 < minX || x0 > maxX) continue;
         } else {
             let ta = (minX - x0) / dx;
@@ -277,7 +277,7 @@ export function isCirclePathClear(
             if (tb < t1) t1 = tb;
             if (t0 > t1) continue;
         }
-        if (Math.abs(dy) < 1e-12) {
+        if (dy === 0) {
             if (y0 < minY || y0 > maxY) continue;
         } else {
             let ta = (minY - y0) / dy;

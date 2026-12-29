@@ -308,7 +308,7 @@ test('струи крови при пробитии винтовкой+: тол�
     assert.ok(onPlayer.displayWidth > 100, `размах струи ${onPlayer.displayWidth} заметный`);
     assert.ok(Math.abs(onPlayer.scaleX - onPlayer.scaleY) < 1e-12);
 
-    // Лимит за один снимок против перегрузки FX.
+    // Лимит за один вызов ≤ 8: к 2 уже видимым струям добавляется ровно 8 новых, а не все 30.
     const many: GameEvent[] = Array.from({ length: 30 }, (_, i) => ({
         type: 'impact',
         id: `zombie-${i}`,
@@ -319,9 +319,46 @@ test('струи крови при пробитии винтовкой+: тол�
         angle: 0
     }));
     fx.handleEvents(many, t0 + 10);
+    assert.equal(
+        images.filter((i) => i.name === 'bloodPierce' && i.visible).length,
+        10,
+        'за вызов спавнится не больше 8 новых струй (2 старых ещё в TTL + 8 новых)'
+    );
+    assert.equal(
+        images.filter((i) => i.name === 'bloodPierce').length,
+        10,
+        'лишние Image для отклонённых лимитом событий не создаются'
+    );
+
+    // Wrap-around кольца струй (> 32 спавнов): Image переиспользуются, общее число Image не растёт выше размера кольца 32.
+    for (let batch = 0; batch < 20; batch++) {
+        fx.handleEvents(many.slice(0, 8), t0 + 20 + batch);
+    }
+    const pierceImages = images.filter((i) => i.name === 'bloodPierce');
+    assert.ok(pierceImages.length <= 32, `кольцо струй ограничено 32 Image, фактически ${pierceImages.length}`);
+    assert.ok(pierceImages.length < 170, 'кольцо переиспользует слоты при > 170 спавнах, а не создаёт новые Image');
+
+    // Wrap-around кольца капель (> 96 спавнов) за много секунд кровотечения: Image капель переиспользуются, ≤ 96.
+    const fxDrip = new mod.BloodFxManager(scene);
+    for (let t = 0; t < 90_000; t += 100) {
+        fxDrip.update(200_000 + t, [{ id: 'bleeder', x: 500, y: 500, isDead: false, hp: 4, teleportSeq: 1 }]);
+    }
+    const dripImages = images.filter((i) => i.name === 'bloodDrip');
     assert.ok(
-        images.filter((i) => i.name === 'bloodPierce' && i.visible).length <= 32,
-        'размер активных/кольцевых слотов ограничен'
+        dripImages.length <= 96 && dripImages.length > 10,
+        `кольцо капель ≤ 96 Image, фактически ${dripImages.length}`
+    );
+
+    const beforeDestroyCount = images.length;
+    fx.destroy();
+    fx.handleEvents(many, t0 + 500);
+    fx.update(t0 + 500, [{ id: 'p9', x: 1, y: 1, isDead: true, hp: 0, teleportSeq: 1 }]);
+    fxDrip.destroy();
+    fxDrip.update(400_000, [{ id: 'bleeder', x: 1, y: 1, isDead: false, hp: 2, teleportSeq: 1 }]);
+    assert.equal(
+        images.length,
+        beforeDestroyCount,
+        'после destroy() ни update, ни handleEvents не создают новых Image'
     );
 
     // Через TTL струи погасли и скрыты.
