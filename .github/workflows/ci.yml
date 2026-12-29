@@ -89,6 +89,7 @@ jobs:
             # Не checkout, а один REST-запрос встроенным fetch системного node образа (~1 с раннера): сообщение ПОСЛЕДНЕГО коммита PR
             # (в payload pull_request поля head_commit нет, поэтому contains(head_commit.message) на PR не работает).
             # Приоритет [skip e2e] над [local e2e]; [local e2e] действует только для head-ветки PR не web.
+            # Поиск подстрокой по ВСЕМУ commit.message (с телом): в коммите с [local e2e] нельзя цитировать [skip e2e] в описании.
             # Fail-open: при ошибке API/сети пишем skip=false, local=false и exit 0 — реальный E2E побежит, CI не упадёт.
             - name: Check E2E markers in last PR commit
               id: check
