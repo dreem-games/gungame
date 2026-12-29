@@ -8,31 +8,45 @@ import type { WeaponId } from '../../../shared/weapons.ts';
 
 import { loadSrcModule } from './srcModuleLoader.ts';
 
-const { OBJECT_VIEW, crateGunFrame } =
-    await loadSrcModule<typeof import('../../../src/view/objectView.ts')>('src/view/objectView.ts');
+const { OBJECT_VIEW } = await loadSrcModule<typeof import('../../../src/view/objectView.ts')>('src/view/objectView.ts');
 const { DEPTHS } = await loadSrcModule<typeof import('../../../src/view/depths.ts')>('src/view/depths.ts');
+const { benchTrayItemFrame } =
+    await loadSrcModule<typeof import('../../../src/view/benchOverlay.ts')>('src/view/benchOverlay.ts');
 
 const level1Path = fileURLToPath(new URL('../../../public/assets/texture/level1.json', import.meta.url));
 const level1Json = JSON.parse(fs.readFileSync(level1Path, 'utf8')) as {
     frames: Record<string, { frame: { x: number; y: number; w: number; h: number } }>;
 };
+const gunsPath = fileURLToPath(new URL('../../../public/assets/ui/guns.json', import.meta.url));
+const gunsJson = JSON.parse(fs.readFileSync(gunsPath, 'utf8')) as {
+    frames: Record<string, { frame: { w: number; h: number } }>;
+};
 
-test('crateGunFrame: точный маппинг трёх weaponId × upgraded на 6 кадров level1 144×40', () => {
-    const expected: Array<[WeaponId, boolean, string]> = [
-        ['rifle', false, 'crate_gun_rifle'],
-        ['rifle', true, 'crate_gun_rifle_up'],
-        ['assaultRifle', false, 'crate_gun_smg'],
-        ['assaultRifle', true, 'crate_gun_smg_up'],
-        ['shotgun', false, 'crate_gun_shotgun'],
-        ['shotgun', true, 'crate_gun_shotgun_up']
+test('benchTrayItemFrame: боковые кадры guns и текстуры gun-up-* для трёх weaponId × upgraded; crate_gun_* удалены', () => {
+    const expected: Array<[WeaponId, boolean, { texture: string; frame?: string }]> = [
+        ['rifle', false, { texture: 'guns', frame: 'rifle' }],
+        ['rifle', true, { texture: 'gun-up-rifle' }],
+        ['assaultRifle', false, { texture: 'guns', frame: 'smg' }],
+        ['assaultRifle', true, { texture: 'gun-up-smg' }],
+        ['shotgun', false, { texture: 'guns', frame: 'shotgun' }],
+        ['shotgun', true, { texture: 'gun-up-shotgun' }]
     ];
-    for (const [weaponId, upgraded, frameName] of expected) {
-        assert.equal(crateGunFrame(weaponId, upgraded), frameName, `${weaponId} upgraded=${upgraded}`);
-        const entry = level1Json.frames[frameName];
-        assert.ok(entry !== undefined, `кадр ${frameName} присутствует в level1.json`);
-        assert.equal(entry.frame.w, 144, `${frameName}: ширина кадра 144`);
-        assert.equal(entry.frame.h, 40, `${frameName}: высота кадра 40`);
+    for (const [weaponId, upgraded, visual] of expected) {
+        assert.deepEqual(benchTrayItemFrame(weaponId, upgraded), visual, `${weaponId} upgraded=${upgraded}`);
+        if (visual.frame !== undefined) {
+            const entry = gunsJson.frames[visual.frame];
+            assert.ok(entry !== undefined, `боковой кадр ${visual.frame} присутствует в guns.json`);
+            assert.equal(entry.frame.w, 512, `${visual.frame}: ширина бокового рендера 512`);
+            assert.ok(
+                entry.frame.h / entry.frame.w > 0.4,
+                `${visual.frame}: высота/ширина ${entry.frame.h}/${entry.frame.w} соответствует виду сбоку, а не плоскому виду сверху 40/144`
+            );
+        }
     }
+    assert.ok(
+        Object.keys(level1Json.frames).every((name) => !name.startsWith('crate_gun')),
+        'верхние кадры crate_gun_* удалены из level1.json'
+    );
 });
 
 test('OBJECT_VIEW.weaponBench и кадр upgrade_station: level1/upgrade_station с height=WEAPON_BENCH_HEIGHT без displaySize', () => {

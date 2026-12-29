@@ -212,8 +212,8 @@ export const ZOMBIE_CORPSE_SNAPSHOT_MS = 30_000;
 export const ZOMBIE_CORPSE_TEXTURE_KEYS = ['zombie-corpse-1', 'zombie-corpse-2'] as const;
 export const ZOMBIE_CORPSE_WEBP_WIDTH = 576;
 export const ZOMBIE_CORPSE_WEBP_HEIGHT = 330;
-// 576*0.33 = 190.08 px по кадру, 330*0.33 = 108.9 px высота кадра; равномерный setScale(0.33), пропорция 1920:1100 сохранена.
-export const ZOMBIE_CORPSE_SCALE = 0.33;
+// 576*0.363 = 209.088 px по кадру, 330*0.363 = 119.79 px высота кадра; равномерный setScale(0.363), пропорция 1920:1100 сохранена.
+export const ZOMBIE_CORPSE_SCALE = 0.363;
 export const ZOMBIE_CORPSE_ANGLE_JITTER_RAD = 0.18;
 // Фаза орды после гибели босса: трек horde_battle.ogg длится ~181.185 с, орда спавнится первые 156 с (2.6 мин),
 // босс не возрождается до конца саундтрека (hordeEndMs = hordeStartMs + HORDE_DURATION_MS).

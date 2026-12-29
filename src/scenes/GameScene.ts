@@ -57,6 +57,7 @@ import { applyRigPose, computeRigPose } from '../player/rigAnim.ts';
 import { HeroWalkAnimator, slideVelocity } from '../player/walkAnim.ts';
 import { WeaponBenchOverlay } from '../view/benchOverlay.ts';
 import { computeBenchPrompt, nextAvailableWeaponId } from '../view/benchPrompt.ts';
+import { BloodFxManager, type BloodEntityState } from '../view/bloodFx.ts';
 import { BossView } from '../view/bossView.ts';
 import { DEPTHS } from '../view/depths.ts';
 import {
@@ -125,6 +126,7 @@ export class GameScene extends Phaser.Scene {
     private hordeAudioPrefetchLastKickMs = 0;
     private electricFx: ElectricFxManager | null = null;
     private benchOverlay: WeaponBenchOverlay | null = null;
+    private bloodFx: BloodFxManager | null = null;
     private lastActionKey = '';
     private pauseMenu: PauseMenuState = initialPauseMenuState();
     private lastMenuKey = '';
@@ -158,6 +160,7 @@ export class GameScene extends Phaser.Scene {
         this.bossView = null;
         this.electricFx = null;
         this.benchOverlay = null;
+        this.bloodFx = null;
         this.lastActionKey = '';
         this.pauseMenu = initialPauseMenuState();
         this.lastMenuKey = '';
@@ -179,6 +182,7 @@ export class GameScene extends Phaser.Scene {
         this.objectViewSync = new ObjectViewSync(this);
         this.electricFx = new ElectricFxManager(this);
         this.benchOverlay = new WeaponBenchOverlay(this);
+        this.bloodFx = new BloodFxManager(this);
         this.grenadeGraphics = this.add.graphics().setDepth(DEPTHS.laser);
         this.effects = new EffectsManager(this);
         this.music = MusicSynth.create(this.sound);
@@ -447,6 +451,28 @@ export class GameScene extends Phaser.Scene {
             fxNowMs,
             this.cameras.main.worldView
         );
+        const bloodEntities: BloodEntityState[] = [];
+        if (self) {
+            bloodEntities.push({
+                id: self.id,
+                x: sp.x,
+                y: sp.y,
+                isDead: self.isDead,
+                hp: self.hp,
+                teleportSeq: self.teleportSeq
+            });
+        }
+        for (const r of remotes) {
+            bloodEntities.push({
+                id: r.id,
+                x: r.x,
+                y: r.y,
+                isDead: r.isDead,
+                hp: r.hp,
+                teleportSeq: r.teleportSeq
+            });
+        }
+        this.bloodFx?.update(fxNowMs, bloodEntities);
         this.pushBenchPrompt(this.pauseMenu.open);
         // Пока музыка/рык не в общем cache.audio — повторный start() с троттлингом HORDE_AUDIO_RETRY_MS (общий реестр и кулдаун внутри).
         if (this.hordeAudioPrefetch && !this.hordeAudioPrefetch.isReady()) {
@@ -592,6 +618,7 @@ export class GameScene extends Phaser.Scene {
             }
         }
         const nowPerfMs = performance.now();
+        this.bloodFx?.handleEvents(msg.events, nowPerfMs);
         for (const ev of msg.events) {
             if (ev.type !== 'zombieAttack') continue;
             this.zombieViews.get(ev.id)?.queueBite(nowPerfMs);
@@ -907,6 +934,8 @@ export class GameScene extends Phaser.Scene {
         this.electricFx = null;
         this.benchOverlay?.destroy();
         this.benchOverlay = null;
+        this.bloodFx?.destroy();
+        this.bloodFx = null;
         this.pushBenchPrompt(true);
         this.lastActionKey = '';
         this.pauseMenu = initialPauseMenuState();

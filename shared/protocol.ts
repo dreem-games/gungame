@@ -103,6 +103,9 @@ export interface ImpactEvent {
     x: number;
     y: number;
     surface: ImpactSurface;
+    // Опционально только для пробития тела насквозь винтовкой+ (surface 'flesh'): угол полёта пули для струи крови.
+    pierce?: true;
+    angle?: number;
 }
 
 export interface ZombieAggroEvent {

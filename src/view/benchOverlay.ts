@@ -2,6 +2,7 @@ import type Phaser from 'phaser';
 
 import { WEAPON_BENCH_HEIGHT, WEAPON_BENCH_UPGRADE_MS, WEAPON_BENCH_WIDTH } from '../../shared/constants.ts';
 import type { ObjectState } from '../../shared/protocol.ts';
+import { WEAPONS, type WeaponId } from '../../shared/weapons.ts';
 
 import { DEPTHS } from './depths.ts';
 import {
@@ -13,7 +14,8 @@ import {
     ensureElectricTextures
 } from './electricFx.ts';
 import type { ElectricCanvasLike, ViewRectLike } from './electricFx.ts';
-import { crateGunFrame } from './objectView.ts';
+import { ensureUpgradedHudIcons, hudWeaponIconTextureKey } from './gunIconUpTexture.ts';
+import { computeIconScale } from './iconLayout.ts';
 
 export interface BenchGlowTextureManagerLike {
     exists(key: string): boolean;
@@ -27,6 +29,7 @@ export const BENCH_BLUE_GLOW_KEY = 'fx-bench-blue-glow';
 const STATION_FRAME_W = 352;
 const STATION_FRAME_H = 220;
 const ITEM_TARGET_W = 120;
+const ITEM_TARGET_H = 72;
 const PROGRESS_W = 120;
 const PROGRESS_H = 8;
 const BENCH_CULL_MARGIN = 200;
@@ -47,6 +50,12 @@ const BLUE_CLUSTER_HALOS: ReadonlyArray<readonly [number, number, number]> = [
 
 export function isBenchBluePixel(r: number, g: number, b: number, alpha: number): boolean {
     return alpha > 40 && b > r * 1.25 && b >= g;
+}
+
+// Боковой вид ствола на лотке (как в HUD): базовый — кадр атласа guns, улучшенный — кэшированная CanvasTexture gun-up-*.
+export function benchTrayItemFrame(weaponId: WeaponId, upgraded: boolean): { texture: string; frame?: string } {
+    const texture = hudWeaponIconTextureKey(weaponId, upgraded);
+    return upgraded ? { texture } : { texture, frame: WEAPONS[weaponId].iconFrame };
 }
 
 // Плавное синусоидальное дыхание свечения синих элементов: idle/готов медленнее и шире, в работе ярче и живее.
@@ -172,6 +181,7 @@ export class WeaponBenchOverlay {
         this.scene = scene;
         ensureElectricTextures(scene.textures);
         ensureBenchBlueGlowTexture(scene.textures);
+        ensureUpgradedHudIcons(scene.textures);
     }
 
     get trackedBenches(): number {
@@ -189,16 +199,16 @@ export class WeaponBenchOverlay {
                 .setDepth(DEPTHS.benchGlow)
                 .setName('benchBlueGlow')
         );
-        const frame = crateGunFrame('rifle', false);
+        const initial = benchTrayItemFrame('rifle', false);
         const item = tag(
             this.scene.add
-                .image(state.x, state.y, 'level1', frame)
+                .image(state.x, state.y, initial.texture, initial.frame)
                 .setOrigin(0.5, 0.5)
                 .setRotation(0)
                 .setDepth(DEPTHS.crateItem)
                 .setName('benchTrayItem')
         );
-        item.setScale(ITEM_TARGET_W / item.frame.realWidth);
+        item.setScale(computeIconScale(item.frame.realWidth, item.frame.realHeight, ITEM_TARGET_W, ITEM_TARGET_H));
 
         const progressBg = tag(
             this.scene.add
@@ -283,11 +293,14 @@ export class WeaponBenchOverlay {
                 continue;
             }
 
-            const frameKey = crateGunFrame(upgrade.weaponId, upgrade.upgraded === true);
-            if (entry.item.frame.name !== frameKey) {
-                entry.item.setFrame(frameKey);
-                entry.item.setScale(ITEM_TARGET_W / entry.item.frame.realWidth);
+            const upgraded = upgrade.upgraded === true;
+            const next = benchTrayItemFrame(upgrade.weaponId, upgraded);
+            if (entry.item.texture.key !== next.texture || entry.item.frame.name !== (next.frame ?? '__BASE')) {
+                entry.item.setTexture(next.texture, next.frame);
             }
+            entry.item.setScale(
+                computeIconScale(entry.item.frame.realWidth, entry.item.frame.realHeight, ITEM_TARGET_W, ITEM_TARGET_H)
+            );
             entry.item.setPosition(cx, cy).setRotation(0).setVisible(inView).setActive(inView);
 
             if (charging) {

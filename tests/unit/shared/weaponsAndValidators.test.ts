@@ -499,6 +499,31 @@ test('parseServerMessage: принимает 6 типов GameEvent (включ�
     assert.ok(zombieAggroParsed !== null && zombieAggroParsed.type === 'snapshot');
     assert.deepEqual(zombieAggroParsed.events[0], goodEvents[3], 'лишние поля zombieAggro срезаются');
 
+    // Опциональный признак пробития винтовкой+ на impact: валидная пара pierce:true + angle сохраняется,
+    // angle без pierce:true (и pierce:false) срезается до бит-в-бит прежнего объекта из 5 ключей.
+    const pierceParsed = parseServerMessage(
+        validSnapshot({
+            events: [
+                { type: 'impact', id: 'p1', x: 10, y: 20, surface: 'flesh', pierce: true, angle: -0.785, extra: 99 },
+                { type: 'impact', id: 'p2', x: 11, y: 21, surface: 'flesh', pierce: false, angle: 1.2 },
+                { type: 'impact', id: 'zombie-1', x: 12, y: 22, surface: 'flesh', angle: 0.3 },
+                { type: 'impact', id: 'p3', x: 13, y: 23, surface: 'flesh', pierce: false }
+            ]
+        })
+    );
+    assert.ok(pierceParsed !== null && pierceParsed.type === 'snapshot');
+    assert.deepEqual(pierceParsed.events, [
+        { type: 'impact', id: 'p1', x: 10, y: 20, surface: 'flesh', pierce: true, angle: -0.785 },
+        { type: 'impact', id: 'p2', x: 11, y: 21, surface: 'flesh' },
+        { type: 'impact', id: 'zombie-1', x: 12, y: 22, surface: 'flesh' },
+        { type: 'impact', id: 'p3', x: 13, y: 23, surface: 'flesh' }
+    ]);
+    assert.equal(
+        JSON.stringify(pierceParsed.events[1]),
+        JSON.stringify({ type: 'impact', id: 'p2', x: 11, y: 21, surface: 'flesh' }),
+        'непробивной impact сериализуется бит-в-бит как прежде'
+    );
+
     const badEvents: unknown[][] = [
         [{ type: 'kill', id: 'p1' }],
         [{ ...goodEvents[2], angle: Infinity }],
@@ -512,6 +537,13 @@ test('parseServerMessage: принимает 6 типов GameEvent (включ�
         [{ type: 'impact', id: '', x: 1, y: 2, surface: 'flesh' }],
         [{ type: 'impact', id: 'z1', x: Infinity, y: 2, surface: 'metal' }],
         [{ type: 'impact', id: 'z1', x: 1, y: NaN, surface: 'wood' }],
+        [{ type: 'impact', id: 'z1', x: 1, y: 2, surface: 'flesh', pierce: 'yes', angle: 0.5 }],
+        [{ type: 'impact', id: 'z1', x: 1, y: 2, surface: 'flesh', pierce: 1, angle: 0.5 }],
+        [{ type: 'impact', id: 'z1', x: 1, y: 2, surface: 'flesh', pierce: true }],
+        [{ type: 'impact', id: 'z1', x: 1, y: 2, surface: 'flesh', pierce: true, angle: NaN }],
+        [{ type: 'impact', id: 'z1', x: 1, y: 2, surface: 'flesh', pierce: true, angle: Infinity }],
+        [{ type: 'impact', id: 'z1', x: 1, y: 2, surface: 'flesh', pierce: true, angle: '0.5' }],
+        [{ type: 'impact', id: 'z1', x: 1, y: 2, surface: 'metal', pierce: true, angle: 0.5 }],
         [{ ...goodEvents[1], damage: Infinity }],
         [{ ...goodEvents[1], damage: -1 }],
         [{ ...goodEvents[8], kind: 'nuke' }],

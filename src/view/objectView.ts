@@ -13,7 +13,6 @@ import {
 import { borderWallShapes } from '../../shared/geometry.ts';
 import type { ObjectState } from '../../shared/protocol.ts';
 import { mulberry32 } from '../../shared/rng.ts';
-import type { WeaponId } from '../../shared/weapons.ts';
 
 import { ensureUpgradedBulletTextures, upgradedBulletTextureKey } from './bulletUpTexture.ts';
 import { DEPTHS } from './depths.ts';
@@ -427,12 +426,6 @@ export function drawArenaBackdrop(scene: Phaser.Scene, worldSize: number): void 
     );
     scene.add.image(half, half, groundKey).setDisplaySize(worldSize, worldSize).setDepth(dG);
     scene.add.image(half, half, perimeterKey).setDisplaySize(worldSize, worldSize).setDepth(DEPTHS.perimeterWall);
-}
-
-export function crateGunFrame(weaponId: WeaponId, upgraded: boolean): string {
-    const base =
-        weaponId === 'rifle' ? 'crate_gun_rifle' : weaponId === 'assaultRifle' ? 'crate_gun_smg' : 'crate_gun_shotgun';
-    return upgraded ? `${base}_up` : base;
 }
 
 export type ObjectViewObject = Phaser.GameObjects.Image;

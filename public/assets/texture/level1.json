@@ -740,124 +740,144 @@
         "h": 220
       }
     },
-    "crate_gun_rifle": {
+    "boss_damaged": {
       "frame": {
-        "x": 1820,
+        "x": 678,
+        "y": 1820,
+        "w": 310,
+        "h": 224
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 310,
+        "h": 224
+      },
+      "sourceSize": {
+        "w": 310,
+        "h": 224
+      }
+    },
+    "blood_pierce_player": {
+      "frame": {
+        "x": 994,
+        "y": 1832,
+        "w": 288,
+        "h": 195
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 288,
+        "h": 195
+      },
+      "sourceSize": {
+        "w": 288,
+        "h": 195
+      }
+    },
+    "blood_pierce_zombie": {
+      "frame": {
+        "x": 1288,
+        "y": 1838,
+        "w": 288,
+        "h": 179
+      },
+      "rotated": false,
+      "trimmed": true,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 288,
+        "h": 179
+      },
+      "sourceSize": {
+        "w": 288,
+        "h": 179
+      }
+    },
+    "blood_pool_1": {
+      "frame": {
+        "x": 1826,
         "y": 630,
-        "w": 144,
-        "h": 40
+        "w": 208,
+        "h": 157
       },
       "rotated": false,
       "trimmed": true,
       "spriteSourceSize": {
         "x": 0,
         "y": 0,
-        "w": 144,
-        "h": 40
+        "w": 208,
+        "h": 157
       },
       "sourceSize": {
-        "w": 144,
-        "h": 40
+        "w": 208,
+        "h": 157
       }
     },
-    "crate_gun_smg": {
-      "frame": {
-        "x": 1820,
-        "y": 676,
-        "w": 144,
-        "h": 40
-      },
-      "rotated": false,
-      "trimmed": true,
-      "spriteSourceSize": {
-        "x": 0,
-        "y": 0,
-        "w": 144,
-        "h": 40
-      },
-      "sourceSize": {
-        "w": 144,
-        "h": 40
-      }
-    },
-    "crate_gun_shotgun": {
-      "frame": {
-        "x": 1820,
-        "y": 722,
-        "w": 144,
-        "h": 40
-      },
-      "rotated": false,
-      "trimmed": true,
-      "spriteSourceSize": {
-        "x": 0,
-        "y": 0,
-        "w": 144,
-        "h": 40
-      },
-      "sourceSize": {
-        "w": 144,
-        "h": 40
-      }
-    },
-    "crate_gun_rifle_up": {
+    "blood_pool_2": {
       "frame": {
         "x": 1826,
-        "y": 768,
-        "w": 144,
-        "h": 40
+        "y": 793,
+        "w": 208,
+        "h": 161
       },
       "rotated": false,
       "trimmed": true,
       "spriteSourceSize": {
         "x": 0,
         "y": 0,
-        "w": 144,
-        "h": 40
+        "w": 208,
+        "h": 161
       },
       "sourceSize": {
-        "w": 144,
-        "h": 40
+        "w": 208,
+        "h": 161
       }
     },
-    "crate_gun_smg_up": {
+    "blood_drop_1": {
       "frame": {
-        "x": 1826,
-        "y": 814,
-        "w": 144,
-        "h": 40
+        "x": 1576,
+        "y": 138,
+        "w": 96,
+        "h": 90
       },
       "rotated": false,
       "trimmed": true,
       "spriteSourceSize": {
         "x": 0,
         "y": 0,
-        "w": 144,
-        "h": 40
+        "w": 96,
+        "h": 90
       },
       "sourceSize": {
-        "w": 144,
-        "h": 40
+        "w": 96,
+        "h": 90
       }
     },
-    "crate_gun_shotgun_up": {
+    "blood_drop_2": {
       "frame": {
         "x": 1826,
-        "y": 860,
-        "w": 144,
-        "h": 40
+        "y": 960,
+        "w": 96,
+        "h": 87
       },
       "rotated": false,
       "trimmed": true,
       "spriteSourceSize": {
         "x": 0,
         "y": 0,
-        "w": 144,
-        "h": 40
+        "w": 96,
+        "h": 87
       },
       "sourceSize": {
-        "w": 144,
-        "h": 40
+        "w": 96,
+        "h": 87
       }
     }
   }

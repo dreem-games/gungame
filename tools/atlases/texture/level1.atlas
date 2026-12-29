@@ -262,45 +262,52 @@ upgrade_station
   orig: 352, 220
   offset: 0, 0
   index: -1
-crate_gun_rifle
+boss_damaged
   rotate: false
-  xy: 1820, 630
-  size: 144, 40
-  orig: 144, 40
+  xy: 678, 1820
+  size: 310, 224
+  orig: 310, 224
   offset: 0, 0
   index: -1
-crate_gun_smg
+blood_pierce_player
   rotate: false
-  xy: 1820, 676
-  size: 144, 40
-  orig: 144, 40
+  xy: 994, 1832
+  size: 288, 195
+  orig: 288, 195
   offset: 0, 0
   index: -1
-crate_gun_shotgun
+blood_pierce_zombie
   rotate: false
-  xy: 1820, 722
-  size: 144, 40
-  orig: 144, 40
+  xy: 1288, 1838
+  size: 288, 179
+  orig: 288, 179
   offset: 0, 0
   index: -1
-crate_gun_rifle_up
+blood_pool_1
   rotate: false
-  xy: 1826, 768
-  size: 144, 40
-  orig: 144, 40
+  xy: 1826, 630
+  size: 208, 157
+  orig: 208, 157
   offset: 0, 0
   index: -1
-crate_gun_smg_up
+blood_pool_2
   rotate: false
-  xy: 1826, 814
-  size: 144, 40
-  orig: 144, 40
+  xy: 1826, 793
+  size: 208, 161
+  orig: 208, 161
   offset: 0, 0
   index: -1
-crate_gun_shotgun_up
+blood_drop_1
   rotate: false
-  xy: 1826, 860
-  size: 144, 40
-  orig: 144, 40
+  xy: 1576, 138
+  size: 96, 90
+  orig: 96, 90
+  offset: 0, 0
+  index: -1
+blood_drop_2
+  rotate: false
+  xy: 1826, 960
+  size: 96, 87
+  orig: 96, 87
   offset: 0, 0
   index: -1

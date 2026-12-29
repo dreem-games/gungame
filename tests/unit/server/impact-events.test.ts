@@ -105,6 +105,135 @@ test('impact: точная точка удара на swept-отрезке и su
     assert.ok(Math.abs(zImp[0].x - expectedZHitX) < 2, `x удара по зомби (${zImp[0].x} ≈ ${expectedZHitX.toFixed(1)})`);
 });
 
+test('impact: пробитие тела винтовкой+ помечается pierce:true и углом пули только на пробитых телах, обычные и стоп-попадание прежние', () => {
+    const world = new World({ seed: 11, mapSeed: 42, bossCount: 0, zombieCount: 0 });
+    clearObjects(world);
+    placePlayer(world, 'shooter', 1500, 3300);
+    const v1 = placePlayer(world, 'victim-1', 2000, 2800);
+    const v2 = placePlayer(world, 'victim-2', 2400, 2400);
+    runTicks(world, 2, 0);
+    world.drainEvents();
+
+    // Пуля летит по прямой x + y = 4800 под углом -π/4, пробивает первое тело (pierceBodiesLeft = 1) и останавливается во втором.
+    const b = injectBullet(world, {
+        x: 1600,
+        y: 3200,
+        dirX: 1,
+        dirY: -1,
+        speedPxPerSec: 2400,
+        damage: 20,
+        ownerId: 'shooter',
+        weaponId: 'rifle'
+    });
+    b.upgraded = true;
+    b.pierceBodiesLeft = 1;
+    runTicks(world, 40, world.lastNowMs);
+
+    const flesh = impactsOf(world.drainEvents()).filter((e) => e.surface === 'flesh');
+    assert.equal(flesh.length, 2, 'попадания в двух героев дали ровно 2 flesh impact');
+    const first = flesh.find((e) => e.id === v1.id);
+    const second = flesh.find((e) => e.id === v2.id);
+    assert.ok(first && second, 'есть impact и по первому, и по второму телу');
+    assert.equal(first.pierce, true, 'первое тело пробито насквозь — pierce: true');
+    assert.ok(
+        typeof first.angle === 'number' && Math.abs(first.angle - -Math.PI / 4) < 0.002,
+        `angle совпадает с направлением пули -π/4 (${first.angle})`
+    );
+    assert.equal('pierce' in second, false, 'второе тело остановило пулю — pierce отсутствует');
+    assert.equal('angle' in second, false, 'у непробивного impact нет angle');
+    assert.deepEqual(Object.keys(second).toSorted(), ['id', 'surface', 'type', 'x', 'y'], '5 прежних ключей');
+
+    // Пробитие зомби тем же механизмом тоже несёт pierce/angle (клиент выбирает правый кадр по isZombieId(ev.id)).
+    const zw = new World({ seed: 11, mapSeed: 42, bossCount: 0, zombieCount: 1 });
+    clearObjects(zw);
+    const zp = placePlayer(zw, 'shooter', 1500, 3000);
+    let nowMs = runTicks(zw, 3, 0);
+    const z = zw.zombies[0];
+    for (let i = 0; i < 20; i++) {
+        Matter.Body.setPosition(z.body, { x: 2200, y: 3000 });
+        Matter.Body.setVelocity(z.body, { x: 0, y: 0 });
+        Matter.Body.setPosition(zp.body, { x: 1500, y: 3000 });
+        Matter.Body.setVelocity(zp.body, { x: 0, y: 0 });
+        if (i === 1) zw.drainEvents();
+        if (i === 2) {
+            const zb = injectBullet(zw, {
+                x: 1950,
+                y: 3000,
+                dirX: 1,
+                dirY: 0,
+                speedPxPerSec: 2400,
+                damage: 20,
+                ownerId: 'shooter',
+                weaponId: 'rifle'
+            });
+            zb.pierceBodiesLeft = 1;
+        }
+        zw.step(1 / 60, (nowMs += STEP_MS));
+    }
+    const zImp = impactsOf(zw.drainEvents()).filter((e) => e.id === z.id);
+    assert.ok(zImp.length >= 1, 'пуля попала в зомби');
+    assert.equal(zImp[0].pierce, true);
+    assert.ok(typeof zImp[0].angle === 'number' && Math.abs(zImp[0].angle) < 0.002);
+
+    // Обычная базовая винтовка (без pierceBodiesLeft) не помечает impact как pierce.
+    const bw = new World({ seed: 11, mapSeed: 42, bossCount: 0, zombieCount: 0 });
+    clearObjects(bw);
+    placePlayer(bw, 'shooter', 1000, 3000);
+    placePlayer(bw, 'victim', 2200, 3000);
+    runTicks(bw, 2, 0);
+    bw.drainEvents();
+    injectBullet(bw, {
+        x: 1900,
+        y: 3000,
+        dirX: 1,
+        dirY: 0,
+        speedPxPerSec: 1800,
+        damage: 55,
+        ownerId: 'shooter',
+        weaponId: 'rifle'
+    });
+    runTicks(bw, 12, bw.lastNowMs);
+    const bImp = impactsOf(bw.drainEvents());
+    assert.equal(bImp.length, 1);
+    assert.equal('pierce' in bImp[0], false);
+    assert.equal('angle' in bImp[0], false);
+
+    // Валидатор пропускает серверный снимок с обоими типами impact (pierce и обычный) без потери полей.
+    const snap = {
+        v: 3,
+        type: 'snapshot' as const,
+        baseline: true,
+        tick: 1,
+        serverTimeMs: 1,
+        self: {
+            id: 'shooter',
+            x: 1,
+            y: 1,
+            vx: 0,
+            vy: 0,
+            rotation: 0,
+            hp: 100,
+            isDead: false,
+            teleportSeq: 0,
+            stamina: 100,
+            weaponId: 'rifle',
+            ammo: 5,
+            reloadRemainingMs: 0,
+            switchRemainingMs: 0,
+            respawnRemainingMs: 0,
+            grenadeAmmo: 2
+        },
+        players: [],
+        objects: [],
+        removedPlayers: [],
+        removedObjects: [],
+        events: [first, second]
+    };
+    const parsed = parseServerMessage(JSON.parse(JSON.stringify(snap)));
+    assert.ok(parsed !== null && parsed.type === 'snapshot', 'снимок с pierce impact проходит валидатор');
+    assert.deepEqual(parsed.events, [first, second]);
+});
+
 test('impact: босс/weaponBench/bunker/barrel/oilTank → metal, box/thinWall → wood, bunker без урона, border → concrete', () => {
     const world = new World({ seed: 11, mapSeed: 42, bossCount: 1, zombieCount: 0 });
     clearObjects(world);

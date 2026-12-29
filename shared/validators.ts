@@ -360,9 +360,14 @@ function parseGameEvent(v: unknown): GameEvent | null {
             !isIdString(v.id) ||
             !isCoord(v.x) ||
             !isCoord(v.y) ||
-            (v.surface !== 'flesh' && v.surface !== 'metal' && v.surface !== 'wood' && v.surface !== 'concrete')
+            (v.surface !== 'flesh' && v.surface !== 'metal' && v.surface !== 'wood' && v.surface !== 'concrete') ||
+            (v.pierce !== undefined && typeof v.pierce !== 'boolean')
         ) {
             return null;
+        }
+        if (v.pierce === true) {
+            if (v.surface !== 'flesh' || !isRotation(v.angle)) return null;
+            return { type: 'impact', id: v.id, x: v.x, y: v.y, surface: v.surface, pierce: true, angle: v.angle };
         }
         return { type: 'impact', id: v.id, x: v.x, y: v.y, surface: v.surface };
     }

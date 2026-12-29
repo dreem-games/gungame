@@ -259,10 +259,16 @@ interface FakeObj {
 }
 
 function frameDims(tex: string, frame?: string): { realWidth: number; realHeight: number } {
-    if (frame && frame.startsWith('crate_gun')) return { realWidth: 144, realHeight: 40 };
-    if (tex === 'level1' || frame === 'upgrade_station') return { realWidth: 352, realHeight: 220 };
+    if (tex === 'level1' || tex === 'fx-bench-blue-glow') return { realWidth: 352, realHeight: 220 };
     if (tex === 'fx-cyan-glow') return { realWidth: 128, realHeight: 128 };
-    if (tex === 'fx-bench-blue-glow') return { realWidth: 352, realHeight: 220 };
+    if (tex === 'guns') {
+        if (frame === 'smg') return { realWidth: 512, realHeight: 318 };
+        if (frame === 'shotgun') return { realWidth: 512, realHeight: 233 };
+        return { realWidth: 512, realHeight: 223 };
+    }
+    if (tex === 'gun-up-rifle') return { realWidth: 512, realHeight: 223 };
+    if (tex === 'gun-up-smg') return { realWidth: 512, realHeight: 318 };
+    if (tex === 'gun-up-shotgun') return { realWidth: 512, realHeight: 233 };
     return { realWidth: 256, realHeight: 256 };
 }
 
@@ -441,6 +447,10 @@ function makeFakeCtx() {
         fillRect() {
             fills.push(fillStyle);
         },
+        drawImage() {},
+        createLinearGradient() {
+            return { addColorStop() {} };
+        },
         putImageData() {},
         createRadialGradient() {
             const g: FakeGradient = {
@@ -461,11 +471,19 @@ function makeOverlayScene() {
     const images: FakeObj[] = [];
     const rects: FakeObj[] = [];
     const canvases: Array<{ key: string; w: number; h: number }> = [];
-    const keys = new Set<string>();
+    const keys = new Set<string>(['guns', 'level1']);
     const fakeCtx = makeFakeCtx();
     const scene = {
         textures: {
             exists: (key: string) => keys.has(key),
+            getFrame(tex: string, frame?: string) {
+                const dims = frameDims(tex, frame);
+                return { cutX: 0, cutY: 0, cutWidth: dims.realWidth, cutHeight: dims.realHeight };
+            },
+            get(tex: string) {
+                if (!keys.has(tex)) return undefined;
+                return { getSourceImage: () => ({}) };
+            },
             createCanvas(key: string, w: number, h: number) {
                 keys.add(key);
                 canvases.push({ key, w, h });
@@ -538,18 +556,26 @@ test('WeaponBenchOverlay: idle — только свечение синих; з�
         'в idle все служебные слои (кроме свечения синих) скрыты'
     );
 
-    // зарядка: лоток базового оружия 120 px, прогресс ~0.5, ореол и ≤ 2 дуг.
+    // зарядка: лоток базового оружия с видом сбоку (кадр guns/rifle, ширина 120 px, боковая пропорция 223/512), прогресс ~0.5.
     const chargeLayers = layersOf(bCharge);
     const chargeGlow = chargeLayers.find((o) => o.name === 'benchBlueGlow');
     const item = chargeLayers.find((o) => o.name === 'benchTrayItem');
     assert.ok(item !== undefined);
     assert.equal(item.visible, true);
-    assert.equal(item.frame.name, 'crate_gun_rifle');
-    assert.equal(item.texture.key, 'level1');
+    assert.equal(item.frame.name, 'rifle');
+    assert.equal(item.texture.key, 'guns');
     assert.equal(item.rotation, 0);
     assert.equal(item.x, bCharge.x);
     assert.equal(item.y, bCharge.y);
-    assert.ok(Math.abs(item.displayWidth - 120) < 1e-6, `ширина на лотке ~120, получено ${item.displayWidth}`);
+    assert.ok(Math.abs(item.displayWidth - 120) < 1e-6, `ширина на лотке 120, получено ${item.displayWidth}`);
+    assert.ok(
+        Math.abs(item.displayHeight / item.displayWidth - 223 / 512) < 1e-9,
+        `боковая пропорция rifle 223/512 без искажения, получено ${item.displayHeight}/${item.displayWidth}`
+    );
+    assert.ok(
+        item.displayHeight > 45,
+        'боковой ствол заметно выше плоского верхнего силуэта 144×40 (у того было ~33 px высотой при ширине 120)'
+    );
     assert.equal(item.depth, DEPTHS.crateItem, 'лоток на DEPTHS.crateItem');
 
     const fill = chargeLayers.find((o) => o.name === 'benchProgressFill');
@@ -592,12 +618,17 @@ test('WeaponBenchOverlay: idle — только свечение синих; з�
     assert.equal(sawChargingArc, true, 'в зарядке электрические дуги реально видны');
     assert.ok(chargeGlow !== undefined);
 
-    // Готов: кадр upgraded=true на лотке, полоска скрыта, ≤ 1 дуга и окно 110 мс из 1300 мс, ореол 0.18..0.22.
+    // Готов: боковая улучшенная текстура gun-up-smg на лотке, полоска скрыта, ≤ 1 дуга и окно 110 мс из 1300 мс, ореол 0.18..0.22.
     overlay.update([bReady], serverNowMs, 2000, FULL_VIEW);
     const readyLayers = layersOf(bReady);
     const readyItem = readyLayers.find((o) => o.name === 'benchTrayItem');
     assert.equal(readyItem?.visible, true);
-    assert.equal(readyItem?.frame.name, 'crate_gun_smg_up');
+    assert.equal(readyItem?.texture.key, 'gun-up-smg');
+    assert.ok(readyItem && readyItem.displayHeight > 60, 'улучшенный ПП с видом сбоку (с магазином и прикладом)');
+    assert.ok(
+        readyItem && Math.abs(readyItem.scaleX - readyItem.scaleY) < 1e-12,
+        'равномерный масштаб улучшенного ствола без искажения пропорций'
+    );
     assert.equal(readyLayers.find((o) => o.name === 'benchProgressFill')?.visible, false);
     assert.equal(readyLayers.find((o) => o.name === 'benchProgressBg')?.visible, false);
 
@@ -619,18 +650,28 @@ test('WeaponBenchOverlay: idle — только свечение синих; з�
     assert.equal(maxReadyArcs, 1, 'в готовом состоянии одновременно не больше 1 дуги');
     assert.equal(arcVisibleMs, 110, `в готовом состоянии дуга горит ровно 110 мс из 1300, получено ${arcVisibleMs}`);
 
-    // Смена типа оружия на живом бенче переключает кадр лотка через setFrame по проверке ключа.
+    // Смена типа оружия и базовый ↔ улучшенный на живом бенче переключает текстуру/кадр бокового вида через setTexture.
     const bCharge2: ObjectState = { ...bCharge, upgrade: { weaponId: 'shotgun', upgraded: false, readyAtMs: 8000 } };
     overlay.update([bCharge2], serverNowMs, 30_000, FULL_VIEW);
     const liveItem = layersOf(bCharge2).find((o) => o.name === 'benchTrayItem');
-    assert.equal(liveItem?.frame.name, 'crate_gun_shotgun');
+    assert.equal(liveItem?.texture.key, 'guns');
+    assert.equal(liveItem?.frame.name, 'shotgun');
+    overlay.update([{ ...bCharge2, upgrade: { weaponId: 'shotgun', upgraded: true } }], serverNowMs, 30_050, FULL_VIEW);
+    assert.equal(
+        liveItem?.texture.key,
+        'gun-up-shotgun',
+        'тот же Image переключился на текстуру улучшенного дробовика'
+    );
+    assert.equal(liveItem?.originX, 0.5);
+    assert.equal(liveItem?.originY, 0.5);
     overlay.update(
         [{ ...bCharge2, upgrade: { weaponId: 'rifle', upgraded: false, readyAtMs: 8000 } }],
         serverNowMs,
         30_100,
         FULL_VIEW
     );
-    assert.equal(liveItem?.frame.name, 'crate_gun_rifle', 'тот же Image на лотке переключил кадр через setFrame');
+    assert.equal(liveItem?.texture.key, 'guns');
+    assert.equal(liveItem?.frame.name, 'rifle', 'тот же Image на лотке вернулся к базовому кадру guns/rifle');
     overlay.update([bCharge2], serverNowMs, 30_200, FULL_VIEW);
 
     // Вне расширенного worldView (+200 мира) доп. слои скрыты.

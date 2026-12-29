@@ -62,12 +62,13 @@ const EXPECTED_SIZES: Record<string, number | readonly [number, number]> = {
     box_c: 224,
     boss: [310, 224],
     upgrade_station: [352, 220],
-    crate_gun_rifle: [144, 40],
-    crate_gun_smg: [144, 40],
-    crate_gun_shotgun: [144, 40],
-    crate_gun_rifle_up: [144, 40],
-    crate_gun_smg_up: [144, 40],
-    crate_gun_shotgun_up: [144, 40]
+    boss_damaged: [310, 224],
+    blood_pierce_player: [288, 195],
+    blood_pierce_zombie: [288, 179],
+    blood_pool_1: [208, 157],
+    blood_pool_2: [208, 161],
+    blood_drop_1: [96, 90],
+    blood_drop_2: [96, 87]
 };
 
 function assertNoOverlapWithGap(
@@ -109,12 +110,12 @@ function makeSyntheticWebp(fourcc: string, totalBytes: number, chunkSize: number
     return buf;
 }
 
-test('pack_textures.mjs: каталог FRAMES — 43 кадра (35 прежних, босс и 7 кадров станции) с фиксированными именами и размерами', () => {
-    assert.equal(pack.FRAMES.length, 43);
+test('pack_textures.mjs: каталог FRAMES — 44 кадра (37 прежних + boss_damaged и 6 кадров крови) с фиксированными именами и размерами', () => {
+    assert.equal(pack.FRAMES.length, 44);
     assert.deepEqual(
         pack.FRAMES.map((f) => f.name),
         Object.keys(EXPECTED_SIZES),
-        'первые 36 кадров неизменны, затем 7 кадров станции модификации append-only в конце'
+        'первые 37 кадров неизменны (crate_gun_* удалены), boss_damaged и 6 кадров крови дописаны append-only в конце'
     );
     for (const f of pack.FRAMES) {
         const expected = EXPECTED_SIZES[f.name];
@@ -136,11 +137,13 @@ test('pack_textures.mjs: каталог FRAMES — 43 кадра (35 прежн�
         [
             [512, 8],
             [352, 1],
-            [310, 1],
+            [310, 2],
+            [288, 2],
             [256, 17],
             [224, 4],
-            [144, 6],
+            [208, 2],
             [128, 2],
+            [96, 2],
             [64, 1],
             [32, 3]
         ]
@@ -157,7 +160,7 @@ test('pack_textures.mjs: computeAtlasLayout детерминирован, без
     const second = pack.computeAtlasLayout(pack.FRAMES);
     assert.notEqual(first, second);
     assert.deepEqual(first, second);
-    assert.equal(first.length, 43);
+    assert.equal(first.length, 44);
     assert.deepEqual(first[35], { name: 'boss', x: 4, y: 1820, width: 310, height: 224 });
     assertNoOverlapWithGap(first, pack.ATLAS_GAP, pack.ATLAS_WIDTH, pack.ATLAS_HEIGHT, pack.ATLAS_PAD);
 
@@ -295,7 +298,7 @@ test('pack_textures: закоммиченные level1.atlas, level1.webp и lev
     assert.deepEqual(
         fs.readdirSync(srcDir).toSorted(),
         pack.FRAMES.map((f) => `${f.name}.png`).toSorted(),
-        'в tools/art-src лежат ровно 43 плоских PNG исходника'
+        'в tools/art-src лежат ровно 44 плоских PNG исходника'
     );
 
     const check = pack.checkPackedLevel1(repoRoot);
@@ -318,7 +321,7 @@ test('pack_textures: закоммиченные level1.atlas, level1.webp и lev
     assert.deepEqual(
         Object.keys(frames).toSorted(),
         pack.FRAMES.map((f) => f.name).toSorted(),
-        'в level1.json ровно 43 ожидаемых имени без суффиксов _0'
+        'в level1.json ровно 44 ожидаемых имени без суффиксов _0'
     );
 
     const fromAtlas = convert.convertAtlasContent(atlasText).frames;

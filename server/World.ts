@@ -1102,11 +1102,24 @@ export class World {
     }
 
     // Косметический impact пуль не вытесняет важные события: ограничен за тик и не пишется в резерв слотов под урон/выстрелы.
-    private pushImpactEvent(id: string, x: number, y: number, surface: ImpactSurface): void {
+    // pierceAngle задаётся только при пробитии тела насквозь винтовкой+; без него JSON события бит-в-бит прежний.
+    private pushImpactEvent(id: string, x: number, y: number, surface: ImpactSurface, pierceAngle?: number): void {
         if (this.impactEventsThisTick >= IMPACT_EVENTS_MAX_PER_TICK) return;
         if (this.events.length >= MAX_EVENTS_PER_SNAPSHOT - IMPACT_EVENT_IMPORTANT_RESERVE) return;
         this.impactEventsThisTick += 1;
-        this.events.push({ type: 'impact', id, x: r1(x), y: r1(y), surface });
+        if (pierceAngle !== undefined) {
+            this.events.push({
+                type: 'impact',
+                id,
+                x: r1(x),
+                y: r1(y),
+                surface,
+                pierce: true,
+                angle: Math.round(pierceAngle * 1000) / 1000
+            });
+        } else {
+            this.events.push({ type: 'impact', id, x: r1(x), y: r1(y), surface });
+        }
     }
 
     damageZombie(zombie: ServerZombie, damage: number, nowMs: number = this.lastNowMs): void {
@@ -2210,8 +2223,10 @@ export class World {
                         if (target.isDead || !target.connected || target.id === bullet.ownerId) continue;
                         if (bullet.hitIds.has(target.id)) continue;
                         this.damagePlayer(target, bullet.damage, nowMs);
-                        this.pushImpactEvent(target.id, hitX, hitY, 'flesh');
-                        if ((bullet.pierceBodiesLeft ?? 0) > 0) {
+                        const pierceAngle =
+                            (bullet.pierceBodiesLeft ?? 0) > 0 ? Math.atan2(bullet.dirY, bullet.dirX) : undefined;
+                        this.pushImpactEvent(target.id, hitX, hitY, 'flesh', pierceAngle);
+                        if (pierceAngle !== undefined) {
                             bullet.hitIds.add(target.id);
                             bullet.pierceBodiesLeft = (bullet.pierceBodiesLeft ?? 0) - 1;
                             continue; // пробитие одного героя/зомби: пуля летит дальше вдоль того же отрезка
@@ -2242,8 +2257,10 @@ export class World {
                     if (hit.kind === 'zombie' && hit.zombie) {
                         if (!hit.zombie.inWorld || hit.zombie.hp <= 0 || bullet.hitIds.has(hit.zombie.id)) continue;
                         this.damageZombie(hit.zombie, bullet.damage, nowMs);
-                        this.pushImpactEvent(hit.zombie.id, hitX, hitY, 'flesh');
-                        if ((bullet.pierceBodiesLeft ?? 0) > 0) {
+                        const zPierceAngle =
+                            (bullet.pierceBodiesLeft ?? 0) > 0 ? Math.atan2(bullet.dirY, bullet.dirX) : undefined;
+                        this.pushImpactEvent(hit.zombie.id, hitX, hitY, 'flesh', zPierceAngle);
+                        if (zPierceAngle !== undefined) {
                             bullet.hitIds.add(hit.zombie.id);
                             bullet.pierceBodiesLeft = (bullet.pierceBodiesLeft ?? 0) - 1;
                             continue;
