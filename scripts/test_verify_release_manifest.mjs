@@ -6,7 +6,8 @@ import {
     verifyManifest,
     validateManifestFields,
     verifyReleaseManifest,
-    verifyRequiredChecks
+    verifyRequiredChecks,
+    waitForChecks
 } from './verify_release_manifest.mjs';
 
 const sha = '1'.repeat(40);
@@ -118,9 +119,15 @@ function check(name, conclusion, id, status = 'completed') {
     return { name, conclusion, status, id };
 }
 
-test('verifyRequiredChecks passes when Quality and Nix packages are green', () => {
+test('verifyRequiredChecks passes when all checks are green', () => {
     assert.doesNotThrow(() =>
-        verifyRequiredChecks({ check_runs: [check('Quality', 'success', 10), check('Nix packages', 'success', 11)] })
+        verifyRequiredChecks({
+            check_runs: [
+                check('Quality', 'success', 10),
+                check('Nix packages', 'success', 11),
+                check('E2E', 'success', 12)
+            ]
+        })
     );
 });
 
@@ -137,7 +144,8 @@ test('verifyRequiredChecks uses max id (latest run) per check name', () => {
         check_runs: [
             check('Quality', 'failure', 10),
             check('Quality', 'success', 20),
-            check('Nix packages', 'success', 11)
+            check('Nix packages', 'success', 11),
+            check('E2E', 'success', 12)
         ]
     };
     assert.doesNotThrow(() => verifyRequiredChecks(rerunPassed));
@@ -188,4 +196,48 @@ test('publish-release.yml passes GH_TOKEN to the publish step that runs gh relea
     const tokenIdx = stepBlock.indexOf('GH_TOKEN: ${{ github.token }}');
     const scriptIdx = stepBlock.indexOf('bash scripts/publish_nix_release.sh');
     assert.ok(tokenIdx > 0 && scriptIdx > tokenIdx);
+});
+
+test('CI waits for missing, queued and running checks, including E2E', async () => {
+    const green = [check('Quality', 'success', 1), check('Nix packages', 'success', 2)];
+    const states = [
+        green,
+        ...['queued', 'in_progress', 'completed'].map((status) =>
+            green.concat(check('E2E', status === 'completed' ? 'success' : null, 3, status))
+        )
+    ];
+    let elapsed = 0;
+    await waitForChecks(() => states.shift(), {
+        now: () => elapsed,
+        delay: (ms) => {
+            elapsed += ms;
+        }
+    });
+    assert.equal(elapsed, 45000);
+});
+
+test('CI stops on terminal errors even while other checks are missing', async () => {
+    await Promise.all(
+        ['cancelled', 'failure', 'timed_out', 'skipped'].map((conclusion) =>
+            assert.rejects(
+                waitForChecks(() => [{ ...check('E2E', conclusion, 1), html_url: 'https://example.org/job' }], {
+                    delay: assert.fail
+                }),
+                /example.org/
+            )
+        )
+    );
+    await assert.rejects(
+        waitForChecks(() => [], { timeoutMs: 0 }),
+        /CI timeout/
+    );
+    await assert.rejects(
+        waitForChecks(
+            () => {
+                throw new Error('API error');
+            },
+            { delay: assert.fail }
+        ),
+        /API error/
+    );
 });

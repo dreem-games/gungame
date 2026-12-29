@@ -13,7 +13,7 @@ permissions:
     checks: read
 
 concurrency:
-    group: gungame-publish-${{ github.event.workflow_run.head_sha }}
+    group: gungame-publish-${{ github.event.workflow_run.display_title }}
     cancel-in-progress: false
 
 jobs:

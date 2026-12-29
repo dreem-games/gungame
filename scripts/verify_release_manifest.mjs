@@ -4,9 +4,10 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
-export const REQUIRED_CI_CHECKS = ['Quality', 'Nix packages'];
+export const REQUIRED_CI_CHECKS = ['Quality', 'Nix packages', 'E2E'];
 export const SEMVER_TAG_RE = /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 export const STORE_PATH_RE = /^\/nix\/store\/[0-9abcdfghijklmnpqrsvwxyz]{32}-[A-Za-z0-9+._?=-]+$/;
 const COMMIT_RE = /^[0-9a-f]{40}$/;
@@ -93,6 +94,8 @@ export function verifyManifest(manifest, expected = {}) {
 export const validateManifestFields = verifyManifest;
 export const verifyReleaseManifest = verifyManifest;
 
+class PendingChecks extends Error {}
+
 export function verifyRequiredChecks(checkRunsJson, requiredNames = REQUIRED_CI_CHECKS) {
     const runs = Array.isArray(checkRunsJson)
         ? checkRunsJson
@@ -108,22 +111,45 @@ export function verifyRequiredChecks(checkRunsJson, requiredNames = REQUIRED_CI_
         if (!prev || run.id > prev.id) latestByName.set(run.name, run);
     }
 
+    const pending = [];
     for (const name of requiredNames) {
         const run = latestByName.get(name);
-        if (!run) throw new Error(`Required check-run "${name}" is missing`);
-        if (run.status !== 'completed' || run.conclusion !== 'success') {
-            throw new Error(
-                `Required check-run "${name}" (latest id ${run.id}) is not green: status=${String(run.status)} conclusion=${String(run.conclusion)}`
-            );
+        if (!run) {
+            pending.push(name + ' is missing');
+            continue;
+        }
+        const detail = name + ' (#' + run.id + '): ' + run.status + ' / ' + run.conclusion + ' ' + (run.html_url ?? '');
+        if (['queued', 'requested', 'waiting', 'pending', 'in_progress'].includes(run.status)) {
+            pending.push(detail);
+        } else if (run.status !== 'completed' || run.conclusion !== 'success') {
+            throw new Error('CI failed: ' + detail);
         }
     }
+    if (pending.length) throw new PendingChecks(pending.join(', '));
     return { ok: true };
+}
+
+export async function waitForChecks(fetchRuns, { timeoutMs = 25 * 60_000, now = Date.now, delay = sleep } = {}) {
+    const deadline = now() + timeoutMs;
+    for (;;) {
+        try {
+            return verifyRequiredChecks(fetchRuns());
+        } catch (error) {
+            if (!(error instanceof PendingChecks)) throw error;
+            const remaining = deadline - now();
+            if (remaining <= 0) throw new Error('CI timeout: ' + error.message, { cause: error });
+            console.log('Waiting for CI: ' + error.message);
+            // oxlint-disable-next-line no-await-in-loop -- poll only after the previous request completes
+            await delay(Math.min(15_000, remaining));
+        }
+    }
 }
 
 export function fetchCheckRunsForCommit(commitSha, repo, token) {
     const out = execFileSync('gh', ['api', `repos/${repo}/commits/${commitSha}/check-runs?per_page=100`], {
         encoding: 'utf8',
         maxBuffer: 16 * 1024 * 1024,
+        timeout: 30_000,
         env: { ...process.env, GH_TOKEN: token, GITHUB_TOKEN: token }
     });
     return JSON.parse(out);
@@ -190,17 +216,19 @@ export function verifyReleaseArtifactFromEnv(env = process.env) {
     return { ok: true, commitSha: manifest.commitSha };
 }
 
-function main(argv) {
+async function main(argv) {
     if (argv[0] === '--check-ci') {
         const commitSha = argv[1];
         const repo = process.env.GITHUB_REPOSITORY;
         const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN || '';
         if (!commitSha || !COMMIT_RE.test(commitSha) || !repo || !token) {
             throw new Error(
-                'Usage: verify_release_manifest.mjs --check-ci <40-hex-sha> with GITHUB_REPOSITORY and GH_TOKEN'
+                'Usage: verify_release_manifest.mjs --check-ci <40-hex-sha> [--wait] with GITHUB_REPOSITORY and GH_TOKEN'
             );
         }
-        verifyRequiredChecks(fetchCheckRunsForCommit(commitSha, repo, token), REQUIRED_CI_CHECKS);
+        const fetchRuns = () => fetchCheckRunsForCommit(commitSha, repo, token);
+        if (argv[2] === '--wait') await waitForChecks(fetchRuns);
+        else verifyRequiredChecks(fetchRuns());
         console.log(`Required CI checks are green for ${commitSha}`);
         return;
     }
@@ -210,7 +238,7 @@ function main(argv) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
     try {
-        main(process.argv.slice(2));
+        await main(process.argv.slice(2));
     } catch (err) {
         console.error(err instanceof Error ? err.message : String(err));
         process.exitCode = 1;
