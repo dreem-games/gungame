@@ -19,9 +19,11 @@ import {
     SWITCH_DELAY_MS,
     WEAPON_BENCH_INTERACT_RANGE,
     WORLD_SIZE,
+    createDefaultCheatFlags,
     grenadeFreeTravelPx,
     grenadeThrowSpeedPxPerSec,
-    isZombieId
+    isZombieId,
+    type CheatFlags
 } from '../../shared/constants.ts';
 import { colliderFromState, muzzlePosition } from '../../shared/geometry.ts';
 import type { ColliderShape } from '../../shared/geometry.ts';
@@ -165,6 +167,8 @@ export class GameScene extends Phaser.Scene {
     private fireFx: FireFxManager | null = null;
     private lastActionKey = '';
     private pauseMenu: PauseMenuState = initialPauseMenuState();
+    // Локальное отображение переключателей меню читов; меняется только после успешного sendCheat и сбрасывается на welcome.
+    private cheatFlags: CheatFlags = createDefaultCheatFlags();
     private volumes: VolumeSettings = defaultVolumeSettings();
     private graphicsQuality: GraphicsQuality = 'normal';
     private readonly sfxBaseVolumes = new WeakMap<Phaser.Sound.BaseSound, number>();
@@ -205,6 +209,7 @@ export class GameScene extends Phaser.Scene {
         this.fireFx = null;
         this.lastActionKey = '';
         this.pauseMenu = initialPauseMenuState();
+        this.cheatFlags = createDefaultCheatFlags();
         this.volumes = loadVolumeSettings();
         this.graphicsQuality = getActiveGraphicsQuality();
         this.lastMenuKey = '';
@@ -273,7 +278,7 @@ export class GameScene extends Phaser.Scene {
 
         this.network.onSnapshot = (msg) => this.handleSnapshot(msg);
         this.network.onStateChange = () => this.pushOverlay();
-        this.network.onWelcome = () => this.localHero.resetPrediction();
+        this.network.onWelcome = () => this.onNetworkWelcome();
         this.unsubscribeUiReady = onUiReady(this.game, () => {
             this.pushHud();
             this.pushMenu(true);
@@ -300,16 +305,23 @@ export class GameScene extends Phaser.Scene {
         const menuRight = this.inputManager.consumeMenuRight?.() ?? false;
         const menuBack = this.inputManager.consumeMenuBack?.() ?? false;
         const confirmEdge = this.inputManager.consumeConfirm();
+        // O читается безусловно каждый кадр до проверки inputEnabled: в открытом меню игровой ввод выключен.
+        const cheatMenuEdge = this.inputManager.consumeCheatMenuToggle?.() ?? false;
         const menuWasOpen = this.pauseMenu.open;
-        const step = stepPauseMenu(this.pauseMenu, {
-            toggle: menuToggle,
-            up: menuUp,
-            down: menuDown,
-            left: menuLeft,
-            right: menuRight,
-            back: menuBack,
-            confirm: menuWasOpen ? confirmEdge : false
-        });
+        const step = stepPauseMenu(
+            this.pauseMenu,
+            {
+                toggle: menuToggle,
+                up: menuUp,
+                down: menuDown,
+                left: menuLeft,
+                right: menuRight,
+                back: menuBack,
+                confirm: menuWasOpen ? confirmEdge : false,
+                cheatMenu: cheatMenuEdge
+            },
+            this.cheatFlags
+        );
         if (step.graphicsToggle) {
             this.setGraphicsQuality(this.graphicsQuality === 'low' ? 'normal' : 'low');
             this.pushMenu();
@@ -326,6 +338,14 @@ export class GameScene extends Phaser.Scene {
                 this.pushMenu();
             }
         }
+        if (step.cheatToggle) {
+            const { cheat, enabled: nextEnabled } = step.cheatToggle;
+            // Локальный флаг меняется только после успешной постановки команды на сервер (иначе UI врёт о состоянии).
+            if (this.network.sendCheat(cheat, nextEnabled)) {
+                this.cheatFlags[cheat] = nextEnabled;
+                this.pushMenu();
+            }
+        }
         if (step.state !== this.pauseMenu || step.action !== 'none') {
             this.pauseMenu = step.state;
             if (step.action === 'opened') {
@@ -335,7 +355,7 @@ export class GameScene extends Phaser.Scene {
             }
             this.pushMenu();
         }
-        if (this.pauseMenu.open && this.pauseMenu.page === 'menu') {
+        if (this.pauseMenu.open && this.pauseMenu.page !== 'controls') {
             const nowPerfMs = performance.now();
             if (nowPerfMs - this.lastMenuDiagnosticsMs >= SERVER_TICK_STATS_REFRESH_MS) {
                 this.lastMenuDiagnosticsMs = nowPerfMs;
@@ -573,7 +593,7 @@ export class GameScene extends Phaser.Scene {
             });
         }
         for (const r of remotes) bloodEntities.push(r);
-        this.bloodFx?.update(fxNowMs, bloodEntities);
+        this.bloodFx?.update(fxNowMs, bloodEntities, this.objectViewSync.views);
         this.pushBenchPrompt(this.pauseMenu.open, visibleObjects);
         // Пока музыка/рык не в общем cache.audio — повторный start() с троттлингом HORDE_AUDIO_RETRY_MS (общий реестр и кулдаун внутри).
         if (this.hordeAudioPrefetch && !this.hordeAudioPrefetch.isReady()) {
@@ -728,7 +748,7 @@ export class GameScene extends Phaser.Scene {
             }
         }
         const nowPerfMs = performance.now();
-        this.bloodFx?.handleEvents(msg.events, nowPerfMs);
+        this.bloodFx?.handleEvents(msg.events, nowPerfMs, this.colliders);
         const heroVisual = this.localHero.predictor.visual();
         // Взрыв смерти зомби-босса kind:'blood': брызги/лужи и глухой мясной хлопок без огненного шара и barrel_explosion.
         let bloodBursts = 0;
@@ -1074,10 +1094,24 @@ export class GameScene extends Phaser.Scene {
         this.onScaleResizeDpr();
     }
 
+    private onNetworkWelcome(): void {
+        this.localHero.resetPrediction();
+        // Сервер сбрасывает читы на смене сокета/сессии (setConnected) — UI переключателей синхронизирован с ним.
+        this.cheatFlags = createDefaultCheatFlags();
+        if (this.pauseMenu.open) this.pushMenu();
+    }
+
     private pushMenu(force = false): void {
         const diagnostics =
             typeof this.network.getMenuDiagnostics === 'function' ? this.network.getMenuDiagnostics() : null;
-        const view = computePauseMenuView(this.pauseMenu, this.volumes, this.graphicsQuality, undefined, diagnostics);
+        const view = computePauseMenuView(
+            this.pauseMenu,
+            this.volumes,
+            this.graphicsQuality,
+            undefined,
+            diagnostics,
+            this.cheatFlags
+        );
         const key = JSON.stringify(view);
         if (force || key !== this.lastMenuKey) {
             this.lastMenuKey = key;
@@ -1161,6 +1195,7 @@ export class GameScene extends Phaser.Scene {
         this.pushBenchPrompt(true);
         this.lastActionKey = '';
         this.pauseMenu = initialPauseMenuState();
+        this.cheatFlags = createDefaultCheatFlags();
         this.lastMenuKey = '';
         this.lastMenuDiagnosticsMs = Number.NEGATIVE_INFINITY;
         emitHudMenu(this.game, computePauseMenuView(this.pauseMenu));

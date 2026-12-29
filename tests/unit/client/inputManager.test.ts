@@ -406,6 +406,43 @@ test('InputManager: одновременное E + кнопка 2 не даёт 
     assert.equal(input.consumeInteract(), false);
 });
 
+test('InputManager: клавиша O даёт ровно один consumeCheatMenuToggle за удержание, не трогает движение/оружие, сбрасывается destroy()', () => {
+    const h = makeFakeScene();
+    const input = new InputManager(h.scene, () => []);
+
+    input.update();
+    assert.equal(input.consumeCheatMenuToggle(), false);
+
+    h.keys.O.isDown = true;
+    let count = 0;
+    for (let frame = 0; frame < 20; frame++) {
+        input.update();
+        if (input.consumeCheatMenuToggle()) count += 1;
+        assert.equal(input.consumeCheatMenuToggle(), false, 'повторный consume в том же кадре — false');
+        assert.equal(input.moveX, 0, 'O не даёт движение по X');
+        assert.equal(input.moveY, 0, 'O не даёт движение по Y');
+        assert.equal(input.running, false, 'O не включает бег');
+        assert.equal(input.weaponIdForSlot(input.getSelectedSlot()), 'rifle', 'O не меняет оружие');
+    }
+    assert.equal(count, 1, `удержание O 20 кадров дало ${count} фронтов вместо 1`);
+
+    h.keys.O.isDown = false;
+    input.update();
+    assert.equal(input.consumeCheatMenuToggle(), false);
+
+    h.keys.O.isDown = true;
+    input.update();
+    assert.equal(input.consumeCheatMenuToggle(), true, 'повторное нажатие после отпускания даёт новый фронт');
+
+    // Непотреблённый фронт O сбрасывается destroy().
+    const h2 = makeFakeScene();
+    const byKey = new InputManager(h2.scene, () => []);
+    h2.keys.O.isDown = true;
+    byKey.update();
+    byKey.destroy();
+    assert.equal(byKey.consumeCheatMenuToggle(), false, 'после destroy() фронт O сброшен');
+});
+
 test('InputManager: destroy() сбрасывает непотреблённый фронт interact (и с клавиши E, и с кнопки 2)', () => {
     const h = makeFakeScene();
     const byKey = new InputManager(h.scene, () => []);

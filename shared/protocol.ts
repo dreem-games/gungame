@@ -1,3 +1,4 @@
+import type { CheatId } from './constants.ts';
 import type { WeaponId } from './weapons.ts';
 
 export const PROTOCOL_VERSION = 3;
@@ -157,7 +158,8 @@ export type ClientCommand =
     | { type: 'respawn' }
     | { type: 'grenadeStart' }
     | { type: 'grenadeEnd' }
-    | { type: 'interact' };
+    | { type: 'interact' }
+    | { type: 'cheat'; cheat: CheatId; enabled: boolean };
 
 export interface WelcomeMessage {
     v: typeof PROTOCOL_VERSION;

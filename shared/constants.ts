@@ -501,3 +501,18 @@ export const WEAPON_BENCH_HEIGHT = 120;
 export const WEAPON_BENCH_COUNT = 1;
 export const WEAPON_BENCH_UPGRADE_MS = 7000;
 export const WEAPON_BENCH_INTERACT_RANGE = 200;
+
+// Читы сессии (только сервер, не сериализуются в self/PlayerState): флаги хранятся per-player и применяются в World.
+export const CHEAT_IDS = ['infiniteAmmo', 'oneShot', 'infiniteStamina', 'invincible'] as const;
+export type CheatId = (typeof CHEAT_IDS)[number];
+export type CheatFlags = Record<CheatId, boolean>;
+// Дробина с читом: базовая 5 * 300 = 1500, дробина+ 6 * 300 = 1800 — обе выше макс. HP босса (BOSS_MAX_HP = 1200), поэтому даже одна дальняя дробина убивает с 1 попадания.
+export const CHEAT_ONE_SHOT_DAMAGE_MULT = 300;
+
+export function createDefaultCheatFlags(): CheatFlags {
+    return { infiniteAmmo: false, oneShot: false, infiniteStamina: false, invincible: false };
+}
+
+export function isCheatId(value: unknown): value is CheatId {
+    return typeof value === 'string' && (CHEAT_IDS as readonly string[]).includes(value);
+}

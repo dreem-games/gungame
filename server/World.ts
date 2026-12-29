@@ -16,6 +16,7 @@ import {
     BARREL_MASS,
     BARREL_RADIUS,
     BARREL_RESPAWN_MIN_PLAYER_DIST,
+    CHEAT_ONE_SHOT_DAMAGE_MULT,
     BLAST_DAMAGE_RADIUS,
     BLAST_KNOCKBACK_SPEED,
     BLAST_PUSH_RADIUS,
@@ -52,6 +53,7 @@ import {
     GRENADE_RESTITUTION,
     GRENADE_SPIN_RAD_PER_SEC,
     GRENADE_STOP_MS,
+    HEALTH_MAX,
     HEALTH_REGEN_AMOUNT,
     HEALTH_REGEN_DELAY_MS,
     HEALTH_REGEN_INTERVAL_MS,
@@ -136,11 +138,15 @@ import {
     ZOMBIE_BOSS_FIRE_TTL_MS,
     ZOMBIE_BOSS_MAX_HP,
     clampViewRadius,
+    createDefaultCheatFlags,
     enemyHpMultiplierForPlayers,
     explosionDamageAt,
     grenadeThrowSpeedPxPerSec,
     hordeSizeMultiplierForPlayers,
-    isZombieId
+    isCheatId,
+    isZombieId,
+    type CheatFlags,
+    type CheatId
 } from '../shared/constants.ts';
 import {
     borderWallShapes,
@@ -272,6 +278,9 @@ export interface ServerPlayer {
     consumedTriggerPressSeq: number;
     benchedWeapons: Set<WeaponId>;
     wantInteract: boolean;
+    // Только сервер (не сериализуется в self/PlayerState): читы этой сессии и очередь команд cheat до ближайшего тика.
+    cheats: CheatFlags;
+    pendingCheats: Array<{ cheat: CheatId; enabled: boolean }>;
 }
 
 export interface ServerGrenade {
@@ -684,7 +693,9 @@ export class World {
             triggerPressSeq: 0,
             consumedTriggerPressSeq: 0,
             benchedWeapons: new Set(),
-            wantInteract: false
+            wantInteract: false,
+            cheats: createDefaultCheatFlags(),
+            pendingCheats: []
         };
         this.players.set(id, player);
         if (options.connected === false) this.setConnected(player, false);
@@ -739,6 +750,9 @@ export class World {
 
     setConnected(player: ServerPlayer, connected: boolean): void {
         const wasConnected = player.connected;
+        // Смена сокета/сессии сбрасывает читы и неисполненную очередь читов (клиент тоже сбрасывает их по welcome).
+        player.cheats = createDefaultCheatFlags();
+        player.pendingCheats.length = 0;
         player.dashQueued = null;
         player.tickAckInputSeq = -1;
         // При офлайне и новом подключении (reconnect с возможно другим окном) ждём свежий viewRadius клиента заново.
@@ -870,8 +884,15 @@ export class World {
         if (player.connected) player.wantGrenadeEnd = true;
     }
 
+    // Читы доступны и мёртвому, но подключённому игроку (включить заранее до респавна). Массив не теряет пачку команд за 1 тик.
+    queueCheat(player: ServerPlayer, cheat: CheatId, enabled: boolean): void {
+        if (player.connected && isCheatId(cheat) && typeof enabled === 'boolean') {
+            player.pendingCheats.push({ cheat, enabled });
+        }
+    }
+
     damagePlayer(player: ServerPlayer, damage: number, nowMs: number = this.lastNowMs): void {
-        if (!player.connected || player.isDead || !player.inWorld || damage <= 0) return;
+        if (!player.connected || player.isDead || !player.inWorld || damage <= 0 || player.cheats.invincible) return;
         player.hp = Math.max(0, player.hp - damage);
         player.lastDamageAtMs = nowMs;
         player.nextRegenAtMs = nowMs + HEALTH_REGEN_DELAY_MS;
@@ -1895,6 +1916,26 @@ export class World {
     }
 
     private consumeCommands(player: ServerPlayer, nowMs: number): void {
+        if (player.pendingCheats.length > 0) {
+            for (const cmd of player.pendingCheats) {
+                if (!player.connected) break;
+                player.cheats[cmd.cheat] = cmd.enabled;
+                if (!cmd.enabled) continue;
+                if (cmd.cheat === 'invincible' && !player.isDead) {
+                    player.hp = HEALTH_MAX;
+                } else if (cmd.cheat === 'infiniteStamina') {
+                    player.stamina = STAMINA_MAX;
+                } else if (cmd.cheat === 'infiniteAmmo') {
+                    player.reloadUntilMs = 0;
+                    player.reloadForWeapon = null;
+                    player.ammoByWeapon[player.selectedWeapon] = weaponSpecFor(
+                        player.selectedWeapon,
+                        player.upgradedByWeapon[player.selectedWeapon]
+                    ).maxAmmo;
+                }
+            }
+            player.pendingCheats.length = 0;
+        }
         if (player.wantWeapon !== null) {
             const nextWeapon = player.wantWeapon;
             player.wantWeapon = null;
@@ -2007,7 +2048,7 @@ export class World {
     }
 
     private startReloadIfNeeded(player: ServerPlayer, nowMs: number, manual: boolean): void {
-        if (player.isDead || player.reloadUntilMs > 0) return;
+        if (player.isDead || player.reloadUntilMs > 0 || player.cheats.infiniteAmmo) return;
         const spec = weaponSpecFor(player.selectedWeapon, player.upgradedByWeapon[player.selectedWeapon]);
         const ammo = player.ammoByWeapon[player.selectedWeapon];
         if (ammo >= spec.maxAmmo) return;
@@ -2038,7 +2079,7 @@ export class World {
             Matter.Composite.add(this.engine.world, player.body);
             player.inWorld = true;
         }
-        player.hp = 100;
+        player.hp = HEALTH_MAX;
         player.stamina = STAMINA_MAX;
         player.isDead = false;
         player.knockback = { x: 0, y: 0 };
@@ -2080,9 +2121,15 @@ export class World {
             player.consumedTriggerPressSeq = player.triggerPressSeq;
         }
         const triggerActive = spec.semiAuto ? semiAutoPress : player.input.trigger;
-        this.completeReloadIfDue(player, nowMs);
-        if (player.reloadUntilMs === 0 && player.ammoByWeapon[player.selectedWeapon] === 0) {
-            this.startReloadIfNeeded(player, nowMs, false);
+        if (player.cheats.infiniteAmmo) {
+            player.reloadUntilMs = 0;
+            player.reloadForWeapon = null;
+            player.ammoByWeapon[player.selectedWeapon] = spec.maxAmmo;
+        } else {
+            this.completeReloadIfDue(player, nowMs);
+            if (player.reloadUntilMs === 0 && player.ammoByWeapon[player.selectedWeapon] === 0) {
+                this.startReloadIfNeeded(player, nowMs, false);
+            }
         }
         if (!triggerActive || player.isDead) return;
         if (
@@ -2117,7 +2164,7 @@ export class World {
                 dirX: Math.cos(angle),
                 dirY: Math.sin(angle),
                 speedPxPerSec: speed,
-                damage: spec.damage,
+                damage: player.cheats.oneShot ? spec.damage * CHEAT_ONE_SHOT_DAMAGE_MULT : spec.damage,
                 piercing: spec.piercing,
                 ttlSec: BULLET_TTL_SEC,
                 hitIds: new Set<string>(),
@@ -2129,7 +2176,12 @@ export class World {
             });
         }
 
-        player.ammoByWeapon[player.selectedWeapon] -= 1;
+        if (!player.cheats.infiniteAmmo) {
+            player.ammoByWeapon[player.selectedWeapon] -= 1;
+            if (player.ammoByWeapon[player.selectedWeapon] === 0) {
+                this.startReloadIfNeeded(player, nowMs, false);
+            }
+        }
         player.nextFireAtMs = nowMs + spec.fireIntervalMs;
         this.shotsFired += 1;
         if (player.inWorld) {
@@ -2144,9 +2196,6 @@ export class World {
             angle: aimAngle,
             ...(isUpgraded ? { upgraded: true } : {})
         });
-        if (player.ammoByWeapon[player.selectedWeapon] === 0) {
-            this.startReloadIfNeeded(player, nowMs, false);
-        }
     }
 
     private updatePlayerMotion(player: ServerPlayer, dtSeconds: number, nowMs: number): void {
@@ -2155,11 +2204,15 @@ export class World {
         const isDashing = nowMs + EPS_MS < player.dashUntilMs;
 
         // Сначала проверка/списание стамины рывка и старт дэша, затем stepStamina (как в предикторе: без траты бега в стартовый тик).
+        // infiniteStamina держит стамину полной (dashReadyAtMs — кулдаун рывка — не меняется).
+        if (player.cheats.infiniteStamina) player.stamina = STAMINA_MAX;
         if (player.dashQueued !== null) {
             const dashInput = player.dashQueued;
             player.dashQueued = null;
             if (!isDashing && player.stamina >= DASH_STAMINA_COST && nowMs + EPS_MS >= player.dashReadyAtMs) {
-                player.stamina = Math.max(0, player.stamina - DASH_STAMINA_COST);
+                if (!player.cheats.infiniteStamina) {
+                    player.stamina = Math.max(0, player.stamina - DASH_STAMINA_COST);
+                }
                 player.dashUntilMs = nowMs + DASH_DURATION_MS;
                 player.dashReadyAtMs = nowMs + DASH_COOLDOWN_MS;
                 player.dashDir = computeDashDirection(dashInput.moveX, dashInput.moveY, dashInput.aimAngle);
@@ -2168,12 +2221,14 @@ export class World {
         }
 
         const dashingNow = nowMs + EPS_MS < player.dashUntilMs;
-        player.stamina = stepStamina(player.stamina, {
-            dtSeconds,
-            running: player.input.running,
-            moving,
-            isDashing: dashingNow
-        });
+        if (!player.cheats.infiniteStamina) {
+            player.stamina = stepStamina(player.stamina, {
+                dtSeconds,
+                running: player.input.running,
+                moving,
+                isDashing: dashingNow
+            });
+        }
         const slowed = isSlowedAt(player.body.position.x, player.body.position.y, this.puddles.values());
         const speed = computeMoveSpeedPxPerSec({
             running: player.input.running,
@@ -2297,9 +2352,10 @@ export class World {
                 player.knockback.x = 0;
                 player.knockback.y = 0;
             }
-            if (player.hp < 100) {
-                while (time + EPS_MS >= player.nextRegenAtMs && player.hp < 100) {
-                    player.hp = Math.min(100, player.hp + HEALTH_REGEN_AMOUNT);
+            if (player.cheats.invincible) player.hp = HEALTH_MAX;
+            else if (player.hp < HEALTH_MAX) {
+                while (time + EPS_MS >= player.nextRegenAtMs && player.hp < HEALTH_MAX) {
+                    player.hp = Math.min(HEALTH_MAX, player.hp + HEALTH_REGEN_AMOUNT);
                     player.nextRegenAtMs += HEALTH_REGEN_INTERVAL_MS;
                 }
             }
