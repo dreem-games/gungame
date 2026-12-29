@@ -5,6 +5,7 @@ export type RemoteSample = { x: number; y: number; vx: number; vy: number } & {
     hp: number;
     isDead: boolean;
     teleportSeq: number;
+    bossKind?: 'zombie';
 };
 type TimedSample = { t: number; value: RemoteSample };
 export type InterpolatorOptions = { historyMs?: number; maxSamples?: number; maxExtrapolationMs?: number };
@@ -46,7 +47,20 @@ export class RemoteInterpolator {
         }
         const last = arr[arr.length - 1];
         if (last && last.value.teleportSeq !== sample.teleportSeq) arr.length = 0;
-        const point: TimedSample = { t: serverTimeMs, value: { ...sample } };
+        const point: TimedSample = {
+            t: serverTimeMs,
+            value: {
+                x: sample.x,
+                y: sample.y,
+                vx: sample.vx,
+                vy: sample.vy,
+                rotation: sample.rotation,
+                hp: sample.hp,
+                isDead: sample.isDead,
+                teleportSeq: sample.teleportSeq,
+                ...(sample.bossKind === 'zombie' ? { bossKind: 'zombie' as const } : {})
+            }
+        };
         const tail = arr[arr.length - 1];
         if (!tail || serverTimeMs > tail.t) arr.push(point);
         else if (serverTimeMs === tail.t) arr[arr.length - 1] = point;
@@ -92,7 +106,8 @@ export class RemoteInterpolator {
             rotation: shortestAngleLerp(a.value.rotation, b.value.rotation, f),
             hp: f < 0.5 ? a.value.hp : b.value.hp,
             isDead: f < 0.5 ? a.value.isDead : b.value.isDead,
-            teleportSeq: b.value.teleportSeq
+            teleportSeq: b.value.teleportSeq,
+            ...(b.value.bossKind === 'zombie' ? { bossKind: 'zombie' as const } : {})
         };
     }
 }

@@ -1,0 +1,316 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import type {
+    HeartLoopSoundLike,
+    HeartSoundManagerLike,
+    ZombieBossHeartParams
+} from '../../../src/view/zombieBossHeart.ts';
+
+import { loadSrcModule } from './srcModuleLoader.ts';
+
+type HeartModule = typeof import('../../../src/view/zombieBossHeart.ts');
+
+const heart = await loadSrcModule<HeartModule>('src/view/zombieBossHeart.ts');
+const effects = await loadSrcModule<typeof import('../../../src/view/effects.ts')>('src/view/effects.ts');
+
+interface FakeLoop extends HeartLoopSoundLike {
+    key: string;
+    configVolume: number;
+    configLoop: boolean;
+    volume: number;
+    playCalls: number;
+    stopCalls: number;
+    destroyCalls: number;
+    setVolumeCalls: number;
+    volumes: number[];
+}
+
+function makeFakeManager(): HeartSoundManagerLike & { handles: FakeLoop[]; maxLiveSeen: number } {
+    const handles: FakeLoop[] = [];
+    const mgr = {
+        handles,
+        maxLiveSeen: 0,
+        add(key: string, config: { loop: boolean; volume: number }): HeartLoopSoundLike {
+            const h: FakeLoop = {
+                key,
+                configVolume: config.volume,
+                configLoop: config.loop,
+                volume: config.volume,
+                playCalls: 0,
+                stopCalls: 0,
+                destroyCalls: 0,
+                setVolumeCalls: 0,
+                volumes: [],
+                play() {
+                    this.playCalls += 1;
+                    return true;
+                },
+                stop() {
+                    this.stopCalls += 1;
+                    return true;
+                },
+                setVolume(v: number) {
+                    this.setVolumeCalls += 1;
+                    this.volume = v;
+                    this.volumes.push(v);
+                    return this;
+                },
+                destroy() {
+                    this.destroyCalls += 1;
+                }
+            };
+            handles.push(h);
+            const live = handles.filter((x) => x.destroyCalls === 0).length;
+            if (live > mgr.maxLiveSeen) mgr.maxLiveSeen = live;
+            return h;
+        }
+    };
+    return mgr;
+}
+
+function params(over: Partial<ZombieBossHeartParams> = {}): ZombieBossHeartParams {
+    return {
+        active: true,
+        stage: 1,
+        distPx: 0,
+        dtSec: 1 / 60,
+        sfxVolumeScale: 1,
+        audioUnlocked: true,
+        ...over
+    };
+}
+
+function assertCleanLifecycle(handles: FakeLoop[]): void {
+    for (const h of handles) {
+        assert.ok(h.stopCalls <= 1, `${h.key}: stop вызван не больше 1 раза (${h.stopCalls})`);
+        assert.ok(h.destroyCalls <= 1, `${h.key}: destroy вызван не больше 1 раза (${h.destroyCalls})`);
+        if (h.destroyCalls === 1) assert.equal(h.stopCalls, 1, `${h.key}: перед destroy был один stop`);
+    }
+}
+
+test('Heart: маппинг стадий 1→ok, 2/3→high, 4→fire, константы 450 мс и 1800 px', () => {
+    assert.equal(heart.heartTrackForStage(1), 'boss_heart_ok');
+    assert.equal(heart.heartTrackForStage(2), 'boss_heart_high');
+    assert.equal(heart.heartTrackForStage(3), 'boss_heart_high');
+    assert.equal(heart.heartTrackForStage(4), 'boss_heart_fire');
+    assert.equal(heart.ZB_HEART_CROSSFADE_MS, 450);
+    assert.equal(heart.ZB_HEART_MAX_DIST, 1800);
+    assert.ok(heart.ZB_HEART_VOLUME > 0 && heart.ZB_HEART_VOLUME <= 1);
+    assert.equal(heart.HEART_TRACK_GAIN.boss_heart_ok, 1.0);
+    assert.equal(heart.HEART_TRACK_GAIN.boss_heart_high, 0.85);
+    assert.equal(heart.HEART_TRACK_GAIN.boss_heart_fire, 0.8);
+});
+
+test('Heart: новый loop add({loop:true, volume:0}) + play() 1 раз, fade-in за 450 мс, кроссфейд 1→4 и остановка старого ровно 1 раз', () => {
+    const mgr = makeFakeManager();
+    const st = heart.createZombieBossHeartState();
+
+    heart.stepZombieBossHeart(mgr, st, params({ stage: 1, dtSec: 0 }));
+    assert.equal(mgr.handles.length, 1);
+    const h0 = mgr.handles[0];
+    assert.equal(h0.key, 'boss_heart_ok');
+    assert.equal(h0.configLoop, true);
+    assert.equal(h0.configVolume, 0);
+    assert.equal(h0.playCalls, 1);
+    assert.equal(h0.volume, 0, 'на t=0 громкость нового голоса 0');
+    assert.equal(st.voices.length, 1);
+
+    // Половина кроссфейда (225 мс) и полный 450 мс.
+    heart.stepZombieBossHeart(mgr, st, params({ stage: 1, dtSec: 0.225 }));
+    const target0 = heart.ZB_HEART_VOLUME * heart.HEART_TRACK_GAIN.boss_heart_ok;
+    assert.ok(Math.abs(h0.volume - target0 * 0.5) < 1e-3, `середина fade-in ${h0.volume} ≈ ${target0 * 0.5}`);
+    heart.stepZombieBossHeart(mgr, st, params({ stage: 1, dtSec: 0.225 }));
+    assert.ok(Math.abs(h0.volume - target0) < 1e-6, `на t=450 мс полная громкость ${h0.volume} ≈ ${target0}`);
+
+    // Смена трека 1 → 4: старый гаснет за 450 мс и получает stop+destroy ровно один раз.
+    heart.stepZombieBossHeart(mgr, st, params({ stage: 4, dtSec: 0 }));
+    assert.equal(mgr.handles.length, 2);
+    assert.equal(st.voices.length, 2, 'во время кроссфейда ровно 2 живых голоса');
+    const hFire = mgr.handles[1];
+    assert.equal(hFire.key, 'boss_heart_fire');
+    assert.equal(hFire.playCalls, 1, 'новый трек play() вызван ровно один раз');
+    assert.equal(h0.stopCalls, 0, 'старый трек во время кроссфейда ещё играет, не остановлен');
+
+    heart.stepZombieBossHeart(mgr, st, params({ stage: 4, dtSec: 0.225 }));
+    assert.ok(h0.volume < target0 * 0.7 && h0.volume > target0 * 0.3, 'старый голос плавно уходит вниз');
+    heart.stepZombieBossHeart(mgr, st, params({ stage: 4, dtSec: 0.225 }));
+    assert.equal(h0.stopCalls, 1);
+    assert.equal(h0.destroyCalls, 1);
+    assert.equal(st.voices.length, 1);
+    assert.ok(Math.abs(hFire.volume - heart.ZB_HEART_VOLUME * 0.8) < 1e-6, 'новый fire-трек достиг целевой громкости');
+
+    // Ещё 1 с стабильного состояния — старый не трогается повторно.
+    for (let i = 0; i < 20; i++) heart.stepZombieBossHeart(mgr, st, params({ stage: 4, dtSec: 0.05 }));
+    assert.equal(h0.stopCalls, 1);
+    assert.equal(h0.destroyCalls, 1);
+    assertCleanLifecycle(mgr.handles);
+});
+
+test('Heart: 10 с стабильной работы без add/play/stop/destroy и без лишних setVolume при неизменной громкости', () => {
+    const mgr = makeFakeManager();
+    const st = heart.createZombieBossHeartState();
+    // Fade-in полностью завершён.
+    heart.stepZombieBossHeart(mgr, st, params({ stage: 2, dtSec: 0 }));
+    for (let t = 0; t < 450; t += 50) heart.stepZombieBossHeart(mgr, st, params({ stage: 2, dtSec: 0.05 }));
+
+    const h = mgr.handles[0];
+    const before = {
+        handles: mgr.handles.length,
+        play: h.playCalls,
+        setVol: h.setVolumeCalls,
+        stop: h.stopCalls,
+        destroy: h.destroyCalls
+    };
+    for (let i = 0; i < 200; i++) heart.stepZombieBossHeart(mgr, st, params({ stage: 3, dtSec: 0.05 })); // stage 3 → тот же boss_heart_high!
+    assert.equal(mgr.handles.length, before.handles, 'за 10 с ни одного нового add');
+    assert.equal(h.playCalls, before.play, '0 новых play()');
+    assert.equal(h.setVolumeCalls, before.setVol, 'при неизменной целевой громкости лишних setVolume нет');
+    assert.equal(h.stopCalls, before.stop);
+    assert.equal(h.destroyCalls, before.destroy);
+    assert.equal(st.voices.length, 1);
+});
+
+test('Heart: дистанционная аттенюация, fade-out за 450 мс за пределами 1800 px и чистый рестарт при возврате', () => {
+    const mgr = makeFakeManager();
+    const st = heart.createZombieBossHeartState();
+    heart.stepZombieBossHeart(mgr, st, params({ dtSec: 0 }));
+    for (let t = 0; t < 450; t += 50) heart.stepZombieBossHeart(mgr, st, params({ dtSec: 0.05 }));
+    const h0 = mgr.handles[0];
+    const volNear = h0.volume;
+
+    heart.stepZombieBossHeart(mgr, st, params({ distPx: 1200, dtSec: 0 }));
+    const volFarther = h0.volume;
+    assert.ok(
+        volFarther < volNear && volFarther > effects.MIN_PLAY_VOLUME,
+        `дальше → тише (${volFarther} < ${volNear})`
+    );
+
+    // Ушли за 1800 px: за 500 мс плавно затихает, затем stop+destroy и НЕ крутится в фоне.
+    for (let i = 0; i < 10; i++) {
+        heart.stepZombieBossHeart(mgr, st, params({ distPx: 2000, dtSec: 0.05 }));
+        assert.ok(st.voices.length <= 1);
+    }
+    assert.equal(st.voices.length, 0);
+    assert.equal(h0.stopCalls, 1);
+    assert.equal(h0.destroyCalls, 1);
+
+    const countAfterFar = mgr.handles.length;
+    for (let i = 0; i < 40; i++) heart.stepZombieBossHeart(mgr, st, params({ distPx: 2500, dtSec: 0.05 }));
+    assert.equal(mgr.handles.length, countAfterFar, 'пока вне дальности новые циклы не стартуют');
+    assertCleanLifecycle(mgr.handles);
+
+    // Вернулись ближе — свежий старт с fade-in 450 мс.
+    heart.stepZombieBossHeart(mgr, st, params({ distPx: 100, dtSec: 0 }));
+    assert.equal(mgr.handles.length, countAfterFar + 1);
+    const h1 = mgr.handles.at(-1)!;
+    assert.equal(h1.playCalls, 1);
+    assert.equal(h1.volume, 0);
+    for (let t = 0; t < 450; t += 50) heart.stepZombieBossHeart(mgr, st, params({ distPx: 100, dtSec: 0.05 }));
+    assert.ok(h1.volume > 0.85, 'после возврата цикл снова вышел на целевую громкость');
+});
+
+test('Heart: слайдер SFX 0.5 масштабирует ровно в 0.5 раза, 0 останавливает и уничтожает циклы, возврат 1 перезапускает', () => {
+    const mgr = makeFakeManager();
+    const st = heart.createZombieBossHeartState();
+    heart.stepZombieBossHeart(mgr, st, params({ dtSec: 0 }));
+    for (let t = 0; t < 450; t += 50) heart.stepZombieBossHeart(mgr, st, params({ dtSec: 0.05 }));
+    const fullVol = mgr.handles[0].volume;
+
+    heart.stepZombieBossHeart(mgr, st, params({ sfxVolumeScale: 0.5, dtSec: 0 }));
+    assert.ok(
+        Math.abs(mgr.handles[0].volume - fullVol * 0.5) < 1e-9,
+        '0.5 → ровно половина громкости (применено один раз)'
+    );
+
+    for (let i = 0; i < 10; i++) heart.stepZombieBossHeart(mgr, st, params({ sfxVolumeScale: 0, dtSec: 0.05 }));
+    assert.equal(st.voices.length, 0, 'при громкости 0 все циклы остановлены и уничтожены за 450 мс');
+    const handlesAfterZero = mgr.handles.length;
+    for (let i = 0; i < 40; i++) heart.stepZombieBossHeart(mgr, st, params({ sfxVolumeScale: 0, dtSec: 0.05 }));
+    assert.equal(
+        mgr.handles.length,
+        handlesAfterZero,
+        'при 0% громкости немой цикл не крутится в фоне и не перезапускается'
+    );
+    assertCleanLifecycle(mgr.handles);
+
+    // Слайдер обратно на 100% при активном и близком боссе — чистый рестарт.
+    for (let t = 0; t < 500; t += 50) heart.stepZombieBossHeart(mgr, st, params({ sfxVolumeScale: 1, dtSec: 0.05 }));
+    assert.equal(st.voices.length, 1);
+    assert.ok(Math.abs(mgr.handles.at(-1)!.volume - heart.ZB_HEART_VOLUME) < 1e-6);
+});
+
+test('Heart: audioUnlocked=false не стартует циклы; потеря разблокировки гасит текущие', () => {
+    const mgr = makeFakeManager();
+    const st = heart.createZombieBossHeartState();
+    for (let i = 0; i < 30; i++) heart.stepZombieBossHeart(mgr, st, params({ audioUnlocked: false, dtSec: 0.05 }));
+    assert.equal(mgr.handles.length, 0, 'пока аудио заблокировано ни одного голоса не создаётся');
+
+    heart.stepZombieBossHeart(mgr, st, params({ audioUnlocked: true, dtSec: 0 }));
+    assert.equal(mgr.handles.length, 1);
+    heart.stepZombieBossHeart(mgr, st, params({ audioUnlocked: true, dtSec: 0.45 }));
+    assert.ok(mgr.handles[0].volume > 0.5);
+    for (let i = 0; i < 10; i++) heart.stepZombieBossHeart(mgr, st, params({ audioUnlocked: false, dtSec: 0.05 }));
+    assert.equal(st.voices.length, 0);
+    assert.equal(mgr.handles[0].destroyCalls, 1);
+});
+
+test('Heart: активность=false (смерть/снятие вида) гасит и уничтожает все голоса за 450 мс', () => {
+    const mgr = makeFakeManager();
+    const st = heart.createZombieBossHeartState();
+    heart.stepZombieBossHeart(mgr, st, params({ dtSec: 0 }));
+    heart.stepZombieBossHeart(mgr, st, params({ dtSec: 0.45 }));
+    for (let i = 0; i < 10; i++) heart.stepZombieBossHeart(mgr, st, params({ active: false, dtSec: 0.05 }));
+    assert.equal(st.voices.length, 0);
+    assertCleanLifecycle(mgr.handles);
+    assert.equal(mgr.handles[0].destroyCalls, 1);
+});
+
+test('Heart: быстрые переключения стадий 1→4→2 за <200 мс никогда не превышают 2 живых голосов и не текут', () => {
+    const mgr = makeFakeManager();
+    const st = heart.createZombieBossHeartState();
+
+    heart.stepZombieBossHeart(mgr, st, params({ stage: 1, dtSec: 0 })); // t=0
+    heart.stepZombieBossHeart(mgr, st, params({ stage: 1, dtSec: 0.05 })); // t=50
+    heart.stepZombieBossHeart(mgr, st, params({ stage: 4, dtSec: 0 })); // t=50: 1→4
+    assert.ok(st.voices.length <= 2);
+    heart.stepZombieBossHeart(mgr, st, params({ stage: 4, dtSec: 0.05 })); // t=100
+    heart.stepZombieBossHeart(mgr, st, params({ stage: 2, dtSec: 0 })); // t=100 (или <200 мс): 4→2 в середине кроссфейда
+    assert.ok(st.voices.length <= 2, 'после повторного перехода голосов ≤ 2');
+
+    // Доводим до полного затухания всех хвостов (t = 100+500 мс и далее).
+    for (let i = 0; i < 40; i++) {
+        heart.stepZombieBossHeart(mgr, st, params({ stage: 2, dtSec: 0.05 }));
+        assert.ok(st.voices.length <= 2, `итерация ${i}: живых записей голосов ≤ 2`);
+        const alive = mgr.handles.filter((h) => h.destroyCalls === 0).length;
+        assert.ok(alive <= 2, `одновременно живых BaseSound экземпляров ≤ 2 (факт ${alive})`);
+        assertCleanLifecycle(mgr.handles);
+    }
+    assert.equal(st.voices.length, 1, 'через 2 с остался ровно один основной цикл');
+    const aliveFinal = mgr.handles.filter((h) => h.destroyCalls === 0);
+    assert.equal(aliveFinal.length, 1);
+    assert.equal(aliveFinal[0].key, 'boss_heart_high');
+    assert.equal(aliveFinal[0].playCalls, 1);
+});
+
+test('Heart: stopZombieBossHeart останавливает и уничтожает все голоса ровно один раз (идемпотентно)', () => {
+    const mgr = makeFakeManager();
+    const st = heart.createZombieBossHeartState();
+    heart.stepZombieBossHeart(mgr, st, params({ stage: 1, dtSec: 0 }));
+    heart.stepZombieBossHeart(mgr, st, params({ stage: 4, dtSec: 0.1 })); // середина кроссфейда: 2 голоса
+    assert.equal(st.voices.length, 2);
+
+    heart.stopZombieBossHeart(st);
+    assert.equal(st.voices.length, 0);
+    assert.equal(mgr.handles.length, 2);
+    for (const h of mgr.handles) {
+        assert.equal(h.stopCalls, 1, `${h.key} stop ровно 1 раз`);
+        assert.equal(h.destroyCalls, 1, `${h.key} destroy ровно 1 раз`);
+    }
+    // Повторный вызов — строгий no-op.
+    heart.stopZombieBossHeart(st);
+    for (const h of mgr.handles) {
+        assert.equal(h.stopCalls, 1);
+        assert.equal(h.destroyCalls, 1);
+    }
+});

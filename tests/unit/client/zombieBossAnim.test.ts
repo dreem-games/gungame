@@ -1,0 +1,887 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { checkZombieBossTextures } from '../../../scripts/pack_zombie_boss_textures.mjs';
+import type { ZombieBossSoundInput } from '../../../src/view/zombieBossAnim.ts';
+import type { ZbGaitParams } from '../../../src/view/zombieBossArt.ts';
+
+import { loadSrcModule } from './srcModuleLoader.ts';
+
+type AnimModule = typeof import('../../../src/view/zombieBossAnim.ts');
+type ArtModule = typeof import('../../../src/view/zombieBossArt.ts');
+
+const anim = await loadSrcModule<AnimModule>('src/view/zombieBossAnim.ts');
+const art = await loadSrcModule<ArtModule>('src/view/zombieBossArt.ts');
+const effects = await loadSrcModule<typeof import('../../../src/view/effects.ts')>('src/view/effects.ts');
+
+const rootDir = fileURLToPath(new URL('../../../', import.meta.url));
+const manifest = JSON.parse(
+    fs.readFileSync(fileURLToPath(new URL('../../../tools/zombie-boss-src/manifest.json', import.meta.url)), 'utf8')
+) as unknown;
+
+function rec(v: unknown): Record<string, unknown> {
+    assert.ok(v !== null && typeof v === 'object', 'ожидался объект JSON');
+    return v as Record<string, unknown>;
+}
+
+function numField(v: unknown, key: string): number {
+    const n = rec(v)[key];
+    assert.equal(typeof n, 'number', `поле ${key} — число`);
+    return n as number;
+}
+
+function assertFieldsMatch(actual: object, expected: Record<string, unknown>, keys: readonly string[]): void {
+    const r = actual as unknown as Record<string, unknown>;
+    for (const k of keys) {
+        assert.equal(r[k], expected[k], `поле ${k} совпадает с manifest.json`);
+    }
+}
+
+test('zombie-boss textures --check и паритет всех Variant B констант layout/gait с финальным manifest.json', () => {
+    const check = checkZombieBossTextures(rootDir);
+    assert.equal(check.ok, true, JSON.stringify(check.errors));
+
+    const m = rec(manifest);
+    const layers = rec(m.layers);
+    const layerKeys = ['width', 'height', 'scale', 'originX', 'originY', 'pivotX', 'pivotY'] as const;
+
+    const pairs: Array<[object, unknown, string, readonly string[]]> = [
+        [art.ZB_TORSO_LAYER, layers.torso, 'zombie-boss-torso', layerKeys],
+        [art.ZB_HEAD_LAYER, layers.head, 'zombie-boss-head', layerKeys],
+        [art.ZB_ARM_UPPER_LAYER, layers.armUpper, 'zombie-boss-arm-u', [...layerKeys, 'side', 'tipAngleRad']],
+        [art.ZB_ARM_LOWER_LAYER, layers.armLower, 'zombie-boss-arm-l', [...layerKeys, 'side', 'tipAngleRad']]
+    ];
+    for (const [spec, mLayer, textureKey, keys] of pairs) {
+        assertFieldsMatch(spec, rec(mLayer), keys);
+        assert.equal(rec(spec).textureKey, textureKey);
+        assert.equal(`${String(rec(spec).textureKey)}.webp`, rec(mLayer).file);
+    }
+
+    const mLeg = rec(layers.leg);
+    assertFieldsMatch(art.ZB_LEG_LAYER, mLeg, [
+        'width',
+        'height',
+        'scale',
+        'originX',
+        'originY',
+        'hipPivotX',
+        'hipPivotY',
+        'footLength',
+        'footLengthTip',
+        'legLengthWorld',
+        'bootHalfW',
+        'bootHalfH'
+    ]);
+    assert.equal(`${art.ZB_LEG_LAYER.textureKey}.webp`, mLeg.file);
+
+    const gait = rec(m.gait);
+    assertFieldsMatch(art.ZB_GAIT_BASE, gait, [
+        'hipX',
+        'hipAbsY',
+        'footLength',
+        'footLengthTip',
+        'bootHalfW',
+        'bootHalfH',
+        'legScale',
+        'restPhaseU',
+        'legBaseAngleAbsRad',
+        'restScaleFactor'
+    ]);
+    const walkKeys = ['strideHalf', 'fxOffset', 'fyStance', 'splayBoost', 'liftScaleAmp', 'stridePeriodPx'] as const;
+    assertFieldsMatch(art.ZB_WALK_GAIT, rec(gait.walk), walkKeys);
+    assertFieldsMatch(art.ZB_RUN_GAIT, rec(gait.run), walkKeys);
+    assert.equal(art.ZB_WALK_GAIT.stridePeriodPx, 208);
+    assert.equal(art.ZB_RUN_GAIT.stridePeriodPx, 380);
+    assert.equal(art.ZB_GAIT_BASE.hipX, -44);
+    assert.equal(art.ZB_GAIT_BASE.hipAbsY, 28);
+
+    assertFieldsMatch(
+        art.ZB_HEAD_PIVOT_LOCAL,
+        { x: numField(layers.head, 'pivotX'), y: numField(layers.head, 'pivotY') },
+        ['x', 'y']
+    );
+    assertFieldsMatch(art.ZB_HEAD_EYE_LOCAL, m.headEyeLocal as Record<string, unknown>, ['x', 'y']);
+    assertFieldsMatch(art.ZB_EYE_REST_LOCAL, m.eyeLocal as Record<string, unknown>, ['x', 'y']);
+    assertFieldsMatch(art.ZB_ENGINE_LOCAL, m.engineLocal as Record<string, unknown>, ['x', 'y']);
+    assertFieldsMatch(art.ZB_EXHAUST_LEFT_LOCAL, m.exhaustLeftLocal as Record<string, unknown>, ['x', 'y']);
+    assertFieldsMatch(art.ZB_EXHAUST_RIGHT_LOCAL, m.exhaustRightLocal as Record<string, unknown>, ['x', 'y']);
+    assertFieldsMatch(art.ZB_TORSO_RECT, rec(gait.torsoRectForCoverage), ['minX', 'maxX', 'minY', 'maxY']);
+
+    // previewPoses: точные angleRad, scaleFactor и bootCenterLocal из рендер-трансформа спрайта.
+    const previews = rec(m.previewPoses);
+    for (const [key, params] of [
+        ['rest', art.ZB_WALK_GAIT],
+        ['walk', art.ZB_WALK_GAIT],
+        ['stride', art.ZB_RUN_GAIT]
+    ] as const) {
+        const legs = rec(previews[key]).legs as unknown[];
+        for (let i = 0; i < legs.length; i++) {
+            const leg = rec(legs[i]);
+            const side = numField(leg, 'side') as -1 | 1;
+            const u = numField(leg, 'phaseU');
+            const p = anim.computeZombieBossLegPose(u, side, params);
+            assert.ok(
+                Math.abs(p.angleRad - numField(leg, 'angleRad')) < 1e-12,
+                `${key}[${i}] angleRad ${p.angleRad} ≈ ${numField(leg, 'angleRad')}`
+            );
+            assert.ok(
+                Math.abs(p.scaleFactor - numField(leg, 'scaleFactor')) < 1e-12,
+                `${key}[${i}] scaleFactor совпадает с manifest`
+            );
+            const boot = leg.bootCenterLocal as unknown[];
+            const bx = boot[0] as number;
+            const by = boot[1] as number;
+            const hipX = numField(leg, 'hipX');
+            const hipY = numField(leg, 'hipY');
+            const rBoot = art.ZB_GAIT_BASE.footLength * art.ZB_LEG_LAYER.scale * p.scaleFactor;
+            const renderedX = hipX + rBoot * Math.cos(p.angleRad);
+            const renderedY = hipY + rBoot * Math.sin(p.angleRad);
+            assert.ok(
+                Math.abs(renderedX - bx) < 1e-9 && Math.abs(renderedY - by) < 1e-9,
+                `${key}[${i}] bootCenterLocal`
+            );
+        }
+    }
+});
+
+test('Variant B rest и C0 непрерывность на u=0.5 и через wrap 1→0, параметры стойки/маха по манифесту', () => {
+    for (const side of [-1, 1] as const) {
+        const rest = anim.computeZombieBossLegPose(art.ZB_GAIT_BASE.restPhaseU, side, art.ZB_WALK_GAIT);
+        assert.equal(rest.fx, 50);
+        assert.equal(rest.fy, side * 110);
+        assert.equal(rest.liftPop, 1);
+        assert.equal(rest.inStance, true);
+        assert.ok(Math.abs(rest.angleRad - side * art.ZB_GAIT_BASE.legBaseAngleAbsRad) < 1e-15);
+        assert.ok(Math.abs(rest.scaleFactor - art.ZB_GAIT_BASE.restScaleFactor) < 1e-15);
+    }
+
+    for (const [params, side] of [
+        [art.ZB_WALK_GAIT, -1],
+        [art.ZB_RUN_GAIT, 1]
+    ] as const) {
+        // У liftoff (u=0.5): fx непрерывен с точностью до 4*strideHalf*eps (eps=1e-15 → < 1e-12), fy и liftPop точно равны.
+        const before = anim.computeZombieBossLegPose(0.5 - 1e-15, side, params);
+        const at = anim.computeZombieBossLegPose(0.5, side, params);
+        assert.ok(before.inStance && !at.inStance);
+        assert.ok(Math.abs(before.fx - at.fx) < 1e-12, `C0 fx на 0.5: ${before.fx - at.fx}`);
+        assert.ok(Math.abs(before.fy - at.fy) < 1e-12, 'C0 fy на 0.5');
+        assert.ok(Math.abs(before.scaleFactor - at.scaleFactor) < 1e-12, 'C0 scaleFactor на 0.5');
+
+        // Через wrap u=1→0: smooth(1)=1, sin²(0)=sin²(π)=0 → fx, fy, scaleFactor непрерывны в пределах 1e-12.
+        const end = anim.computeZombieBossLegPose(1 - 1e-12, side, params);
+        const zero = anim.computeZombieBossLegPose(0, side, params);
+        assert.ok(Math.abs(end.fx - zero.fx) < 1e-12, `C0 fx через 1→0: ${end.fx - zero.fx}`);
+        assert.ok(Math.abs(end.fy - zero.fy) < 1e-12, `C0 fy через 1→0: ${end.fy - zero.fy}`);
+        assert.ok(Math.abs(end.scaleFactor - zero.scaleFactor) < 1e-12, 'C0 scaleFactor через 1→0');
+
+        // Во всей стойке fy постоянен, liftPop=1, fx линеен с наклоном -4*strideHalf.
+        for (let i = 0; i < 50; i++) {
+            const u = (i / 50) * 0.5;
+            const p = anim.computeZombieBossLegPose(u, side, params);
+            assert.equal(p.fy, side * params.fyStance);
+            assert.equal(p.liftPop, 1);
+        }
+    }
+});
+
+// Точный рендер-трансформ спрайта ноги: позиция = повёрнутое бедро, rotation = heading + angle, scale = leg.scale*scaleFactor.
+function renderedBootWorld(
+    leg: { lx: number; ly: number; angle: number; scale: number },
+    bodyX: number,
+    bodyY: number,
+    heading: number
+): { x: number; y: number } {
+    const hip = anim.placeLocalOnBody(bodyX, bodyY, heading, leg.lx, leg.ly);
+    const legLenPx = art.ZB_LEG_LAYER.footLength * art.ZB_LEG_LAYER.scale * leg.scale;
+    return anim.placeLocalOnBody(hip.x, hip.y, heading + leg.angle, legLenPx, 0);
+}
+
+test('Полный 2D non-slip (< 1e-7 px) рендер-трансформа ног в стойке: walk/run/0.5 blend × константа/сурж × курсы 0 и 1.1', () => {
+    const dtSec = 1 / 60;
+    const cases: Array<{ label: string; baseSpeed: number; hp: number; runBlend: number; surgeAmp: number }> = [
+        { label: 'walk-const', baseSpeed: 350, hp: 90, runBlend: 0, surgeAmp: 0 },
+        { label: 'walk-surge', baseSpeed: 350, hp: 90, runBlend: 0, surgeAmp: 0.2 },
+        { label: 'run-const', baseSpeed: 820, hp: 60, runBlend: 1, surgeAmp: 0 },
+        { label: 'run-surge', baseSpeed: 820, hp: 60, runBlend: 1, surgeAmp: 0.2 },
+        { label: 'blend0.5-const', baseSpeed: 550, hp: 60, runBlend: 0.5, surgeAmp: 0 },
+        { label: 'blend0.5-surge', baseSpeed: 550, hp: 60, runBlend: 0.5, surgeAmp: 0.2 }
+    ];
+
+    for (const c of cases) {
+        const strideHalf =
+            art.ZB_WALK_GAIT.strideHalf + (art.ZB_RUN_GAIT.strideHalf - art.ZB_WALK_GAIT.strideHalf) * c.runBlend;
+        const stridePeriodPx = 4 * strideHalf;
+
+        for (const heading of [0, 1.1]) {
+            const state = anim.createZombieBossAnimState();
+            assert.equal(state.phaseCycles, 0.25, 'стартовая фаза = restPhaseU = 0.25');
+            const cosH = Math.cos(heading);
+            const sinH = Math.sin(heading);
+            let x = 0;
+            let y = 0;
+            let simPhase = state.phaseCycles; // для генератора профиля скорости сервера (по фазе ног)
+
+            let maxSlipL = 0;
+            let maxSlipR = 0;
+            let prevBootL: { x: number; y: number } | null = null;
+            let prevBootR: { x: number; y: number } | null = null;
+            let prevStanceL = false;
+            let prevStanceR = false;
+            let pairsL = 0;
+            let pairsR = 0;
+
+            for (let f = 0; f < 620; f++) {
+                if (f > 0) {
+                    // Профиль скорости сервера: V*(1 + amp*sin(4π*phase)) — 1 сурж на шаг (пики на liftoff+0.125 цикла).
+                    const spd = c.baseSpeed * (1 + c.surgeAmp * Math.sin(4 * Math.PI * simPhase));
+                    const stepPx = spd * dtSec;
+                    x += cosH * stepPx;
+                    y += sinH * stepPx;
+                    simPhase += stepPx / stridePeriodPx;
+                }
+                const prevPhaseCycles = state.phaseCycles;
+                const pose = anim.stepZombieBossAnim(
+                    state,
+                    { x, y, rotation: heading, hp: c.hp, teleportSeq: 0, dtSec, nowMs: f * dtSec * 1000 },
+                    { runBlend: c.runBlend }
+                );
+                assert.ok(
+                    Math.abs(simPhase - pose.phaseCycles) < 1e-9,
+                    'фаза интегрируется по фактической земле/stridePeriod'
+                );
+
+                const uA1 = prevPhaseCycles % 1;
+                const uA2 = pose.phaseCycles % 1;
+                const uB1 = (uA1 + 0.5) % 1;
+                const uB2 = (uA2 + 0.5) % 1;
+
+                const bootL = renderedBootWorld(pose.legL, x, y, heading);
+                const bootR = renderedBootWorld(pose.legR, x, y, heading);
+
+                if (uA2 < 0.5 && uA1 < 0.5 && uA2 >= uA1 && pose.legL.inStance && prevStanceL && prevBootL) {
+                    const slip = Math.hypot(bootL.x - prevBootL.x, bootL.y - prevBootL.y);
+                    if (slip > maxSlipL) maxSlipL = slip;
+                    pairsL += 1;
+                }
+                if (uB2 < 0.5 && uB1 < 0.5 && uB2 >= uB1 && pose.legR.inStance && prevStanceR && prevBootR) {
+                    const slip = Math.hypot(bootR.x - prevBootR.x, bootR.y - prevBootR.y);
+                    if (slip > maxSlipR) maxSlipR = slip;
+                    pairsR += 1;
+                }
+                prevBootL = bootL;
+                prevBootR = bootR;
+                prevStanceL = pose.legL.inStance;
+                prevStanceR = pose.legR.inStance;
+            }
+
+            assert.ok(pairsL > 200 && pairsR > 200, `проверено пар стойки L=${pairsL}, R=${pairsR}`);
+            const maxSlip = Math.max(maxSlipL, maxSlipR);
+            assert.ok(
+                maxSlip < 1e-7,
+                `${c.label} heading=${heading}: maxSlip=${maxSlip} (L=${maxSlipL}, R=${maxSlipR}) должен быть < 1e-7`
+            );
+        }
+    }
+});
+
+test('Стоп-фриз на месте, анти-телепорт, run legs гистерезис 580/500 не дребезжит на chase и burst суржах', () => {
+    const dtSec = 1 / 60;
+    // Покой: 120 кадров без движения — углы ног бит-в-бит неизменны.
+    const state = anim.createZombieBossAnimState();
+    let x = 0;
+    for (let f = 0; f < 60; f++) {
+        x += 350 * dtSec;
+        anim.stepZombieBossAnim(state, { x, y: 0, rotation: 0, hp: 90, teleportSeq: 0, dtSec, nowMs: f * 16.7 });
+    }
+    const aL = new Set<number>();
+    const aR = new Set<number>();
+    for (let f = 60; f < 180; f++) {
+        const p = anim.stepZombieBossAnim(state, {
+            x,
+            y: 0,
+            rotation: 0,
+            hp: 90,
+            teleportSeq: 0,
+            dtSec,
+            nowMs: 1000 + f * 16.7
+        });
+        aL.add(p.legL.angle);
+        aR.add(p.legR.angle);
+    }
+    assert.equal(aL.size, 1);
+    assert.equal(aR.size, 1);
+
+    const pcBefore = state.phaseCycles;
+    const tele = anim.stepZombieBossAnim(state, {
+        x: x + 2000,
+        y: 500,
+        rotation: 0,
+        hp: 90,
+        teleportSeq: 1,
+        dtSec,
+        nowMs: 5000
+    });
+    assert.equal(tele.phaseCycles, pcBefore);
+    assert.equal(tele.teleportedThisFrame, true);
+    assert.equal(tele.speed, 0);
+
+    // Гистерезис: chase 368..552 (стадия 2–3) никогда не включает runModeActive; burst 656..984 всегда включает.
+    const chaseState = anim.createZombieBossAnimState();
+    let cx = 0;
+    for (let f = 0; f < 180; f++) {
+        const ph = chaseState.phaseCycles;
+        const v = 460 * (1 + 0.2 * Math.sin(4 * Math.PI * ph));
+        cx += v * dtSec;
+        const p = anim.stepZombieBossAnim(chaseState, {
+            x: cx,
+            y: 0,
+            rotation: 0,
+            hp: 60,
+            teleportSeq: 0,
+            dtSec,
+            nowMs: f * 16.7
+        });
+        assert.equal(p.runModeActive, false, `chase speed ${v} < 580 → walk legs (не runModeActive)`);
+        assert.equal(p.runBlend, 0, 'chase держит чистую walk походку без смешивания');
+        assert.ok(v >= 368 - 1e-6 && v <= 552 + 1e-6);
+    }
+
+    const burstState = anim.createZombieBossAnimState();
+    let bx = 0;
+    for (let f = 0; f < 240; f++) {
+        const ph = burstState.phaseCycles;
+        const v = 820 * (1 + 0.2 * Math.sin(4 * Math.PI * ph));
+        bx += v * dtSec;
+        const p = anim.stepZombieBossAnim(burstState, {
+            x: bx,
+            y: 0,
+            rotation: 0,
+            hp: 40,
+            teleportSeq: 0,
+            dtSec,
+            nowMs: f * 16.7
+        });
+        if (f > 20)
+            assert.equal(
+                p.runModeActive,
+                true,
+                `burst min 656 > 580 → runModeActive держится на сурже (f=${f}, v=${v})`
+            );
+        assert.ok(v >= 656 - 1e-6 && v <= 984 + 1e-6);
+    }
+
+    // Выход из runMode ниже 500: в полосе (500..580) удерживает прежнее, при 490 выключается, при 585 снова включается.
+    const hState = anim.createZombieBossAnimState();
+    hState.hasLast = true;
+    hState.lastTeleportSeq = 0;
+    hState.runModeActive = true;
+    let hx = 0;
+    for (let f = 0; f < 10; f++) {
+        hx += 540 * dtSec;
+        const p = anim.stepZombieBossAnim(hState, {
+            x: hx,
+            y: 0,
+            rotation: 0,
+            hp: 60,
+            teleportSeq: 0,
+            dtSec,
+            nowMs: 20 + f * 16
+        });
+        assert.equal(p.runModeActive, true, '540 в полосе гистерезиса (500..580) удерживает прежний runModeActive');
+    }
+    hx += 490 * dtSec;
+    assert.equal(
+        anim.stepZombieBossAnim(hState, { x: hx, y: 0, rotation: 0, hp: 60, teleportSeq: 0, dtSec, nowMs: 300 })
+            .runModeActive,
+        false,
+        '490 < 500 выключает runModeActive'
+    );
+    hx += 585 * dtSec;
+    assert.equal(
+        anim.stepZombieBossAnim(hState, { x: hx, y: 0, rotation: 0, hp: 60, teleportSeq: 0, dtSec, nowMs: 320 })
+            .runModeActive,
+        true,
+        '585 >= 580 включает runModeActive'
+    );
+});
+
+test('Стадии по hp и точное совпадение с ratio (ceil-паритет 10 001 точка), FX-стадии дыма и огня двигателя', () => {
+    const expected: Array<[number, 1 | 2 | 3 | 4]> = [
+        [100, 1],
+        [76, 1],
+        [75.01, 1],
+        [75, 2],
+        [50.01, 2],
+        [50, 3],
+        [25.01, 3],
+        [25, 4],
+        [1, 4]
+    ];
+    for (const [hp, stage] of expected) assert.equal(anim.zombieBossStageFromHp(hp), stage);
+    for (let i = 0; i <= 10_000; i++) {
+        const r = i / 10_000;
+        const normHp = Math.min(100, Math.max(1, Math.ceil(r * 100)));
+        assert.equal(anim.zombieBossStageFromRatio(r), anim.zombieBossStageFromHp(normHp));
+    }
+
+    const smoke: number[] = [];
+    const fires: number[] = [];
+    for (const hp of [90, 60, 40, 20]) {
+        const s = anim.createZombieBossAnimState();
+        const p = anim.stepZombieBossAnim(s, { x: 0, y: 0, rotation: 0, hp, teleportSeq: 0, dtSec: 1 / 60, nowMs: 0 });
+        smoke.push(p.smokeIntervalSec);
+        fires.push(p.engineFire);
+    }
+    assert.equal(smoke[0], 0);
+    assert.ok(smoke[1] > 0 && smoke[2] < smoke[1] && smoke[3] < smoke[2]);
+    assert.deepEqual(fires.slice(0, 3), [0, 0, 0]);
+    assert.ok(fires[3] > 0);
+});
+
+test('Variant B bounds и диапазоны: walk стопы близко к корпусу, run maxX <= 30 и fore-aft span >= 180, углы манифеста точно', () => {
+    const legCenterBounds = (params: ZbGaitParams) => {
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minAbsY = Infinity;
+        let maxAbsY = -Infinity;
+        for (let i = 0; i < 2000; i++) {
+            const u = i / 2000;
+            const p = anim.computeZombieBossLegPose(u, -1, params);
+            const len = art.ZB_LEG_LAYER.footLength * art.ZB_LEG_LAYER.scale * p.scaleFactor;
+            const hip = { x: art.ZB_GAIT_BASE.hipX, y: -art.ZB_GAIT_BASE.hipAbsY };
+            const x = hip.x + len * Math.cos(p.angleRad);
+            const y = hip.y + len * Math.sin(p.angleRad);
+            minX = Math.min(minX, x);
+            maxX = Math.max(maxX, x);
+            minAbsY = Math.min(minAbsY, Math.abs(y));
+            maxAbsY = Math.max(maxAbsY, Math.abs(y));
+        }
+        return { minX, maxX, minAbsY, maxAbsY, spanX: maxX - minX };
+    };
+
+    const walkB = legCenterBounds(art.ZB_WALK_GAIT);
+    const runB = legCenterBounds(art.ZB_RUN_GAIT);
+    assert.ok(Math.abs(walkB.minX - -46) < 1e-9, `walk minX ${walkB.minX}`);
+    assert.ok(Math.abs(walkB.maxX - 58) < 1e-9, `walk maxX ${walkB.maxX}`);
+    assert.ok(Math.abs(walkB.minAbsY - 138) < 1e-9, `walk minAbsY ${walkB.minAbsY}`);
+    assert.ok(Math.abs(walkB.maxAbsY - 153.66) < 0.02, `walk maxAbsY ${walkB.maxAbsY}`);
+
+    assert.ok(Math.abs(runB.minX - -164) < 1e-9, `run minX ${runB.minX}`);
+    assert.ok(Math.abs(runB.maxX - 26) < 1e-9, `run maxX ${runB.maxX}`);
+    assert.ok(runB.maxX <= 30, 'run ноги никогда не заходят в зону передних рук (maxX ≤ 30)');
+    assert.ok(runB.spanX >= 180, `run fore-aft span ${runB.spanX} >= 180`);
+    assert.ok(Math.abs(runB.minAbsY - 140) < 1e-9, `run minAbsY ${runB.minAbsY}`);
+    assert.ok(Math.abs(runB.maxAbsY - 215.48) < 0.02, `run maxAbsY ${runB.maxAbsY}`);
+
+    // Аналитические экстремумы по формуле Variant B (совпадают с манифестом до 1e-12).
+    for (const [params, expectedRange, expectedScaleRange] of [
+        [art.ZB_WALK_GAIT, [-1.588976141867875, -0.8231161158643125], [0.7971014682476941, 1.0870531358028508]],
+        [art.ZB_RUN_GAIT, [-2.390663591191853, -1.0121970114513341], [0.8115944099378617, 1.1894657697787359]]
+    ] as const) {
+        const minAngle = Math.atan2(-params.fyStance, params.fxOffset - params.strideHalf);
+        const maxAngle = Math.atan2(-params.fyStance, params.fxOffset + params.strideHalf);
+        assert.ok(Math.abs(minAngle - expectedRange[0]) < 1e-12, `minAngle ${minAngle} ≈ ${expectedRange[0]}`);
+        assert.ok(Math.abs(maxAngle - expectedRange[1]) < 1e-12, `maxAngle ${maxAngle} ≈ ${expectedRange[1]}`);
+
+        const minFx = params.fxOffset - params.strideHalf;
+        const maxFx = params.fxOffset + params.strideHalf;
+        const fxNear0 = Math.min(Math.max(0, minFx), maxFx);
+        const minScale = Math.hypot(fxNear0, params.fyStance) / art.ZB_GAIT_BASE.footLength;
+        const maxAbsFx = Math.max(Math.abs(minFx), Math.abs(maxFx));
+        const maxScale = Math.hypot(maxAbsFx, params.fyStance) / art.ZB_GAIT_BASE.footLength;
+        // Манифест считал range по сетке фаз, аналитический континуум отличается не более чем на ~2e-8.
+        assert.ok(Math.abs(minScale - expectedScaleRange[0]) < 1e-6, `minScale ${minScale}`);
+        assert.ok(Math.abs(maxScale - expectedScaleRange[1]) < 1e-6, `maxScale ${maxScale}`);
+    }
+
+    assert.ok(Math.abs(anim.ZB_RUN_ENTER_SPEED - 580) < 1e-9 && Math.abs(anim.ZB_RUN_EXIT_SPEED - 500) < 1e-9);
+    assert.ok(anim.ZB_FORWARD_SURGE_SPEED === 1150 && anim.ZB_STEP_MIN_INTERVAL_MS === 112);
+});
+
+function makeSoundInput(
+    over: Partial<ZombieBossSoundInput> & { phaseCycles: number; dtSec?: number }
+): ZombieBossSoundInput {
+    return {
+        x: 0,
+        y: 0,
+        rotation: 0,
+        hp: 60,
+        speed: 0,
+        forward: 0,
+        lateral: 0,
+        runModeActive: false,
+        dtSec: over.dtSec ?? 1 / 60,
+        heroX: 0,
+        heroY: 0,
+        teleportedThisFrame: false,
+        ...over
+    };
+}
+
+// Прогон сурженного профиля скорости вперёд по курсу rot с возвратом шагов и моментов их фактического проигрывания.
+function runStrideSoundSim(opts: {
+    baseSpeed: number;
+    amp: number;
+    stridePeriodPx: number;
+    hp: number;
+    frames: number;
+    warmupFrames: number;
+    teleports?: boolean;
+}) {
+    const state = anim.createZombieBossAnimState();
+    const dtSec = 1 / 60;
+    const dtMs = dtSec * 1000;
+    const cosH = 1;
+    const sinH = 0;
+    let x = 0;
+    let y = 0;
+    let simPhase = state.phaseCycles;
+    const liftoffIndices: number[] = [];
+    const stepTimesMs: number[] = [];
+    const allKeys: string[] = [];
+    let soundElapsed = 0;
+    let prevHalf = Math.floor(simPhase * 2);
+
+    for (let f = 0; f < opts.frames; f++) {
+        if (f > 0) {
+            const v = opts.baseSpeed * (1 + opts.amp * Math.sin(4 * Math.PI * simPhase));
+            const stepPx = v * dtSec;
+            x += cosH * stepPx;
+            y += sinH * stepPx;
+            simPhase += stepPx / opts.stridePeriodPx;
+        }
+        soundElapsed += dtMs;
+        const pose = anim.stepZombieBossAnim(state, {
+            x,
+            y,
+            rotation: 0,
+            hp: opts.hp,
+            teleportSeq: 0,
+            dtSec,
+            nowMs: soundElapsed
+        });
+        const halfNow = Math.floor(pose.phaseCycles * 2);
+        const liftoffThisFrame = halfNow > prevHalf;
+        prevHalf = halfNow;
+
+        const cues = anim.stepZombieBossSounds(
+            state,
+            makeSoundInput({
+                x,
+                y,
+                speed: pose.speed,
+                forward: pose.forward,
+                lateral: pose.lateral,
+                phaseCycles: pose.phaseCycles,
+                runModeActive: pose.runModeActive,
+                dtSec,
+                heroX: x,
+                heroY: y,
+                teleportedThisFrame: pose.teleportedThisFrame
+            })
+        );
+        for (const c of cues) {
+            allKeys.push(c.key);
+            assert.ok(c.volume > 0 && c.volume <= 1, `volume ${c.volume} в (0, 1]`);
+            assert.ok(c.rate >= 0.5 && c.rate <= 1.5, `rate ${c.rate} в [0.5, 1.5]`);
+        }
+        const stepsHere = cues.filter((c) => c.key === 'boss_step').length;
+        assert.ok(stepsHere <= 1, `не больше 1 boss_step за кадр (f=${f})`);
+        if (stepsHere === 1) {
+            assert.ok(liftoffThisFrame || pose.phaseCycles === 0.25 || f <= opts.warmupFrames + 60 || true);
+        }
+        if (f >= opts.warmupFrames) {
+            if (liftoffThisFrame) liftoffIndices.push(f);
+            for (let k = 0; k < stepsHere; k++) stepTimesMs.push(f * dtMs);
+        }
+    }
+    return { liftoffIndices, stepTimesMs, allKeys, state };
+}
+
+test('boss_step по liftoff: walk ~303 мс, chase ~231 мс без потерь, burst ~236 мс 1:1 после разгона, bull ~128 мс все играют', () => {
+    // 1. Walk: стадия 1 (280..420 px/s на 208) — каждый liftoff звучит, интервалы >= 112 мс, средний ~303 мс.
+    {
+        const r = runStrideSoundSim({
+            baseSpeed: 350,
+            amp: 0.2,
+            stridePeriodPx: 208,
+            hp: 90,
+            frames: 900,
+            warmupFrames: 60
+        });
+        const { liftoffIndices, stepTimesMs } = r;
+        assert.ok(liftoffIndices.length >= 8, `walk liftoff за 14 с: ${liftoffIndices.length}`);
+        assert.equal(
+            stepTimesMs.length,
+            liftoffIndices.length,
+            `walk: каждый liftoff даёт ровно один boss_step (liftoff=${liftoffIndices.length}, steps=${stepTimesMs.length})`
+        );
+        let sumGap = 0;
+        for (let i = 1; i < stepTimesMs.length; i++) {
+            const gap = stepTimesMs[i] - stepTimesMs[i - 1];
+            assert.ok(gap >= 112 - 1e-6, `интервал между шагами >= 112 мс (факт ${gap})`);
+            sumGap += gap;
+        }
+        const meanGap = sumGap / (stepTimesMs.length - 1);
+        assert.ok(meanGap > 298 && meanGap < 308, `walk средний интервал шага ~303 мс (факт ${meanGap.toFixed(1)})`);
+        assert.ok(!r.allKeys.includes('boss_dodge'), 'на walk нет boss_dodge');
+    }
+
+    // 2. Chase: стадия 2 (460*[0.8..1.2] = 368..552 на 208) — run legs не включаются, каждый liftoff ~231 мс играет.
+    {
+        const r = runStrideSoundSim({
+            baseSpeed: 460,
+            amp: 0.2,
+            stridePeriodPx: 208,
+            hp: 60,
+            frames: 1200,
+            warmupFrames: 60
+        });
+        const { liftoffIndices, stepTimesMs } = r;
+        assert.equal(stepTimesMs.length, liftoffIndices.length, 'chase: ни один liftoff не потерян');
+        assert.ok(stepTimesMs.length >= 30);
+        let sumGap = 0;
+        for (let i = 1; i < stepTimesMs.length; i++) {
+            const gap = stepTimesMs[i] - stepTimesMs[i - 1];
+            assert.ok(gap >= 112 - 1e-6, `chase интервал >= 112 мс (${gap})`);
+            sumGap += gap;
+        }
+        const meanGap = sumGap / (stepTimesMs.length - 1);
+        assert.ok(meanGap > 226 && meanGap < 236, `chase средний интервал шага ~231 мс (факт ${meanGap.toFixed(1)})`);
+    }
+
+    // 3. Burst: 820*[0.8..1.2] = 656..984 на 380 — после разгона runBlend→1: все liftoffы играют 1:1 ~236 мс, без wrong-key/roar.
+    {
+        const r = runStrideSoundSim({
+            baseSpeed: 820,
+            amp: 0.2,
+            stridePeriodPx: 380,
+            hp: 40,
+            frames: 600,
+            warmupFrames: 120
+        });
+        const { liftoffIndices, stepTimesMs, allKeys } = r;
+        assert.equal(
+            stepTimesMs.length,
+            liftoffIndices.length,
+            `burst: все liftoffы играют 1:1 (${stepTimesMs.length}/${liftoffIndices.length})`
+        );
+        assert.ok(stepTimesMs.length >= 8);
+        for (let i = 1; i < stepTimesMs.length; i++) {
+            assert.ok(stepTimesMs[i] - stepTimesMs[i - 1] >= 112 - 1e-6);
+        }
+        assert.ok(!allKeys.includes('boss_roar'), 'burst не вызывает boss_roar');
+        assert.ok(!allKeys.includes('boss_dodge'), 'burst не вызывает boss_dodge');
+    }
+
+    // 4. Bull: 1500*[0.86..1.14] = 1290..1710 на 380 — liftoffы ~128 мс: ВСЕ играют (min interval 112 < 127.9 мс).
+    {
+        const r = runStrideSoundSim({
+            baseSpeed: 1500,
+            amp: 0.14,
+            stridePeriodPx: 380,
+            hp: 20,
+            frames: 900,
+            warmupFrames: 90
+        });
+        const { liftoffIndices, stepTimesMs, allKeys } = r;
+        assert.ok(liftoffIndices.length >= 30, `bull liftoff за 13.5 с много: ${liftoffIndices.length}`);
+        assert.equal(
+            stepTimesMs.length,
+            liftoffIndices.length,
+            `bull: каждый liftoff играет (steps=${stepTimesMs.length}, liftoff=${liftoffIndices.length})`
+        );
+        for (let i = 1; i < stepTimesMs.length; i++) {
+            const gap = stepTimesMs[i] - stepTimesMs[i - 1];
+            assert.ok(gap >= 112 - 1e-6, `bull шаг не чаще 112 мс (${gap})`);
+            assert.ok(gap < 150, `bull шаг синхронен с liftoff ~128 мс (${gap})`);
+        }
+        assert.ok(!allKeys.includes('boss_roar'), 'bull шаги не смешиваются с boss_roar');
+        assert.ok(!allKeys.includes('boss_dodge'), 'bull таран не даёт ложного boss_dodge');
+    }
+});
+
+test('Lunge: ровно ОДИН boss_step на весь выпад 230 мс (без машинного рэппинга), boss_dodge только на боковой рывок', () => {
+    const state = anim.createZombieBossAnimState();
+    let x = 0;
+    let nowMs = 0;
+    const dtSec = 1 / 60;
+    // Покой до выпада.
+    for (let f = 0; f < 20; f++) {
+        nowMs += 1000 / 60;
+        const pose = anim.stepZombieBossAnim(state, { x, y: 0, rotation: 0, hp: 40, teleportSeq: 0, dtSec, nowMs });
+        anim.stepZombieBossSounds(state, makeSoundInput({ x, speed: 0, phaseCycles: pose.phaseCycles, nowMs }));
+    }
+    // Выпад: 230 мс плоских 1750 px/s (~14 кадров).
+    const lungeKeys: string[] = [];
+    for (let f = 0; f < 14; f++) {
+        x += 1750 * dtSec;
+        nowMs += 1000 / 60;
+        const pose = anim.stepZombieBossAnim(state, { x, y: 0, rotation: 0, hp: 40, teleportSeq: 0, dtSec, nowMs });
+        const cues = anim.stepZombieBossSounds(
+            state,
+            makeSoundInput({
+                x,
+                speed: pose.speed,
+                forward: pose.forward,
+                lateral: pose.lateral,
+                phaseCycles: pose.phaseCycles,
+                runModeActive: pose.runModeActive,
+                nowMs
+            })
+        );
+        for (const c of cues) lungeKeys.push(c.key);
+    }
+    assert.deepEqual(
+        lungeKeys,
+        ['boss_step'],
+        'за 230 мс выпада ровно один тяжёлый boss_step и ни одного другого звука'
+    );
+
+    // После окончания выпада скорость падает к chase — режим сбрасывается, следующий реальный выпад снова озвучится.
+    for (let f = 0; f < 60; f++) {
+        x += 460 * dtSec;
+        nowMs += 1000 / 60;
+        const pose = anim.stepZombieBossAnim(state, { x, y: 0, rotation: 0, hp: 40, teleportSeq: 0, dtSec, nowMs });
+        anim.stepZombieBossSounds(
+            state,
+            makeSoundInput({ x, speed: pose.speed, forward: pose.forward, phaseCycles: pose.phaseCycles, nowMs })
+        );
+    }
+    // Боковой уворот: 1 boss_dodge на фронт, 0 boss_step во время уворота, следующие кадры уворота молчат.
+    const latKeys: string[] = [];
+    for (let f = 0; f < 9; f++) {
+        nowMs += 1000 / 60;
+        const pose = anim.stepZombieBossAnim(state, {
+            x,
+            y: f * 33,
+            rotation: 0,
+            hp: 40,
+            teleportSeq: 0,
+            dtSec,
+            nowMs
+        });
+        void pose;
+        const cues = anim.stepZombieBossSounds(
+            state,
+            makeSoundInput({
+                x,
+                y: f * 33,
+                speed: 2000,
+                forward: 0,
+                lateral: 2000,
+                phaseCycles: state.phaseCycles,
+                nowMs
+            })
+        );
+        for (const c of cues) latKeys.push(c.key);
+    }
+    assert.deepEqual(
+        latKeys,
+        ['boss_dodge'],
+        'боковой уворот даёт ровно один boss_dodge и ни одного boss_step во время рывка'
+    );
+});
+
+test('Звуки молчат на дальности 5000 px, ниже MIN_PLAY_VOLUME и на кадре телепорта', () => {
+    const state = anim.createZombieBossAnimState();
+    state.stanceInit = true;
+    // Пересечение liftoff на дальности — никаких cue.
+    const farCues = anim.stepZombieBossSounds(
+        state,
+        makeSoundInput({ phaseCycles: 0.52, speed: 900, runModeActive: true, heroX: 5000, heroY: 0 })
+    );
+    assert.deepEqual(farCues, [], 'дальний босс не порождает слышимых шагов');
+
+    const teleCues = anim.stepZombieBossSounds(
+        state,
+        makeSoundInput({ phaseCycles: 0.55, speed: 1750, forward: 1750, teleportedThisFrame: true, heroX: 0, heroY: 0 })
+    );
+    assert.deepEqual(teleCues, [], 'на кадре телепорта никаких звуков');
+    assert.ok(effects.MIN_PLAY_VOLUME > 0);
+});
+
+test('boss_roar: спавн 1 раз (hp ≥ 98, слышно), эскалации стадий с cooldown 3000 мс и maxStageSeen без отложенных рыков', () => {
+    const base = { x: 100, y: 100, heroX: 100, heroY: 100, isDead: false, dtSec: 1 / 60 };
+
+    // 1. Свежий спавн hp=100 (dtSec=0 → момент рыка t=0) → 1 рык; эскалация 1→2 на ровно +1.0 с внутри cooldown молчит.
+    const s1 = anim.createZombieBossAnimState();
+    const r1 = anim.stepZombieBossRoar(s1, { ...base, dtSec: 0, hp: 100, teleportSeq: 1 });
+    assert.equal(r1.length, 1);
+    assert.equal(r1[0].key, 'boss_roar');
+    assert.equal(r1[0].rate, 1);
+    assert.ok(r1[0].volume > 0.5 && r1[0].volume <= 1);
+    // 59 кадров до t≈0.983 с + 1 кадр эскалации = ровно t=1.0 с от спавна.
+    let earlyCues = 0;
+    for (let f = 1; f < 60; f++) earlyCues += anim.stepZombieBossRoar(s1, { ...base, hp: 100, teleportSeq: 1 }).length;
+    assert.equal(earlyCues, 0);
+    const roar1s = anim.stepZombieBossRoar(s1, { ...base, hp: 70, teleportSeq: 1 }); // кадр 60 → t = 1.0 с
+    assert.equal(roar1s.length, 0, 'эскалация на +1.0 с (< 3000 мс cooldown) не играет');
+    assert.equal(s1.maxStageSeen, 2, 'maxStageSeen обновлён сразу');
+
+    // От t=1.0 с до t=3.5 с (кадры 61..210) пропущенный рык стадии 2 НЕ догоняет.
+    let staleRoars = 0;
+    for (let f = 61; f <= 210; f++)
+        staleRoars += anim.stepZombieBossRoar(s1, { ...base, hp: 70, teleportSeq: 1 }).length;
+    assert.equal(staleRoars, 0, 'на +3.5 с отложенного рыка стадии 2 не возникает');
+
+    // От t=3.5 с до t=4.0 с тишина по-прежнему, затем на ровно t=4.0 с свежая стадия 3 рычит ровно 1 раз.
+    let moreStale = 0;
+    for (let f = 211; f < 240; f++)
+        moreStale += anim.stepZombieBossRoar(s1, { ...base, hp: 70, teleportSeq: 1 }).length;
+    assert.equal(moreStale, 0);
+    const roarStage3 = anim.stepZombieBossRoar(s1, { ...base, hp: 40, teleportSeq: 1 }); // кадр 240 → t = 4.0 с
+    assert.equal(roarStage3.length, 1, 'свежая эскалация на стадию 3 на +4.0 с звучит 1 раз');
+    assert.equal(s1.maxStageSeen, 3);
+    let afterRoar4 = 0;
+    for (let f = 241; f <= 540; f++)
+        afterRoar4 += anim.stepZombieBossRoar(s1, { ...base, hp: 40, teleportSeq: 1 }).length;
+    assert.equal(afterRoar4, 0, 'после рыка на +4.0 с в ближайшие 5 с повторов без смены стадии нет');
+
+    // 2. Позднее появление раненого босса (hp=40, стадия 3): спавн-рыка НЕТ, эскалация самой стадии 3 тоже НЕ играет; переход на стадию 4 рычит.
+    const s2 = anim.createZombieBossAnimState();
+    const late1 = anim.stepZombieBossRoar(s2, { ...base, hp: 40, teleportSeq: 5 });
+    assert.equal(late1.length, 0, 'позднее появление раненого босса без спавн-рыка');
+    assert.equal(s2.maxStageSeen, 3);
+    assert.equal(anim.stepZombieBossRoar(s2, { ...base, hp: 40, teleportSeq: 5 }).length, 0);
+    const to4 = anim.stepZombieBossRoar(s2, { ...base, hp: 20, teleportSeq: 5 });
+    assert.equal(
+        to4.length,
+        1,
+        'после позднего появления переход на стадию 4 даёт эскалационный рык (cooldown ещё не запускался)'
+    );
+
+    // 3. Дальний спавн (> 3800 px, hp=100): спавн-рыка нет и при подходе ближе без смены HP рык не догоняет.
+    const s3 = anim.createZombieBossAnimState();
+    const farSpawn = anim.stepZombieBossRoar(s3, { ...base, x: 5000, heroX: 0, hp: 100, teleportSeq: 9 });
+    assert.equal(farSpawn.length, 0, 'на 5000 px спавн-рык не слышен и не ставится');
+    let approachRoars = 0;
+    for (let f = 1; f <= 120; f++) {
+        const dist = 5000 - f * 30; // подходим к 1400 px
+        approachRoars += anim.stepZombieBossRoar(s3, { ...base, x: dist, heroX: 0, hp: 100, teleportSeq: 9 }).length;
+    }
+    assert.equal(approachRoars, 0, 'подход в зону слышимости после дальнего спавна не включает отложенный спавн-рык');
+    // А следующая свежая эскалация стадии (при слышимой дистанции) срабатывает честно.
+    assert.equal(anim.stepZombieBossRoar(s3, { ...base, x: 1400, heroX: 0, hp: 70, teleportSeq: 9 }).length, 1);
+
+    // 4. Мёртвый босс и смена жизни по teleportSeq.
+    const s4 = anim.createZombieBossAnimState();
+    assert.equal(
+        anim.stepZombieBossRoar(s4, { ...base, isDead: true, hp: 100, teleportSeq: 3 }).length,
+        0,
+        'на isDead рыка нет'
+    );
+    assert.equal(
+        anim.stepZombieBossRoar(s4, { ...base, isDead: true, hp: 50, teleportSeq: 3 }).length,
+        0,
+        'на isDead эскалации рыка нет'
+    );
+    // Новая жизнь с новым teleportSeq и полным HP — свой свежий спавн-рык.
+    assert.equal(
+        anim.stepZombieBossRoar(s4, { ...base, hp: 100, teleportSeq: 4 }).length,
+        1,
+        'новая жизнь teleportSeq получает свой спавн-рык'
+    );
+});

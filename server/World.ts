@@ -104,6 +104,37 @@ import {
     ZOMBIE_VIEW_INPUT_WAIT_MAX_MS,
     ZOMBIE_WAVE_DELAY_MS,
     ZOMBIE_WINDUP_MS,
+    BARREL_FIRE_BURN_JITTER_MS,
+    BARREL_FIRE_BURN_MS,
+    BARREL_FIRE_RADIUS_FACTOR,
+    FIRE_DAMAGE_INTERVAL_MS,
+    FIRE_PLAYER_RADIUS_FACTOR,
+    ZB_BULL_BOX_SCATTER_MULT,
+    ZB_BULL_HIT_DAMAGE,
+    ZB_BULL_HIT_RANGE,
+    ZB_BULL_KNOCKBACK_SPEED,
+    ZB_BOX_DEEP_PUSH_MULT,
+    ZB_BOX_SCATTER_MOVE_WEIGHT,
+    ZB_BOX_SCATTER_RADIAL_WEIGHT,
+    ZB_BOX_SCATTER_RADIUS,
+    ZB_BOX_SCATTER_SPEED,
+    ZB_BOX_SCATTER_SPIN,
+    ZB_FIRE_MERGE_DIST_PX,
+    ZB_FIRE_SPAWN_STEP_PX,
+    ZB_GRENADE_DODGE_MIN_AGE_MS,
+    ZB_LUNGE_BODY_PAD,
+    ZB_LUNGE_DAMAGE,
+    ZB_LUNGE_FRONT_DOT,
+    ZB_LUNGE_HIT_RANGE,
+    ZB_LUNGE_KNOCKBACK_SPEED,
+    ZB_MAX_FIRE_PATCHES,
+    ZB_MELEE_DAMAGE,
+    ZB_MELEE_HIT_RANGE,
+    ZB_MELEE_KNOCKBACK_SPEED,
+    ZOMBIE_BOSS_FIRE_DAMAGE,
+    ZOMBIE_BOSS_FIRE_RADIUS,
+    ZOMBIE_BOSS_FIRE_TTL_MS,
+    ZOMBIE_BOSS_MAX_HP,
     clampViewRadius,
     enemyHpMultiplierForPlayers,
     explosionDamageAt,
@@ -164,6 +195,14 @@ import {
     type ZombieSpawnPlayer
 } from './mapGen.ts';
 import { createZombieAiState, stepZombieAi, type ZombieAiState, type ZombieGunshotSound } from './zombieAi.ts';
+import {
+    advanceZombieBossStridePhase,
+    createZombieBossAiState,
+    recordZombieBossBigHit,
+    stepZombieBossAi,
+    zombieBossStage,
+    type ZombieBossAiState
+} from './zombieBossAi.ts';
 
 const EPS_MS = 1e-4;
 
@@ -215,6 +254,8 @@ export interface ServerPlayer {
     respawnAtMs: number;
     lastDamageAtMs: number;
     nextRegenAtMs: number;
+    // Последний тик урона от огненной лужи (по nowMs шага): не чаще FIRE_DAMAGE_INTERVAL_MS и только на сервере.
+    fireDamageAtMs: number;
     teleportSeq: number;
     corpseRotation: number;
     wantReload: boolean;
@@ -259,6 +300,8 @@ export interface WorldObject {
     inWorld: boolean;
     bench?: { weaponId: WeaponId; readyAtMs: number; upgraded: boolean; depositorId: string | null };
     lastInteractTick?: number;
+    // Накопленное время непрерывного пребывания бочки в огне (мс); вне огня сбрасывается в 0, не сериализуется.
+    fireBurnMs: number;
 }
 
 export interface ServerProjectile {
@@ -298,7 +341,9 @@ export interface ServerBoss {
     teleportSeq: number;
     respawnAtMs: number;
     knockback: Point2D;
+    kind: 'robot' | 'zombie'; // пока inWorld — активный вид; пока мёртв — вид следующего спавна
     ai: BossAiState;
+    zbAi: ZombieBossAiState;
 }
 
 export interface ServerZombie {
@@ -370,11 +415,13 @@ export class World {
     readonly respawning = new Map<string, { template: SpawnTemplate; respawnAtMs: number }>();
     readonly puddles = new Map<string, TimedCircleEffect>();
     readonly scorches = new Map<string, TimedCircleEffect>();
+    readonly fires = new Map<string, TimedCircleEffect>();
     readonly projectiles = new Map<string, ServerProjectile>();
     readonly grenades = new Map<string, ServerGrenade>();
     nextObjectSeq = 0;
     nextProjectileSeq = 0;
     nextGrenadeSeq = 0;
+    private fireSeq = 0;
     shotsFired = 0;
     private events: GameEvent[] = [];
     private readonly playerGunshots: ZombieGunshotSound[] = [];
@@ -513,7 +560,8 @@ export class World {
             body,
             health,
             template: { ...template },
-            inWorld: true
+            inWorld: true,
+            fireBurnMs: 0
         };
         this.worldObjects.set(record.id, record);
         return record;
@@ -620,6 +668,7 @@ export class World {
             respawnAtMs: 0,
             lastDamageAtMs: -Infinity,
             nextRegenAtMs: Number.POSITIVE_INFINITY,
+            fireDamageAtMs: -1e9,
             teleportSeq: 0,
             corpseRotation: 0,
             wantReload: false,
@@ -868,10 +917,16 @@ export class World {
         }
     }
 
-    damageBoss(damage: number, nowMs: number = this.lastNowMs): void {
+    damageBoss(
+        damage: number,
+        nowMs: number = this.lastNowMs,
+        hitDir?: Point2D,
+        hitKind: 'projectile' | 'blast' = 'projectile'
+    ): void {
         const boss = this.boss;
         if (!boss || !boss.inWorld || boss.hp <= 0 || damage <= 0) return;
         boss.hp = Math.max(0, boss.hp - damage);
+        if (boss.kind === 'zombie') recordZombieBossBigHit(boss.zbAi, damage, nowMs, hitDir, hitKind);
         if (boss.hp <= 0) this.killBoss(nowMs);
     }
 
@@ -884,7 +939,8 @@ export class World {
     }
 
     private currentBossMaxHp(): number {
-        return BOSS_MAX_HP * this.enemyHpScale;
+        const base = this.boss?.kind === 'zombie' ? ZOMBIE_BOSS_MAX_HP : BOSS_MAX_HP;
+        return base * this.enemyHpScale;
     }
 
     private currentZombieMaxHp(): number {
@@ -925,7 +981,9 @@ export class World {
             teleportSeq: 0,
             respawnAtMs: 0,
             knockback: { x: 0, y: 0 },
-            ai: createBossAiState(0)
+            kind: 'robot',
+            ai: createBossAiState(0),
+            zbAi: createZombieBossAiState(0)
         };
     }
 
@@ -990,6 +1048,7 @@ export class World {
         boss.teleportSeq += 1;
         boss.respawnAtMs = 0;
         boss.ai = createBossAiState(nowMs);
+        boss.zbAi = createZombieBossAiState(nowMs, safe.x, safe.y);
     }
 
     private stepBoss(dtSeconds: number, nowMs: number): void {
@@ -999,6 +1058,10 @@ export class World {
             // Жёсткий предохранитель: до окончания саундтрека орды босс не возрождается ни при каких boss.respawnAtMs.
             if (this.hordeEndMs > 0 && nowMs < this.hordeEndMs) return;
             if (!boss.everSpawned || nowMs + EPS_MS >= boss.respawnAtMs) this.spawnBossBody(nowMs);
+            return;
+        }
+        if (boss.kind === 'zombie') {
+            this.stepZombieBoss(dtSeconds, nowMs);
             return;
         }
         const decision = stepBossAi(boss.ai, {
@@ -1061,6 +1124,21 @@ export class World {
         Matter.Body.setVelocity(boss.body, { x: 0, y: 0 });
         Matter.Composite.remove(this.engine.world, boss.body);
 
+        if (boss.kind === 'zombie') {
+            // Смерть зомби-босса: без копоти, AoE-взрыва и орды — только кровавый взрыв, робот вернётся через 12 с.
+            this.events.push({
+                type: 'explosion',
+                id: BOSS_ID,
+                kind: 'blood',
+                x: r1(center.x),
+                y: r1(center.y),
+                radius: EXPLOSION_VISUAL_RADIUS
+            });
+            boss.kind = 'robot';
+            boss.zbAi = createZombieBossAiState(nowMs, center.x, center.y);
+            return;
+        }
+
         const scorchId = `scorch-boss-${boss.lifeSeq}`;
         this.scorches.set(scorchId, {
             id: scorchId,
@@ -1086,6 +1164,248 @@ export class World {
         this.hordeNextSpawnAtMs = nowMs; // первый кластер — сразу на первом шаге фазы
         this.hordeActive = true;
         boss.respawnAtMs = this.hordeEndMs;
+        boss.kind = 'zombie'; // следующий босс после орды — зомби-босс
+        boss.zbAi = createZombieBossAiState(nowMs, center.x, center.y);
+    }
+
+    private stepZombieBoss(dtSeconds: number, nowMs: number): void {
+        const boss = this.boss;
+        if (!boss || !boss.inWorld || boss.kind !== 'zombie') return;
+        const ai = boss.zbAi;
+        const pos = boss.body.position;
+        const movedSinceLastStepPx = Math.hypot(pos.x - ai.zbLastX, pos.y - ai.zbLastY);
+        ai.zbLastX = pos.x;
+        ai.zbLastY = pos.y;
+
+        const stage = zombieBossStage(boss.hp / this.currentBossMaxHp());
+        const allShapes = this.physicalColliderShapes();
+        let obstacles = allShapes;
+        if (stage >= 2) {
+            // В стадиях >= 2 ящики box разбрасываются и НЕ считаются препятствием навигации/LOS (bunker и прочие — считаются).
+            const boxIds = new Set<string>();
+            for (const obj of this.worldObjects.values()) {
+                if (obj.type === 'box') boxIds.add(obj.id);
+            }
+            obstacles = allShapes.filter((s) => !boxIds.has(s.id));
+        }
+        const grenades: Point2D[] = [];
+        if (stage >= 3) {
+            for (const g of this.grenades.values()) {
+                if (nowMs - g.bornAtMs < ZB_GRENADE_DODGE_MIN_AGE_MS || g.explodeAtMs <= nowMs) continue;
+                grenades.push({ x: g.x, y: g.y });
+            }
+        }
+
+        const decision = stepZombieBossAi(ai, {
+            x: pos.x,
+            y: pos.y,
+            rotation: boss.body.angle,
+            nowMs,
+            dtSeconds,
+            stage,
+            worldSize: this.worldSize,
+            obstacles,
+            targets: this.collectBossTargets(),
+            grenades,
+            movedSinceLastStepPx,
+            rng: this.rng
+        });
+
+        if (decision.windupAngle !== null && this.events.length < MAX_EVENTS_PER_SNAPSHOT) {
+            this.events.push({
+                type: 'zombieAttack',
+                id: BOSS_ID,
+                x: r1(pos.x),
+                y: r1(pos.y),
+                angle: Math.round(decision.windupAngle * 1000) / 1000
+            });
+        }
+
+        if (decision.meleeStrikeTargetId !== null) {
+            const target = this.players.get(decision.meleeStrikeTargetId);
+            if (target && target.connected && !target.isDead && target.inWorld) {
+                const tx = target.body.position.x;
+                const ty = target.body.position.y;
+                const dx = tx - pos.x;
+                const dy = ty - pos.y;
+                const dist = Math.hypot(dx, dy);
+                if (dist <= ZB_MELEE_HIT_RANGE && !isSegmentBlocked(pos.x, pos.y, tx, ty, obstacles, 2)) {
+                    this.damagePlayer(target, ZB_MELEE_DAMAGE, nowMs);
+                    const ux = dist > 1e-6 ? dx / dist : 1;
+                    const uy = dist > 1e-6 ? dy / dist : 0;
+                    target.knockback.x += ux * ZB_MELEE_KNOCKBACK_SPEED;
+                    target.knockback.y += uy * ZB_MELEE_KNOCKBACK_SPEED;
+                }
+            }
+        }
+
+        Matter.Body.setVelocity(boss.body, {
+            x: (decision.vx + boss.knockback.x) / TICK_HZ,
+            y: (decision.vy + boss.knockback.y) / TICK_HZ
+        });
+        Matter.Body.setAngle(boss.body, decision.rotation);
+    }
+
+    // Попадания выпада/быка по фактическим позициям после Engine.update, разброс ящиков и огненный след рывка быка.
+    private stepZombieBossPostStep(nowMs: number): void {
+        const boss = this.boss;
+        if (!boss || !boss.inWorld || boss.kind !== 'zombie') return;
+        const ai = boss.zbAi;
+        const pos = boss.body.position;
+        // Фактический сдвиг корпуса за Engine.update этого тика (ai.zbLastX/Y поставлены до Engine.update).
+        const dGroundPx = Math.hypot(pos.x - ai.zbLastX, pos.y - ai.zbLastY);
+        // Фаза походки/суржа — только от реального пути в сурженых режимах, период режима, задавшего velocity ЭТОГО тика.
+        advanceZombieBossStridePhase(ai, ai.mode, dGroundPx);
+
+        const stage = zombieBossStage(boss.hp / this.currentBossMaxHp());
+        if (stage >= 2) this.scatterZombieBossBoxes(pos.x, pos.y);
+
+        if (ai.mode === 'lunge') {
+            for (const p of this.players.values()) {
+                if (!p.connected || p.isDead || !p.inWorld || ai.lungeHitIds.has(p.id)) continue;
+                const dx = p.body.position.x - pos.x;
+                const dy = p.body.position.y - pos.y;
+                const dist = Math.hypot(dx, dy);
+                if (dist > ZB_LUNGE_HIT_RANGE) continue;
+                const ux = dist > 1e-6 ? dx / dist : ai.lungeDirX;
+                const uy = dist > 1e-6 ? dy / dist : ai.lungeDirY;
+                const dot = ux * ai.lungeDirX + uy * ai.lungeDirY;
+                if (dot > ZB_LUNGE_FRONT_DOT || dist < BOSS_RADIUS + PLAYER_RADIUS + ZB_LUNGE_BODY_PAD) {
+                    this.damagePlayer(p, ZB_LUNGE_DAMAGE, nowMs);
+                    p.knockback.x += ai.lungeDirX * ZB_LUNGE_KNOCKBACK_SPEED;
+                    p.knockback.y += ai.lungeDirY * ZB_LUNGE_KNOCKBACK_SPEED;
+                    ai.lungeHitIds.add(p.id);
+                }
+            }
+        }
+
+        if (ai.mode !== 'bullCharge') return;
+        for (const p of this.players.values()) {
+            if (!p.connected || p.isDead || !p.inWorld || ai.bullHitIds.has(p.id)) continue;
+            const dist = Math.hypot(p.body.position.x - pos.x, p.body.position.y - pos.y);
+            if (dist > ZB_BULL_HIT_RANGE) continue;
+            this.damagePlayer(p, ZB_BULL_HIT_DAMAGE, nowMs);
+            p.knockback.x += ai.bullDirX * ZB_BULL_KNOCKBACK_SPEED;
+            p.knockback.y += ai.bullDirY * ZB_BULL_KNOCKBACK_SPEED;
+            ai.bullHitIds.add(p.id);
+        }
+
+        ai.zbFireAccumPx += dGroundPx;
+        while (ai.zbFireAccumPx >= ZB_FIRE_SPAWN_STEP_PX) {
+            ai.zbFireAccumPx -= ZB_FIRE_SPAWN_STEP_PX;
+            this.placeZombieBossFire(pos.x, pos.y, nowMs);
+        }
+    }
+
+    private scatterZombieBossBoxes(bx: number, by: number): void {
+        const boss = this.boss;
+        if (!boss) return;
+        const vx = boss.body.velocity.x * TICK_HZ;
+        const vy = boss.body.velocity.y * TICK_HZ;
+        const vLen = Math.hypot(vx, vy);
+        const mvX = vLen > 1 ? vx / vLen : 0;
+        const mvY = vLen > 1 ? vy / vLen : 0;
+        const modeMult = boss.zbAi.mode === 'bullCharge' ? ZB_BULL_BOX_SCATTER_MULT : 1;
+
+        for (const obj of this.worldObjects.values()) {
+            if (obj.type !== 'box' || !obj.inWorld) continue;
+            const dx = obj.body.position.x - bx;
+            const dy = obj.body.position.y - by;
+            const dist = Math.hypot(dx, dy);
+            if (dist > ZB_BOX_SCATTER_RADIUS) continue;
+            const radX = dist > 1e-6 ? dx / dist : 1;
+            const radY = dist > 1e-6 ? dy / dist : 0;
+            let dirX = radX * ZB_BOX_SCATTER_RADIAL_WEIGHT + mvX * ZB_BOX_SCATTER_MOVE_WEIGHT;
+            let dirY = radY * ZB_BOX_SCATTER_RADIAL_WEIGHT + mvY * ZB_BOX_SCATTER_MOVE_WEIGHT;
+            const dLen = Math.hypot(dirX, dirY);
+            if (dLen > 1e-6) {
+                dirX /= dLen;
+                dirY /= dLen;
+            } else {
+                dirX = radX;
+                dirY = radY;
+            }
+            let speed = ZB_BOX_SCATTER_SPEED * modeMult;
+            if (dist < BOSS_RADIUS + BOX_SIZE * 0.5) speed *= ZB_BOX_DEEP_PUSH_MULT;
+            Matter.Body.setVelocity(obj.body, { x: (dirX * speed) / TICK_HZ, y: (dirY * speed) / TICK_HZ });
+            const cross = radX * mvY - radY * mvX;
+            Matter.Body.setAngularVelocity(obj.body, (cross >= 0 ? 1 : -1) * ZB_BOX_SCATTER_SPIN);
+        }
+    }
+
+    private placeZombieBossFire(x: number, y: number, nowMs: number): void {
+        for (const f of this.fires.values()) {
+            if (Math.hypot(f.x - x, f.y - y) < ZB_FIRE_MERGE_DIST_PX) return;
+        }
+        while (this.fires.size >= ZB_MAX_FIRE_PATCHES) {
+            const oldestId = this.fires.keys().next().value;
+            if (oldestId === undefined) break;
+            this.fires.delete(oldestId);
+        }
+        this.fireSeq += 1;
+        const id = `fire-${this.fireSeq}`;
+        this.fires.set(id, {
+            id,
+            x,
+            y,
+            radius: ZOMBIE_BOSS_FIRE_RADIUS,
+            expiresAtMs: nowMs + ZOMBIE_BOSS_FIRE_TTL_MS
+        });
+    }
+
+    private stepFires(dtSeconds: number, nowMs: number): void {
+        for (const [id, f] of this.fires) {
+            if (nowMs + EPS_MS >= f.expiresAtMs) this.fires.delete(id);
+        }
+        // Инвариант потолка активных огней (FIFO по вставке Map): при переполнении старейшие уходят в removedObjects.
+        while (this.fires.size > ZB_MAX_FIRE_PATCHES) {
+            const oldestId = this.fires.keys().next().value;
+            if (oldestId === undefined) break;
+            this.fires.delete(oldestId);
+        }
+
+        const fires = [...this.fires.values()];
+        if (fires.length > 0) {
+            // Огонь бьёт только игроков (зомби и сам босс огнём не тратятся) и не чаще FIRE_DAMAGE_INTERVAL_MS на игрока:
+            // стоя в нескольких пятнах сразу, герой получает не больше одного тика урона за интервал.
+            for (const player of this.players.values()) {
+                if (!player.connected || player.isDead || !player.inWorld) continue;
+                const px = player.body.position.x;
+                const py = player.body.position.y;
+                for (const f of fires) {
+                    if (Math.hypot(px - f.x, py - f.y) > f.radius + PLAYER_RADIUS * FIRE_PLAYER_RADIUS_FACTOR) continue;
+                    if (nowMs + EPS_MS - player.fireDamageAtMs >= FIRE_DAMAGE_INTERVAL_MS) {
+                        this.damagePlayer(player, ZOMBIE_BOSS_FIRE_DAMAGE, nowMs);
+                        player.fireDamageAtMs = nowMs;
+                    }
+                    break;
+                }
+            }
+        }
+
+        // Бочки поджигаются с задержкой горения (не мгновенно!): время вне огня сбрасывается, порог слегка разнесён по id.
+        for (const obj of this.worldObjects.values()) {
+            if (obj.type !== 'barrel' || !obj.inWorld) continue;
+            let inFire = false;
+            for (const f of fires) {
+                if (
+                    Math.hypot(obj.body.position.x - f.x, obj.body.position.y - f.y) <=
+                    f.radius + BARREL_RADIUS * BARREL_FIRE_RADIUS_FACTOR
+                ) {
+                    inFire = true;
+                    break;
+                }
+            }
+            if (!inFire) {
+                obj.fireBurnMs = 0;
+                continue;
+            }
+            obj.fireBurnMs += dtSeconds * 1000;
+            const threshold = BARREL_FIRE_BURN_MS + (hashStringId(obj.id) % BARREL_FIRE_BURN_JITTER_MS);
+            if (obj.fireBurnMs >= threshold && !this.scheduledExplosionIds.has(obj.id)) {
+                this.queueExplosion(obj.id, nowMs);
+            }
+        }
     }
 
     private applyBlastToBoss(center: Point2D, blastRadius: number, pushRadius: number, nowMs: number): void {
@@ -1094,16 +1414,16 @@ export class World {
         const dx = boss.body.position.x - center.x;
         const dy = boss.body.position.y - center.y;
         const dist = Math.hypot(dx, dy);
+        const ux = dist > 1e-6 ? dx / dist : 1;
+        const uy = dist > 1e-6 ? dy / dist : 0;
         if (dist < pushRadius) {
-            const ux = dist > 1e-6 ? dx / dist : 1;
-            const uy = dist > 1e-6 ? dy / dist : 0;
             const knock = BLAST_KNOCKBACK_SPEED * (1 - dist / pushRadius) * BOSS_KNOCKBACK_FACTOR;
             boss.knockback.x += ux * knock;
             boss.knockback.y += uy * knock;
         }
         if (dist < blastRadius) {
             const dmg = explosionDamageAt(dist, blastRadius);
-            if (dmg > 0) this.damageBoss(dmg, nowMs);
+            if (dmg > 0) this.damageBoss(dmg, nowMs, { x: ux, y: uy }, 'blast');
         }
     }
 
@@ -1117,7 +1437,8 @@ export class World {
             rotation: Math.round(boss.body.angle * 1000) / 1000,
             hp: Math.min(100, Math.max(1, Math.ceil((boss.hp * 100) / this.currentBossMaxHp()))),
             isDead: false,
-            teleportSeq: boss.teleportSeq
+            teleportSeq: boss.teleportSeq,
+            ...(boss.inWorld && boss.kind === 'zombie' ? { bossKind: 'zombie' as const } : {})
         };
     }
 
@@ -1382,7 +1703,9 @@ export class World {
 
         // Штатный волновой таймер приостановлен на всё время фазы орды (включая хвост саундтрека 156–181.2 с).
         if (!hordeInWindow && !this.zombies.some((z) => z.inWorld)) {
-            if (this.baseZombieCount === 0 || targets.length === 0) return;
+            // Пока жив зомби-босс, новые обычные волны зомби не спавнятся (орда и выжившие из орды — по прежним правилам).
+            const zombieBossAlive = this.boss !== null && this.boss.kind === 'zombie' && this.boss.inWorld;
+            if (this.baseZombieCount === 0 || targets.length === 0 || zombieBossAlive) return;
             if (!this.zombiesEverSpawned || nowMs + EPS_MS >= this.zombiesRespawnAtMs) {
                 // Гейт первого конечного viewRadius от каждого живого inWorld игрока (до ZOMBIE_VIEW_INPUT_WAIT_MAX_MS):
                 // без него стартовая группа вставала по дефолтному 2715 на большом окне игрока. При гейте намерение
@@ -1740,6 +2063,7 @@ export class World {
         player.consumedTriggerPressSeq = player.triggerPressSeq;
         player.lastDamageAtMs = -Infinity;
         player.nextRegenAtMs = Number.POSITIVE_INFINITY;
+        player.fireDamageAtMs = -1e9;
         player.grenadeAmmo = GRENADE_AMMO_COUNT;
         player.grenadeCharging = false;
         player.grenadeReadyAtMs = nowMs;
@@ -1932,9 +2256,12 @@ export class World {
             if (resolved.x !== pos.x || resolved.y !== pos.y) Matter.Body.setPosition(z.body, resolved);
         }
         this.constrainObjectsToArena();
+        this.stepZombieBossPostStep(time);
 
         this.stepGrenades(dtSeconds, time);
         this.stepBullets(dtSeconds, time, prevPositions);
+        // До processExplosions: бочки, чей порог горения наступил на этом тике, взрываются в этом же processExplosions.
+        this.stepFires(dtSeconds, time);
         this.processExplosions(time);
         this.processGrenadeExplosions(time);
         this.stepZombieMelee(time);
@@ -2321,9 +2648,10 @@ export class World {
                     if (hit.kind === 'boss' && hit.boss) {
                         const target = hit.boss;
                         if (!target.inWorld || target.hp <= 0 || bullet.ownerId === BOSS_ID) continue;
-                        this.damageBoss(bullet.damage, nowMs);
-                        this.pushImpactEvent(target.id, hitX, hitY, 'metal');
-                        if (target.inWorld) {
+                        const isZombieBoss = target.kind === 'zombie';
+                        this.damageBoss(bullet.damage, nowMs, { x: bullet.dirX, y: bullet.dirY });
+                        this.pushImpactEvent(target.id, hitX, hitY, isZombieBoss ? 'flesh' : 'metal');
+                        if (target.inWorld && !isZombieBoss) {
                             retargetBossOnHit(
                                 target.ai,
                                 nowMs,
@@ -2920,8 +3248,31 @@ export class World {
                 radius: scorch.radius
             });
         }
+        for (const f of this.fires.values()) {
+            out.push({
+                id: f.id,
+                type: 'fire',
+                x: r1(f.x),
+                y: r1(f.y),
+                vx: 0,
+                vy: 0,
+                // Стабильный угол по id (без RNG и без изменений во времени): JSON огня неизменен всю жизнь пятна.
+                rotation: (hashStringId(f.id) % 6283) / 1000,
+                radius: r1(f.radius)
+            });
+        }
         return out;
     }
+}
+
+// FNV-1a 32-bit беззнаковый хэш id для стабильного джиттера бочек/угла огня без вызовов RNG.
+function hashStringId(id: string): number {
+    let h = 2166136261;
+    for (let i = 0; i < id.length; i++) {
+        h ^= id.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
 }
 
 function pushBoxOutOfWall(box: ColliderShape, wall: ColliderShape): { x: number; y: number } | null {

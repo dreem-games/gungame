@@ -35,10 +35,16 @@ const EXPECTED_NEW_OGG = [
     'impact_flesh',
     'impact_metal',
     'impact_wood',
-    'impact_concrete'
+    'impact_concrete',
+    'boss_step',
+    'boss_dodge',
+    'boss_roar',
+    'boss_heart_ok',
+    'boss_heart_high',
+    'boss_heart_fire'
 ];
 
-test('pack_sfx: 6 новых .ogg в HQ 44 100 Гц mono на месте с OggS, старые zombie_bite/zombie_hurt удалены, 17 .ogg в критическом бюджете', () => {
+test('pack_sfx: 12 новых .ogg в HQ 44 100 Гц mono на месте с OggS, старые zombie_bite/zombie_hurt удалены, 23 .ogg в критическом бюджете', () => {
     assert.deepEqual(
         SFX_SPECS.map((s) => s.key),
         EXPECTED_NEW_OGG
@@ -51,7 +57,7 @@ test('pack_sfx: 6 новых .ogg в HQ 44 100 Гц mono на месте с OggS
     assert.ok(!files.includes('zombie_bite.ogg') && !files.includes('zombie_hurt.ogg'));
 
     const oggFiles = files.filter((f) => f.endsWith('.ogg'));
-    assert.equal(oggFiles.length, 17, 'ровно 17 .ogg (11 базовых + 6 новых)');
+    assert.equal(oggFiles.length, 23, 'ровно 23 .ogg (11 базовых + 12 новых)');
 
     // Критический путь включает sound/ и НЕ включает music/ — общий бюджет критического предагруза проходит.
     assert.ok(measureCriticalPreloadBytes(rootDir) <= CRITICAL_PRELOAD_MAX_BYTES);
@@ -92,9 +98,21 @@ test('pack_sfx --check: CLI завершается с кодом 0 при пус
     }
 });
 
-test('tools/sfx-src: 5 исходных WAV с заголовками RIFF/WAVE и README на месте', () => {
+test('tools/sfx-src: 11 исходных WAV с заголовками RIFF/WAVE и README на месте', () => {
     const srcDir = path.join(rootDir, 'tools/sfx-src');
-    for (const name of ['flesh_hit.wav', 'metal_hit.wav', 'wood_hit.wav', 'zombie_scream.wav', 'concrete_hit.wav']) {
+    for (const name of [
+        'flesh_hit.wav',
+        'metal_hit.wav',
+        'wood_hit.wav',
+        'zombie_scream.wav',
+        'concrete_hit.wav',
+        'boss_step.wav',
+        'boss_dodge.wav',
+        'boss_roar.wav',
+        'boss_heart_ok.wav',
+        'boss_heart_high.wav',
+        'boss_heart_fire.wav'
+    ]) {
         const p = path.join(srcDir, name);
         assert.ok(fs.existsSync(p), `есть исходник ${name}`);
         const buf = fs.readFileSync(p);

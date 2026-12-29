@@ -19,7 +19,13 @@ export const AUDIO_KEYS = [
     'impact_flesh',
     'impact_metal',
     'impact_wood',
-    'impact_concrete'
+    'impact_concrete',
+    'boss_step',
+    'boss_dodge',
+    'boss_roar',
+    'boss_heart_ok',
+    'boss_heart_high',
+    'boss_heart_fire'
 ] as const;
 
 export class PreloadScene extends Phaser.Scene {
@@ -41,6 +47,9 @@ export class PreloadScene extends Phaser.Scene {
         this.load.atlas('guns', `${base}assets/ui/guns.webp${v}`, `${base}assets/ui/guns.json${v}`);
         for (const part of ['torso', 'arm-u', 'arm-l', 'head', 'corpse-1', 'corpse-2']) {
             this.load.image(`zombie-${part}`, `${base}assets/texture/zombie-${part}.webp${v}`);
+        }
+        for (const part of ['torso', 'head', 'arm-u', 'arm-l', 'leg'] as const) {
+            this.load.image(`zombie-boss-${part}`, `${base}assets/texture/zombie-boss-${part}.webp${v}`);
         }
         for (const key of AUDIO_KEYS) this.load.audio(key, `${base}assets/sound/${key}.ogg${v}`);
     }

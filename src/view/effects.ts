@@ -67,7 +67,7 @@ export function computeExplosionFeedback(
 }
 
 // Моки без валидного worldView (или без числовых x/y/width/height) не отсекаются — сохраняем прежнее поведение.
-function isInPaddedWorldView(scene: Phaser.Scene, x: number, y: number, pad: number): boolean {
+export function isInPaddedWorldView(scene: Phaser.Scene, x: number, y: number, pad: number): boolean {
     const wv = scene.cameras?.main?.worldView;
     if (
         !wv ||
@@ -79,6 +79,10 @@ function isInPaddedWorldView(scene: Phaser.Scene, x: number, y: number, pad: num
         return true;
     }
     return x >= wv.x - pad && x <= wv.x + wv.width + pad && y >= wv.y - pad && y <= wv.y + wv.height + pad;
+}
+
+export function isBloodExplosionEvent(event: GameEvent): boolean {
+    return event.type === 'explosion' && event.kind === 'blood';
 }
 
 export function playServerEventsFeedback(
@@ -104,6 +108,8 @@ export function playServerEventsFeedback(
             }
             if (event.playerId === selfId) scene.cameras.main.shake(spec.shakeMs, spec.shakeIntensity);
         } else if (event.type === 'explosion') {
+            // Кровавый взрыв смерти зомби-босса озвучивается и рисуется отдельно (без огненного шара и barrel_explosion).
+            if (event.kind === 'blood') continue;
             if (isInPaddedWorldView(scene, event.x, event.y, event.radius)) {
                 const sprite = scene.add
                     .sprite(event.x, event.y, 'explosion', 'explosion_1')
@@ -123,7 +129,8 @@ export function playServerEventsFeedback(
             onSelfDamaged();
         }
     }
-    effects?.handleEvents(events, heroPos, selfId);
+    const fxEvents = events.some(isBloodExplosionEvent) ? events.filter((e) => !isBloodExplosionEvent(e)) : events;
+    effects?.handleEvents(fxEvents, heroPos, selfId);
 }
 
 export function computeDamageSoundVolume(

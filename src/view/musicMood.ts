@@ -109,7 +109,7 @@ export function computeMusicEventPeak(input: MusicEventInput): number {
                 const s = computeShotVolume(distance, DEFAULT_VIEW_RADIUS);
                 weight = (event.playerId === BOSS_ID ? SHOT_BOSS_WEIGHT : SHOT_OTHER_WEIGHT) * s * s;
             }
-        } else if (event.type === 'explosion') {
+        } else if (event.type === 'explosion' && event.kind !== 'blood') {
             const v = computeExplosionFeedback(distance, false, DEFAULT_VIEW_RADIUS).volume;
             weight = EXPLOSION_WEIGHT * v * v;
         } else if (event.type === 'playerDamaged') {

@@ -52,6 +52,7 @@ export type RemotePlayerViewState = { id: string; x: number; y: number; rotation
     hp: number;
     isDead: boolean;
     teleportSeq: number;
+    bossKind?: 'zombie';
 };
 
 export class NetworkManager {
@@ -261,7 +262,8 @@ export class NetworkManager {
                 rotation: p.rotation,
                 hp: p.hp,
                 isDead: p.isDead,
-                teleportSeq: p.teleportSeq
+                teleportSeq: p.teleportSeq,
+                ...(p.bossKind === 'zombie' ? { bossKind: 'zombie' as const } : {})
             });
         }
         if (visiblePlayers) this.interpolator.prune(visiblePlayers);
@@ -281,7 +283,8 @@ export class NetworkManager {
                     rotation: s.rotation,
                     hp: s.hp,
                     isDead: s.isDead,
-                    teleportSeq: s.teleportSeq
+                    teleportSeq: s.teleportSeq,
+                    ...(s.bossKind === 'zombie' ? { bossKind: 'zombie' as const } : {})
                 });
         }
         return result;

@@ -18,6 +18,7 @@ import {
     STEP_SECONDS,
     ZOMBIE_MAX_GROUP_SIZE,
     ZOMBIE_MAX_HP,
+    ZOMBIE_BOSS_MAX_HP,
     ZOMBIE_WAVE_DELAY_MS,
     enemyHpMultiplierForPlayers,
     hordeSizeMultiplierForPlayers,
@@ -207,7 +208,16 @@ test('HP босса: 960 в соло, 1080 в дуо, 1200 при 3+, пропо
     keepAlive(world, p1);
     world.step(STEP_SECONDS, tKill + HORDE_DURATION_MS);
     assert.equal(boss.inWorld, true, 'босс возродился после конца орды при живом игроке');
-    assert.equal(boss.hp, 960, 'при 1 игроке респавн босса даёт 960 HP');
+    assert.equal(boss.kind, 'zombie', 'после орды возродился зомби-босс');
+    assert.equal(boss.hp, ZOMBIE_BOSS_MAX_HP * 0.8, 'при 1 игроке респавн зомби-босса даёт 1600 * 0.8 = 1280 HP');
+    assert.equal(bossSnapshotHp(world), 100);
+
+    // Пересчёт множителя HP работает и для зомби-босса (шкала 0.8 -> 0.9 -> 0.8 пропорциональна без скачка полоски).
+    const p2zb = placePlayerWithViewRadius(world, 'p2zb', 900, 900);
+    assert.equal(boss.hp, ZOMBIE_BOSS_MAX_HP * 0.9);
+    assert.equal(bossSnapshotHp(world), 100);
+    world.setConnected(p2zb, false);
+    assert.equal(boss.hp, ZOMBIE_BOSS_MAX_HP * 0.8);
     assert.equal(bossSnapshotHp(world), 100);
 });
 

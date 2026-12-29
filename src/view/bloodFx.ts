@@ -2,6 +2,7 @@ import type Phaser from 'phaser';
 
 import { BOSS_ID, isZombieId } from '../../shared/constants.ts';
 import type { GameEvent } from '../../shared/protocol.ts';
+import { mulberry32 } from '../../shared/rng.ts';
 
 import { DEPTHS } from './depths.ts';
 import { hashId } from './fxMath.ts';
@@ -37,6 +38,129 @@ const BLOOD_DRIP_POOL_SIZE = 96;
 const BLOOD_PIERCE_POOL_SIZE = 32;
 const MAX_PIERCE_SPAWNS_PER_CALL = 8;
 const MAX_POOL_GROW = 0.12;
+
+// Кровавый взрыв смерти зомби-босса (explosion kind:'blood'): три независимых кольца на существующих кадрах level1.
+export const BOSS_BLOOD_POOL_COUNT = 18;
+export const BOSS_BLOOD_SPRAY_COUNT = 14;
+export const BOSS_BLOOD_DROPLET_COUNT = 48;
+export const BOSS_BLOOD_SCATTER_RADIUS = 210;
+export const BOSS_BLOOD_POOL_WIDTH_MIN = 120;
+export const BOSS_BLOOD_POOL_WIDTH_MAX = 165;
+export const BOSS_BLOOD_POOL_TTL_MS = 18_000;
+export const BOSS_BLOOD_POOL_FADE_MS = 3_000;
+export const BOSS_BLOOD_POOL_ALPHA = 0.95;
+export const BOSS_BLOOD_SPRAY_WIDTH_MIN = 220;
+export const BOSS_BLOOD_SPRAY_WIDTH_MAX = 360;
+export const BOSS_BLOOD_SPRAY_TTL_MS = 750;
+export const BOSS_BLOOD_SPRAY_ALPHA = 0.96;
+export const BOSS_BLOOD_DROP_WIDTH_MIN = 16;
+export const BOSS_BLOOD_DROP_WIDTH_MAX = 30;
+export const BOSS_BLOOD_DROP_SPEED_MIN = 260;
+export const BOSS_BLOOD_DROP_SPEED_MAX = 980;
+export const BOSS_BLOOD_DROP_DRAG = 5.5;
+export const BOSS_BLOOD_DROP_TTL_MS = 9_000;
+export const BOSS_BLOOD_DROP_FADE_RATIO = 0.3;
+export const BOSS_BLOOD_DROP_MIN_WIDTH_FACTOR = 0.75;
+
+const BOSS_BLOOD_POOL_RING_SIZE = 36;
+const BOSS_BLOOD_SPRAY_RING_SIZE = 32;
+const BOSS_BLOOD_DROP_RING_SIZE = 64;
+const GOLDEN_ANGLE_RAD = Math.PI * (3 - Math.sqrt(5));
+
+export interface BossBloodPoolSpec {
+    dx: number;
+    dy: number;
+    width: number;
+    rotation: number;
+    frame: (typeof BLOOD_POOL_FRAMES)[number];
+}
+
+export interface BossBloodSpraySpec {
+    angle: number;
+    width: number;
+}
+
+export interface BossBloodDropSpec {
+    angle: number;
+    v0: number;
+    width: number;
+    frame: (typeof BLOOD_DROP_FRAMES)[number];
+}
+
+export interface BossBloodBurstSpec {
+    pools: BossBloodPoolSpec[];
+    sprays: BossBloodSpraySpec[];
+    droplets: BossBloodDropSpec[];
+}
+
+interface BossPoolSlot {
+    img: Phaser.GameObjects.Image;
+    bornAtMs: number;
+    active: boolean;
+}
+
+interface BossSpraySlot {
+    img: Phaser.GameObjects.Image;
+    bornAtMs: number;
+    baseWidth: number;
+    active: boolean;
+}
+
+interface BossDropSlot {
+    img: Phaser.GameObjects.Image;
+    bornAtMs: number;
+    baseWidth: number;
+    originX: number;
+    originY: number;
+    dirX: number;
+    dirY: number;
+    v0: number;
+    active: boolean;
+}
+
+// Чистая детерминированная спецификация кровавого взрыва: одинаковые (x, y) дают бит-в-бит одинаковый результат.
+export function computeBossBloodBurst(x: number, y: number): BossBloodBurstSpec {
+    const rng = mulberry32(hashId(`boss-blood:${Math.round(x)}:${Math.round(y)}`));
+    const pools: BossBloodPoolSpec[] = [];
+    const sprays: BossBloodSpraySpec[] = [];
+    const droplets: BossBloodDropSpec[] = [];
+
+    for (let i = 0; i < BOSS_BLOOD_POOL_COUNT; i++) {
+        const a = i * GOLDEN_ANGLE_RAD + (rng() - 0.5) * 0.45;
+        const dist = Math.sqrt(rng()) * BOSS_BLOOD_SCATTER_RADIUS;
+        pools.push({
+            dx: Math.cos(a) * dist,
+            dy: Math.sin(a) * dist,
+            width: BOSS_BLOOD_POOL_WIDTH_MIN + rng() * (BOSS_BLOOD_POOL_WIDTH_MAX - BOSS_BLOOD_POOL_WIDTH_MIN),
+            rotation: rng() * Math.PI * 2,
+            frame: BLOOD_POOL_FRAMES[rng() < 0.5 ? 0 : 1]
+        });
+    }
+
+    for (let i = 0; i < BOSS_BLOOD_SPRAY_COUNT; i++) {
+        sprays.push({
+            angle: (i / BOSS_BLOOD_SPRAY_COUNT) * Math.PI * 2 + (rng() - 0.5) * 0.2,
+            width: BOSS_BLOOD_SPRAY_WIDTH_MIN + rng() * (BOSS_BLOOD_SPRAY_WIDTH_MAX - BOSS_BLOOD_SPRAY_WIDTH_MIN)
+        });
+    }
+
+    for (let i = 0; i < BOSS_BLOOD_DROPLET_COUNT; i++) {
+        droplets.push({
+            angle: rng() * Math.PI * 2,
+            v0: BOSS_BLOOD_DROP_SPEED_MIN + rng() * (BOSS_BLOOD_DROP_SPEED_MAX - BOSS_BLOOD_DROP_SPEED_MIN),
+            width: BOSS_BLOOD_DROP_WIDTH_MIN + rng() * (BOSS_BLOOD_DROP_WIDTH_MAX - BOSS_BLOOD_DROP_WIDTH_MIN),
+            frame: BLOOD_DROP_FRAMES[rng() < 0.5 ? 0 : 1]
+        });
+    }
+
+    return { pools, sprays, droplets };
+}
+
+// Торможение капли с сопротивлением k: r(t) = (v0/k)*(1 - e^(-k*t)) — замкнутая форма от времени жизни без накопления ошибки.
+export function bossBloodDropletTravel(v0: number, ageMs: number, drag = BOSS_BLOOD_DROP_DRAG): number {
+    const tSec = Math.max(0, Number.isFinite(ageMs) ? ageMs : 0) / 1000;
+    return (v0 / drag) * (1 - Math.exp(-drag * tSec));
+}
 
 export interface BloodEntityState {
     id: string;
@@ -93,6 +217,12 @@ export class BloodFxManager {
     private readonly nextDripAtMs = new Map<string, number>();
     private readonly burstRing: FxSlot[] = [];
     private burstCursor = 0;
+    private readonly bossPoolRing: Array<BossPoolSlot | undefined> = [];
+    private bossPoolCursor = 0;
+    private readonly bossSprayRing: Array<BossSpraySlot | undefined> = [];
+    private bossSprayCursor = 0;
+    private readonly bossDropRing: Array<BossDropSlot | undefined> = [];
+    private bossDropCursor = 0;
     private destroyed = false;
 
     constructor(scene: Phaser.Scene) {
@@ -132,6 +262,119 @@ export class BloodFxManager {
                 .setVisible(true)
                 .setActive(true);
             spawned += 1;
+        }
+    }
+
+    // Смерть зомби-босса: лужи вокруг места взрыва, 14 радиальных струй и 48 тормозящих капель. Работает и при low графике.
+    spawnBossBurst(x: number, y: number, nowMs: number): void {
+        if (this.destroyed || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(nowMs)) return;
+        const spec = computeBossBloodBurst(x, y);
+
+        for (const p of spec.pools) {
+            const index = this.bossPoolCursor;
+            this.bossPoolCursor = (this.bossPoolCursor + 1) % BOSS_BLOOD_POOL_RING_SIZE;
+            let slot = this.bossPoolRing[index];
+            if (!slot) {
+                slot = {
+                    img: this.scene.add
+                        .image(0, 0, this.textureKey, BLOOD_POOL_FRAMES[0])
+                        .setOrigin(0.5, 0.5)
+                        .setDepth(DEPTHS.bloodPool)
+                        .setVisible(false)
+                        .setActive(false)
+                        .setName('bossBloodPool'),
+                    bornAtMs: 0,
+                    active: false
+                };
+                this.bossPoolRing[index] = slot;
+            }
+            slot.bornAtMs = nowMs;
+            slot.active = true;
+            slot.img.setTexture(this.textureKey, p.frame);
+            slot.img.setOrigin(0.5, 0.5).setDepth(DEPTHS.bloodPool);
+            setUniformWidth(slot.img, p.width);
+            slot.img
+                .setPosition(x + p.dx, y + p.dy)
+                .setRotation(p.rotation)
+                .setAlpha(BOSS_BLOOD_POOL_ALPHA)
+                .setVisible(true)
+                .setActive(true);
+        }
+
+        for (const s of spec.sprays) {
+            const index = this.bossSprayCursor;
+            this.bossSprayCursor = (this.bossSprayCursor + 1) % BOSS_BLOOD_SPRAY_RING_SIZE;
+            let slot = this.bossSprayRing[index];
+            if (!slot) {
+                slot = {
+                    img: this.scene.add
+                        .image(0, 0, this.textureKey, BLOOD_PIERCE_ZOMBIE_FRAME)
+                        .setOrigin(BLOOD_PIERCE_ORIGIN_X, 0.5)
+                        .setDepth(DEPTHS.bloodPierce)
+                        .setVisible(false)
+                        .setActive(false)
+                        .setName('bossBloodSpray'),
+                    bornAtMs: 0,
+                    baseWidth: BOSS_BLOOD_SPRAY_WIDTH_MIN,
+                    active: false
+                };
+                this.bossSprayRing[index] = slot;
+            }
+            slot.bornAtMs = nowMs;
+            slot.baseWidth = s.width;
+            slot.active = true;
+            slot.img.setTexture(this.textureKey, BLOOD_PIERCE_ZOMBIE_FRAME);
+            slot.img.setOrigin(BLOOD_PIERCE_ORIGIN_X, 0.5).setDepth(DEPTHS.bloodPierce);
+            setUniformWidth(slot.img, s.width);
+            slot.img
+                .setPosition(x, y)
+                .setRotation(s.angle)
+                .setAlpha(BOSS_BLOOD_SPRAY_ALPHA)
+                .setVisible(true)
+                .setActive(true);
+        }
+
+        for (const d of spec.droplets) {
+            const index = this.bossDropCursor;
+            this.bossDropCursor = (this.bossDropCursor + 1) % BOSS_BLOOD_DROP_RING_SIZE;
+            let slot = this.bossDropRing[index];
+            if (!slot) {
+                slot = {
+                    img: this.scene.add
+                        .image(0, 0, this.textureKey, BLOOD_DROP_FRAMES[0])
+                        .setOrigin(0.5, 0.5)
+                        .setDepth(DEPTHS.bloodDrip)
+                        .setVisible(false)
+                        .setActive(false)
+                        .setName('bossBloodDrop'),
+                    bornAtMs: 0,
+                    baseWidth: BOSS_BLOOD_DROP_WIDTH_MIN,
+                    originX: 0,
+                    originY: 0,
+                    dirX: 1,
+                    dirY: 0,
+                    v0: 0,
+                    active: false
+                };
+                this.bossDropRing[index] = slot;
+            }
+            slot.bornAtMs = nowMs;
+            slot.baseWidth = d.width;
+            slot.originX = x;
+            slot.originY = y;
+            slot.dirX = Math.cos(d.angle);
+            slot.dirY = Math.sin(d.angle);
+            slot.v0 = d.v0;
+            slot.active = true;
+            slot.img.setTexture(this.textureKey, d.frame);
+            slot.img.setOrigin(0.5, 0.5).setDepth(DEPTHS.bloodDrip);
+            setUniformWidth(slot.img, d.width);
+            slot.img
+                .setPosition(x, y)
+                .setRotation(d.angle)
+                .setAlpha(BOSS_BLOOD_POOL_ALPHA)
+                .setVisible(true)
+                .setActive(true);
         }
     }
 
@@ -228,6 +471,55 @@ export class BloodFxManager {
             setUniformWidth(slot.img, BLOOD_PIERCE_WIDTH * (1 + MAX_POOL_GROW * p));
             slot.img.setAlpha(BLOOD_PIERCE_ALPHA * fade);
         }
+
+        this.updateBossRings(nowMs);
+    }
+
+    private updateBossRings(nowMs: number): void {
+        for (const slot of this.bossPoolRing) {
+            if (!slot || !slot.active) continue;
+            const age = nowMs - slot.bornAtMs;
+            if (age >= BOSS_BLOOD_POOL_TTL_MS || age < 0) {
+                slot.active = false;
+                slot.img.setVisible(false).setActive(false);
+                continue;
+            }
+            const remaining = BOSS_BLOOD_POOL_TTL_MS - age;
+            slot.img.setAlpha(BOSS_BLOOD_POOL_ALPHA * Math.min(1, remaining / BOSS_BLOOD_POOL_FADE_MS));
+        }
+
+        for (const slot of this.bossSprayRing) {
+            if (!slot || !slot.active) continue;
+            const age = nowMs - slot.bornAtMs;
+            if (age >= BOSS_BLOOD_SPRAY_TTL_MS || age < 0) {
+                slot.active = false;
+                slot.img.setVisible(false).setActive(false);
+                continue;
+            }
+            const p = age / BOSS_BLOOD_SPRAY_TTL_MS;
+            const hold = 0.2;
+            const fade = p <= hold ? 1 : 1 - (p - hold) / (1 - hold);
+            setUniformWidth(slot.img, slot.baseWidth * (1 + MAX_POOL_GROW * p));
+            slot.img.setAlpha(BOSS_BLOOD_SPRAY_ALPHA * fade);
+        }
+
+        for (const slot of this.bossDropRing) {
+            if (!slot || !slot.active) continue;
+            const age = nowMs - slot.bornAtMs;
+            if (age >= BOSS_BLOOD_DROP_TTL_MS || age < 0) {
+                slot.active = false;
+                slot.img.setVisible(false).setActive(false);
+                continue;
+            }
+            const t = age / BOSS_BLOOD_DROP_TTL_MS;
+            const travel = bossBloodDropletTravel(slot.v0, age);
+            setUniformWidth(slot.img, slot.baseWidth * (1 - (1 - BOSS_BLOOD_DROP_MIN_WIDTH_FACTOR) * t));
+            const fadeStart = 1 - BOSS_BLOOD_DROP_FADE_RATIO;
+            const fade = t <= fadeStart ? 1 : 1 - (t - fadeStart) / BOSS_BLOOD_DROP_FADE_RATIO;
+            slot.img
+                .setPosition(slot.originX + slot.dirX * travel, slot.originY + slot.dirY * travel)
+                .setAlpha(BOSS_BLOOD_POOL_ALPHA * fade);
+        }
     }
 
     private spawnDrip(x: number, y: number, id: string, nowMs: number): void {
@@ -280,5 +572,11 @@ export class BloodFxManager {
         this.dropRing.length = 0;
         for (const slot of this.burstRing) if (slot) slot.img.destroy();
         this.burstRing.length = 0;
+        for (const slot of this.bossPoolRing) if (slot) slot.img.destroy();
+        this.bossPoolRing.length = 0;
+        for (const slot of this.bossSprayRing) if (slot) slot.img.destroy();
+        this.bossSprayRing.length = 0;
+        for (const slot of this.bossDropRing) if (slot) slot.img.destroy();
+        this.bossDropRing.length = 0;
     }
 }

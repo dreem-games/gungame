@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Сборка 6 звуков игры из реальных записей владельца (tools/sfx-src/*.wav) в .ogg через ffmpeg libvorbis (44100 Гц, mono, -q:a 6).
+// Сборка 12 звуков игры (6 звуков зомби/попаданий + 6 звуков зомби-босса) из реальных записей владельца (tools/sfx-src/*.wav) в .ogg через ffmpeg libvorbis (44100 Гц, mono, -q:a 6).
+// Ещё 11 базовых .ogg собираются scripts/reencode_assets.sh — суммарно в public/assets/sound/ ровно 23 .ogg.
 // Высокое качество по требованию владельца: 44 100 Гц mono Vorbis -q:a 6, без низкого битрейта и без синтеза PCM.
 // --check читает только готовые файлы (включая sample rate/channels из Vorbis id-заголовка), не пишет и не запускает ffmpeg.
 import { spawnSync } from 'node:child_process';
@@ -17,7 +18,7 @@ const OGG_MAGIC = 'OggS';
 const MAX_DECODED_PEAK_DB = -0.5;
 const MIN_OGG_BYTES = 400;
 const MAX_OGG_BYTES = 40_000;
-const TOTAL_OGG_COUNT = 17;
+const TOTAL_OGG_COUNT = 23;
 
 const GROWL_START_SEC = 0.155;
 const GROWL_SLICE_SEC = 0.32;
@@ -53,6 +54,25 @@ function fadeFilter(fadeInSec, durationSec, fadeOutSec) {
 }
 
 function buildFilter(spec) {
+    if (spec.key === 'boss_step') {
+        // Удар/отталкивание лапы при беге/рывке: плотный удар 0.046–0.152 с, пик −1.9 dB в первые 10–20 мс.
+        return 'atrim=start=0.046:end=0.152,asetpts=PTS-STARTPTS,pan=mono|c0=0.5*c0+0.5*c1,afade=t=in:st=0:d=0.002,afade=t=out:st=0.072:d=0.034,volume=1.8dB,aresample=44100';
+    }
+    if (spec.key === 'boss_dodge') {
+        // Боковой рывок/уклонение: свуп 0.305–0.56 с ускорен ×1.3, лимитер держит пик −1.6 dB, звук слышен с первых 10 мс.
+        return 'atrim=start=0.305:end=0.56,asetpts=PTS-STARTPTS,atempo=1.3,afade=t=in:st=0:d=0.004,afade=t=out:st=0.125:d=0.065,volume=7dB,alimiter=limit=0.88:level=false,aresample=44100';
+    }
+    if (spec.key === 'boss_roar') {
+        // Рёв зомби-босса 0.035–2.96 с: слышен с первых 15 мс (fade-in 6 мс), хвост мягко затухает 305 мс, пик под лимитером.
+        return 'atrim=start=0.035:end=2.96,asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.006,afade=t=out:st=2.62:d=0.305,volume=3.5dB,alimiter=limit=0.88:level=false,aresample=44100';
+    }
+    if (spec.key === 'boss_heart_ok' || spec.key === 'boss_heart_high') {
+        // Бесшовные loop-кроссфейды уже запечены в исходных WAV: afade на кодировании создал бы провал на стыке цикла.
+        return 'volume=1.0,aresample=44100';
+    }
+    if (spec.key === 'boss_heart_fire') {
+        return 'volume=-0.5dB,aresample=44100';
+    }
     if (spec.key === 'zombie_growl') {
         const windupSec = ZOMBIE_WINDUP_MS / 1000;
         const tempo = GROWL_SLICE_SEC / windupSec;
@@ -132,6 +152,46 @@ export const SFX_SPECS = [
         endSec: CONCRETE_END_SEC,
         fadeOutSec: CONCRETE_FADE_OUT_SEC,
         volume: 1.4
+    },
+    {
+        key: 'boss_step',
+        src: 'boss_step.wav',
+        startSec: 0.046,
+        endSec: 0.152,
+        volume: 1.8
+    },
+    {
+        key: 'boss_dodge',
+        src: 'boss_dodge.wav',
+        startSec: 0.305,
+        endSec: 0.56,
+        volume: 7
+    },
+    {
+        key: 'boss_roar',
+        src: 'boss_roar.wav',
+        startSec: 0.035,
+        endSec: 2.96,
+        volume: 3.5,
+        maxBytes: 90_000
+    },
+    {
+        key: 'boss_heart_ok',
+        src: 'boss_heart_ok.wav',
+        volume: 1,
+        maxBytes: 150_000
+    },
+    {
+        key: 'boss_heart_high',
+        src: 'boss_heart_high.wav',
+        volume: 1,
+        maxBytes: 150_000
+    },
+    {
+        key: 'boss_heart_fire',
+        src: 'boss_heart_fire.wav',
+        volume: -0.5,
+        maxBytes: 240_000
     }
 ];
 
@@ -175,7 +235,7 @@ export function checkPackedSfx(rootDir = defaultRootDir) {
             continue;
         }
         const buf = fs.readFileSync(file);
-        if (buf.length < MIN_OGG_BYTES || buf.length > MAX_OGG_BYTES) {
+        if (buf.length < MIN_OGG_BYTES || buf.length > (spec.maxBytes ?? MAX_OGG_BYTES)) {
             errors.push(`${spec.key}.ogg неправдоподобного размера (${buf.length} Б)`);
         }
         if (buf.subarray(0, 4).toString('ascii') !== OGG_MAGIC) {

@@ -1,4 +1,5 @@
 import {
+    BOSS_ID,
     DASH_COOLDOWN_MS,
     DASH_DURATION_MS,
     HORDE_DURATION_MS,
@@ -196,9 +197,14 @@ function toPlayerState(v: Record<string, unknown>): PlayerState {
     };
 }
 
-function parsePlayerState(v: unknown): PlayerState | null {
+export function parsePlayerState(v: unknown): PlayerState | null {
     if (!isRecord(v) || !isPlayerShape(v)) return null;
-    return toPlayerState(v);
+    const base = toPlayerState(v);
+    if (v.bossKind !== undefined) {
+        if (v.bossKind !== 'zombie' || v.id !== BOSS_ID) return null;
+        return { ...base, bossKind: 'zombie' };
+    }
+    return base;
 }
 
 function parseWeaponIdList(raw: unknown): WeaponId[] | null {
@@ -213,7 +219,7 @@ function parseWeaponIdList(raw: unknown): WeaponId[] | null {
     return out;
 }
 
-function parseSelfState(v: unknown): SelfState | null {
+export function parseSelfState(v: unknown): SelfState | null {
     if (!isRecord(v) || !isPlayerShape(v) || !isWeaponId(v.weaponId)) return null;
     let hordeRemainingMs: number | undefined;
     if (v.hordeRemainingMs !== undefined) {
@@ -290,10 +296,11 @@ const OBJECT_TYPES = new Set<string>([
     'oilPuddle',
     'scorch',
     'grenade',
-    'weaponBench'
+    'weaponBench',
+    'fire'
 ]);
 
-function parseObjectState(v: unknown): ObjectState | null {
+export function parseObjectState(v: unknown): ObjectState | null {
     if (
         !isRecord(v) ||
         !isIdString(v.id) ||
@@ -308,7 +315,7 @@ function parseObjectState(v: unknown): ObjectState | null {
         return null;
     }
     if (v.radius !== undefined && (!isFiniteNumber(v.radius) || v.radius <= 0 || v.radius > MAX_RADIUS)) return null;
-    if ((v.type === 'oilPuddle' || v.type === 'scorch') && v.radius === undefined) return null;
+    if ((v.type === 'oilPuddle' || v.type === 'scorch' || v.type === 'fire') && v.radius === undefined) return null;
     if (v.type === 'projectile') {
         if (v.upgraded !== undefined && typeof v.upgraded !== 'boolean') return null;
         if (v.upgraded === true && !isWeaponId(v.weaponId)) return null;
@@ -342,7 +349,7 @@ function parseObjectState(v: unknown): ObjectState | null {
     return base;
 }
 
-function parseGameEvent(v: unknown): GameEvent | null {
+export function parseGameEvent(v: unknown): GameEvent | null {
     if (!isRecord(v) || typeof v.type !== 'string') return null;
     if (v.type === 'playerShot') {
         if (
@@ -396,7 +403,7 @@ function parseGameEvent(v: unknown): GameEvent | null {
     if (v.type === 'explosion') {
         if (
             !isIdString(v.id) ||
-            (v.kind !== 'barrel' && v.kind !== 'oilTank' && v.kind !== 'grenade') ||
+            (v.kind !== 'barrel' && v.kind !== 'oilTank' && v.kind !== 'grenade' && v.kind !== 'blood') ||
             !isCoord(v.x) ||
             !isCoord(v.y) ||
             !isFiniteNumber(v.radius) ||

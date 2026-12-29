@@ -333,6 +333,8 @@ export class EffectsManager {
             const dy = e.y - heroPos.y;
             const far = dx * dx + dy * dy > CULL_SQ;
             if (e.type === 'explosion') {
+                // Взрыв kind:'blood' смерти зомби-босса рисует BloodFxManager.spawnBossBurst, без огненных частиц.
+                if (e.kind === 'blood') continue;
                 // Взрыв робота — без нефтяной жижи бочки: общий арсенал кольца, свечения, искр, осколков и дыма.
                 const visualKind = e.id === BOSS_ID ? 'grenade' : e.kind;
                 if (!far) this.spawnExplosionVisual(e.x, e.y, visualKind, e.radius);

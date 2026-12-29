@@ -118,7 +118,9 @@ export const OBJECT_VIEW: Record<ObjectState['type'], ObjectViewSpec> = {
         depth: DEPTHS.heroAndProjectile
     },
     oilPuddle: { texture: 'level1', frame: 'puddle1', alpha: 1, depth: DEPTHS.oilPuddle },
-    scorch: { texture: 'level1', frame: 'scorch', displaySize: SCORCH_RADIUS * 2, depth: DEPTHS.scorch }
+    scorch: { texture: 'level1', frame: 'scorch', displaySize: SCORCH_RADIUS * 2, depth: DEPTHS.scorch },
+    // Огненные лужи рисует FireFxManager отдельно (анимация языков), здесь только невидимый заполнитель схемы.
+    fire: { texture: 'level1', frame: 'puddle1', alpha: 0, depth: DEPTHS.fireGlow }
 };
 
 // Статический бэкдроп выпекается один раз на две CanvasTexture (разрешение 0.5 под зум камеры 0.5), а в DisplayList
@@ -450,6 +452,8 @@ export class ObjectViewSync {
         const seen = new Set<string>();
         const extraSec = Math.min(Math.max(extrapolationMs, 0), PROJECTILE_EXTRAPOLATION_MAX_MS) / 1000;
         for (const state of states) {
+            // type: 'fire' рисуется FireFxManager и никогда не попадает в views/DisplayList как объект.
+            if (state.type === 'fire') continue;
             seen.add(state.id);
             let view = this.views.get(state.id);
             if (!view) {

@@ -12,6 +12,8 @@ export interface PlayerState {
     hp: number;
     isDead: boolean;
     teleportSeq: number;
+    /** Только у живой записи босса в players: вид зомби-босса; у робота и у self ключ отсутствует. */
+    bossKind?: 'zombie';
 }
 
 export interface SelfDashState {
@@ -49,7 +51,8 @@ export type ObjectType =
     | 'oilPuddle'
     | 'scorch'
     | 'grenade'
-    | 'weaponBench';
+    | 'weaponBench'
+    | 'fire';
 
 export interface BenchUpgradeState {
     weaponId: WeaponId;
@@ -92,7 +95,7 @@ export interface PlayerDamagedEvent {
 export interface ExplosionEvent {
     type: 'explosion';
     id: string;
-    kind: 'barrel' | 'oilTank' | 'grenade';
+    kind: 'barrel' | 'oilTank' | 'grenade' | 'blood';
     x: number;
     y: number;
     radius: number;

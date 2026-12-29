@@ -35,9 +35,9 @@ const rootDir = fileURLToPath(new URL('../../../', import.meta.url));
 const MUSIC_KEY = 'horde_music';
 const ROAR_KEY = 'horde_roar';
 
-test('PreloadScene.preload: грузит ровно 17 стартовых звуков sound/ и НЕ грузит horde_music/horde_roar (музыка не блокирует открытие страницы)', () => {
+test('PreloadScene.preload: грузит ровно 23 стартовых звуков sound/ и НЕ грузит horde_music/horde_roar (музыка не блокирует открытие страницы)', () => {
     const { PreloadScene, AUDIO_KEYS } = preloadModule;
-    assert.equal(AUDIO_KEYS.length, 17, 'AUDIO_KEYS остаётся ровно 17 ключами стартовых звуков');
+    assert.equal(AUDIO_KEYS.length, 23, 'AUDIO_KEYS содержит ровно 23 ключа стартовых звуков');
 
     const audioCalls: { key: string; url: string }[] = [];
     const atlasCalls: string[] = [];
@@ -68,7 +68,7 @@ test('PreloadScene.preload: грузит ровно 17 стартовых зву
     assert.deepEqual(
         audioCalls.map((c) => c.key),
         [...AUDIO_KEYS],
-        'через load.audio проходят ровно 17 ключей AUDIO_KEYS в исходном порядке'
+        'через load.audio проходят ровно 23 ключа AUDIO_KEYS в исходном порядке'
     );
     for (const call of audioCalls) {
         assert.match(
@@ -90,7 +90,12 @@ test('PreloadScene.preload: грузит ровно 17 стартовых зву
         'zombie-arm-l',
         'zombie-head',
         'zombie-corpse-1',
-        'zombie-corpse-2'
+        'zombie-corpse-2',
+        'zombie-boss-torso',
+        'zombie-boss-head',
+        'zombie-boss-arm-u',
+        'zombie-boss-arm-l',
+        'zombie-boss-leg'
     ]);
 });
 

@@ -14,12 +14,14 @@ import {
     BOSS_RADIUS,
     BOSS_RESPAWN_MIN_DIST,
     BOSS_RESPAWN_MS,
+    EXPLOSION_VISUAL_RADIUS,
     HORDE_DURATION_MS,
     HEALTH_MAX,
     RESPAWN_DELAY_MS,
     STEP_MS,
     STEP_SECONDS,
-    WALL_THICKNESS
+    WALL_THICKNESS,
+    ZOMBIE_BOSS_MAX_HP
 } from '../../../shared/constants.ts';
 import { parseServerMessage } from '../../../shared/validators.ts';
 
@@ -435,9 +437,15 @@ test('World босс: смерть от реальной пули — ровно
     }
     assert.ok(respawnMs >= tDeathMs + HORDE_DURATION_MS - 1, 'респавн наступил не раньше конца саундтрека');
     assert.equal(bAfterShort.inWorld, true, 'после окончания саундтрека босс возродился');
-    assert.equal(bAfterShort.hp, expectedEnemyMaxHp(BOSS_MAX_HP, worldB));
+    assert.equal(bAfterShort.kind, 'zombie', 'после орды возродился зомби-босс');
+    assert.equal(bAfterShort.hp, expectedEnemyMaxHp(ZOMBIE_BOSS_MAX_HP, worldB));
     assert.ok(bAfterShort.teleportSeq > seqBefore, 'teleportSeq вырос — клиент сделает snap');
     assert.equal(countBodyInEngine(worldB, bAfterShort.body), 1, 'тело ровно одно в Composite');
+    assert.equal(
+        worldB.buildPlayerStates().find((s) => s.id === BOSS_ID)?.bossKind,
+        'zombie',
+        'PlayerState зомби-босса несёт bossKind: zombie'
+    );
     for (const st of [pNear, pFar]) {
         assert.ok(st.inWorld, `игрок ${st.id} жив при проверке точки респавна`);
         const d = Math.hypot(
@@ -447,11 +455,51 @@ test('World босс: смерть от реальной пули — ровно
         assert.ok(d >= BOSS_RESPAWN_MIN_DIST - 1, `респавн далеко от живого игрока ${st.id}: ${d}`);
     }
 
-    // Вторая смерть даёт НОВЫЙ уникальный scorch id по новому lifeSeq (первое пятно за 181 с истекло по TTL = 60 с — штатно).
+    // Смерть зомби-босса: ровно 1 explosion kind 'blood', без копоти, без орды и без AoE; через BOSS_RESPAWN_MS — робот.
+    const scorchesBeforeZbDeath = worldB.scorches.size;
+    const hEndBeforeZbDeath = worldB.hordeEndMs;
+    const zbDeathPos = { x: bAfterShort.body.position.x, y: bAfterShort.body.position.y };
+    worldB.drainEvents();
+    worldB.damageBoss(ZOMBIE_BOSS_MAX_HP + 10, respawnMs + 10);
+    assert.equal(bAfterShort.inWorld, false, 'зомби-босс убит');
+    assert.equal(bAfterShort.kind, 'robot', 'следующий после зомби-босса — робот');
+    assert.equal(worldB.scorches.size, scorchesBeforeZbDeath, 'смерть зомби-босса не создаёт копоть');
+    assert.equal(worldB.hordeEndMs, hEndBeforeZbDeath, 'смерть зомби-босса не трогает поля орды');
+    assert.equal(worldB.isHordeActive(respawnMs + 10), false);
+    const zbDeathEvents = worldB.drainEvents();
+    assert.deepEqual(zbDeathEvents, [
+        {
+            type: 'explosion',
+            id: BOSS_ID,
+            kind: 'blood',
+            x: Math.round(zbDeathPos.x * 10) / 10,
+            y: Math.round(zbDeathPos.y * 10) / 10,
+            radius: EXPLOSION_VISUAL_RADIUS
+        }
+    ]);
+
+    // Возврат робота после смерти зомби-босса: через BOSS_RESPAWN_MS (12 с), без bossKind.
+    const seqBeforeRobotReturn = bAfterShort.teleportSeq;
+    while (!bAfterShort.inWorld) {
+        keepBothAlive();
+        respawnMs += STEP_MS;
+        worldB.step(STEP_SECONDS, respawnMs);
+    }
+    assert.ok(respawnMs >= tDeathMs + HORDE_DURATION_MS + BOSS_RESPAWN_MS - STEP_MS - 1);
+    assert.equal(bAfterShort.kind, 'robot');
+    assert.equal(bAfterShort.hp, expectedEnemyMaxHp(BOSS_MAX_HP, worldB));
+    assert.ok(bAfterShort.teleportSeq > seqBeforeRobotReturn);
+    assert.equal('bossKind' in (worldB.buildPlayerStates().find((s) => s.id === BOSS_ID) ?? {}), false);
+
+    // Следующая смерть робота снова даёт взрыв kind 'barrel' и НОВЫЙ уникальный scorch id по новому lifeSeq.
     const lifeSeqBeforeSecond = bAfterShort.lifeSeq;
     const posSecondDeath = { x: bAfterShort.body.position.x, y: bAfterShort.body.position.y };
+    worldB.drainEvents();
     worldB.damageBoss(BOSS_MAX_HP + 10, respawnMs + 10);
     assert.ok(bAfterShort.lifeSeq > lifeSeqBeforeSecond, 'lifeSeq вырос');
+    const secondExplosions = worldB.drainEvents().filter((e) => e.type === 'explosion' && e.id === BOSS_ID);
+    assert.equal(secondExplosions.length, 1);
+    assert.equal(secondExplosions[0].type === 'explosion' ? secondExplosions[0].kind : '', 'barrel');
     const secondScorchId = `scorch-boss-${bAfterShort.lifeSeq}`;
     assert.notEqual(secondScorchId, 'scorch-boss-1');
     const secondScorch = worldB.scorches.get(secondScorchId);
