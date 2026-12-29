@@ -1,4 +1,5 @@
 name: Build release artifact
+run-name: build-${{ github.event_name == 'push' && github.ref_name || inputs.ref_type == 'tag' && inputs.ref_name || 'branch' }}-${{ inputs.commit_sha || github.event.workflow_run.head_sha || github.sha }}
 
 'on':
     workflow_run:
@@ -36,14 +37,14 @@ permissions:
     checks: read
 
 concurrency:
-    group: gungame-build-${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+    group: gungame-build-${{ github.event_name == 'push' && github.ref_name || inputs.ref_type == 'tag' && inputs.ref_name || 'branch' }}-${{ inputs.commit_sha || github.event.workflow_run.head_sha || github.sha }}
     cancel-in-progress: false
 
 jobs:
     build:
         name: Build x86_64-linux artifact
         runs-on: ubuntu-latest
-        timeout-minutes: 30
+        timeout-minutes: 55
         if: ${{ github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push') }}
         steps:
             - name: Resolve release metadata
@@ -100,7 +101,9 @@ jobs:
                       source_branch="$REF_NAME"
                   fi
                   git merge-base --is-ancestor "$COMMIT_SHA" "refs/remotes/origin/$source_branch"
-                  node scripts/verify_release_manifest.mjs --check-ci "$COMMIT_SHA"
+                  # Use the current gate even when rebuilding an older branch.
+                  git show refs/remotes/origin/web:scripts/verify_release_manifest.mjs > "$RUNNER_TEMP/verify_release_manifest.mjs"
+                  node "$RUNNER_TEMP/verify_release_manifest.mjs" --check-ci "$COMMIT_SHA" --wait
                   if [[ "$REF_TYPE" == "tag" ]]; then
                       [[ "$REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
                       git fetch --no-tags origin "refs/tags/$REF_NAME:refs/tags/$REF_NAME"
