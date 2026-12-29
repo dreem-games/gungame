@@ -11,6 +11,7 @@ import {
     DEFAULT_VIEW_RADIUS,
     OIL_TANK_RADIUS,
     PLAYER_RADIUS,
+    SPAWN_UNSEEN_MARGIN_PX,
     THIN_WALL_SEGMENTS,
     THIN_WALL_SEGMENT_SIZE,
     WALL_THICKNESS,
@@ -412,10 +413,17 @@ export function chooseSpawn(
     enemies: readonly Point2D[],
     obstacles: readonly ColliderShape[],
     worldSize: number = WORLD_SIZE,
-    rng?: () => number
+    rng?: () => number,
+    viewers: readonly ZombieSpawnPlayer[] = []
 ): Point2D {
     const free = spawns.filter((s) => isSpawnAreaFree(s.x, s.y, PLAYER_RADIUS + 6, obstacles, worldSize));
-    const candidates = free.length > 0 ? free : [...spawns];
+    const base = free.length > 0 ? free : [...spawns];
+    // Герой старается появиться вне чужих экранов; если все доступные точки кто-то видит — правило игнорируется.
+    const unseen =
+        viewers.length > 0
+            ? base.filter((s) => isSpawnUnseenByPlayers(viewers, s.x, s.y, PLAYER_RADIUS, worldSize))
+            : [];
+    const candidates = unseen.length > 0 ? unseen : base;
     let best: Point2D | null = null;
     let bestScore = -Infinity;
     for (const candidate of candidates) {
@@ -437,14 +445,16 @@ export function chooseSpawn(
     return best ? { x: best.x, y: best.y } : { x: worldSize / 2, y: worldSize / 2 };
 }
 
-// Точка появления босса: свободная от укрытий и срезов и максимально далёкая от живых игроков.
+// Точка появления босса: свободная от укрытий и срезов, внутри ярусов дистанции предпочитает невидимую точку (viewers);
+// если невидимых в ярусе нет — ярус берётся как прежде (правило для противников best-effort, босс не задерживается).
 export function chooseBossSpawn(
     spawns: readonly Point2D[],
     players: readonly Point2D[],
     obstacles: readonly ColliderShape[],
     worldSize: number = WORLD_SIZE,
     rng?: () => number,
-    minPlayerDist: number = BOSS_RESPAWN_MIN_DIST
+    minPlayerDist: number = BOSS_RESPAWN_MIN_DIST,
+    viewers: readonly ZombieSpawnPlayer[] = []
 ): Point2D {
     const clearRadius = BOSS_RADIUS + BOSS_SPAWN_CLEARANCE;
     const candidates: Point2D[] = [...spawns];
@@ -470,9 +480,14 @@ export function chooseBossSpawn(
         free.push({ p, minDist });
     }
 
-    const farPool = free.filter((c) => c.minDist >= minPlayerDist);
-    const nonOverlapPool = free.filter((c) => c.minDist >= BOSS_RADIUS * 2);
-    const pool = farPool.length > 0 ? farPool : nonOverlapPool.length > 0 ? nonOverlapPool : free;
+    const unseenIn = (list: { p: Point2D; minDist: number }[]) => {
+        if (viewers.length === 0) return list;
+        const unseen = list.filter((c) => isSpawnUnseenByPlayers(viewers, c.p.x, c.p.y, BOSS_RADIUS, worldSize));
+        return unseen.length > 0 ? unseen : list;
+    };
+    const farPool = unseenIn(free.filter((c) => c.minDist >= minPlayerDist));
+    const nonOverlapPool = unseenIn(free.filter((c) => c.minDist >= BOSS_RADIUS * 2));
+    const pool = farPool.length > 0 ? farPool : nonOverlapPool.length > 0 ? nonOverlapPool : unseenIn(free);
     if (pool.length === 0) return { x: worldSize / 2, y: worldSize / 2 };
 
     let best = pool[0];
@@ -884,6 +899,37 @@ export function isOutsidePlayerScreen(
     );
 }
 
+// Единое правило «никто не видит» (без тумана войны видимость = попадание в клампнутый worldView экрана):
+// точка с запасом clearanceRadius + SPAWN_UNSEEN_MARGIN_PX вне реального worldView каждого зрителя (при известных
+// viewHalfWidth/viewHalfHeight), а если клиент половины окна не прислал — вне круга viewRadius + тот же запас.
+export function isSpawnUnseenByPlayers(
+    players: readonly ZombieSpawnPlayer[],
+    x: number,
+    y: number,
+    clearanceRadius = 0,
+    worldSize: number = WORLD_SIZE
+): boolean {
+    const margin = clearanceRadius + SPAWN_UNSEEN_MARGIN_PX;
+    for (const p of players) {
+        const hw = p.viewHalfWidth;
+        const hh = p.viewHalfHeight;
+        if (
+            typeof hw === 'number' &&
+            Number.isFinite(hw) &&
+            hw > 0 &&
+            typeof hh === 'number' &&
+            Number.isFinite(hh) &&
+            hh > 0
+        ) {
+            if (!isOutsidePlayerScreen(p, x, y, margin, worldSize)) return false;
+        } else {
+            const vr = p.viewRadius ?? DEFAULT_VIEW_RADIUS;
+            if (Math.hypot(x - p.x, y - p.y) <= vr + margin) return false;
+        }
+    }
+    return true;
+}
+
 function edgeClearAt(players: readonly ZombieSpawnPlayer[], x: number, y: number): number {
     let ec = Number.POSITIVE_INFINITY;
     for (const p of players) {
@@ -900,7 +946,8 @@ function edgeClearAt(players: readonly ZombieSpawnPlayer[], x: number, y: number
 // 1) Ярус 1 — вне круга max(viewRadius, MIN_DIST)+1 для каждого игрока (пока глобальный пул яруса 1 непуст — только он, 0..n).
 // 2) Ярус 2 — вне всех экранов игроков (worldView прямоугольники через viewHalfWidth/viewHalfHeight либо консервативный круг)
 //    с запасом HORDE_VIEW_RECT_MARGIN_PX: 2a ещё и d >= MIN_DIST, 2b просто вне экранов (недобор 0..n, на экран не ставим).
-// 3) Ярус 3 — максимизация точного minPlayerDist без наложений, только когда пул вне всех экранов пуст (экраны накрыли карту).
+// 3) Ярус 3 — только при пустом пуле яруса 2: сначала кандидаты вне реального worldView (margin 0) по minPlayerDist,
+//    затем остаток из общего пула по minPlayerDist, без наложений.
 // rng: ровно 2*ZOMBIE_SPAWN_RANDOM_CANDIDATES + 2 вызова при любом count (до раннего выхода).
 export function chooseHordeClusterPoints(
     count: number,
@@ -1071,9 +1118,18 @@ export function chooseHordeClusterPoints(
         return result;
     }
 
-    // ── Ярус 3: и прямоугольники worldView физически покрывают карту (пул вне всех экранов пуст) ──
+    // ── Ярус 3: и прямоугольники worldView с margin 320 покрывают карту — сначала вне РЕАЛЬНОГО worldView (margin 0)
+    // в порядке minPlayerDist, и лишь когда реально вне-экранных позиций не хватает — добор из общего minPlayerDist пула.
     const fallbackPool = all.toSorted((a, b) => b.minPlayerDist - a.minPlayerDist);
-    for (const c of fallbackPool) {
+    const outsideRealView = (x: number, y: number): boolean => {
+        for (const p of players) if (!isOutsidePlayerScreen(p, x, y, 0, worldSize)) return false;
+        return true;
+    };
+    const orderedTier3 = [
+        ...fallbackPool.filter((c) => outsideRealView(c.x, c.y)),
+        ...fallbackPool.filter((c) => !outsideRealView(c.x, c.y))
+    ];
+    for (const c of orderedTier3) {
         if (result.length >= n) break;
         if (!fitsBodies(c.x, c.y)) continue;
         accept(c.x, c.y);

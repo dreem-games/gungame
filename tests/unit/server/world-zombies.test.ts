@@ -4,8 +4,9 @@ import { test } from 'node:test';
 import Matter from 'matter-js';
 
 import { RecipientDelta } from '../../../server/delta.ts';
-import { zombieCountFromEnv } from '../../../server/GameServer.ts';
+import { zombieAutoScaleFromEnv, zombieCountFromEnv } from '../../../server/GameServer.ts';
 import { World } from '../../../server/World.ts';
+import type { ServerPlayer } from '../../../server/World.ts';
 import {
     BOSS_BULLET_DAMAGE,
     BOSS_ID,
@@ -622,7 +623,7 @@ test('World зомби: порядок players — сначала живые, в
     assert.ok(msg !== null && msg.type === 'snapshot', 'снимок проходит валидатор');
     assert.ok(msg.players.length <= MAX_PLAYERS_PER_SNAPSHOT);
 
-    // Живых в сумме 99 чужих людей + босс + 12 живых зомби = 112 < бюджета 134 — ВСЕ живые обязаны попасть, трупы берут только остаток.
+    // Живых в сумме 99 чужих людей + босс + 12 живых зомби = 112 < бюджета MAX_PLAYERS_PER_SNAPSHOT — ВСЕ живые обязаны попасть, трупы берут только остаток.
     const gotIds = new Set(msg.players.map((p) => p.id));
     for (const st of states) {
         if (!st.isDead && st.id !== selfP.id) {
@@ -632,10 +633,10 @@ test('World зомби: порядок players — сначала живые, в
     assert.equal(
         msg.players.filter((p) => p.isDead).length,
         20,
-        'без переполнения (132 < 134) все живые и все 20 трупов переданы'
+        `без переполнения (${112 + 20} < ${MAX_PLAYERS_PER_SNAPSHOT}) все живые и все 20 трупов переданы`
     );
 
-    // Отдельный получатель с переполненным входом (164 записи > 134): живые идут первыми по порядку buildPlayerStates.
+    // Отдельный получатель с переполненным входом (112 живых + 50 трупов = 162 записи > бюджета): живые идут первыми по порядку buildPlayerStates.
     const livingNonSelf = states.filter((s) => !s.isDead && s.id !== selfP.id);
     assert.equal(livingNonSelf.length, 112);
     const extraCorpses = Array.from({ length: 50 }, (_, i) => {
@@ -653,7 +654,11 @@ test('World зомби: порядок players — сначала живые, в
     const msgOver = parseServerMessage(JSON.parse(bOver.json));
     assert.ok(msgOver !== null && msgOver.type === 'snapshot');
     const overIds = new Set(msgOver.players.map((p) => p.id));
-    assert.equal(msgOver.players.length, MAX_PLAYERS_PER_SNAPSHOT, 'бюджет players ровно 134 при переполнении входа');
+    assert.equal(
+        msgOver.players.length,
+        MAX_PLAYERS_PER_SNAPSHOT,
+        'бюджет players равен MAX_PLAYERS_PER_SNAPSHOT при переполнении входа'
+    );
     for (const st of livingNonSelf) {
         assert.ok(
             overIds.has(st.id),
@@ -817,6 +822,95 @@ test('zombieCount и zombieCountFromEnv ограничивают размер п
     assert.equal(new World({ zombieCount: Number.POSITIVE_INFINITY }).zombies.length, 0);
     assert.equal(new World({ zombieCount: Number.NaN }).zombies.length, 0);
     assert.equal(new World({ zombieCount: 100 }).zombies.length, ZOMBIE_MAX_GROUP_SIZE);
+});
+
+function killAllAndMeasureNextWave(
+    world: World,
+    expectedPlayerCount: number,
+    expectedSize: number,
+    expectedDelayMs: number
+): void {
+    const killNow = world.lastNowMs;
+    for (const z of world.zombies) {
+        if (z.inWorld) world.damageZombie(z, 999_999, killNow);
+    }
+    assert.equal(world.zombies.filter((z) => z.inWorld).length, 0, 'все зомби убиты на старте отсчёта');
+    for (let tick = 1; tick < 60 * 20; tick++) {
+        world.step(STEP_SECONDS, killNow + tick * STEP_MS);
+        const alive = world.zombies.filter((z) => z.inWorld);
+        if (alive.length > 0) {
+            const dtMs = world.lastNowMs - killNow;
+            assert.equal(
+                alive.length,
+                expectedSize,
+                `при ${expectedPlayerCount} игроках пачка = ${expectedSize} (фактически ${alive.length})`
+            );
+            assert.ok(
+                dtMs >= expectedDelayMs - 1e-6 && dtMs <= expectedDelayMs + STEP_MS + 1e-6,
+                `пауза волны ≈ ${expectedDelayMs} мс (фактически ${dtMs.toFixed(1)})`
+            );
+            return;
+        }
+    }
+    assert.fail(`волна размером ${expectedSize} не заспавнилась за 20 с`);
+}
+
+test('World autoScaleZombies: пачки 3/6/9/12 и паузы 8/7/6/5 с по числу игроков; без autoScale явная пачка не меняется', () => {
+    assert.equal(zombieAutoScaleFromEnv({}), true);
+    assert.equal(zombieAutoScaleFromEnv({ GUNGAME_ZOMBIES: '  ' }), true);
+    assert.equal(zombieAutoScaleFromEnv({ GUNGAME_ZOMBIES: 'abc' }), true);
+    assert.equal(zombieAutoScaleFromEnv({ GUNGAME_ZOMBIES: '0' }), false);
+    assert.equal(zombieAutoScaleFromEnv({ GUNGAME_ZOMBIES: '5' }), false);
+
+    const world = new World({ seed: 11, mapSeed: 42, bossCount: 0, zombieCount: 3, autoScaleZombies: true });
+    clearObjects(world);
+    const spots = [
+        { x: 3072, y: 3072 },
+        { x: 3112, y: 3072 },
+        { x: 3072, y: 3112 },
+        { x: 3112, y: 3112 }
+    ];
+    const players: ServerPlayer[] = [];
+    players.push(placePlayer(world, 'p1', spots[0].x, spots[0].y));
+    world.step(STEP_SECONDS, STEP_MS); // первая волна соло — 3 зомби
+    assert.equal(world.zombies.filter((z) => z.inWorld).length, 3);
+
+    const cases: Array<[number, number, number]> = [
+        [1, 3, ZOMBIE_WAVE_DELAY_MS],
+        [2, 6, 7000],
+        [3, 9, 6000],
+        [4, 12, 5000]
+    ];
+    for (const [targetPlayers, size, delay] of cases) {
+        while (players.length < targetPlayers) {
+            const p = spots[players.length];
+            players.push(placePlayer(world, `p${players.length + 1}`, p.x, p.y));
+        }
+        killAllAndMeasureNextWave(world, targetPlayers, size, delay);
+    }
+
+    // Снижение числа игроков с 4 до 3: следующая волна снова 9 и 6 с, а лишние слоты вычищаются после TTL трупа вне орды.
+    world.setConnected(players[3], false);
+    killAllAndMeasureNextWave(world, 3, 9, 6000);
+    for (const z of world.zombies) {
+        if (z.inWorld) world.damageZombie(z, 999_999, world.lastNowMs);
+    }
+    for (const p of players) world.setConnected(p, false);
+    const cleanupStart = world.lastNowMs;
+    for (let k = 1; k <= 60 * 35; k++) world.step(STEP_SECONDS, cleanupStart + k * STEP_MS);
+    assert.equal(
+        world.zombies.length,
+        3,
+        'дополнительные слоты (slot >= baseZombieCount) после смерти и TTL трупа вне орды удалены, базовые 3 остаются'
+    );
+
+    // Программный API по умолчанию без autoScaleZombies сохраняет явный zombieCount = 3 и паузу 8 с даже при 4 игроках.
+    const fixedWorld = new World({ seed: 11, mapSeed: 42, bossCount: 0, zombieCount: 3 });
+    clearObjects(fixedWorld);
+    for (let i = 0; i < 4; i++) placePlayer(fixedWorld, `f${i + 1}`, spots[i].x, spots[i].y);
+    fixedWorld.step(STEP_SECONDS, STEP_MS);
+    assert.equal(fixedWorld.zombies.filter((z) => z.inWorld).length, 3);
+    killAllAndMeasureNextWave(fixedWorld, 4, 3, ZOMBIE_WAVE_DELAY_MS);
 });
 
 function makeZombieHearingScenario() {

@@ -1,6 +1,8 @@
 import Matter from 'matter-js';
 
 import {
+    normalWaveDelayMsForPlayers,
+    normalWaveSizeForPlayers,
     HORDE_DURATION_MS,
     HORDE_MAX_ALIVE,
     HORDE_SPAWN_BATCH_SIZE,
@@ -26,6 +28,7 @@ import {
     BOSS_MAX_HP,
     BOSS_RADIUS,
     BOSS_RESPAWN_MS,
+    BOSS_RESPAWN_MIN_DIST,
     BULLET_RADIUS,
     BULLET_TTL_SEC,
     BUNKER_SIZE,
@@ -154,6 +157,7 @@ import {
     chooseZombieSpawns,
     defaultRespawnMs,
     generateMap,
+    isSpawnUnseenByPlayers,
     type PhysicalObjectType,
     type SpawnTemplate,
     type ZombieSpawnPlayer
@@ -341,6 +345,7 @@ export interface WorldOptions {
     worldSize?: number;
     bossCount?: 0 | 1;
     zombieCount?: number;
+    autoScaleZombies?: boolean;
     zombieCorpseMs?: number;
 }
 
@@ -377,6 +382,7 @@ export class World {
     private zombiesRespawnAtMs = 0;
     private zombiesEverSpawned = false;
     private readonly baseZombieCount: number;
+    private readonly autoScaleZombies: boolean;
     private nextZombieSlot = 0;
     hordeStartMs = 0;
     hordeSpawnEndMs = 0;
@@ -404,6 +410,7 @@ export class World {
             ? Math.max(0, Math.min(ZOMBIE_MAX_GROUP_SIZE, Math.floor(requestedZombies)))
             : 0;
         this.baseZombieCount = zombieCount;
+        this.autoScaleZombies = options.autoScaleZombies === true;
         this.nextZombieSlot = zombieCount;
         for (let slot = 0; slot < zombieCount; slot++) this.zombies.push(this.createZombieRecord(slot));
     }
@@ -641,7 +648,32 @@ export class World {
         for (const z of this.zombies) {
             if (z.inWorld) enemyPositions.push({ x: z.body.position.x, y: z.body.position.y });
         }
-        return chooseSpawn(this.spawnSpots(), enemyPositions, this.physicalColliderShapes(), this.worldSize, this.rng);
+        return chooseSpawn(
+            this.spawnSpots(),
+            enemyPositions,
+            this.physicalColliderShapes(),
+            this.worldSize,
+            this.rng,
+            this.collectSpawnViewers(self ?? undefined)
+        );
+    }
+
+    // Подключённые клиенты, чьи экраны могут видеть точку появления (офлайн не смотрят). Для персонажей — только живые inWorld,
+    // для объектов мира (includeDead=true) и мёртвые: их камера ещё ~2 с до респавна стоит над местом гибели.
+    private collectSpawnViewers(exclude?: ServerPlayer, includeDead = false): ZombieSpawnPlayer[] {
+        const viewers: ZombieSpawnPlayer[] = [];
+        for (const p of this.players.values()) {
+            if (p === exclude || !p.connected) continue;
+            if (!includeDead && (p.isDead || !p.inWorld)) continue;
+            viewers.push({
+                x: p.body.position.x,
+                y: p.body.position.y,
+                viewRadius: p.viewRadius,
+                viewHalfWidth: p.viewHalfWidth,
+                viewHalfHeight: p.viewHalfHeight
+            });
+        }
+        return viewers;
     }
 
     spawnSpots(): readonly Point2D[] {
@@ -925,7 +957,15 @@ export class World {
         if (!boss || boss.inWorld) return;
         const obstacles = this.physicalColliderShapes();
         const players = this.collectBossTargets().map((t) => ({ x: t.x, y: t.y }));
-        const point = chooseBossSpawn(this.spawnSpots(), players, obstacles, this.worldSize, this.rng);
+        const point = chooseBossSpawn(
+            this.spawnSpots(),
+            players,
+            obstacles,
+            this.worldSize,
+            this.rng,
+            BOSS_RESPAWN_MIN_DIST,
+            this.collectSpawnViewers()
+        );
         const safe = resolveCircle(point.x, point.y, BOSS_RADIUS, [], this.worldSize);
         Matter.Body.setPosition(boss.body, { x: safe.x, y: safe.y });
         Matter.Body.setVelocity(boss.body, { x: 0, y: 0 });
@@ -1102,11 +1142,24 @@ export class World {
     }
 
     // Косметический impact пуль не вытесняет важные события: ограничен за тик и не пишется в резерв слотов под урон/выстрелы.
-    private pushImpactEvent(id: string, x: number, y: number, surface: ImpactSurface): void {
+    // pierceAngle задаётся только при пробитии тела насквозь винтовкой+; без него JSON события бит-в-бит прежний.
+    private pushImpactEvent(id: string, x: number, y: number, surface: ImpactSurface, pierceAngle?: number): void {
         if (this.impactEventsThisTick >= IMPACT_EVENTS_MAX_PER_TICK) return;
         if (this.events.length >= MAX_EVENTS_PER_SNAPSHOT - IMPACT_EVENT_IMPORTANT_RESERVE) return;
         this.impactEventsThisTick += 1;
-        this.events.push({ type: 'impact', id, x: r1(x), y: r1(y), surface });
+        if (pierceAngle !== undefined) {
+            this.events.push({
+                type: 'impact',
+                id,
+                x: r1(x),
+                y: r1(y),
+                surface,
+                pierce: true,
+                angle: Math.round(pierceAngle * 1000) / 1000
+            });
+        } else {
+            this.events.push({ type: 'impact', id, x: r1(x), y: r1(y), surface });
+        }
     }
 
     damageZombie(zombie: ServerZombie, damage: number, nowMs: number = this.lastNowMs): void {
@@ -1127,7 +1180,7 @@ export class World {
         Matter.Body.setVelocity(zombie.body, { x: 0, y: 0 });
         Matter.Composite.remove(this.engine.world, zombie.body);
         if (this.zombies.every((z) => !z.inWorld)) {
-            this.zombiesRespawnAtMs = nowMs + ZOMBIE_WAVE_DELAY_MS;
+            this.zombiesRespawnAtMs = nowMs + this.normalWaveDelayMs();
         }
     }
 
@@ -1197,14 +1250,29 @@ export class World {
         z.ai = createZombieAiState(nowMs, z.slot * ZOMBIE_AI_STAGGER_MS);
     }
 
+    private normalWaveDelayMs(): number {
+        return this.autoScaleZombies ? normalWaveDelayMsForPlayers(this.connectedHumanCount()) : ZOMBIE_WAVE_DELAY_MS;
+    }
+
     private spawnZombieGroup(nowMs: number): void {
-        const baseSlots = this.zombies.filter((z) => z.slot < this.baseZombieCount);
-        if (baseSlots.length === 0) return;
+        const waveSize = this.autoScaleZombies
+            ? normalWaveSizeForPlayers(this.connectedHumanCount(), this.baseZombieCount)
+            : this.baseZombieCount;
+        if (waveSize === 0) return;
+        const ordered = this.zombies.toSorted((a, b) => a.slot - b.slot);
+        const slots: ServerZombie[] = ordered.slice(0, waveSize);
+        const maxPool = Math.max(this.baseZombieCount, waveSize);
+        for (let k = slots.length; k < waveSize && this.zombies.length < maxPool; k++) {
+            const rec = this.createZombieRecord(this.nextZombieSlot++);
+            this.zombies.push(rec);
+            slots.push(rec);
+        }
+        if (slots.length === 0) return;
         const obstacles = this.zombieSpawnObstacles();
         const players = this.collectZombieSpawnPlayers();
-        const spots = chooseZombieSpawns(baseSlots.length, players, obstacles, this.rng, this.worldSize);
-        for (let i = 0; i < baseSlots.length; i++) {
-            const z = baseSlots[i];
+        const spots = chooseZombieSpawns(slots.length, players, obstacles, this.rng, this.worldSize);
+        for (let i = 0; i < slots.length; i++) {
+            const z = slots[i];
             const spot = spots[i];
             // Точка уже проверена и неподвижна под resolveCircle в chooseZombieSpawns — ставим тело прямо в неё.
             this.placeZombieBody(z, { x: spot.x, y: spot.y }, players, nowMs);
@@ -1216,7 +1284,7 @@ export class World {
 
     // Выброс орды: кольца зомби внутри радиуса HORDE_SPAWN_CLUSTER_RADIUS с поворотом от rng. Позиции целиком
     // готовит и проверяет chooseHordeClusterPoints (ярус 1 вне круга max(viewRadius, MIN_DIST)+1; ярус 2 вне всех
-    // прямоугольников worldView через viewHalfWidth/viewHalfHeight; ярус 3 minPlayerDist — только если и экраны накрыли карту).
+    // прямоугольников worldView через viewHalfWidth/viewHalfHeight; ярус 3 — сначала вне реального worldView, затем по minPlayerDist).
     // Сколько валидных точек нашлось — столько тел и ставим (меньше batch лучше, чем на экране игрока). Таймер
     // следующей попытки в stepZombies сдвигается на HORDE_SPAWN_INTERVAL_MS в любом случае — штурма тиков нет.
     private spawnHordeCluster(nowMs: number, players: readonly ZombieSpawnPlayer[]): boolean {
@@ -1244,7 +1312,7 @@ export class World {
             );
         const targetCount = Math.min(points.length, batch);
         const slots: ServerZombie[] = reusable.slice(0, targetCount);
-        const maxSlots = Math.max(this.baseZombieCount, HORDE_MAX_ALIVE);
+        const maxSlots = Math.max(this.baseZombieCount, maxAlive);
         for (let k = slots.length; k < targetCount && this.zombies.length < maxSlots; k++) {
             const rec = this.createZombieRecord(this.nextZombieSlot++);
             this.zombies.push(rec);
@@ -1275,7 +1343,7 @@ export class World {
                     z.speedMult = 1;
                 }
             }
-            this.zombiesRespawnAtMs = nowMs + ZOMBIE_WAVE_DELAY_MS;
+            this.zombiesRespawnAtMs = nowMs + this.normalWaveDelayMs();
             this.zombiesEverSpawned = true;
         }
 
@@ -1291,7 +1359,7 @@ export class World {
 
         // Дополнительные слоты (индекс >= базового размера пачки) вычищаются из массива только после окончания орды,
         // смерти слота и истечения срока его трупа — до этого труп корректно живёт в снимках и уходит через removedPlayers.
-        if (this.hordeEndMs > 0 && nowMs >= this.hordeEndMs) {
+        if (!hordeInWindow) {
             for (let i = this.zombies.length - 1; i >= 0; i--) {
                 const z = this.zombies[i];
                 if (z.slot >= this.baseZombieCount && !z.inWorld && z.corpseUntilMs <= nowMs) {
@@ -1937,12 +2005,12 @@ export class World {
             let vx = obj.body.velocity.x;
             let vy = obj.body.velocity.y;
             if (obj.type === 'box') {
+                const boxShape = makeBoxShape(obj.id, px, py, BOX_SIZE / 2, BOX_SIZE / 2, obj.body.angle);
                 for (let pass = 0; pass < 4; pass++) {
                     for (const wall of this.staticBorderShapes) {
-                        const push = pushBoxOutOfWall(
-                            makeBoxShape(obj.id, px, py, BOX_SIZE / 2, BOX_SIZE / 2, obj.body.angle),
-                            wall
-                        );
+                        boxShape.x = px;
+                        boxShape.y = py;
+                        const push = pushBoxOutOfWall(boxShape, wall);
                         if (!push) continue;
                         const len = Math.hypot(push.x, push.y);
                         if (len <= 0) continue;
@@ -1998,6 +2066,7 @@ export class World {
             }
         }
 
+        const viewers = this.collectSpawnViewers(undefined, true);
         for (const [templateId, entry] of Array.from(this.respawning.entries())) {
             if (nowMs + EPS_MS < entry.respawnAtMs) continue;
             const tooCloseToPlayer =
@@ -2005,7 +2074,22 @@ export class World {
                 playerShapes.some(
                     (p) => Math.hypot(p.x - entry.template.x, p.y - entry.template.y) < BARREL_RESPAWN_MIN_PLAYER_DIST
                 );
-            const occupied = tooCloseToPlayer || this.spotOccupied(entry.template, allShapes);
+            // Разрушаемые объекты (бочки, баки, стены и будущие с respawnMs > 0) обязаны дождаться невидимости:
+            // ни один подключённый зритель (включая мёртвых у экрана трупа) не видит центр и габарит объекта с запасом.
+            const preview = colliderFromRecord(entry.template);
+            const footprintR = preview
+                ? preview.kind === 'circle'
+                    ? preview.r
+                    : Math.hypot(preview.halfW, preview.halfH)
+                : 0;
+            const unseen = isSpawnUnseenByPlayers(
+                viewers,
+                entry.template.x,
+                entry.template.y,
+                footprintR,
+                this.worldSize
+            );
+            const occupied = tooCloseToPlayer || !unseen || this.spotOccupied(entry.template, allShapes);
             if (!occupied) {
                 this.respawning.delete(templateId);
                 if (!this.worldObjects.has(entry.template.id)) {
@@ -2022,7 +2106,9 @@ export class World {
         if (!preview) return false;
         for (const shape of shapes) {
             if (shape.id.startsWith('border')) continue;
-            if (collidersOverlap(preview, shape, 2)) return true;
+            // gap = 0 (без зазора): соседние сегменты thinWall стоят вплотную с шагом 32 px — касание не препятствие,
+            // иначе отложенный невидимостью сегмент навсегда блокировался бы уже вставшим соседом.
+            if (collidersOverlap(preview, shape, 0)) return true;
         }
         return false;
     }
@@ -2210,8 +2296,10 @@ export class World {
                         if (target.isDead || !target.connected || target.id === bullet.ownerId) continue;
                         if (bullet.hitIds.has(target.id)) continue;
                         this.damagePlayer(target, bullet.damage, nowMs);
-                        this.pushImpactEvent(target.id, hitX, hitY, 'flesh');
-                        if ((bullet.pierceBodiesLeft ?? 0) > 0) {
+                        const pierceAngle =
+                            (bullet.pierceBodiesLeft ?? 0) > 0 ? Math.atan2(bullet.dirY, bullet.dirX) : undefined;
+                        this.pushImpactEvent(target.id, hitX, hitY, 'flesh', pierceAngle);
+                        if (pierceAngle !== undefined) {
                             bullet.hitIds.add(target.id);
                             bullet.pierceBodiesLeft = (bullet.pierceBodiesLeft ?? 0) - 1;
                             continue; // пробитие одного героя/зомби: пуля летит дальше вдоль того же отрезка
@@ -2242,8 +2330,10 @@ export class World {
                     if (hit.kind === 'zombie' && hit.zombie) {
                         if (!hit.zombie.inWorld || hit.zombie.hp <= 0 || bullet.hitIds.has(hit.zombie.id)) continue;
                         this.damageZombie(hit.zombie, bullet.damage, nowMs);
-                        this.pushImpactEvent(hit.zombie.id, hitX, hitY, 'flesh');
-                        if ((bullet.pierceBodiesLeft ?? 0) > 0) {
+                        const zPierceAngle =
+                            (bullet.pierceBodiesLeft ?? 0) > 0 ? Math.atan2(bullet.dirY, bullet.dirX) : undefined;
+                        this.pushImpactEvent(hit.zombie.id, hitX, hitY, 'flesh', zPierceAngle);
+                        if (zPierceAngle !== undefined) {
                             bullet.hitIds.add(hit.zombie.id);
                             bullet.pierceBodiesLeft = (bullet.pierceBodiesLeft ?? 0) - 1;
                             continue;
@@ -2289,28 +2379,38 @@ export class World {
         prevPositions: Map<number, { x: number; y: number }>
     ): HitCandidate[] {
         const hits: HitCandidate[] = [];
+        const segMinX = bullet.x < nx ? bullet.x : nx;
+        const segMaxX = bullet.x > nx ? bullet.x : nx;
+        const segMinY = bullet.y < ny ? bullet.y : ny;
+        const segMaxY = bullet.y > ny ? bullet.y : ny;
 
         for (const wall of this.staticBorderShapes) {
             const t = segmentShapeT(wall, bullet.x, bullet.y, nx, ny, BULLET_RADIUS);
             if (t !== null) hits.push({ targetId: wall.id, t, kind: 'border', shape: wall });
         }
 
+        // Broadphase по консервативному мировому AABB (охватывает prev на отрезке basePrev→next и circumradius фигуры):
+        // отсекает далёкие укрытия/цели без аллокаций prev и без вызова точной геометрии пересечения.
         for (const obj of this.worldObjects.values()) {
             if (!obj.inWorld) continue;
             if (bullet.ignoreIds?.has(obj.id)) continue;
             if (bullet.piercing && obj.type === 'thinWall' && bullet.hitIds.has(obj.id)) continue;
-            const basePrev = prevPositions.get(obj.body.id) ?? obj.body.position;
             const next = obj.body.position;
-            const prev =
-                tStartFrac === 0
-                    ? basePrev
-                    : {
-                          x: basePrev.x + (next.x - basePrev.x) * tStartFrac,
-                          y: basePrev.y + (next.y - basePrev.y) * tStartFrac
-                      };
+            const basePrev = prevPositions.get(obj.body.id) ?? next;
+            const reach = OBJECT_BULLET_BROADPHASE_R[obj.type];
+            const minOX = Math.min(basePrev.x, next.x) - reach;
+            if (minOX > segMaxX) continue;
+            const maxOX = Math.max(basePrev.x, next.x) + reach;
+            if (maxOX < segMinX) continue;
+            const minOY = Math.min(basePrev.y, next.y) - reach;
+            if (minOY > segMaxY) continue;
+            const maxOY = Math.max(basePrev.y, next.y) + reach;
+            if (maxOY < segMinY) continue;
+            const prevX = tStartFrac === 0 ? basePrev.x : basePrev.x + (next.x - basePrev.x) * tStartFrac;
+            const prevY = tStartFrac === 0 ? basePrev.y : basePrev.y + (next.y - basePrev.y) * tStartFrac;
             const t = intersectLocalShape(
-                bullet.x - prev.x,
-                bullet.y - prev.y,
+                bullet.x - prevX,
+                bullet.y - prevY,
                 nx - next.x,
                 ny - next.y,
                 obj.type,
@@ -2325,6 +2425,11 @@ export class World {
                 if (!player.connected || player.isDead || !player.inWorld || player.id === bullet.ownerId) continue;
                 const basePrev = prevPositions.get(player.body.id) ?? player.body.position;
                 const next = player.body.position;
+                const pReach = PLAYER_RADIUS + BULLET_RADIUS;
+                if (Math.max(basePrev.x, next.x) + pReach < segMinX) continue;
+                if (Math.min(basePrev.x, next.x) - pReach > segMaxX) continue;
+                if (Math.max(basePrev.y, next.y) + pReach < segMinY) continue;
+                if (Math.min(basePrev.y, next.y) - pReach > segMaxY) continue;
                 const prev =
                     tStartFrac === 0
                         ? basePrev
@@ -2370,26 +2475,18 @@ export class World {
 
         // Пули игроков и босса (любой владелец не из зомби) ранят живых зомби; пули самих зомби зомби не бьют.
         if (!isZombieId(bullet.ownerId)) {
+            const zReach = ZOMBIE_RADIUS + BULLET_RADIUS;
             for (const z of this.zombies) {
                 if (!z.inWorld || z.hp <= 0 || z.id === bullet.ownerId) continue;
-                const basePrev = prevPositions.get(z.body.id) ?? z.body.position;
                 const next = z.body.position;
-                const prev =
-                    tStartFrac === 0
-                        ? basePrev
-                        : {
-                              x: basePrev.x + (next.x - basePrev.x) * tStartFrac,
-                              y: basePrev.y + (next.y - basePrev.y) * tStartFrac
-                          };
-                const t = segmentCircleT(
-                    bullet.x - prev.x,
-                    bullet.y - prev.y,
-                    nx - next.x,
-                    ny - next.y,
-                    0,
-                    0,
-                    ZOMBIE_RADIUS + BULLET_RADIUS
-                );
+                const basePrev = prevPositions.get(z.body.id) ?? next;
+                if (Math.max(basePrev.x, next.x) + zReach < segMinX) continue;
+                if (Math.min(basePrev.x, next.x) - zReach > segMaxX) continue;
+                if (Math.max(basePrev.y, next.y) + zReach < segMinY) continue;
+                if (Math.min(basePrev.y, next.y) - zReach > segMaxY) continue;
+                const prevX = tStartFrac === 0 ? basePrev.x : basePrev.x + (next.x - basePrev.x) * tStartFrac;
+                const prevY = tStartFrac === 0 ? basePrev.y : basePrev.y + (next.y - basePrev.y) * tStartFrac;
+                const t = segmentCircleT(bullet.x - prevX, bullet.y - prevY, nx - next.x, ny - next.y, 0, 0, zReach);
                 if (t !== null) hits.push({ targetId: z.id, t, kind: 'zombie', zombie: z });
             }
         }
@@ -2809,22 +2906,36 @@ export class World {
 
 function pushBoxOutOfWall(box: ColliderShape, wall: ColliderShape): { x: number; y: number } | null {
     if (wall.kind !== 'box') return null;
+    const dx = box.x - wall.x;
+    const dy = box.y - wall.y;
+    // Консервативный AABB без тригонометрии (halfW+halfH ≥ любой проекции повёрнутого бокса): отсекает стены далеко от ящика.
+    const reach = box.halfW + box.halfH + wall.halfW + wall.halfH;
+    if (Math.abs(dx) > reach || Math.abs(dy) > reach) return null;
+
     const bc = Math.cos(box.angle);
     const bs = Math.sin(box.angle);
     const wc = Math.cos(wall.angle);
     const ws = Math.sin(wall.angle);
-    const dx = box.x - wall.x;
-    const dy = box.y - wall.y;
-    const axes: ReadonlyArray<readonly [number, number]> = [
-        [bc, bs],
-        [-bs, bc],
-        [wc, ws],
-        [-ws, wc]
-    ];
     let minOverlap = Infinity;
     let nx = 0;
     let ny = 0;
-    for (const [ux, uy] of axes) {
+    // 4 оси SAT без массивов-кортежей на каждую проверку (те же значения ux/uy и та же формула overlap).
+    for (let axis = 0; axis < 4; axis++) {
+        let ux: number;
+        let uy: number;
+        if (axis === 0) {
+            ux = bc;
+            uy = bs;
+        } else if (axis === 1) {
+            ux = -bs;
+            uy = bc;
+        } else if (axis === 2) {
+            ux = wc;
+            uy = ws;
+        } else {
+            ux = -ws;
+            uy = wc;
+        }
         const rb = box.halfW * Math.abs(bc * ux + bs * uy) + box.halfH * Math.abs(-bs * ux + bc * uy);
         const rw = wall.halfW * Math.abs(wc * ux + ws * uy) + wall.halfH * Math.abs(-ws * ux + wc * uy);
         const dist = dx * ux + dy * uy;
@@ -2840,6 +2951,17 @@ function pushBoxOutOfWall(box: ColliderShape, wall: ColliderShape): { x: number;
     const len = minOverlap + 0.05;
     return { x: nx * len, y: ny * len };
 }
+
+// Для боксов — описанный радиус РАЗДУТОГО на BULLET_RADIUS локального бокса (segmentBoxT проверяет halfW+pad, halfH+pad):
+// квадратный AABB ±reach вокруг центра содержит эту окружность при любом повороте, включая вершины под 45°.
+const OBJECT_BULLET_BROADPHASE_R: Record<PhysicalObjectType, number> = {
+    box: Math.hypot(BOX_SIZE / 2 + BULLET_RADIUS, BOX_SIZE / 2 + BULLET_RADIUS),
+    bunker: Math.hypot(BUNKER_SIZE / 2 + BULLET_RADIUS, BUNKER_SIZE / 2 + BULLET_RADIUS),
+    weaponBench: Math.hypot(WEAPON_BENCH_WIDTH / 2 + BULLET_RADIUS, WEAPON_BENCH_HEIGHT / 2 + BULLET_RADIUS),
+    thinWall: Math.hypot(THIN_WALL_SEGMENT_SIZE / 2 + BULLET_RADIUS, THIN_WALL_SEGMENT_SIZE / 2 + BULLET_RADIUS),
+    barrel: BARREL_RADIUS + BULLET_RADIUS,
+    oilTank: OIL_TANK_RADIUS + BULLET_RADIUS
+};
 
 function Body_setZeroVelocity(body: Matter.Body): void {
     Matter.Body.setVelocity(body, { x: 0, y: 0 });

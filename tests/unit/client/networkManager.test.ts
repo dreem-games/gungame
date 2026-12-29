@@ -707,3 +707,101 @@ test('NetworkManager: getEstimatedServerNowMs = serverTimeMs последнег�
     assert.equal(nm.getEstimatedServerNowMs(), 503_010 + 80);
     nm.destroy();
 });
+
+test('NetworkManager.getMenuDiagnostics: RTT по новому ackInputSeq с EMA, serverStats, сброс на офлайне и новом сокете', () => {
+    const { nm, timers, sockets } = setupNetwork();
+    const s = welcomeAndReady(sockets, 0, 'p1', 'tok1');
+    assert.deepEqual(
+        nm.getMenuDiagnostics(),
+        { pingMs: null, serverP95Ms: null, serverP99Ms: null },
+        'до первого ack и статистики — null'
+    );
+
+    timers.advance(1000);
+    nm.sendInput({
+        moveX: 0,
+        moveY: 0,
+        aimAngle: 0,
+        running: false,
+        trigger: false,
+        dash: false,
+        viewRadius: DEFAULT_VIEW_RADIUS
+    });
+    const sent = s.lastSentJson();
+    assert.equal(sent.seq, 1);
+    assert.deepEqual(
+        Object.keys(sent).toSorted(),
+        ['aimAngle', 'dash', 'moveX', 'moveY', 'running', 'seq', 'trigger', 'type', 'v', 'viewRadius'],
+        'клиентский input бит-в-бит прежние 10 ключей (никаких новых полей вверх не добавлено)'
+    );
+
+    timers.advance(40);
+    s.receive(makeSnapshot({ ackInputSeq: 1, serverStats: { p95Ms: 0.7, p99Ms: 1.9 } }));
+    assert.deepEqual(
+        nm.getMenuDiagnostics(),
+        { pingMs: 40, serverP95Ms: 0.7, serverP99Ms: 1.9 },
+        'первый RTT ровно 40 мс'
+    );
+
+    timers.advance(2000);
+    s.receive(makeSnapshot({ ackInputSeq: 1, serverStats: { p95Ms: 0.8, p99Ms: 2.1 } }));
+    assert.equal(
+        nm.getMenuDiagnostics().pingMs,
+        40,
+        'повторный снимок с тем же ackInputSeq внутри окна свежести не раздувает пинг'
+    );
+
+    timers.advance(10);
+    nm.sendInput({
+        moveX: 0,
+        moveY: 0,
+        aimAngle: 0,
+        running: false,
+        trigger: false,
+        dash: false,
+        viewRadius: DEFAULT_VIEW_RADIUS
+    });
+    timers.advance(100);
+    s.receive(makeSnapshot({ ackInputSeq: 2, serverStats: { p95Ms: 1, p99Ms: 2 } }));
+    assert.ok(Math.abs((nm.getMenuDiagnostics().pingMs ?? 0) - 52) < 1e-9, 'EMA 0.8*40 + 0.2*100 = 52 мс');
+    assert.deepEqual(nm.getMenuDiagnostics(), {
+        pingMs: nm.getMenuDiagnostics().pingMs,
+        serverP95Ms: 1,
+        serverP99Ms: 2
+    });
+
+    // Старый ack меньше уже виденного игнорируется.
+    s.receive(makeSnapshot({ ackInputSeq: 1 }));
+    assert.equal(nm.getMenuDiagnostics().serverP95Ms, 1);
+
+    // Зависший канал: WebSocket остаётся OPEN (isReady=true), но ни ack, ни снимков дольше MENU_DIAGNOSTICS_STALE_MS нет.
+    assert.equal(nm.isReady(), true);
+    timers.advance(3001);
+    assert.deepEqual(
+        nm.getMenuDiagnostics(),
+        { pingMs: null, serverP95Ms: null, serverP99Ms: null },
+        'при отсутствии свежих данных > 3 с меню показывает прочерки вместо замерзших 52 мс'
+    );
+    nm.sendInput({ moveX: 0, moveY: 0, aimAngle: 0, running: false, trigger: false, dash: false });
+    timers.advance(30);
+    s.receive(makeSnapshot({ ackInputSeq: 3, serverStats: { p95Ms: 0.9, p99Ms: 2.5 } }));
+    assert.equal(nm.getMenuDiagnostics().serverP95Ms, 0.9);
+    assert.ok(nm.getMenuDiagnostics().pingMs !== null, 'новый ack сразу возвращает числовой пинг');
+
+    // Обрыв сокета: пока не ready — диагностика показывает прочерки (null).
+    s.serverClose(1006, 'lost');
+    assert.equal(nm.isReady(), false);
+    assert.deepEqual(nm.getMenuDiagnostics(), { pingMs: null, serverP95Ms: null, serverP99Ms: null });
+
+    // Автопереподключение: новый сокет сбрасывает старый ping и seq.
+    timers.advance(600);
+    const s2 = welcomeAndReady(sockets, 1, 'p1', 'tok2');
+    assert.equal(nm.getMenuDiagnostics().pingMs, null);
+    timers.advance(500);
+    nm.sendInput({ moveX: 0, moveY: 0, aimAngle: 0, running: false, trigger: false, dash: false });
+    assert.equal(s2.lastSentJson().seq, 1, 'на новом сокете seq снова начинается с 1');
+    timers.advance(30);
+    s2.receive(makeSnapshot({ ackInputSeq: 1 }));
+    assert.equal(nm.getMenuDiagnostics().pingMs, 30, 'RTT на новом сокете считается свежо от первого input');
+    nm.destroy();
+});

@@ -1,9 +1,11 @@
+import fs from 'node:fs';
+
 import type { Page } from '@playwright/test';
 
 import { generateMap } from '../../server/mapGen.ts';
 import { WEAPON_BENCH_INTERACT_RANGE } from '../../shared/constants.ts';
 import type { ObjectState } from '../../shared/protocol.ts';
-import { UPGRADED_WEAPONS, type WeaponId } from '../../shared/weapons.ts';
+import { UPGRADED_WEAPONS, WEAPONS, type WeaponId } from '../../shared/weapons.ts';
 import type { GameScene } from '../../src/scenes/GameScene.ts';
 import type { UIScene } from '../../src/scenes/UIScene.ts';
 import { DEPTHS } from '../../src/view/depths.ts';
@@ -20,11 +22,31 @@ import {
     waitBrowserMs
 } from './fixtures.ts';
 
-// Тот же маппинг, что crateGunFrame в src/view/objectView.ts (проверен unit-тестом crateGunFrame), без загрузки Phaser в Node.
-function expectedCrateFrame(weaponId: WeaponId, upgraded: boolean): string {
-    const base =
-        weaponId === 'rifle' ? 'crate_gun_rifle' : weaponId === 'assaultRifle' ? 'crate_gun_smg' : 'crate_gun_shotgun';
-    return upgraded ? `${base}_up` : base;
+// Ожидаемый боковой вид на лотке: базовый кадр guns или текстура gun-up-*, без загрузки Phaser в Node.
+const UP_TRAY_TEXTURE: Record<WeaponId, string> = {
+    rifle: 'gun-up-rifle',
+    assaultRifle: 'gun-up-smg',
+    shotgun: 'gun-up-shotgun'
+};
+
+const GUNS_JSON = JSON.parse(fs.readFileSync(new URL('../../public/assets/ui/guns.json', import.meta.url), 'utf8')) as {
+    frames: Record<string, { frame: { w: number; h: number } }>;
+};
+
+function expectedTrayItem(weaponId: WeaponId, upgraded: boolean): { textureKey: string; frameName: string } {
+    return upgraded
+        ? { textureKey: UP_TRAY_TEXTURE[weaponId], frameName: '__BASE' }
+        : { textureKey: 'guns', frameName: WEAPONS[weaponId].iconFrame };
+}
+
+function expectedTrayAspect(weaponId: WeaponId): number {
+    const f = GUNS_JSON.frames[WEAPONS[weaponId].iconFrame].frame;
+    return f.h / f.w;
+}
+
+function hasExpectedTrayItem(sc: BenchSceneProbe, weaponId: WeaponId, upgraded: boolean): boolean {
+    const expected = expectedTrayItem(weaponId, upgraded);
+    return sc.trayItems.some((t) => t.textureKey === expected.textureKey && t.frameName === expected.frameName);
 }
 
 function slotDigitKey(weaponId: WeaponId): string {
@@ -58,7 +80,8 @@ interface BenchSceneProbe {
     benchInVisible: boolean;
     benchUpgrade: ObjectState['upgrade'] | null;
     benchHasUpgradeKey: boolean;
-    trayFrames: string[];
+    trayItems: Array<{ textureKey: string; frameName: string }>;
+    trayAspect: number | null;
     trayDepth: number | null;
     worldProgressVisible: boolean;
     worldProgressWidth: number;
@@ -77,6 +100,8 @@ async function readBenchScene(page: Page): Promise<BenchSceneProbe> {
             depth: number;
             displayWidth: number;
             frame?: { name?: string };
+            texture?: { key?: string };
+            displayHeight?: number;
         }>;
         const tray = children.filter((o) => o.name === 'benchTrayItem' && o.visible);
         const fill = children.find((o) => o.name === 'benchProgressFill');
@@ -84,7 +109,11 @@ async function readBenchScene(page: Page): Promise<BenchSceneProbe> {
             benchInVisible: Boolean(bench),
             benchUpgrade: bench?.upgrade ?? null,
             benchHasUpgradeKey: Boolean(bench && 'upgrade' in bench && bench.upgrade !== undefined),
-            trayFrames: tray.map((o) => String(o.frame?.name ?? '')),
+            trayItems: tray.map((o) => ({
+                textureKey: String(o.texture?.key ?? ''),
+                frameName: String(o.frame?.name ?? '')
+            })),
+            trayAspect: tray.length > 0 ? Number(tray[0].displayHeight) / tray[0].displayWidth : null,
             trayDepth: tray.length > 0 ? tray[0].depth : null,
             worldProgressVisible: Boolean(fill?.visible),
             worldProgressWidth: fill?.displayWidth ?? 0,
@@ -166,7 +195,7 @@ test('Станок модификации: E кладка → 7 с зарядк�
                     sc.benchUpgrade &&
                     sc.benchUpgrade.upgraded === false &&
                     typeof sc.benchUpgrade.readyAtMs === 'number' &&
-                    sc.trayFrames.includes(expectedCrateFrame(w, false))
+                    hasExpectedTrayItem(sc, w, false)
                 );
             },
             { timeout: 12_000, message: 'Сданный слот в benchedWeaponIds, оружие переключено, upgrade и лоток видны' }
@@ -178,6 +207,10 @@ test('Станок модификации: E кладка → 7 с зарядк�
     expect(chargingHud.text).toBe('Модификация…');
     const chargingScene = await readBenchScene(page);
     expect(chargingScene.trayDepth).toBe(DEPTHS.crateItem);
+    expect(chargingScene.trayAspect, 'оружие на лотке с видом сбоку в исходных пропорциях кадра').toBeCloseTo(
+        expectedTrayAspect(w),
+        3
+    );
     expect(chargingScene.worldProgressVisible).toBe(true);
     expect(chargingScene.worldProgressWidth).toBeGreaterThan(0);
     expect(chargingScene.worldProgressWidth).toBeLessThanOrEqual(120.5);
@@ -218,7 +251,7 @@ test('Станок модификации: E кладка → 7 с зарядк�
                 const sc = await readBenchScene(page);
                 const hud = await readBenchHud(page);
                 return (
-                    sc.trayFrames.includes(expectedCrateFrame(w, true)) &&
+                    hasExpectedTrayItem(sc, w, true) &&
                     !sc.worldProgressVisible &&
                     hud.text === '[E / X] Забрать' &&
                     hud.visible &&
@@ -229,6 +262,8 @@ test('Станок модификации: E кладка → 7 с зарядк�
             { timeout: 5000, message: 'На лотке улучшенный кадр, прогресс скрыт, подсказка «Забрать»' }
         )
         .toBe(true);
+    const readyScene = await readBenchScene(page);
+    expect(readyScene.trayAspect ?? 0).toBeCloseTo(expectedTrayAspect(w), 3);
 
     // Забор по E.
     await tapKey(page, 'KeyE');

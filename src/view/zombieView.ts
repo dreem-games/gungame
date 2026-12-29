@@ -39,6 +39,7 @@ export interface ZombieRenderState {
 
 export interface ZombieViewDeps {
     effects?: EffectsManager;
+    getEffects?: () => EffectsManager | undefined;
     playSound: (key: string, volume: number, rate?: number) => void;
     getHeroPos: () => { x: number; y: number };
     getSelfId: () => string | null;
@@ -305,6 +306,10 @@ export class ZombieView {
     }
 
     private emitBlood(events: GameEvent[]): void {
-        this.deps.effects?.handleEvents(events, this.deps.getHeroPos(), this.deps.getSelfId());
+        (this.deps.getEffects?.() ?? this.deps.effects)?.handleEvents(
+            events,
+            this.deps.getHeroPos(),
+            this.deps.getSelfId()
+        );
     }
 }

@@ -235,16 +235,19 @@ test('ZombieView переход живой→мёртвый: труп виден
     assert.equal(view.corpse.x, 1020);
     assert.equal(view.corpse.y, 2010);
     assert.equal(view.corpse.flipX, false, 'голова трупа не зеркалится по X (остаётся по стороне rotation)');
-    assert.equal(ZOMBIE_CORPSE_SCALE, 0.33, 'ZOMBIE_CORPSE_SCALE закреплён литералом 0.33');
+    assert.equal(ZOMBIE_CORPSE_SCALE, 0.363, 'ZOMBIE_CORPSE_SCALE закреплён литералом 0.363 (+10% к 0.33)');
     assert.equal(ZOMBIE_CORPSE_WEBP_WIDTH, 576);
     assert.equal(ZOMBIE_CORPSE_WEBP_HEIGHT, 330);
-    assert.equal(view.corpse.scaleX, 0.33);
-    assert.equal(view.corpse.scaleY, 0.33, 'равномерный масштаб X == Y');
+    assert.equal(view.corpse.scaleX, 0.363);
+    assert.equal(view.corpse.scaleY, 0.363, 'равномерный масштаб X == Y');
     assert.ok(
-        Math.abs(ZOMBIE_CORPSE_WEBP_WIDTH * view.corpse.scaleX - 190.08) < 1e-9,
-        'мировая ширина кадра 190.08 px'
+        Math.abs(ZOMBIE_CORPSE_WEBP_WIDTH * view.corpse.scaleX - 209.088) < 1e-9,
+        'мировая ширина кадра 209.088 px'
     );
-    assert.ok(Math.abs(ZOMBIE_CORPSE_WEBP_HEIGHT * view.corpse.scaleY - 108.9) < 1e-9, 'мировая высота кадра 108.9 px');
+    assert.ok(
+        Math.abs(ZOMBIE_CORPSE_WEBP_HEIGHT * view.corpse.scaleY - 119.79) < 1e-9,
+        'мировая высота кадра 119.79 px'
+    );
     const cImg = view.corpse as unknown as MockImage;
     assert.ok(cImg.texture === 'zombie-corpse-1' || cImg.texture === 'zombie-corpse-2');
     assert.equal(ZOMBIE_CORPSE_ANGLE_JITTER_RAD, 0.18, 'джиттер угла закреплён литералом 0.18 рад');

@@ -2,22 +2,27 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+    chooseBossSpawn,
     chooseSpawn,
     defaultRespawnMs,
     generateMap,
     isSpawnAreaFree,
+    isSpawnUnseenByPlayers,
     wallSegmentPositions
 } from '../../../server/mapGen.ts';
-import type { SpawnTemplate } from '../../../server/mapGen.ts';
+import type { SpawnTemplate, ZombieSpawnPlayer } from '../../../server/mapGen.ts';
 import { World } from '../../../server/World.ts';
 import {
     BARREL_RADIUS,
+    BOSS_RADIUS,
+    BOSS_RESPAWN_MIN_DIST,
     BOX_SIZE,
     BUNKER_SIZE,
     DEFAULT_VIEW_RADIUS,
     MAX_OBJECTS_PER_SNAPSHOT,
     OIL_TANK_RADIUS,
     PLAYER_RADIUS,
+    SPAWN_UNSEEN_MARGIN_PX,
     THIN_WALL_SEGMENTS,
     THIN_WALL_SEGMENT_SIZE,
     WALL_THICKNESS,
@@ -40,6 +45,7 @@ import {
 } from '../../../shared/geometry.ts';
 import type { ColliderShape } from '../../../shared/geometry.ts';
 import { MAP_DATA, MIN_SPAWN_SEPARATION_PX } from '../../../shared/mapData.ts';
+import { mulberry32 } from '../../../shared/rng.ts';
 
 function templateShapes(t: SpawnTemplate): ColliderShape[] {
     if (t.type === 'box') return [makeBoxShape(t.id, t.x, t.y, BOX_SIZE / 2, BOX_SIZE / 2, t.angle)];
@@ -676,4 +682,116 @@ test('weaponBench: ровно 1 станция в конце templates на >150
             }
         }
     }
+});
+
+test('isSpawnUnseenByPlayers: клампнутый worldView + габарит и margin, круг viewRadius при null-половинах, любой зритель', () => {
+    const v: ZombieSpawnPlayer = { x: 2000, y: 2000, viewRadius: 2715, viewHalfWidth: 1280, viewHalfHeight: 720 };
+    assert.equal(isSpawnUnseenByPlayers([], 2000, 2000), true, 'без зрителей никто не видит');
+    assert.equal(isSpawnUnseenByPlayers([v], 2000, 2000), false, 'точка под игроком видна');
+    assert.equal(isSpawnUnseenByPlayers([v], 3279, 2000), false, 'внутри правого края экрана (3280) видна');
+
+    // Правая граница респавна с запасом: rect.right + clearanceRadius + SPAWN_UNSEEN_MARGIN_PX (строго >).
+    const boundary = 2000 + 1280 + 40 + SPAWN_UNSEEN_MARGIN_PX;
+    assert.equal(isSpawnUnseenByPlayers([v], boundary, 2000, 40), false, 'ровно на границе запаса ещё не «вне»');
+    assert.equal(isSpawnUnseenByPlayers([v], boundary + 1, 2000, 40), true, 'на 1 px дальше запаса — уже вне экрана');
+    assert.equal(isSpawnUnseenByPlayers([v], boundary + 1, 2000, 41), false, 'рост габарита объекта расширяет запас');
+
+    // Кламп к границам мира: у левого края rect.x = 0, а не 200 - 1280 = -1080.
+    const leftEdgeViewer: ZombieSpawnPlayer = { ...v, x: 200, viewHalfWidth: 1280 };
+    assert.equal(
+        isSpawnUnseenByPlayers([leftEdgeViewer], 10, 2000, 64),
+        false,
+        'точка (10,2000) на карте внутри клампнутого экрана'
+    );
+
+    // Без половин окна — круг viewRadius + clearanceRadius + margin (margin здесь НЕ отбрасывается).
+    const circleViewer: ZombieSpawnPlayer = {
+        x: 1000,
+        y: 1000,
+        viewRadius: 2000,
+        viewHalfWidth: null,
+        viewHalfHeight: null
+    };
+    const r = 2000 + 40 + SPAWN_UNSEEN_MARGIN_PX;
+    assert.equal(isSpawnUnseenByPlayers([circleViewer], 1000 + r, 1000, 40), false);
+    assert.equal(isSpawnUnseenByPlayers([circleViewer], 1000 + r + 1, 1000, 40), true);
+
+    // Точка вне экрана первого, но внутри экрана второго — считается видимой.
+    const farViewer: ZombieSpawnPlayer = { x: 5000, y: 5000, viewHalfWidth: 1280, viewHalfHeight: 720 };
+    assert.equal(isSpawnUnseenByPlayers([v, farViewer], 4900, 4900, 40), false);
+});
+
+test('chooseSpawn и chooseBossSpawn с viewers: невидимость в приоритете над расстоянием внутри яруса, но спавн всегда возможен', () => {
+    const spawns = [
+        { x: 1000, y: 1000 },
+        { x: 5000, y: 5000 }
+    ];
+    const enemies = [{ x: 4900, y: 4900 }]; // без viewers ближайшая к врагу B проигрывает, выбралась бы A
+    const viewerOnA: ZombieSpawnPlayer = {
+        x: 1000,
+        y: 1000,
+        viewRadius: 1500,
+        viewHalfWidth: 800,
+        viewHalfHeight: 600
+    };
+    assert.deepEqual(
+        chooseSpawn(spawns, enemies, [], WORLD_SIZE, undefined, [viewerOnA]),
+        { x: 5000, y: 5000 },
+        'точка A видна зрителю — выбирается невидимая B'
+    );
+    // Без viewers выбор бит-в-бит прежний (максимум minDist до врагов).
+    assert.deepEqual(chooseSpawn(spawns, enemies, [], WORLD_SIZE), { x: 1000, y: 1000 });
+
+    // Если все точки кто-то видит — герой всё равно спавнится (правило игнорируется для героев).
+    const coverAll: ZombieSpawnPlayer = {
+        x: 3000,
+        y: 3000,
+        viewRadius: 9000,
+        viewHalfWidth: 5000,
+        viewHalfHeight: 5000
+    };
+    const forced = chooseSpawn(spawns, enemies, [], WORLD_SIZE, undefined, [coverAll]);
+    assert.ok(
+        spawns.some((s) => s.x === forced.x && s.y === forced.y),
+        'при полном накрытии карты герой всё равно получает точку спавна'
+    );
+
+    // Босс: в ярусе minDist >= BOSS_RESPAWN_MIN_DIST выбирается точка вне экрана зрителя.
+    const viewerMid: ZombieSpawnPlayer = {
+        x: 3072,
+        y: 3072,
+        viewRadius: 2715,
+        viewHalfWidth: 1280,
+        viewHalfHeight: 720
+    };
+    const bossSpot = chooseBossSpawn(
+        MAP_DATA.spawns,
+        [viewerMid],
+        [],
+        WORLD_SIZE,
+        mulberry32(5),
+        BOSS_RESPAWN_MIN_DIST,
+        [viewerMid]
+    );
+    assert.ok(
+        isSpawnUnseenByPlayers([viewerMid], bossSpot.x, bossSpot.y, BOSS_RADIUS, WORLD_SIZE),
+        'босс появился вне экрана игрока'
+    );
+    assert.ok(
+        Math.hypot(bossSpot.x - viewerMid.x, bossSpot.y - viewerMid.y) >= BOSS_RESPAWN_MIN_DIST - 1,
+        'босс сохранил ярус дальности minDist >= BOSS_RESPAWN_MIN_DIST'
+    );
+
+    // Для босса правило тоже best-effort: если карту закрывают экраны — босс всё равно спавнится без наложения на игрока.
+    const bossForced = chooseBossSpawn(
+        MAP_DATA.spawns,
+        [coverAll],
+        [],
+        WORLD_SIZE,
+        mulberry32(5),
+        BOSS_RESPAWN_MIN_DIST,
+        [coverAll]
+    );
+    assert.ok(Number.isFinite(bossForced.x) && Number.isFinite(bossForced.y));
+    assert.ok(Math.hypot(bossForced.x - coverAll.x, bossForced.y - coverAll.y) >= BOSS_RADIUS * 2);
 });

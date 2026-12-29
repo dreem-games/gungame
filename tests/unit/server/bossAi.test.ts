@@ -28,12 +28,19 @@ import {
     BOSS_MUZZLE_LOCAL_Y,
     BOSS_RADIUS,
     BOSS_RETARGET_COOLDOWN_MS,
+    BOSS_STEER_SAMPLE_STEP,
     BOSS_ZOMBIE_AGGRO_RANGE,
     STEP_MS,
     STEP_SECONDS,
     WORLD_SIZE
 } from '../../../shared/constants.ts';
-import { borderWallShapes, makeBoxShape, resolveCircle, type ColliderShape } from '../../../shared/geometry.ts';
+import {
+    borderWallShapes,
+    makeBoxShape,
+    resolveCircle,
+    segmentShapeT,
+    type ColliderShape
+} from '../../../shared/geometry.ts';
 import { mulberry32 } from '../../../shared/rng.ts';
 
 interface RecordedShot {
@@ -512,4 +519,105 @@ test('findBossPath: обходит препятствие без пересеч�
     const sealedObs = [...borderWallShapes(WORLD_SIZE), ...sealed];
     const sealedPath = findBossPath(2400, 3000, 3000, 3000, sealedObs, WORLD_SIZE, false);
     assert.ok(Array.isArray(sealedPath));
+});
+
+const naiveCirclePathClear = (
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    radius: number,
+    obstacles: readonly ColliderShape[]
+): boolean => {
+    const dist = Math.hypot(x1 - x0, y1 - y0);
+    const steps = Math.max(1, Math.ceil(dist / BOSS_STEER_SAMPLE_STEP));
+    for (let i = 1; i <= steps; i++) {
+        const t = i / steps;
+        const px = x0 + (x1 - x0) * t;
+        const py = y0 + (y1 - y0) * t;
+        for (const s of obstacles) {
+            if (segmentShapeT(s, px, py, px, py, radius) !== null) return false;
+        }
+    }
+    return true;
+};
+const naiveSegmentBlocked = (
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    shapes: readonly ColliderShape[],
+    pad: number
+): boolean => {
+    for (const s of shapes) {
+        if (segmentShapeT(s, x0, y0, x1, y1, pad) !== null) return true;
+    }
+    return false;
+};
+
+test('broadphase эквивалентность: isCirclePathClear и isSegmentBlocked бит-в-бит совпадают с наивным перебором', () => {
+    const rng = mulberry32(20261229);
+    let circleTrue = 0;
+    let circleFalse = 0;
+    let segTrue = 0;
+    let segFalse = 0;
+    const N = 30_000;
+    for (let iter = 0; iter < N; iter++) {
+        const x0 = (rng() - 0.5) * 1200;
+        const y0 = (rng() - 0.5) * 1200;
+        const kind = iter % 4;
+        const spread = kind === 0 ? 30 : kind === 1 ? 200 : kind === 2 ? 4000 : 0;
+        const dx = spread === 0 ? 0 : (rng() - 0.5) * spread * 2;
+        const dy = spread === 0 ? 0 : (rng() - 0.5) * spread * 2;
+        const x1 = x0 + dx;
+        const y1 = y0 + dy;
+        const radius = [0, 2, 10, 42, 60, 90][iter % 6];
+        const segPad = [0, 1, 2, 5, 30][iter % 5];
+        const shapes: ColliderShape[] = [];
+        const nShapes = iter % 3 === 0 ? 1 + Math.floor(rng() * 2) : 2 + Math.floor(rng() * 9);
+        for (let k = 0; k < nShapes; k++) {
+            let sx: number;
+            let sy: number;
+            if (k % 2 === 0) {
+                // Ставим фигуру вблизи границы раздутой зоны отрезка (включая касания углов повёрнутых боксов).
+                const t = rng();
+                const offA = (rng() - 0.5) * 2;
+                const bound = radius + segPad + 80;
+                sx = x0 + dx * t + offA * bound;
+                sy = y0 + dy * t + (rng() - 0.5) * 2 * bound;
+            } else {
+                sx = (rng() - 0.5) * 2000;
+                sy = (rng() - 0.5) * 2000;
+            }
+            if (rng() < 0.75) {
+                shapes.push(makeBoxShape(`b${k}`, sx, sy, 20 + rng() * 100, 20 + rng() * 100, rng() * Math.PI * 2));
+            } else {
+                shapes.push({
+                    id: `c${k}`,
+                    kind: 'circle',
+                    x: sx,
+                    y: sy,
+                    halfW: 0,
+                    halfH: 0,
+                    angle: 0,
+                    r: 15 + rng() * 60
+                });
+            }
+        }
+        const cOpt = isCirclePathClear(x0, y0, x1, y1, radius, shapes);
+        const cRef = naiveCirclePathClear(x0, y0, x1, y1, radius, shapes);
+        const sOpt = isSegmentBlocked(x0, y0, x1, y1, shapes, segPad);
+        const sRef = naiveSegmentBlocked(x0, y0, x1, y1, shapes, segPad);
+        assert.equal(cOpt, cRef, `isCirclePathClear совпал с эталоном на iter=${iter}`);
+        assert.equal(sOpt, sRef, `isSegmentBlocked совпал с эталоном на iter=${iter}`);
+        if (cRef) circleTrue++;
+        else circleFalse++;
+        if (sRef) segTrue++;
+        else segFalse++;
+    }
+    assert.ok(
+        circleTrue > 100 && circleFalse > 1000,
+        `оба исхода isCirclePathClear покрыты (${circleTrue}/${circleFalse})`
+    );
+    assert.ok(segTrue > 1000 && segFalse > 1000, `оба исхода isSegmentBlocked покрыты (${segTrue}/${segFalse})`);
 });

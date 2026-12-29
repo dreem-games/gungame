@@ -212,8 +212,8 @@ export const ZOMBIE_CORPSE_SNAPSHOT_MS = 30_000;
 export const ZOMBIE_CORPSE_TEXTURE_KEYS = ['zombie-corpse-1', 'zombie-corpse-2'] as const;
 export const ZOMBIE_CORPSE_WEBP_WIDTH = 576;
 export const ZOMBIE_CORPSE_WEBP_HEIGHT = 330;
-// 576*0.33 = 190.08 px по кадру, 330*0.33 = 108.9 px высота кадра; равномерный setScale(0.33), пропорция 1920:1100 сохранена.
-export const ZOMBIE_CORPSE_SCALE = 0.33;
+// 576*0.363 = 209.088 px по кадру, 330*0.363 = 119.79 px высота кадра; равномерный setScale(0.363), пропорция 1920:1100 сохранена.
+export const ZOMBIE_CORPSE_SCALE = 0.363;
 export const ZOMBIE_CORPSE_ANGLE_JITTER_RAD = 0.18;
 // Фаза орды после гибели босса: трек horde_battle.ogg длится ~181.185 с, орда спавнится первые 156 с (2.6 мин),
 // босс не возрождается до конца саундтрека (hordeEndMs = hordeStartMs + HORDE_DURATION_MS).
@@ -225,8 +225,17 @@ export const HORDE_AUDIO_RETRY_MS = 3_000; // кулдаун повтора фо
 export const HORDE_SPAWN_INTERVAL_MS = 5000;
 export const HORDE_SPAWN_BATCH_SIZE = 10;
 export const HORDE_MAX_ALIVE = 40;
-// При одном подключённом игроке орда на 10% меньше (пачка 9, потолок живых 36); при 2+ игроках — базовые 10 и 40.
+// Множитель размера орды по числу подключённых игроков: ≤1 → 0.9 (36/9), 2 → 1 (40/10), 3 → 1.2 (48/12), ≥4 → 1.4 (56/14).
 export const HORDE_SOLO_SIZE_MULT = 0.9;
+export const HORDE_SIZE_MULT_3P = 1.2;
+export const HORDE_SIZE_MULT_4P = 1.4;
+// Множитель размера обычной пачки (при autoScaleZombies) и пауза между волнами: 1 → ×1/8 с, 2 → ×2/7 с, 3 → ×3/6 с, ≥4 → ×4/5 с.
+export const ZOMBIE_WAVE_SIZE_MULT_2P = 2;
+export const ZOMBIE_WAVE_SIZE_MULT_3P = 3;
+export const ZOMBIE_WAVE_SIZE_MULT_4P = 4;
+export const ZOMBIE_WAVE_DELAY_2P_MS = 7_000;
+export const ZOMBIE_WAVE_DELAY_3P_MS = 6_000;
+export const ZOMBIE_WAVE_DELAY_4P_MS = 5_000;
 // HP враждебных NPC (босса и зомби) по числу подключённых игроков: 1 → −20%, 2 → −10%, 3+ → базовое. HP героев не меняется.
 export const ENEMY_HP_MULT_1P = 0.8;
 export const ENEMY_HP_MULT_2P = 0.9;
@@ -250,13 +259,23 @@ export const ZOMBIE_MELEE_SOUND_FAR_RATIO = 0.2;
 export const BARREL_RESPAWN_MS = 50_000;
 // Минимальная дистанция от центра живого героя до центра возрождаемой бочки (вне урона/отброса её взрыва, не «вплотную»).
 export const BARREL_RESPAWN_MIN_PLAYER_DIST = 800;
+// Запас за пределами прямоугольника экрана (сверх габарита объекта) для «никто не видит»: накрывает сдвиг камеры клиентского
+// предиктора predictor.visual() относительно серверного тела при беге/дэше и задержке сети (иначе точка вне серверного rect могла быть на экране).
+export const SPAWN_UNSEEN_MARGIN_PX = 512;
+
+// Меню диагностики: скользящее окно перцентилей времени работы серверного кадра (5 мин) и период пересчёта/обновления строки (1 с).
+export const SERVER_TICK_STATS_WINDOW_MS = 300_000;
+export const SERVER_TICK_STATS_REFRESH_MS = 1_000;
+// Возраст последнего измерения пинга/снимка статистики, после которого меню показывает прочерк (защита от замерзших цифр при зависшем канале).
+export const MENU_DIAGNOSTICS_STALE_MS = 3_000;
 export const THIN_WALL_RESPAWN_MS = 45_000;
 export const OIL_TANK_RESPAWN_MS = 60_000;
 export const SWITCH_DELAY_MS = 250;
 
 export const MAX_PLAYERS = 100;
-// Потолок players в кадре: 99 чужих людей + босс + 32 зомби (живые или трупы в окне корпуса) = 132, +2 запаса; выше держит бюджет RecipientDelta.
-export const MAX_PLAYERS_PER_SNAPSHOT = MAX_PLAYERS + ZOMBIE_MAX_GROUP_SIZE + 2;
+// Потолок players в кадре: 99 чужих людей + босс + MAX_ZOMBIE_RECORDS зомби/трупов, +2 запаса; общий для валидатора и бюджета RecipientDelta.
+export const MAX_ZOMBIE_RECORDS = Math.max(ZOMBIE_MAX_GROUP_SIZE, Math.round(HORDE_MAX_ALIVE * HORDE_SIZE_MULT_4P));
+export const MAX_PLAYERS_PER_SNAPSHOT = MAX_PLAYERS + MAX_ZOMBIE_RECORDS + 2;
 export const MAX_IDLE_SESSIONS = 300;
 export const SESSION_GRACE_MS = 15_000;
 export const HELLO_TIMEOUT_MS = 5000;
@@ -290,6 +309,7 @@ export const IMPACT_WOOD_VOLUME = 0.85;
 export const IMPACT_CONCRETE_INTERVAL_MS = 80;
 export const IMPACT_CONCRETE_VOLUME = 0.85;
 export const HORDE_MUSIC_VOLUME = 0.45;
+export const HORDE_MUSIC_VOLUME_BOOST = 1.1; // +10% к громкости трека на волне (орде) зомби
 export const HORDE_ROAR_VOLUME = 0.9;
 
 export const MAX_PAYLOAD_BYTES = 16_384;
@@ -318,7 +338,35 @@ export function enemyHpMultiplierForPlayers(connectedPlayers: number): number {
 }
 
 export function hordeSizeMultiplierForPlayers(connectedPlayers: number): number {
-    return connectedPlayers <= 1 ? HORDE_SOLO_SIZE_MULT : 1;
+    if (connectedPlayers <= 1) return HORDE_SOLO_SIZE_MULT;
+    if (connectedPlayers === 2) return 1;
+    if (connectedPlayers === 3) return HORDE_SIZE_MULT_3P;
+    return HORDE_SIZE_MULT_4P;
+}
+
+export function normalWaveSizeMultiplierForPlayers(connectedPlayers: number): number {
+    if (connectedPlayers <= 1) return 1;
+    if (connectedPlayers === 2) return ZOMBIE_WAVE_SIZE_MULT_2P;
+    if (connectedPlayers === 3) return ZOMBIE_WAVE_SIZE_MULT_3P;
+    return ZOMBIE_WAVE_SIZE_MULT_4P;
+}
+
+export function normalWaveSizeForPlayers(connectedPlayers: number, baseZombieCount: number): number {
+    if (!Number.isFinite(baseZombieCount) || baseZombieCount <= 0) return 0;
+    return Math.max(
+        1,
+        Math.min(
+            ZOMBIE_MAX_GROUP_SIZE,
+            Math.round(baseZombieCount * normalWaveSizeMultiplierForPlayers(connectedPlayers))
+        )
+    );
+}
+
+export function normalWaveDelayMsForPlayers(connectedPlayers: number): number {
+    if (connectedPlayers <= 1) return ZOMBIE_WAVE_DELAY_MS;
+    if (connectedPlayers === 2) return ZOMBIE_WAVE_DELAY_2P_MS;
+    if (connectedPlayers === 3) return ZOMBIE_WAVE_DELAY_3P_MS;
+    return ZOMBIE_WAVE_DELAY_4P_MS;
 }
 
 export function clampViewRadius(radius: number): number {

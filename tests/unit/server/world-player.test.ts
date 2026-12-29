@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import Matter from 'matter-js';
 
-import { isSpawnAreaFree } from '../../../server/mapGen.ts';
+import { isSpawnAreaFree, isSpawnUnseenByPlayers } from '../../../server/mapGen.ts';
 import { World } from '../../../server/World.ts';
 import {
     DASH_DURATION_MS,
@@ -532,4 +532,29 @@ test('lastInputSeq: пакеты с seq <= lastInputSeq игнорируются
     w.applyInput(p, baseInput({ seq: 6, moveX: -1 }));
     assert.equal(p.input.moveX, -1);
     assert.equal(p.lastInputSeq, 6);
+});
+
+test('World спавн героя: addPlayer выбирает точку вне экрана других игроков (вне worldView + габарит и запас)', () => {
+    const w = makeCleanWorld(11);
+    const watcher = placePlayer(w, 'watcher', 3072, 3072);
+    w.applyInput(watcher, baseInput({ seq: 1, viewRadius: 2715, viewHalfWidth: 1280, viewHalfHeight: 720 }));
+    const viewers = [
+        {
+            x: watcher.body.position.x,
+            y: watcher.body.position.y,
+            viewRadius: watcher.viewRadius,
+            viewHalfWidth: watcher.viewHalfWidth,
+            viewHalfHeight: watcher.viewHalfHeight
+        }
+    ];
+    assert.ok(
+        w.spawnSpots().some((s) => isSpawnUnseenByPlayers(viewers, s.x, s.y, PLAYER_RADIUS, w.worldSize)),
+        'контроль сценария: невидимые точки спавна существуют'
+    );
+
+    const newcomer = w.addPlayer('newcomer');
+    assert.ok(
+        isSpawnUnseenByPlayers(viewers, newcomer.body.position.x, newcomer.body.position.y, PLAYER_RADIUS, w.worldSize),
+        `новый герой (${newcomer.body.position.x}, ${newcomer.body.position.y}) не появился на экране существующего игрока`
+    );
 });

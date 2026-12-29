@@ -28,6 +28,22 @@ export function defaultTokenStorage(): TokenStorage {
     return createMemoryStorage();
 }
 
+let fallbackLocalStorage: TokenStorage | null = null;
+
+export function defaultLocalStorage(): TokenStorage {
+    try {
+        if (typeof localStorage !== 'undefined') {
+            localStorage.setItem('__local_probe__', '1');
+            localStorage.removeItem('__local_probe__');
+            return localStorage;
+        }
+    } catch {
+        // Хранилище недоступно — используем общую память на время жизни вкладки.
+    }
+    fallbackLocalStorage ??= createMemoryStorage();
+    return fallbackLocalStorage;
+}
+
 export function defaultWebSocketUrl(envUrl?: string): string {
     if (envUrl) return envUrl;
     if (typeof location !== 'undefined' && location.host) {

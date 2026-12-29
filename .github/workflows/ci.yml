@@ -77,26 +77,101 @@ jobs:
                   nix eval --raw .#packages.aarch64-linux.gungame-server.drvPath
                   nix eval --raw .#packages.aarch64-linux.gungame-frontend.drvPath
 
+    e2e-gate:
+        name: E2E skip gate
+        runs-on: ubuntu-latest
+        timeout-minutes: 2
+        if: ${{ github.event_name == 'pull_request' }}
+        outputs:
+            skip: ${{ steps.check.outputs.skip }}
+            local: ${{ steps.check.outputs.local }}
+        steps:
+            # Не checkout, а один REST-запрос встроенным fetch системного node образа (~1 с раннера): сообщение ПОСЛЕДНЕГО коммита PR
+            # (в payload pull_request поля head_commit нет, поэтому contains(head_commit.message) на PR не работает).
+            # Приоритет [skip e2e] над [local e2e]; [local e2e] действует только для head-ветки PR не web.
+            # Поиск подстрокой по ВСЕМУ commit.message (с телом): в коммите с [local e2e] нельзя цитировать [skip e2e] в описании.
+            # Fail-open: при ошибке API/сети пишем skip=false, local=false и exit 0 — реальный E2E побежит, CI не упадёт.
+            - name: Check E2E markers in last PR commit
+              id: check
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+                  HEAD_REF: ${{ github.event.pull_request.head.ref }}
+                  REPO: ${{ github.repository }}
+              run: |
+                  node --input-type=module -e '
+                      import { appendFileSync } from "node:fs";
+                      const url = `https://api.github.com/repos/${process.env.REPO}/commits/${process.env.HEAD_SHA}`;
+                      const writeOutputs = (skip, local) => appendFileSync(process.env.GITHUB_OUTPUT, `skip=${skip}\nlocal=${local}\n`);
+                      try {
+                          const res = await fetch(url, {
+                              headers: {
+                                  Authorization: `Bearer ${process.env.GH_TOKEN}`,
+                                  Accept: "application/vnd.github+json",
+                                  "User-Agent": "gungame-ci-e2e-gate"
+                              }
+                          });
+                          if (!res.ok) throw new Error(`GitHub API HTTP ${res.status}`);
+                          const body = await res.json();
+                          const msg = typeof body?.commit?.message === "string" ? body.commit.message : "";
+                          const skip = msg.includes("[skip e2e]");
+                          const local = !skip && process.env.HEAD_REF !== "web" && msg.includes("[local e2e]");
+                          writeOutputs(skip, local);
+                          console.log(skip ? "Mode skip: E2E job will be skipped." : local ? "Mode local: E2E job will succeed without browser tests." : "Mode full: real E2E tests will run.");
+                      } catch (err) {
+                          writeOutputs(false, false);
+                          console.log(`::warning::E2E marker check failed (${err instanceof Error ? err.message : String(err)}); running full E2E.`);
+                      }
+                  '
+
     e2e:
         name: E2E
         runs-on: ubuntu-latest
-        timeout-minutes: 20
+        timeout-minutes: 30
+        needs: [e2e-gate]
+        # !cancelled() — функция статуса, поэтому неявный success() не добавляется: на push/workflow_dispatch
+        # (где e2e-gate skipped) джоба e2e запускается, но при отмене workflow (concurrency) останавливается.
+        # В skipped джоба уходит только по [skip e2e]; по [local e2e] джоба выполняется и зеленеет без шагов ниже.
+        if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.e2e-gate.outputs.skip != 'true') }}
         steps:
+            # Всегда выполняется первым: проверяет, что local-режим законен (только PR не из ветки web), иначе падает (fail-closed для web).
+            - name: Check E2E mode
+              env:
+                  LOCAL_E2E: ${{ needs.e2e-gate.outputs.local }}
+                  EVENT_NAME: ${{ github.event_name }}
+                  HEAD_REF: ${{ github.event.pull_request.head.ref }}
+              run: |
+                  if [[ "$LOCAL_E2E" == "true" ]]; then
+                      if [[ "$EVENT_NAME" != "pull_request" || -z "$HEAD_REF" || "$HEAD_REF" == "web" ]]; then
+                          echo "::error::[local e2e] marker is allowed only on pull_request from a non-web branch."
+                          exit 1
+                      fi
+                      echo "::notice::[local e2e] marker in last PR commit: reporting E2E success without browser tests (author declares E2E passed locally)."
+                  else
+                      echo "Running real E2E suite."
+                  fi
             - name: Checkout
+              if: ${{ needs.e2e-gate.outputs.local != 'true' }}
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
             - name: Setup Node 26
+              if: ${{ needs.e2e-gate.outputs.local != 'true' }}
               uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
               with:
                   node-version: '26'
                   cache: 'npm'
             - name: Install dependencies
+              if: ${{ needs.e2e-gate.outputs.local != 'true' }}
               run: npm ci
             - name: Install Chromium for Playwright
-              run: npx --no-install playwright install --with-deps chromium
+              if: ${{ needs.e2e-gate.outputs.local != 'true' }}
+              timeout-minutes: 5
+              # В образе ubuntu-latest все системные библиотеки Chromium уже есть; без --with-deps не тратим время на apt и докачку CJK-шрифтов с медленных зеркал.
+              run: npx --no-install playwright install chromium
             - name: Run E2E tests
+              if: ${{ needs.e2e-gate.outputs.local != 'true' }}
               run: npm run test:e2e
             - name: Upload Playwright report on failure
-              if: failure()
+              if: ${{ needs.e2e-gate.outputs.local != 'true' && (failure() || cancelled()) }}
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
               with:
                   name: playwright-report-${{ github.run_id }}

@@ -26,6 +26,7 @@ export interface MusicSynthUpdate {
     remotes: readonly MusicThreat[];
     heroPos: { x: number; y: number };
     suppressed?: boolean; // во время саундтрека орды процедурный синтез замолкает, чтобы не мешать треку
+    volumeScale?: number; // множитель громкости музыки 0..1 из настроек меню (по умолчанию 1)
 }
 
 interface MusicGraph {
@@ -197,10 +198,13 @@ export class MusicSynth {
         });
         this.pendingPeak = 0;
 
-        if (input.suppressed) this.mood.master = 0;
-        this.applyLayerParams(this.graph, now);
+        const rawScale = input.volumeScale;
+        const volumeScale =
+            typeof rawScale === 'number' && Number.isFinite(rawScale) ? Math.max(0, Math.min(1, rawScale)) : 1;
+        if (input.suppressed || volumeScale <= 0) this.mood.master = 0;
+        this.applyLayerParams(this.graph, now, volumeScale);
 
-        if (!active || input.suppressed) {
+        if (!active || input.suppressed || volumeScale <= 0) {
             if (this.wasScheduling) this.cancelFutureVoices(now);
             this.wasScheduling = false;
             this.nextNoteTime = 0;
@@ -308,9 +312,9 @@ export class MusicSynth {
         return { nodes, master, compressor, inputs, strings, melody, bass, heart, noiseBuffer };
     }
 
-    private applyLayerParams(g: MusicGraph, now: number): void {
+    private applyLayerParams(g: MusicGraph, now: number, volumeScale: number): void {
         const { adrenaline: a, fatigue: f, lowHp: h, master: m } = this.mood;
-        approachParam(g.master.gain, MUSIC.masterMaxGain * m, now);
+        approachParam(g.master.gain, MUSIC.masterMaxGain * m * volumeScale, now);
         approachParam(g.bass.gain, 0.085 + 0.15 * a, now);
         approachParam(g.melody.gain, (0.11 + 0.16 * a) * (1 - 0.25 * f), now);
         approachParam(g.heart.gain, 0.115 * h, now);

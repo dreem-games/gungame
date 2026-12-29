@@ -485,3 +485,39 @@ test('MusicSynth: destroy() идемпотентен, освобождает в�
     synth.handleSnapshot(makeSnapshot(self, loudEvents(self)), { x: self.x, y: self.y }, true);
     assert.equal(ctx.nodes.length, nodesAfter, 'после destroy() новые ноды не создаются');
 });
+
+test('MusicSynth: volumeScale масштабирует master gain из меню, а 0 глушит и останавливает планирование нот', async () => {
+    const { MUSIC } = await loadSrcModule<typeof import('../../../src/view/musicMood.ts')>('src/view/musicMood.ts');
+    const { ctx, synth } = createSynth();
+    const self = makeSelf();
+
+    const input = makeUpdate(self, { running: true, trigger: true, speed: 540 });
+    for (let i = 0; i < 180; i++) {
+        synth.update(input);
+        ctx.currentTime += 1 / 60;
+    }
+    const masterParam = ctx.gains[0].gain;
+    assert.ok(masterParam.value > 0.2, `мастер-гейн на 100% слышен (${masterParam.value})`);
+
+    synth.update({ ...input, volumeScale: 0.5 });
+    assert.ok(
+        Math.abs(masterParam.value - MUSIC.masterMaxGain * moodOf(synth).master * 0.5) < 1e-12,
+        `при volumeScale=0.5 гейн равен половине базы (${masterParam.value})`
+    );
+
+    synth.update({ ...input, volumeScale: 0 });
+    assert.equal(masterParam.value, 0, 'при volumeScale=0 master gain = 0');
+    const sourcesAtZero = ctx.sources.length;
+    for (let i = 0; i < 30; i++) {
+        synth.update({ ...input, volumeScale: 0 });
+        ctx.currentTime += 1 / 60;
+    }
+    assert.equal(ctx.sources.length, sourcesAtZero, 'при 0% громкости новые голоса не планируются');
+
+    for (let i = 0; i < 30; i++) {
+        synth.update({ ...input, volumeScale: 1 });
+        ctx.currentTime += 1 / 60;
+    }
+    assert.ok(ctx.sources.length > sourcesAtZero, 'после возврата к 100% ноты снова планируются');
+    synth.destroy();
+});

@@ -103,6 +103,9 @@ export interface ImpactEvent {
     x: number;
     y: number;
     surface: ImpactSurface;
+    // Опционально только для пробития тела насквозь винтовкой+ (surface 'flesh'): угол полёта пули для струи крови.
+    pierce?: true;
+    angle?: number;
 }
 
 export interface ZombieAggroEvent {
@@ -149,6 +152,11 @@ export interface WelcomeMessage {
     sessionToken: string;
 }
 
+export interface ServerTickStats {
+    p95Ms: number;
+    p99Ms: number;
+}
+
 export interface SnapshotMessage {
     v: typeof PROTOCOL_VERSION;
     type: 'snapshot';
@@ -161,6 +169,10 @@ export interface SnapshotMessage {
     removedPlayers: string[];
     removedObjects: string[];
     events: GameEvent[];
+    /** Эхо последнего применённого сервером input.seq получателя для расчёта RTT на клиенте. */
+    ackInputSeq?: number;
+    /** P95/P99 длительности работы главного потока сервера (шаги симуляции и рассылки) за скользящие 5 минут. */
+    serverStats?: ServerTickStats;
 }
 
 export type ServerMessage = WelcomeMessage | SnapshotMessage;

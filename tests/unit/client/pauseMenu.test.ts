@@ -11,7 +11,14 @@ const menuMod = await loadSrcModule<typeof import('../../../src/core/pauseMenu.t
 const eventsMod = await loadSrcModule<typeof import('../../../src/core/events.ts')>('src/core/events.ts');
 const { UIScene } = await loadSrcModule<typeof import('../../../src/scenes/UIScene.ts')>('src/scenes/UIScene.ts');
 
-const { PAUSE_MENU_ITEMS, initialPauseMenuState, stepPauseMenu, computePauseMenuView } = menuMod;
+const {
+    PAUSE_MENU_INDEX,
+    PAUSE_MENU_ITEM_COUNT,
+    initialPauseMenuState,
+    stepPauseMenu,
+    computePauseMenuView,
+    formatMenuDiagnosticsLine
+} = menuMod;
 const { HUD_EVENTS, emitHudMenu, onHudMenu } = eventsMod;
 
 type MenuState = ReturnType<typeof initialPauseMenuState>;
@@ -35,9 +42,20 @@ function deepFreeze<T>(value: T): T {
     return value;
 }
 
-test('pauseMenu: начальное состояние, ровно 2 пункта меню и закрытое меню игнорирует всё кроме toggle', () => {
-    assert.deepEqual(PAUSE_MENU_ITEMS, ['Продолжить', 'Управление']);
-    assert.equal(PAUSE_MENU_ITEMS.length, 2);
+const LAST_INDEX = PAUSE_MENU_ITEM_COUNT - 1; // controls = 4
+
+function selectedBodyIndex(body: string): number {
+    return body.split('\n').findIndex((line) => line.startsWith('▸ '));
+}
+
+test('pauseMenu: единая модель PAUSE_MENU_ITEMS согласована с PAUSE_MENU_INDEX, COUNT и состоянием открытия', () => {
+    assert.deepEqual(
+        menuMod.PAUSE_MENU_ITEMS.map((item) => item.id),
+        ['continue', 'sfx', 'music', 'graphics', 'controls']
+    );
+    assert.equal(PAUSE_MENU_ITEM_COUNT, menuMod.PAUSE_MENU_ITEMS.length);
+    assert.equal(PAUSE_MENU_ITEM_COUNT, 5);
+    assert.deepEqual(PAUSE_MENU_INDEX, { continue: 0, sfx: 1, music: 2, graphics: 3, controls: 4 });
     assert.deepEqual(initialPauseMenuState(), { open: false, page: 'menu', selectedIndex: 0 });
     assert.notEqual(initialPauseMenuState(), initialPauseMenuState(), 'каждый вызов возвращает новый объект');
 
@@ -47,8 +65,10 @@ test('pauseMenu: начальное состояние, ровно 2 пункт�
         { confirm: true },
         { up: true },
         { down: true },
+        { left: true },
+        { right: true },
         { back: true },
-        { confirm: true, up: true, down: true, back: true },
+        { confirm: true, up: true, down: true, left: true, right: true, back: true },
         { toggle: false, confirm: true }
     ]) {
         const res = stepPauseMenu(closed, ev);
@@ -56,110 +76,151 @@ test('pauseMenu: начальное состояние, ровно 2 пункт�
         assert.equal(res.state, closed);
     }
 
-    for (const ev of [{ toggle: true }, { toggle: true, confirm: true, up: true, back: true }]) {
+    for (const ev of [{ toggle: true }, { toggle: true, confirm: true, up: true, right: true, back: true }]) {
         const res = stepPauseMenu(closed, ev);
         assert.deepEqual(res, { state: { open: true, page: 'menu', selectedIndex: 0 }, action: 'opened' });
     }
 });
 
-test('pauseMenu: циклическая навигация up/down между 0 и 1, одновременные up+down и выход за диапазон индекса', () => {
-    let s: MenuState = { open: true, page: 'menu', selectedIndex: 0 };
-
-    s = stepPauseMenu(s, { up: true }).state;
-    assert.deepEqual(
-        s,
-        { open: true, page: 'menu', selectedIndex: 1 },
-        'up с 0 циклически ведёт на 1 (последний из 2 пунктов)'
-    );
-    s = stepPauseMenu(s, { up: true }).state;
-    assert.equal(s.selectedIndex, 0);
-
-    s = stepPauseMenu(s, { down: true }).state;
-    assert.equal(s.selectedIndex, 1);
-    s = stepPauseMenu(s, { down: true }).state;
-    assert.equal(s.selectedIndex, 0, 'down с 1 циклически ведёт на 0');
-
+test('pauseMenu: циклическая навигация up/down по всем индексам 0..COUNT-1, up+down и кламп диапазона', () => {
+    for (let from = 0; from < PAUSE_MENU_ITEM_COUNT; from++) {
+        const base: MenuState = { open: true, page: 'menu', selectedIndex: from };
+        assert.equal(stepPauseMenu(base, { down: true }).state.selectedIndex, (from + 1) % PAUSE_MENU_ITEM_COUNT);
+        assert.equal(
+            stepPauseMenu(base, { up: true }).state.selectedIndex,
+            (from - 1 + PAUSE_MENU_ITEM_COUNT) % PAUSE_MENU_ITEM_COUNT
+        );
+    }
+    const s: MenuState = { open: true, page: 'menu', selectedIndex: 1 };
     const both = stepPauseMenu(s, { up: true, down: true });
     assert.equal(both.action, 'none');
     assert.equal(both.state, s, 'up+down одновременно — нулевой dir без смены state');
 
-    for (const weird of [-5, 99, 2, 3]) {
+    for (const weird of [-5, 99, PAUSE_MENU_ITEM_COUNT, -1, 42]) {
         for (const ev of [{ down: true }, { up: true }]) {
             const nav = stepPauseMenu({ open: true, page: 'menu', selectedIndex: weird }, ev);
             assert.ok(
-                nav.state.selectedIndex === 0 || nav.state.selectedIndex === 1,
-                `индекс ${weird} после ${JSON.stringify(ev)} приведён в 0..1 (${nav.state.selectedIndex})`
+                nav.state.selectedIndex >= 0 && nav.state.selectedIndex < PAUSE_MENU_ITEM_COUNT,
+                `индекс ${weird} приведён в диапазон 0..${LAST_INDEX}`
             );
         }
     }
 });
 
-test('pauseMenu: confirm только по 0 («Продолжить») и 1 («Управление»), action никогда не disconnect', () => {
-    assert.deepEqual(stepPauseMenu({ open: true, page: 'menu', selectedIndex: 0 }, { confirm: true }), {
-        state: { open: false, page: 'menu', selectedIndex: 0 },
-        action: 'closed'
-    });
-    assert.deepEqual(stepPauseMenu({ open: true, page: 'menu', selectedIndex: 1 }, { confirm: true }), {
-        state: { open: true, page: 'controls', selectedIndex: 1 },
-        action: 'none'
-    });
-    // Выход за диапазон selectedIndex клампится в 0..1: confirm на клампнутом 1 ведёт в справку, а не в отключение.
-    assert.deepEqual(stepPauseMenu({ open: true, page: 'menu', selectedIndex: 2 }, { confirm: true }), {
-        state: { open: true, page: 'controls', selectedIndex: 1 },
+test('pauseMenu: confirm действует по типу пункта модели (continue/controls/volume), action не disconnect', () => {
+    for (let i = 0; i < PAUSE_MENU_ITEM_COUNT; i++) {
+        const itemId = menuMod.PAUSE_MENU_ITEMS[i].id;
+        const res = stepPauseMenu({ open: true, page: 'menu', selectedIndex: i }, { confirm: true });
+        if (itemId === 'continue') {
+            assert.deepEqual(res, { state: initialPauseMenuState(), action: 'closed' });
+        } else if (itemId === 'controls') {
+            assert.deepEqual(res, {
+                state: { open: true, page: 'controls', selectedIndex: PAUSE_MENU_INDEX.controls },
+                action: 'none'
+            });
+        } else {
+            assert.equal(res.action, 'none');
+            assert.equal(res.state.open, true);
+            assert.equal(res.state.page, 'menu');
+        }
+    }
+    assert.deepEqual(stepPauseMenu({ open: true, page: 'menu', selectedIndex: 99 }, { confirm: true }), {
+        state: { open: true, page: 'controls', selectedIndex: PAUSE_MENU_INDEX.controls },
         action: 'none'
     });
 
-    for (const selectedIndex of [0, 1, 2]) {
+    for (let selectedIndex = -1; selectedIndex <= PAUSE_MENU_ITEM_COUNT; selectedIndex++) {
         for (const ev of [{ toggle: true }, { back: true }, { toggle: true, confirm: true, down: true }]) {
-            const res = stepPauseMenu({ open: true, page: 'menu', selectedIndex }, ev);
-            assert.deepEqual(res, {
+            assert.deepEqual(stepPauseMenu({ open: true, page: 'menu', selectedIndex }, ev), {
                 state: { open: false, page: 'menu', selectedIndex: 0 },
                 action: 'closed'
             });
         }
     }
 
-    // Перебор всех комбинаций состояний и событий: action строго из 'none' | 'opened' | 'closed'.
     const allowedActions = new Set(['none', 'opened', 'closed']);
     for (const open of [false, true]) {
         for (const page of ['menu', 'controls'] as const) {
-            for (const selectedIndex of [-1, 0, 1, 2, 7]) {
+            for (const selectedIndex of [-1, 0, 1, 2, 3, 4, 7]) {
                 for (const ev of [
                     {},
                     { toggle: true },
                     { up: true },
                     { down: true },
+                    { left: true },
+                    { right: true },
                     { back: true },
                     { confirm: true },
-                    { confirm: true, down: true },
-                    { confirm: true, back: true },
+                    { confirm: true, down: true, right: true },
                     { toggle: true, confirm: true, up: true, down: true, back: true }
                 ]) {
-                    const res = stepPauseMenu({ open, page, selectedIndex }, ev);
-                    assert.ok(
-                        allowedActions.has(res.action),
-                        `недопустимый action "${res.action}" при state=${JSON.stringify({ open, page, selectedIndex })} ev=${JSON.stringify(ev)}`
-                    );
+                    assert.ok(allowedActions.has(stepPauseMenu({ open, page, selectedIndex }, ev).action));
                 }
             }
         }
     }
+});
 
-    const toControls = stepPauseMenu({ open: true, page: 'menu', selectedIndex: 1 }, { confirm: true }).state;
-    assert.equal(toControls.page, 'controls');
+test('pauseMenu: left/right настраивают только слайдеры sfx/music и переключают graphics, на остальных пунктах no-op', () => {
+    const sfx = { open: true, page: 'menu' as const, selectedIndex: PAUSE_MENU_INDEX.sfx };
+    assert.deepEqual(stepPauseMenu(sfx, { right: true }), {
+        state: sfx,
+        action: 'none',
+        volumeStep: { target: 'sfx', deltaPercent: 10 }
+    });
+    assert.deepEqual(stepPauseMenu(sfx, { left: true }), {
+        state: sfx,
+        action: 'none',
+        volumeStep: { target: 'sfx', deltaPercent: -10 }
+    });
+
+    const music = { open: true, page: 'menu' as const, selectedIndex: PAUSE_MENU_INDEX.music };
+    assert.deepEqual(stepPauseMenu(music, { right: true }), {
+        state: music,
+        action: 'none',
+        volumeStep: { target: 'music', deltaPercent: 10 }
+    });
+    assert.deepEqual(stepPauseMenu(music, { left: true }), {
+        state: music,
+        action: 'none',
+        volumeStep: { target: 'music', deltaPercent: -10 }
+    });
+
+    const graphics = { open: true, page: 'menu' as const, selectedIndex: PAUSE_MENU_INDEX.graphics };
+    for (const ev of [{ left: true }, { right: true }, { confirm: true }]) {
+        const res = stepPauseMenu(graphics, ev);
+        assert.equal(res.graphicsToggle, true);
+        assert.equal(res.volumeStep, undefined);
+    }
+
+    for (const idx of [PAUSE_MENU_INDEX.continue, PAUSE_MENU_INDEX.controls]) {
+        const base = { open: true, page: 'menu' as const, selectedIndex: idx };
+        for (const ev of [{ left: true }, { right: true }, { left: true, right: true }]) {
+            const res = stepPauseMenu(base, ev);
+            assert.equal(res.volumeStep, undefined);
+            assert.equal(res.graphicsToggle, undefined);
+            assert.equal(res.state, base);
+        }
+    }
+    assert.equal(stepPauseMenu(sfx, { left: true, right: true }).volumeStep, undefined);
+    const controls = { open: true, page: 'controls' as const, selectedIndex: PAUSE_MENU_INDEX.controls };
+    assert.equal(stepPauseMenu(controls, { left: true }).volumeStep, undefined);
+    assert.equal(stepPauseMenu(controls, { right: true }).graphicsToggle, undefined);
 });
 
 test('pauseMenu: страница controls возвращается в корень по toggle/back/confirm с выделением «Управление»', () => {
-    const controls = deepFreeze({ open: true, page: 'controls' as const, selectedIndex: 1 });
+    const controls = deepFreeze({
+        open: true,
+        page: 'controls' as const,
+        selectedIndex: PAUSE_MENU_INDEX.controls
+    });
     for (const ev of [{ toggle: true }, { back: true }, { confirm: true }, { confirm: true, up: true, down: true }]) {
         const res = stepPauseMenu(controls, ev);
         assert.equal(res.action, 'none');
-        assert.deepEqual(res.state, { open: true, page: 'menu', selectedIndex: 1 });
+        assert.deepEqual(res.state, { open: true, page: 'menu', selectedIndex: PAUSE_MENU_INDEX.controls });
     }
-    for (const ev of [{}, { up: true }, { down: true }, { up: true, down: true }]) {
-        const res = stepPauseMenu(controls, ev);
-        assert.equal(res.action, 'none');
-        assert.equal(res.state, controls);
+    for (const ev of [{}, { up: true }, { down: true }, { left: true }, { right: true }]) {
+        assert.equal(stepPauseMenu(controls, ev).state, controls);
     }
 });
 
@@ -172,11 +233,10 @@ test('pauseMenu: stepPauseMenu не мутирует замороженный в
     };
 
     mk({ open: false, page: 'menu', selectedIndex: 0 });
-    const closed = mk({ open: false, page: 'menu', selectedIndex: 0 });
-    stepPauseMenu(closed, { confirm: true, up: true });
-    stepPauseMenu(closed, { toggle: true });
+    stepPauseMenu(closedState(), { confirm: true, up: true });
+    stepPauseMenu(closedState(), { toggle: true });
 
-    for (const selectedIndex of [0, 1, 2, -1]) {
+    for (const selectedIndex of [0, 1, 2, 3, 4, 99, -1]) {
         const openMenu = mk({ open: true, page: 'menu', selectedIndex });
         for (const ev of [
             { toggle: true },
@@ -184,7 +244,10 @@ test('pauseMenu: stepPauseMenu не мутирует замороженный в
             { confirm: true },
             { up: true },
             { down: true },
+            { left: true },
+            { right: true },
             { up: true, down: true },
+            { left: true, right: true },
             {}
         ]) {
             const before = JSON.stringify(openMenu);
@@ -193,24 +256,20 @@ test('pauseMenu: stepPauseMenu не мутирует замороженный в
         }
     }
 
-    const controls = mk({ open: true, page: 'controls', selectedIndex: 1 });
-    for (const ev of [{ toggle: true }, { back: true }, { confirm: true }, { up: true }, {}]) {
+    const controls = mk({ open: true, page: 'controls', selectedIndex: PAUSE_MENU_INDEX.controls });
+    for (const ev of [{ toggle: true }, { back: true }, { confirm: true }, { up: true }, { right: true }, {}]) {
         stepPauseMenu(controls, ev);
         assert.equal(controls.page, 'controls');
     }
-
     for (const { state, snapshot } of snapshots) assert.equal(JSON.stringify(state), snapshot);
 });
 
-test('computePauseMenuView: точные title/body/footer для скрытого меню, 2 пунктов и страницы справки', () => {
-    assert.deepEqual(computePauseMenuView({ open: false, page: 'menu', selectedIndex: 1 }), {
-        visible: false,
-        page: 'menu',
-        title: '',
-        body: '',
-        footer: ''
-    });
-    assert.deepEqual(computePauseMenuView({ open: false, page: 'controls', selectedIndex: 1 }), {
+function closedState(): MenuState {
+    return { open: false, page: 'menu', selectedIndex: 0 };
+}
+
+test('computePauseMenuView: точные подписи модели, проценты, подпись графики, хэш сборки и справка (единое место проверки текста)', () => {
+    assert.deepEqual(computePauseMenuView(closedState()), {
         visible: false,
         page: 'menu',
         title: '',
@@ -218,26 +277,36 @@ test('computePauseMenuView: точные title/body/footer для скрытог
         footer: ''
     });
 
-    const expectedBodies = ['▸ Продолжить\n  Управление', '  Продолжить\n▸ Управление'];
-    for (let i = 0; i < 2; i++) {
-        const view = computePauseMenuView({ open: true, page: 'menu', selectedIndex: i });
+    const volumes = { sfx: 30, music: 70 };
+    const labels = ['Продолжить', 'Громкость эффектов: 30%', 'Громкость музыки: 70%', 'Графика: Низкая', 'Управление'];
+    for (let i = 0; i < PAUSE_MENU_ITEM_COUNT; i++) {
+        const view = computePauseMenuView({ open: true, page: 'menu', selectedIndex: i }, volumes, 'low', '1a2b3c4');
         assert.deepEqual(view, {
             visible: true,
             page: 'menu',
             title: 'Меню (сервер не на паузе)',
-            body: expectedBodies[i],
-            footer: '↑/↓ — выбор · Enter / A — действие · Esc / Start — закрыть'
+            body: labels.map((label, idx) => (idx === i ? '▸ ' : '  ') + label).join('\n'),
+            footer: '↑/↓ — выбор · ←/→ — настройка · Enter / A — действие · Esc / Start — закрыть\nСборка: 1a2b3c4'
         });
-        assert.equal(view.body.split('\n').length, 2, 'в body корня ровно 2 строки');
-        assert.ok(!view.body.includes('Отключиться'), 'в корне меню нет пункта «Отключиться»');
+        assert.equal(selectedBodyIndex(view.body), i);
     }
-    for (const selectedIndex of [2, -1, 99]) {
-        const view = computePauseMenuView({ open: true, page: 'menu', selectedIndex });
-        assert.equal(view.body.split('\n').length, 2);
-        assert.ok(!view.body.includes('Отключиться'));
-    }
+    assert.deepEqual(menuMod.menuItemLabel('graphics', volumes, 'normal'), 'Графика: Обычная');
+    assert.equal(
+        computePauseMenuView({ open: true, page: 'menu', selectedIndex: 0 }).body,
+        '▸ Продолжить\n  Громкость эффектов: 100%\n  Громкость музыки: 100%\n  Графика: Обычная\n  Управление'
+    );
+    assert.ok(
+        computePauseMenuView({ open: true, page: 'menu', selectedIndex: 0 }, volumes, 'normal', '').footer.endsWith(
+            '\nСборка: dev'
+        )
+    );
+    assert.equal(selectedBodyIndex(computePauseMenuView({ open: true, page: 'menu', selectedIndex: -5 }).body), -1);
 
-    const controlsView = computePauseMenuView({ open: true, page: 'controls', selectedIndex: 1 });
+    const controlsView = computePauseMenuView({
+        open: true,
+        page: 'controls',
+        selectedIndex: PAUSE_MENU_INDEX.controls
+    });
     assert.deepEqual(controlsView, {
         visible: true,
         page: 'controls',
@@ -245,7 +314,6 @@ test('computePauseMenuView: точные title/body/footer для скрытог
         body: CONTROLS_LINES.join('\n'),
         footer: 'Esc / B / Start — назад'
     });
-    assert.deepEqual(controlsView.body.split('\n'), CONTROLS_LINES);
     assert.equal(controlsView.body.split('\n').length, 8);
 });
 
@@ -280,7 +348,7 @@ test('UIScene: событие hudMenu показывает/прячет 4 име
     }
     assert.equal(h.gameEvents.listenerCount('hudMenu'), 1, 'после create ровно одна подписка на hudMenu');
 
-    const menuView = computePauseMenuView({ open: true, page: 'menu', selectedIndex: 1 });
+    const menuView = computePauseMenuView({ open: true, page: 'menu', selectedIndex: 3 });
     emitHudMenu(h.game, menuView);
     for (const name of ['pauseMenuBg', 'pauseMenuTitle', 'pauseMenuBody', 'pauseMenuFooter']) {
         assert.equal(findObj(name).visible, true, `${name} виден при открытом меню`);
@@ -289,7 +357,11 @@ test('UIScene: событие hudMenu показывает/прячет 4 име
     assert.equal(findObj('pauseMenuBody').text, menuView.body);
     assert.equal(findObj('pauseMenuFooter').text, menuView.footer);
 
-    const controlsView = computePauseMenuView({ open: true, page: 'controls', selectedIndex: 1 });
+    const controlsView = computePauseMenuView({
+        open: true,
+        page: 'controls',
+        selectedIndex: PAUSE_MENU_INDEX.controls
+    });
     emitHudMenu(h.game, controlsView);
     assert.equal(findObj('pauseMenuTitle').text, 'Управление');
     assert.equal(findObj('pauseMenuBody').text, CONTROLS_LINES.join('\n'));
@@ -414,12 +486,27 @@ test('UIScene layoutPauseMenu: кегль body ≥ 18px на 480×640, белы�
         assert.ok(bgTop >= 0 && bgBottom <= h.scaleEmitter.height, `${label}: bg внутри окна по Y`);
     };
 
-    const controlsView = computePauseMenuView({ open: true, page: 'controls', selectedIndex: 1 });
+    const controlsView = computePauseMenuView({
+        open: true,
+        page: 'controls',
+        selectedIndex: PAUSE_MENU_INDEX.controls
+    });
     emitHudMenu(h.game, controlsView);
     checkSharpAndInteger('480×640 справка');
 
     emitHudMenu(h.game, computePauseMenuView({ open: true, page: 'menu', selectedIndex: 0 }));
     checkSharpAndInteger('480×640 корень');
+    emitHudMenu(h.game, computePauseMenuView({ open: true, page: 'menu', selectedIndex: 1 }, { sfx: 50, music: 60 }));
+    checkSharpAndInteger('480×640 корень на слайдере эффектов');
+    emitHudMenu(
+        h.game,
+        computePauseMenuView({ open: true, page: 'menu', selectedIndex: 0 }, undefined, 'normal', '1a2b3c4', {
+            pingMs: 12,
+            serverP95Ms: 0.8,
+            serverP99Ms: 1.4
+        })
+    );
+    checkSharpAndInteger('480×640 корень с диагностикой');
 
     for (const [w, ht] of [
         [1367, 773],
@@ -435,4 +522,45 @@ test('UIScene layoutPauseMenu: кегль body ≥ 18px на 480×640, белы�
     }
 
     h.cleanup();
+});
+
+test('computePauseMenuView с diagnostics: строка пинга и серверных P95/P99 (5 мин) в футере корня, справка без изменений', () => {
+    const state = { open: true, page: 'menu' as const, selectedIndex: 0 };
+    const view = computePauseMenuView(state, undefined, 'normal', '1a2b3c4', {
+        pingMs: 23.6,
+        serverP95Ms: 0.84,
+        serverP99Ms: 1.46
+    });
+    assert.equal(
+        view.footer,
+        '↑/↓ — выбор · ←/→ — настройка · Enter / A — действие · Esc / Start — закрыть\n' +
+            'Сборка: 1a2b3c4\n' +
+            'Пинг: 24 мс · Сервер P95/P99 (5 мин): 0.8 / 1.5 мс'
+    );
+    assert.equal(
+        formatMenuDiagnosticsLine({ pingMs: null, serverP95Ms: null, serverP99Ms: null }),
+        'Пинг: — · Сервер P95/P99 (5 мин): —'
+    );
+    assert.equal(formatMenuDiagnosticsLine(null), 'Пинг: — · Сервер P95/P99 (5 мин): —');
+    assert.equal(
+        formatMenuDiagnosticsLine({ pingMs: 12, serverP95Ms: null, serverP99Ms: null }),
+        'Пинг: 12 мс · Сервер P95/P99 (5 мин): —'
+    );
+
+    const nullView = computePauseMenuView(state, undefined, 'normal', '1a2b3c4', {
+        pingMs: null,
+        serverP95Ms: null,
+        serverP99Ms: null
+    });
+    assert.ok(nullView.footer.endsWith('\nПинг: — · Сервер P95/P99 (5 мин): —'));
+
+    // Страница «Управление» не зашумляется диагностикой — там одна строка выхода.
+    const controls = computePauseMenuView(
+        { open: true, page: 'controls', selectedIndex: 4 },
+        undefined,
+        'normal',
+        '1a2b3c4',
+        { pingMs: 10, serverP95Ms: 0.5, serverP99Ms: 1 }
+    );
+    assert.equal(controls.footer, 'Esc / B / Start — назад');
 });

@@ -32,8 +32,10 @@ export interface BossRenderState {
 export interface BossViewDeps {
     flashManager: FlashManager;
     effects?: EffectsManager;
+    getEffects?: () => EffectsManager | undefined;
     getHeroPos: () => { x: number; y: number };
     getSelfId: () => string | null;
+    getSfxVolumeScale?: () => number;
 }
 
 export function bossDamageStage(hpPct: number): { cracks: boolean; sparks: boolean; critical: boolean } {
@@ -53,63 +55,9 @@ const MAX_PENDING_SHOTS = 16;
 const STALE_SHOT_WINDOW_MS = INTERP_DELAY_MS * 2;
 const MAX_SHOT_FX_PER_FRAME = 4;
 
-const CRACK_SIZE = BOSS_RADIUS * 2.15;
 const FX_CANVAS_SIZE = 256;
 const BOSS_FRAME_W = 310;
 const BOSS_FRAME_H = 224;
-
-// Фиксированные полилинии трещин от центра к ободку сферы (в долях радиуса текстуры 0..1 от центра).
-const CRACK_PATHS: ReadonlyArray<ReadonlyArray<readonly [number, number]>> = [
-    [
-        [0.05, -0.05],
-        [0.22, -0.18],
-        [0.31, -0.35],
-        [0.52, -0.42],
-        [0.63, -0.66],
-        [0.74, -0.78]
-    ],
-    [
-        [0.22, -0.18],
-        [0.38, -0.12],
-        [0.52, -0.22]
-    ],
-    [
-        [-0.06, -0.04],
-        [-0.24, -0.2],
-        [-0.44, -0.26],
-        [-0.58, -0.46],
-        [-0.8, -0.52]
-    ],
-    [
-        [-0.24, -0.2],
-        [-0.3, -0.44],
-        [-0.42, -0.55]
-    ],
-    [
-        [0.08, 0.06],
-        [0.26, 0.22],
-        [0.3, 0.42],
-        [0.52, 0.55],
-        [0.6, 0.8]
-    ],
-    [
-        [0.3, 0.42],
-        [0.56, 0.36],
-        [0.78, 0.44]
-    ],
-    [
-        [-0.06, 0.08],
-        [-0.18, 0.3],
-        [-0.4, 0.38],
-        [-0.52, 0.6],
-        [-0.72, 0.72]
-    ],
-    [
-        [-0.18, 0.3],
-        [-0.08, 0.54],
-        [-0.16, 0.78]
-    ]
-];
 
 // Молнии в координатах поляны текстуры (-1..1): разветвлённые зигзаги через бронесферу.
 const ARC_PATHS: ReadonlyArray<ReadonlyArray<readonly [number, number]>> = [
@@ -158,42 +106,9 @@ function strokePaths(
     ctx.stroke();
 }
 
-// Кэшируемые в TextureManager текстуры трещин и молний: рисуются один раз и работают и в WebGL, и в Canvas2D.
+// Кэшируемые в TextureManager текстуры молний, пламени, дыма и оптики: рисуются один раз и работают и в WebGL, и в Canvas2D.
 function ensureBossFxTextures(scene: Phaser.Scene): void {
     const tm = scene.textures;
-    if (!tm.exists('boss-cracks')) {
-        const t = tm.createCanvas('boss-cracks', FX_CANVAS_SIZE, FX_CANVAS_SIZE);
-        if (t) {
-            const ctx = t.context;
-            ctx.lineCap = 'round';
-            ctx.lineJoin = 'round';
-            ctx.strokeStyle = 'rgba(10, 12, 16, 0.92)';
-            ctx.lineWidth = 9;
-            strokePaths(ctx, CRACK_PATHS, 108);
-            ctx.strokeStyle = 'rgba(232, 242, 250, 0.98)';
-            ctx.lineWidth = 3.6;
-            strokePaths(ctx, CRACK_PATHS, 108);
-            t.refresh();
-        }
-    }
-    if (!tm.exists('boss-cracks-hot')) {
-        const t = tm.createCanvas('boss-cracks-hot', FX_CANVAS_SIZE, FX_CANVAS_SIZE);
-        if (t) {
-            const ctx = t.context;
-            ctx.lineCap = 'round';
-            ctx.lineJoin = 'round';
-            ctx.strokeStyle = 'rgba(60, 14, 4, 0.95)';
-            ctx.lineWidth = 11;
-            strokePaths(ctx, CRACK_PATHS, 108);
-            ctx.strokeStyle = 'rgba(255, 112, 26, 0.98)';
-            ctx.lineWidth = 6;
-            strokePaths(ctx, CRACK_PATHS, 108);
-            ctx.strokeStyle = 'rgba(255, 232, 140, 1)';
-            ctx.lineWidth = 2.4;
-            strokePaths(ctx, CRACK_PATHS, 108);
-            t.refresh();
-        }
-    }
     if (!tm.exists('boss-arc')) {
         const t = tm.createCanvas('boss-arc', FX_CANVAS_SIZE, FX_CANVAS_SIZE);
         if (t) {
@@ -291,13 +206,13 @@ function ensureBossFxTextures(scene: Phaser.Scene): void {
 }
 
 /**
- * Представление робота-босса: спрайт корпуса с origin в центре бронесферы, свечение красных глаз, трещины,
- * электроразряды и огонь/дым (без HP-полоски). Все игровые объекты принадлежат этому BossView и уничтожаются в destroy().
+ * Представление робота-босса: спрайт корпуса с origin в центре бронесферы (при hp ≤ 60% — отдельный кадр повреждённого
+ * корпуса 'boss_damaged' той же геометрии), свечение красных глаз, электроразряды и огонь/дым (без HP-полоски).
+ * Все игровые объекты принадлежат этому BossView и уничтожаются в destroy().
  * Выстрелы босса воспроизводятся с задержкой INTERP_DELAY_MS, синхронно с интерполированным телом.
  */
 export class BossView {
     readonly body: Phaser.GameObjects.Image;
-    readonly cracks: Phaser.GameObjects.Image;
     readonly eyeGlow: Phaser.GameObjects.Image;
 
     private readonly scene: Phaser.Scene;
@@ -326,14 +241,6 @@ export class BossView {
             .setDisplaySize(BOSS_DISPLAY_WIDTH, BOSS_DISPLAY_HEIGHT)
             .setDepth(DEPTHS.heroAndProjectile)
             .setName('bossBody');
-
-        this.cracks = scene.add
-            .image(0, 0, 'boss-cracks')
-            .setOrigin(0.5, 0.5)
-            .setDisplaySize(CRACK_SIZE, CRACK_SIZE)
-            .setDepth(DEPTHS.bossCracks)
-            .setVisible(false)
-            .setName('bossCracks');
 
         // Оверлей той же геометрии, что и корпус (кадр 310×224, тот же origin/displaySize/rotation): глаза на корпусе 1:1.
         this.eyeGlow = scene.add
@@ -427,12 +334,9 @@ export class BossView {
 
         const stage = bossDamageStage(r.hp);
 
-        // Трещины: кэшированная текстура с зубчатыми разломами; при критическом HP — раскалённая версия.
-        this.cracks
-            .setVisible(stage.cracks)
-            .setTexture(stage.critical ? 'boss-cracks-hot' : 'boss-cracks')
-            .setPosition(r.x, r.y)
-            .setRotation(r.rotation);
+        // Повреждённый корпус — полноценный отдельный кадр 'boss_damaged' той же геометрии 310×224, без оверлея трещин.
+        const bodyFrame = stage.cracks ? 'boss_damaged' : 'boss';
+        if (this.body.frame.name !== bodyFrame) this.body.setFrame(bodyFrame, false, false);
 
         // Электрические разряды при HP ≤ 40%: два разряда сменяют друг друга с короткими паузами.
         if (stage.sparks) {
@@ -465,7 +369,7 @@ export class BossView {
             for (const arc of this.arcs) arc.setVisible(false);
         }
 
-        // Критический HP ≤ 20%: тёплое свечение под трещинами, языки пламени по ободу брони и густой дым сверху.
+        // Критический HP ≤ 20%: тёплое свечение под повреждённой бронёй, языки пламени по ободу и густой дым сверху.
         if (stage.critical) {
             const flicker = Math.sin(nowMs * 0.023) * 0.5 + Math.sin(nowMs * 0.051) * 0.5;
             this.fireGlow
@@ -528,7 +432,8 @@ export class BossView {
             this.deps.getSelfId(),
             this.deps.flashManager,
             () => {},
-            this.deps.effects
+            this.deps.getEffects?.() ?? this.deps.effects,
+            this.deps.getSfxVolumeScale?.() ?? 1
         );
     }
 
@@ -538,7 +443,6 @@ export class BossView {
         this.pendingShots.length = 0;
         this.lastHp = null;
         this.body.destroy();
-        this.cracks.destroy();
         this.arcGlow.destroy();
         this.fireGlow.destroy();
         for (const arc of this.arcs) arc.destroy();

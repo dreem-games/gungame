@@ -33,8 +33,7 @@ interface SceneProbe {
     x: number;
     y: number;
     rotation: number;
-    cracks: number;
-    crackTextureKey: string | null;
+    damageOverlayCount: number;
     sparkCount: number;
     smokeCount: number;
     flameCount: number;
@@ -66,18 +65,14 @@ function probeBossInBrowser(bossId: string): SceneProbe {
         x: Number(body?.x ?? 0),
         y: Number(body?.y ?? 0),
         rotation: Number(body?.rotation ?? 0),
-        cracks: list.filter((o) => o.name === 'bossCracks' && o.visible).length,
-        crackTextureKey: (() => {
-            const c = findOne('bossCracks') as { texture?: { key?: string } } | undefined;
-            return c?.texture?.key ?? null;
-        })(),
+        damageOverlayCount: list.filter((o) => o.name === 'bossCracks').length,
         sparkCount: list.filter((o) => o.name === 'bossSpark' && o.visible).length,
         smokeCount: list.filter((o) => o.name === 'bossSmoke' && o.visible).length,
         flameCount: list.filter((o) => o.name === 'bossFlame' && o.visible).length
     };
 }
 
-test('Босс в браузере: свой кадр и origin без рига героя, HP, пороги трещин/искр/огня/дыма, выстрелы 2 стволов, взрыв и респавн', async ({
+test('Босс в браузере: свой кадр и origin без рига героя, HP, смена кадра на boss_damaged и искры/огонь/дым, выстрелы 2 стволов, взрыв и респавн', async ({
     page,
     errors
 }) => {
@@ -202,7 +197,7 @@ test('Босс в браузере: свой кадр и origin без рига 
     expect(initial.originY).toBeCloseTo(0.5, 5);
     expect(initial.displayW).toBeCloseTo(BOSS_DISPLAY_WIDTH, 1);
     expect(initial.displayH).toBeCloseTo(BOSS_DISPLAY_HEIGHT, 1);
-    expect(initial.cracks).toBe(0);
+    expect(initial.damageOverlayCount).toBe(0);
     expect(initial.smokeCount).toBe(0);
 
     await page.screenshot({ path: 'test-results/boss-healthy.png' });
@@ -227,15 +222,22 @@ test('Босс в браузере: свой кадр и origin без рига 
     const flashes = await readFlashCalls(page);
     expect(flashes.length, 'вспышки дула босса через FlashManager по event.x/y').toBeGreaterThan(2);
 
-    // Стадии повреждения по нормализованному HP из снимка.
+    // Стадии повреждения по нормализованному HP из снимка: полноценный кадр boss_damaged на том же единственном Image.
     ctl.hpPct = 55;
-    await expect.poll(async () => (await probe()).cracks).toBe(1);
-    expect((await probe()).smokeCount).toBe(0);
+    await expect.poll(async () => (await probe()).frameName).toBe('boss_damaged');
+    const damaged = await probe();
+    expect(damaged.bodyCount).toBe(1);
+    expect(damaged.damageOverlayCount).toBe(0);
+    expect(damaged.smokeCount).toBe(0);
+    expect(damaged.sparkCount).toBe(0);
+    expect(damaged.originX).toBeCloseTo(BOSS_ORIGIN_X, 5);
+    expect(damaged.displayW).toBeCloseTo(BOSS_DISPLAY_WIDTH, 1);
+    expect(damaged.displayH).toBeCloseTo(BOSS_DISPLAY_HEIGHT, 1);
 
     ctl.hpPct = 35;
-    await expect.poll(async () => (await probe()).cracks).toBe(1);
-    expect((await probe()).crackTextureKey).toBe('boss-cracks');
     await expect.poll(async () => (await probe()).sparkCount).toBeGreaterThan(0);
+    expect((await probe()).frameName).toBe('boss_damaged');
+    expect((await probe()).damageOverlayCount).toBe(0);
     await page.screenshot({ path: 'test-results/boss-sparks.png' });
     const sparkFramesSeen = await page.evaluate(async () => {
         const game = window.__GAME__;
@@ -258,8 +260,8 @@ test('Босс в браузере: свой кадр и origin без рига 
     ctl.hpPct = 15;
     await expect.poll(async () => (await probe()).smokeCount).toBe(4);
     await expect.poll(async () => (await probe()).flameCount).toBe(3);
-    expect((await probe()).cracks).toBe(1);
-    expect((await probe()).crackTextureKey).toBe('boss-cracks-hot');
+    expect((await probe()).frameName).toBe('boss_damaged');
+    expect((await probe()).damageOverlayCount).toBe(0);
     await page.screenshot({ path: 'test-results/boss-critical.png' });
 
     // Смерть босса: мгновенный штатный взрыв и удаление всех объектов BossView (HP-полоска не создаётся).
@@ -277,7 +279,8 @@ test('Босс в браузере: свой кадр и origin без рига 
     ctl.mode = 'alive';
     await expect.poll(async () => (await probe()).bodyCount).toBe(1);
     const respawned = await probe();
-    expect(respawned.cracks).toBe(0);
+    expect(respawned.frameName).toBe('boss');
+    expect(respawned.damageOverlayCount).toBe(0);
     expect(respawned.smokeCount).toBe(0);
     expect(respawned.barCount, 'после респавна HP-полоска не создаётся').toBe(0);
 

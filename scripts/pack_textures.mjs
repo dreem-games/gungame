@@ -72,12 +72,13 @@ export const FRAMES = [
     { name: 'box_c', width: 224, height: 224, srcFile: 'tools/art-src/box_c.png' },
     { name: 'boss', width: 310, height: 224, srcFile: 'tools/art-src/boss.png' },
     { name: 'upgrade_station', width: 352, height: 220, srcFile: 'tools/art-src/upgrade_station.png' },
-    { name: 'crate_gun_rifle', width: 144, height: 40, srcFile: 'tools/art-src/crate_gun_rifle.png' },
-    { name: 'crate_gun_smg', width: 144, height: 40, srcFile: 'tools/art-src/crate_gun_smg.png' },
-    { name: 'crate_gun_shotgun', width: 144, height: 40, srcFile: 'tools/art-src/crate_gun_shotgun.png' },
-    { name: 'crate_gun_rifle_up', width: 144, height: 40, srcFile: 'tools/art-src/crate_gun_rifle_up.png' },
-    { name: 'crate_gun_smg_up', width: 144, height: 40, srcFile: 'tools/art-src/crate_gun_smg_up.png' },
-    { name: 'crate_gun_shotgun_up', width: 144, height: 40, srcFile: 'tools/art-src/crate_gun_shotgun_up.png' }
+    { name: 'boss_damaged', width: 310, height: 224, srcFile: 'tools/art-src/boss_damaged.png' },
+    { name: 'blood_pierce_player', width: 288, height: 195, srcFile: 'tools/art-src/blood_pierce_player.png' },
+    { name: 'blood_pierce_zombie', width: 288, height: 179, srcFile: 'tools/art-src/blood_pierce_zombie.png' },
+    { name: 'blood_pool_1', width: 208, height: 157, srcFile: 'tools/art-src/blood_pool_1.png' },
+    { name: 'blood_pool_2', width: 208, height: 161, srcFile: 'tools/art-src/blood_pool_2.png' },
+    { name: 'blood_drop_1', width: 96, height: 90, srcFile: 'tools/art-src/blood_drop_1.png' },
+    { name: 'blood_drop_2', width: 96, height: 87, srcFile: 'tools/art-src/blood_drop_2.png' }
 ];
 
 /**

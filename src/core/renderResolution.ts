@@ -1,15 +1,21 @@
 import { CAMERA_BASE_ZOOM, RENDER_MAX_DPR } from '../../shared/constants.ts';
 
+import { getActiveGraphicsQuality, maxDprForQuality } from './graphicsQuality.ts';
+
 const SCALE_MODE_NONE = 0; // Phaser.Scale.ScaleModes.NONE (без value-импорта Phaser, чтобы модуль работал и в Node-тестах)
 
-// Чистая политика плотности буфера рендерера: [1, RENDER_MAX_DPR], для невалидного/неположительного dpr — 1.
-export function computeRenderResolution(dpr: unknown): number {
+// Чистая политика плотности буфера рендерера: [1, maxDpr] (по умолчанию RENDER_MAX_DPR), невалидный dpr — 1.
+export function computeRenderResolution(dpr: unknown, maxDpr: number = RENDER_MAX_DPR): number {
     if (typeof dpr !== 'number' || !Number.isFinite(dpr) || dpr <= 0) return 1;
-    return Math.min(Math.max(dpr, 1), RENDER_MAX_DPR);
+    const cap = Number.isFinite(maxDpr) && maxDpr >= 1 ? maxDpr : RENDER_MAX_DPR;
+    return Math.min(Math.max(dpr, 1), cap);
 }
 
 export function getBrowserDevicePixelRatio(): number {
-    return computeRenderResolution(typeof window !== 'undefined' ? window.devicePixelRatio : 1);
+    return computeRenderResolution(
+        typeof window !== 'undefined' ? window.devicePixelRatio : 1,
+        maxDprForQuality(getActiveGraphicsQuality())
+    );
 }
 
 // Мировая камера имеет эффективный zoom = базовый 0.5 × effDpr: при буфере в физических пикселях baseSize

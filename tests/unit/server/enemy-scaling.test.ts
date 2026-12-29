@@ -11,13 +11,18 @@ import {
     ENEMY_HP_MULT_1P,
     ENEMY_HP_MULT_2P,
     HORDE_DURATION_MS,
+    HORDE_SIZE_MULT_3P,
+    HORDE_SIZE_MULT_4P,
     HORDE_SOLO_SIZE_MULT,
     STEP_MS,
     STEP_SECONDS,
+    ZOMBIE_MAX_GROUP_SIZE,
     ZOMBIE_MAX_HP,
     ZOMBIE_WAVE_DELAY_MS,
     enemyHpMultiplierForPlayers,
-    hordeSizeMultiplierForPlayers
+    hordeSizeMultiplierForPlayers,
+    normalWaveDelayMsForPlayers,
+    normalWaveSizeForPlayers
 } from '../../../shared/constants.ts';
 
 import { countBodyInEngine, placePlayer, placePlayerWithViewRadius, runTicks } from './worldTestUtils.ts';
@@ -51,20 +56,40 @@ function bossSnapshotHp(world: World): number {
     return st.hp;
 }
 
-test('Множители сложности по числу подключённых игроков: HP врагов 0.8/0.9/1, размер орды 0.9 только в соло', () => {
+test('Множители сложности по числу игроков: HP 0.8/0.9/1, орда 0.9/1/1.2/1.4, обычные волны ×1/×2/×3/×4 и паузы 8/7/6/5 с', () => {
     assert.equal(ENEMY_HP_MULT_1P, 0.8);
     assert.equal(ENEMY_HP_MULT_2P, 0.9);
     assert.equal(HORDE_SOLO_SIZE_MULT, 0.9);
+    assert.equal(HORDE_SIZE_MULT_3P, 1.2);
+    assert.equal(HORDE_SIZE_MULT_4P, 1.4);
     for (const n of [0, 1]) {
         assert.equal(enemyHpMultiplierForPlayers(n), 0.8, `${n} игроков → HP врагов 80%`);
         assert.equal(hordeSizeMultiplierForPlayers(n), 0.9, `${n} игроков → орда 90%`);
     }
     assert.equal(enemyHpMultiplierForPlayers(2), 0.9);
     assert.equal(hordeSizeMultiplierForPlayers(2), 1);
-    for (const n of [3, 4, 10, 100]) {
+    assert.equal(hordeSizeMultiplierForPlayers(3), 1.2);
+    for (const n of [4, 10, 100]) {
         assert.equal(enemyHpMultiplierForPlayers(n), 1);
-        assert.equal(hordeSizeMultiplierForPlayers(n), 1);
+        assert.equal(hordeSizeMultiplierForPlayers(n), 1.4);
     }
+
+    // Базовая пачка 3: при 1/2/3/4 игроках выбрасывается 3/6/9/12 зомби, паузы 8000/7000/6000/5000 мс.
+    assert.deepEqual(
+        [1, 2, 3, 4, 8].map((n) => normalWaveSizeForPlayers(n, 3)),
+        [3, 6, 9, 12, 12]
+    );
+    assert.deepEqual(
+        [1, 2, 3, 4, 8].map((n) => normalWaveDelayMsForPlayers(n)),
+        [8000, 7000, 6000, 5000, 5000]
+    );
+    assert.equal(normalWaveSizeForPlayers(4, 0), 0, 'zombieCount=0 отключает обычные пачки независимо от онлайна');
+    assert.equal(
+        normalWaveSizeForPlayers(4, 20),
+        ZOMBIE_MAX_GROUP_SIZE,
+        'размер пачки ограничен ZOMBIE_MAX_GROUP_SIZE'
+    );
+    assert.equal(normalWaveSizeForPlayers(4, Number.NaN), 0);
 });
 
 test('HP зомби: −20% в соло, −10% в дуо, базовое при 3+; живые масштабируются пропорционально; HP героев не трогается', () => {

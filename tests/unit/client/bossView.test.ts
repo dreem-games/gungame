@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import {
     BOSS_CRITICAL_HP_RATIO,
@@ -24,7 +26,7 @@ const bossMod = await loadSrcModule<BossViewModule>('src/view/bossView.ts');
 
 interface MockImage {
     texture: string;
-    frame: string;
+    frame: { name: string };
     name: string;
     x: number;
     y: number;
@@ -51,6 +53,7 @@ interface MockImage {
     setActive(v: boolean): MockImage;
     setBlendMode(b: string): MockImage;
     setTexture(texture: string): MockImage;
+    setFrame(frame: string): MockImage;
     setTint(t: number): MockImage;
     clearTint(): MockImage;
     setDepth(d: number): MockImage;
@@ -58,10 +61,10 @@ interface MockImage {
     destroy(): void;
 }
 
-function makeImage(texture: string, frame: string): MockImage {
+function makeImage(texture: string, frame?: string): MockImage {
     const img: MockImage = {
         texture,
-        frame,
+        frame: { name: frame ?? '__BASE' },
         name: '',
         x: 0,
         y: 0,
@@ -119,6 +122,10 @@ function makeImage(texture: string, frame: string): MockImage {
         },
         setTexture(nextTexture) {
             img.texture = nextTexture;
+            return img;
+        },
+        setFrame(nextFrame) {
+            img.frame = { name: nextFrame };
             return img;
         },
         setTint(t) {
@@ -204,7 +211,7 @@ function makeMockScene() {
             }
         },
         add: {
-            image: (x: number, y: number, texture: string, frame: string) => {
+            image: (x: number, y: number, texture: string, frame?: string) => {
                 const img = makeImage(texture, frame);
                 img.x = x;
                 img.y = y;
@@ -263,6 +270,21 @@ function depsWithFlash(flashes: number[][]): ConstructorParameters<typeof bossMo
     };
 }
 
+test('атлас level1: кадры boss и boss_damaged оба 310×224 и лежат в разных непересекающихся областях', () => {
+    const level1Path = fileURLToPath(new URL('../../../public/assets/texture/level1.json', import.meta.url));
+    const level1 = JSON.parse(fs.readFileSync(level1Path, 'utf8')) as {
+        frames: Record<string, { frame: { x: number; y: number; w: number; h: number } }>;
+    };
+    const boss = level1.frames.boss?.frame;
+    const damaged = level1.frames.boss_damaged?.frame;
+    assert.ok(boss && damaged, 'оба кадра boss и boss_damaged есть в level1.json');
+    assert.deepEqual({ w: boss.w, h: boss.h }, { w: 310, h: 224 });
+    assert.deepEqual({ w: damaged.w, h: damaged.h }, { w: 310, h: 224 });
+    const overlapX = Math.min(boss.x + boss.w, damaged.x + damaged.w) - Math.max(boss.x, damaged.x);
+    const overlapY = Math.min(boss.y + boss.h, damaged.y + damaged.h) - Math.max(boss.y, damaged.y);
+    assert.ok(overlapX <= 0 || overlapY <= 0, 'кадры boss и boss_damaged не пересекаются на странице');
+});
+
 test('bossDamageStage: точные пороги 60%, 40%, 20% нормализованного HP', () => {
     assert.deepEqual(bossMod.bossDamageStage(100), { cracks: false, sparks: false, critical: false });
     assert.equal(bossMod.bossDamageStage(BOSS_CRACK_HP_RATIO * 100 + 1).cracks, false);
@@ -297,21 +319,24 @@ test('bossEyeGlowAlpha: плавное пульсирующее мерцание
     assert.ok(Math.max(...alphas) - Math.min(...alphas) > 0.2, 'есть заметное «то ярче, то темнее» мерцание');
 });
 
-test('BossView: корпус, свечение глаз без HP-полоски, трещины, электричество, огонь/дым, вспышка урона и полная очистка', () => {
-    const { scene, images, playedSounds, getGraphicsCreated } = makeMockScene();
+test('BossView: корпус и кадр boss_damaged без оверлея трещин, свечение глаз без HP-полоски, электричество, огонь/дым, вспышка урона и очистка', () => {
+    const { scene, images, playedSounds, createCanvasCalls, canvasKeys, getGraphicsCreated } = makeMockScene();
     const flashes: number[][] = [];
     const view = new bossMod.BossView(
         scene as unknown as ConstructorParameters<typeof bossMod.BossView>[0],
         depsWithFlash(flashes)
     );
 
-    assert.equal(
-        images.length,
-        14,
-        '14 переиспользуемых Image создано один раз в конструкторе (13 прежних + свечение глаз)'
-    );
+    assert.equal(images.length, 13, '13 переиспользуемых Image создано один раз в конструкторе (без слоя трещин)');
     assert.equal(getGraphicsCreated(), 0, 'Graphics HP-полоска больше не создаётся');
-    assert.equal(view.body.frame, 'boss');
+    assert.equal('cracks' in view, false, 'поле оверлея трещин cracks удалено из BossView');
+    assert.ok(!images.some((i) => i.name === 'bossCracks'), 'Image оверлея bossCracks не создаётся');
+    assert.ok(
+        !canvasKeys.has('boss-cracks') && !canvasKeys.has('boss-cracks-hot'),
+        'CanvasTexture трещин boss-cracks/boss-cracks-hot больше не запекаются'
+    );
+    assert.ok(!createCanvasCalls.includes('boss-cracks') && !createCanvasCalls.includes('boss-cracks-hot'));
+    assert.equal(view.body.frame.name, 'boss');
     assert.equal(view.body.texture, 'level1-objects');
     assert.equal(view.body.originX, BOSS_ORIGIN_X);
     assert.equal(view.body.originY, BOSS_ORIGIN_Y);
@@ -327,11 +352,12 @@ test('BossView: корпус, свечение глаз без HP-полоски
     assert.equal(eyeGlow.originY, BOSS_ORIGIN_Y);
     assert.equal(eyeGlow.displayWidth, BOSS_DISPLAY_WIDTH);
     assert.equal(eyeGlow.displayHeight, BOSS_DISPLAY_HEIGHT);
-    assert.ok(eyeGlow.depth > view.cracks.depth, 'свечение глаз выше слоя трещин');
+    assert.ok(eyeGlow.depth > view.body.depth, 'свечение глаз выше слоя корпуса босса');
     assert.ok(eyeGlow.visible && eyeGlow.active);
 
-    // Полное здоровье: только корпус, свечение глаз (не повреждение) и никаких эффектов повреждения.
+    // Полное здоровье: только корпус 'boss', свечение глаз (не повреждение) и никаких эффектов повреждения.
     view.update({ x: 3100, y: 3000, rotation: 0, hp: 100 }, 1000);
+    assert.equal(view.body.frame.name, 'boss');
     assert.equal(eyeGlow.x, view.body.x);
     assert.equal(eyeGlow.y, view.body.y);
     assert.equal(eyeGlow.rotation, view.body.rotation);
@@ -340,13 +366,21 @@ test('BossView: корпус, свечение глаз без HP-полоски
         'эффектов повреждения нет при полном HP (свечение глаз не считается повреждением)'
     );
 
-    // HP 55: трещины без искр и огня.
+    // HP 55: отдельный кадр повреждённого корпуса 'boss_damaged' на том же Image с той же геометрией, без искр и огня.
     view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 55 }, 1020);
-    assert.equal(view.cracks.visible, true);
-    assert.equal(view.cracks.texture, 'boss-cracks');
+    assert.equal(view.body.frame.name, 'boss_damaged');
+    assert.equal(view.body.originX, BOSS_ORIGIN_X);
+    assert.equal(view.body.originY, BOSS_ORIGIN_Y);
+    assert.equal(view.body.displayWidth, BOSS_DISPLAY_WIDTH);
+    assert.equal(view.body.displayHeight, BOSS_DISPLAY_HEIGHT);
+    assert.equal(view.body.x, eyeGlow.x);
+    assert.equal(view.body.y, eyeGlow.y);
+    assert.equal(view.body.rotation, eyeGlow.rotation);
     assert.ok(images.filter((i) => i.name === 'bossSpark').every((s) => !s.visible));
 
-    // HP 35: электрические разряды вспыхивают и гаснут по таймеру, частота эмиссии ограничена.
+    // HP 35: повреждённый корпус + электрические разряды вспыхивают и гаснут по таймеру.
+    view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 35 }, 1100);
+    assert.equal(view.body.frame.name, 'boss_damaged');
     let sparkOnTransitions = 0;
     let wasAnySparkOn = false;
     for (let t = 0; t < 1000; t += 20) {
@@ -367,16 +401,17 @@ test('BossView: корпус, свечение глаз без HP-полоски
         'вспышка искр короткая и гаснет'
     );
 
-    // HP 15: трещины раскалены (текстура hot), огонь и дым видны.
+    // HP 15: тот же кадр 'boss_damaged', огонь и дым видны поверх него.
     view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 15 }, nextEmit + 200);
-    assert.equal(view.cracks.texture, 'boss-cracks-hot');
+    assert.equal(view.body.frame.name, 'boss_damaged');
     assert.ok(images.filter((i) => i.name === 'bossFlame').every((f) => f.visible));
     const smokes = images.filter((i) => i.name === 'bossSmoke');
     assert.ok(smokes.every((s) => s.visible && s.y < 3000));
     assert.equal(getGraphicsCreated(), 0, 'ни на одной стадии HP не создаётся Graphics HP-бара');
 
-    // Свечение глаз работает поверх трещин и на высоком HP, следует за поворотом/позицией корпуса и мерцает.
+    // Возврат HP выше 60 (подмена снимка/респавн) возвращает здоровый кадр 'boss', свечение глаз следует за корпусом 1:1.
     view.update({ x: 3250, y: 2950, rotation: 1.3, hp: 90 }, 40_000);
+    assert.equal(view.body.frame.name, 'boss');
     assert.equal(eyeGlow.x, view.body.x);
     assert.equal(eyeGlow.y, view.body.y);
     assert.ok(Math.abs(eyeGlow.rotation - view.body.rotation) < 1e-9);
@@ -384,7 +419,8 @@ test('BossView: корпус, свечение глаз без HP-полоски
     const eyeSamples: number[] = [];
     for (let t = 0; t <= 6000; t += 50) {
         view.update({ x: 3250, y: 2950, rotation: 1.3, hp: 15 }, 50_000 + t);
-        assert.equal(eyeGlow.visible, true, 'глаза светятся и при критическом HP поверх трещин/огня');
+        assert.equal(view.body.frame.name, 'boss_damaged');
+        assert.equal(eyeGlow.visible, true, 'глаза светятся и при критическом HP поверх повреждённого корпуса/огня');
         eyeSamples.push(eyeGlow.alpha);
     }
     assert.ok(
@@ -425,7 +461,7 @@ test('BossView: корпус, свечение глаз без HP-полоски
     view.destroy();
     assert.ok(
         images.every((i) => i.destroyed),
-        'все 14 Image (включая свечение глаз) уничтожены'
+        'все 13 Image (включая свечение глаз) уничтожены'
     );
     assert.equal(getGraphicsCreated(), 0);
     const flashCountAtDestroy = flashes.length;
@@ -449,7 +485,7 @@ test('BossView: свечение глаз кэширует текстуру че
         1,
         "CanvasTexture 'boss-eye-glow' запечена один раз и переиспользуется вторым BossView"
     );
-    assert.equal(images.length, 28, 'по 14 Image на каждый BossView, ни одного Graphics HP-бара');
+    assert.equal(images.length, 26, 'по 13 Image на каждый BossView, ни одного Graphics HP-бара');
 
     const eye1 = (view1 as unknown as { eyeGlow: MockImage }).eyeGlow;
     view1.body.setVisible(false).setActive(false);

@@ -154,6 +154,32 @@ export function bossMuzzlePosition(x: number, y: number, rotation: number, sign:
     };
 }
 
+// Переиспользуемый скретч только для синхронного расчёта AABB внутри одной итерации (без аллокаций и удержания между вызовами).
+const shapeAabbScratch = new Float64Array(4);
+
+// Точный мировой AABB фигуры, раздутый на pad, записывается в out [minX, minY, maxX, maxY].
+function computeShapeAabb(s: ColliderShape, pad: number, out: Float64Array): void {
+    if (s.kind !== 'box') {
+        const r = s.r + pad;
+        out[0] = s.x - r;
+        out[1] = s.y - r;
+        out[2] = s.x + r;
+        out[3] = s.y + r;
+        return;
+    }
+    const c = s.angle === 0 ? 1 : Math.cos(s.angle);
+    const sn = s.angle === 0 ? 0 : Math.sin(s.angle);
+    const hw = s.halfW + pad;
+    const hh = s.halfH + pad;
+    // AABB раздутого в локальных осях на pad бокса (halfW+pad, halfH+pad), а не AABB бокса + pad в мировых осях.
+    const ex = hw * Math.abs(c) + hh * Math.abs(sn);
+    const ey = hw * Math.abs(sn) + hh * Math.abs(c);
+    out[0] = s.x - ex;
+    out[1] = s.y - ey;
+    out[2] = s.x + ex;
+    out[3] = s.y + ey;
+}
+
 export function isSegmentBlocked(
     x0: number,
     y0: number,
@@ -162,7 +188,21 @@ export function isSegmentBlocked(
     shapes: readonly ColliderShape[],
     pad = 0
 ): boolean {
+    const segMinX = x0 < x1 ? x0 : x1;
+    const segMaxX = x0 > x1 ? x0 : x1;
+    const segMinY = y0 < y1 ? y0 : y1;
+    const segMaxY = y0 > y1 ? y0 : y1;
     for (const s of shapes) {
+        // AABB broadphase: непересекающиеся AABB никогда не пересекаются и сами по себе — точный тест только для кандидатов.
+        computeShapeAabb(s, pad, shapeAabbScratch);
+        if (
+            shapeAabbScratch[0] > segMaxX ||
+            shapeAabbScratch[2] < segMinX ||
+            shapeAabbScratch[1] > segMaxY ||
+            shapeAabbScratch[3] < segMinY
+        ) {
+            continue;
+        }
         if (segmentShapeT(s, x0, y0, x1, y1, pad) !== null) return true;
     }
     return false;
@@ -192,6 +232,9 @@ export function isBossFiringSpot(
     return false;
 }
 
+// Те же самые контрольные точки i/steps (i = 1..steps) и тот же segmentShapeT, но вместо перебора «точки × все укрытия»
+// для каждого укрытия один раз считается окно t внутри его раздутого AABB и проверяются только индексы i внутри этого окна.
+// Любая точка, попадающая в саму фигуру, лежит и в её AABB → ни одно пересечение не пропускается, ложных не появляется.
 export function isCirclePathClear(
     x0: number,
     y0: number,
@@ -200,13 +243,63 @@ export function isCirclePathClear(
     radius: number,
     obstacles: readonly ColliderShape[]
 ): boolean {
-    const dist = Math.hypot(x1 - x0, y1 - y0);
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const dist = Math.hypot(dx, dy);
     const steps = Math.max(1, Math.ceil(dist / BOSS_STEER_SAMPLE_STEP));
-    for (let i = 1; i <= steps; i++) {
-        const t = i / steps;
-        const px = x0 + (x1 - x0) * t;
-        const py = y0 + (y1 - y0) * t;
-        for (const s of obstacles) {
+    const segMinX = x0 < x1 ? x0 : x1;
+    const segMaxX = x0 > x1 ? x0 : x1;
+    const segMinY = y0 < y1 ? y0 : y1;
+    const segMaxY = y0 > y1 ? y0 : y1;
+
+    for (const s of obstacles) {
+        computeShapeAabb(s, radius, shapeAabbScratch);
+        const minX = shapeAabbScratch[0];
+        const minY = shapeAabbScratch[1];
+        const maxX = shapeAabbScratch[2];
+        const maxY = shapeAabbScratch[3];
+        if (minX > segMaxX || maxX < segMinX || minY > segMaxY || maxY < segMinY) continue;
+
+        // Отсечение отрезка t ∈ [0, 1] полосами [minX, maxX] и [minY, maxY] (без поворотов и без вызовов геометрии).
+        let t0 = 0;
+        let t1 = 1;
+        if (dx === 0) {
+            if (x0 < minX || x0 > maxX) continue;
+        } else {
+            let ta = (minX - x0) / dx;
+            let tb = (maxX - x0) / dx;
+            if (ta > tb) {
+                const tmp = ta;
+                ta = tb;
+                tb = tmp;
+            }
+            if (ta > t0) t0 = ta;
+            if (tb < t1) t1 = tb;
+            if (t0 > t1) continue;
+        }
+        if (dy === 0) {
+            if (y0 < minY || y0 > maxY) continue;
+        } else {
+            let ta = (minY - y0) / dy;
+            let tb = (maxY - y0) / dy;
+            if (ta > tb) {
+                const tmp = ta;
+                ta = tb;
+                tb = tmp;
+            }
+            if (ta > t0) t0 = ta;
+            if (tb < t1) t1 = tb;
+            if (t0 > t1) continue;
+        }
+
+        // Небольшой запас 1e-9 в индексах перекрывает погрешность округления t = i / steps: лишние i всё равно
+        // проверяются точным segmentShapeT и отбрасываются, а ни один индекс из исходного множества не теряется.
+        const iStart = Math.max(1, Math.ceil(t0 * steps - 1e-9));
+        const iEnd = Math.min(steps, Math.floor(t1 * steps + 1e-9));
+        for (let i = iStart; i <= iEnd; i++) {
+            const t = i / steps;
+            const px = x0 + dx * t;
+            const py = y0 + dy * t;
             if (segmentShapeT(s, px, py, px, py, radius) !== null) return false;
         }
     }
