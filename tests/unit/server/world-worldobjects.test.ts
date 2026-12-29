@@ -12,6 +12,7 @@ import {
     BARREL_RESPAWN_MS,
     BLAST_DAMAGE_RADIUS,
     BOX_SIZE,
+    DEFAULT_VIEW_RADIUS,
     KNOCKBACK_DECAY_PER_SEC,
     OIL_PUDDLE_CENTER_RADIUS,
     OIL_PUDDLE_RING_DIST,
@@ -21,6 +22,7 @@ import {
     OIL_TANK_RESPAWN_MS,
     PLAYER_RADIUS,
     SCORCH_TTL_MS,
+    SPAWN_UNSEEN_MARGIN_PX,
     STEP_SECONDS,
     THIN_WALL_HP,
     THIN_WALL_RESPAWN_MS,
@@ -589,7 +591,7 @@ function assertObjectsInsideBorderWalls(world: World, label: string): void {
     }
 }
 
-test('Возрождение бочки: минимальная дистанция от живого героя строго по порогу, мёртвые и офлайн не блокируют', () => {
+test('Возрождение бочки: порог 800 px и невидимость обязательны вместе; мёртвый подключённый блокирует зоной экрана, офлайн — нет', () => {
     const world = makeCleanWorld(7);
     const b = world.spawnObject('barrel', 2000, 2000);
     const t0 = 10_000;
@@ -612,30 +614,155 @@ test('Возрождение бочки: минимальная дистанци
     assert.equal(world.worldObjects.has(b.id), false, 'при дистанции < MIN_DIST бочка не появляется');
     assert.equal(world.respawning.get(b.id)?.respawnAtMs, t0 + BARREL_RESPAWN_MS + 1000, 'перенос ровно на +1000 мс');
 
-    // Ровно на границе BARREL_RESPAWN_MIN_PLAYER_DIST условие «< порога» не срабатывает — бочка появляется в своей точке.
+    // На точной границе 800 px дистанция уже не блокирует, но точка всё ещё в круге viewRadius игрока (без оконных половин) — ждём.
     Matter.Body.setPosition(near.body, { x: 2000 + BARREL_RESPAWN_MIN_PLAYER_DIST, y: 2000 });
     world.step(STEP_SECONDS, t0 + BARREL_RESPAWN_MS + 1000);
+    assert.equal(
+        world.worldObjects.has(b.id),
+        false,
+        'на 800 px точка видна игроком — бочка НЕ возрождается на глазах'
+    );
+    assert.equal(world.respawning.get(b.id)?.respawnAtMs, t0 + BARREL_RESPAWN_MS + 2000);
+
+    // Герой ушёл за пределы viewRadius + габарит бочки + запас: на точно запланированном тике бочка появляется.
+    Matter.Body.setPosition(near.body, {
+        x: 2000 + DEFAULT_VIEW_RADIUS + BARREL_RADIUS + SPAWN_UNSEEN_MARGIN_PX + 1,
+        y: 2000
+    });
+    world.step(STEP_SECONDS, t0 + BARREL_RESPAWN_MS + 2000);
     const back = world.worldObjects.get(b.id);
-    assert.ok(back !== undefined, 'на точной границе дистанции бочка возрождается');
+    assert.ok(back !== undefined, 'бочка возрождается сразу, как только вышла из поля зрения');
     assert.equal(back.health, BARREL_HP);
     assert.ok(Math.hypot(back.body.position.x - 2000, back.body.position.y - 2000) < 1e-6);
 
-    // Мёртвый (тела в физике нет) и отключённый герои рядом с шаблоном не задерживают возрождение бочек.
+    // Мёртвый, но подключённый герой ещё ~2 с смотрит экран над местом гибели — бочку на своём экране задерживает;
+    // отключённый (офлайн в grace) — не смотрит и не задерживает, даже стоя до офлайна на точке шаблона.
     const w2 = makeCleanWorld(7);
     const bm = w2.spawnObject('barrel', 2000, 2000);
-    const bo = w2.spawnObject('barrel', 4000, 2000);
+    const bo = w2.spawnObject('barrel', 5200, 5200);
     const tm = 20_000;
     w2.queueExplosion(bm.id, tm);
     w2.queueExplosion(bo.id, tm);
     w2.step(STEP_SECONDS, tm);
-    const pm = placePlayer(w2, 'dead-near', 2000, 2000);
-    const po = placePlayer(w2, 'off-near', 4000, 2000);
+    const pm = placePlayer(w2, 'dead-watcher', 2850, 2000);
+    w2.applyInput(pm, baseInput({ seq: 1, viewRadius: DEFAULT_VIEW_RADIUS, viewHalfWidth: 400, viewHalfHeight: 400 }));
+    const po = placePlayer(w2, 'off-on-spot', 5200, 5200);
     w2.damagePlayer(pm, 1000, tm);
     assert.equal(pm.isDead, true);
     w2.setConnected(po, false);
     w2.step(STEP_SECONDS, tm + BARREL_RESPAWN_MS);
-    assert.equal(w2.worldObjects.has(bm.id), true, 'мёртвый игрок не блокирует возрождение бочки');
+    assert.equal(
+        w2.worldObjects.has(bm.id),
+        false,
+        'бочка в зоне экрана мёртвого подключённого игрока — ждёт до его отключения'
+    );
     assert.equal(w2.worldObjects.has(bo.id), true, 'отключённый игрок не блокирует возрождение бочки');
+
+    // Экран мёртвого исчезает при отключении — на следующей проверке бочка возрождается.
+    w2.setConnected(pm, false);
+    w2.step(STEP_SECONDS, tm + BARREL_RESPAWN_MS + 1000);
+    assert.equal(w2.worldObjects.has(bm.id), true, 'после отключения последнего зрителя бочка сразу появляется');
+});
+
+test('Респавн объектов (бочки, бак, сегмент стены): ждут пока видны игроком (экран + запас), появляются сразу вне поля зрения', () => {
+    const world = makeCleanWorld(7);
+    const px = 1500;
+    const py = 3000;
+    const hw = 1280;
+    const hh = 720;
+    const bIn = world.spawnObject('barrel', px + 1000, py); // дистанция 1000 > 800, но внутри экрана
+    const bMargin = world.spawnObject(
+        'barrel',
+        px + hw + BARREL_RADIUS + SPAWN_UNSEEN_MARGIN_PX - 4, // уже за краем экрана, но внутри запаса margin
+        py - 500
+    );
+    const tank = world.spawnObject('oilTank', px + 1000, py + 400); // бак без правила 800, тоже ждёт ухода с экрана
+    const wall = world.spawnObject('thinWall', px + 1000, py - 400, 0, 0);
+    const objs = [bIn, bMargin, tank, wall];
+
+    const t0 = 10_000;
+    for (const o of objs) {
+        world.removeWorldObjectNow(o);
+        world.respawning.set(o.template.id, { template: { ...o.template }, respawnAtMs: t0 + o.template.respawnMs });
+    }
+
+    const watcher = placePlayer(world, 'watcher', px, py);
+    world.applyInput(
+        watcher,
+        baseInput({ seq: 1, viewRadius: DEFAULT_VIEW_RADIUS, viewHalfWidth: hw, viewHalfHeight: hh })
+    );
+    assert.equal(watcher.viewHalfWidth, hw);
+    assert.equal(watcher.viewHalfHeight, hh);
+
+    const dueAll = t0 + OIL_TANK_RESPAWN_MS;
+    world.step(STEP_SECONDS, dueAll);
+    for (const o of objs) {
+        assert.equal(world.worldObjects.has(o.id), false, `${o.type} ${o.id} не появился, пока его видит игрок`);
+        assert.equal(world.respawning.get(o.id)?.respawnAtMs, dueAll + 1000, `${o.type} отложен ровно на +1000 мс`);
+    }
+
+    // Проверка идёт только по расписанию (+1000 мс), а не каждый тик — на +500 мс ничего не меняется.
+    world.step(STEP_SECONDS, dueAll + 500);
+    assert.equal(world.worldObjects.has(bIn.id), false);
+    assert.equal(world.respawning.get(bIn.id)?.respawnAtMs, dueAll + 1000);
+
+    // Зритель уходит к левому нижнему краю: ни одна из 4 точек не попадает в его клампнутый экран с запасом margin.
+    Matter.Body.setPosition(watcher.body, { x: 200, y: 5900 });
+    Matter.Body.setVelocity(watcher.body, { x: 0, y: 0 });
+    world.step(STEP_SECONDS, dueAll + 1000);
+
+    for (const o of objs) {
+        const back = world.worldObjects.get(o.id);
+        assert.ok(back !== undefined, `${o.type} ${o.id} появился на ближайшей проверке после того, как стал невидим`);
+        assert.equal(back.id, o.id);
+        assert.equal(
+            back.health,
+            o.template.type === 'barrel' ? BARREL_HP : o.template.type === 'oilTank' ? OIL_TANK_HP : THIN_WALL_HP
+        );
+        assert.ok(Math.hypot(back.body.position.x - o.template.x, back.body.position.y - o.template.y) < 1e-6);
+    }
+    assert.equal(world.respawning.size, 0);
+});
+
+test('Респавн сегмента стены после задержки невидимостью: не блокируется стоящим вплотную соседним сегментом, реальное пересечение держит', () => {
+    const world = makeCleanWorld(7);
+    const s0 = world.spawnObject('thinWall', 2000, 2000, 0, 0);
+    const s1 = world.spawnObject('thinWall', 2000 + 32, 2000, 0, 1);
+    const t0 = 10_000;
+
+    // Сосед s0 цел и стоит (отбита одна секция стены), s1 разрушен и ждёт респавна.
+    world.removeWorldObjectNow(s1);
+    world.respawning.set(s1.template.id, { template: { ...s1.template }, respawnAtMs: t0 + THIN_WALL_RESPAWN_MS });
+    const watcher = placePlayer(world, 'seg-watcher', 2032, 2500);
+    world.applyInput(
+        watcher,
+        baseInput({ seq: 1, viewRadius: DEFAULT_VIEW_RADIUS, viewHalfWidth: 1280, viewHalfHeight: 100 })
+    );
+
+    world.step(STEP_SECONDS, t0 + THIN_WALL_RESPAWN_MS);
+    assert.equal(world.worldObjects.has(s1.id), false, 'пока сегмент виден игроку — не возрождается');
+
+    // Зритель ушёл, сегмент вне экрана, но сосед s0 стоит вплотную (шаг 32 px при размере сегмента 32 px): обязан встать.
+    Matter.Body.setPosition(watcher.body, { x: 5200, y: 5200 });
+    Matter.Body.setVelocity(watcher.body, { x: 0, y: 0 });
+    world.step(STEP_SECONDS, t0 + THIN_WALL_RESPAWN_MS + 1000);
+    const back = world.worldObjects.get(s1.id);
+    assert.ok(back !== undefined, 'отложенный сегмент встаёт рядом с уже стоящим соседом, а не ждёт его разрушения');
+    assert.equal(world.respawning.size, 0);
+    assert.ok(Math.hypot(back.body.position.x - 2032, back.body.position.y - 2000) < 1e-6);
+    assert.ok(world.worldObjects.has(s0.id));
+
+    // Контроль: пересечение с телом (бочка на точке шаблона) по-прежнему блокирует респавн.
+    const world2 = makeCleanWorld(7);
+    const wSeg = world2.spawnObject('thinWall', 2000, 2000, 0, 0);
+    const blocker = world2.spawnObject('barrel', 2025, 2000);
+    world2.removeWorldObjectNow(wSeg);
+    world2.respawning.set(wSeg.template.id, { template: { ...wSeg.template }, respawnAtMs: t0 + THIN_WALL_RESPAWN_MS });
+    world2.step(STEP_SECONDS, t0 + THIN_WALL_RESPAWN_MS);
+    assert.equal(world2.worldObjects.has(wSeg.id), false, 'реальное пересечение с бочкой на точке сегмента блокирует');
+    world2.removeWorldObjectNow(blocker);
+    world2.step(STEP_SECONDS, t0 + THIN_WALL_RESPAWN_MS + 1000);
+    assert.equal(world2.worldObjects.has(wSeg.id), true, 'после ухода бочки сегмент появляется');
 });
 
 test('Кламп периметра объектов: сильный напор 60 px/тик и взрыв не выталкивают ящики/бочки сквозь стены и срезы', () => {

@@ -259,6 +259,9 @@ export const ZOMBIE_MELEE_SOUND_FAR_RATIO = 0.2;
 export const BARREL_RESPAWN_MS = 50_000;
 // Минимальная дистанция от центра живого героя до центра возрождаемой бочки (вне урона/отброса её взрыва, не «вплотную»).
 export const BARREL_RESPAWN_MIN_PLAYER_DIST = 800;
+// Запас за пределами прямоугольника экрана (сверх габарита объекта) для «никто не видит»: накрывает сдвиг камеры клиентского
+// предиктора predictor.visual() относительно серверного тела при беге/дэше и задержке сети (иначе точка вне серверного rect могла быть на экране).
+export const SPAWN_UNSEEN_MARGIN_PX = 512;
 export const THIN_WALL_RESPAWN_MS = 45_000;
 export const OIL_TANK_RESPAWN_MS = 60_000;
 export const SWITCH_DELAY_MS = 250;

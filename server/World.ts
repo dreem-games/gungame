@@ -28,6 +28,7 @@ import {
     BOSS_MAX_HP,
     BOSS_RADIUS,
     BOSS_RESPAWN_MS,
+    BOSS_RESPAWN_MIN_DIST,
     BULLET_RADIUS,
     BULLET_TTL_SEC,
     BUNKER_SIZE,
@@ -156,6 +157,7 @@ import {
     chooseZombieSpawns,
     defaultRespawnMs,
     generateMap,
+    isSpawnUnseenByPlayers,
     type PhysicalObjectType,
     type SpawnTemplate,
     type ZombieSpawnPlayer
@@ -646,7 +648,32 @@ export class World {
         for (const z of this.zombies) {
             if (z.inWorld) enemyPositions.push({ x: z.body.position.x, y: z.body.position.y });
         }
-        return chooseSpawn(this.spawnSpots(), enemyPositions, this.physicalColliderShapes(), this.worldSize, this.rng);
+        return chooseSpawn(
+            this.spawnSpots(),
+            enemyPositions,
+            this.physicalColliderShapes(),
+            this.worldSize,
+            this.rng,
+            this.collectSpawnViewers(self ?? undefined)
+        );
+    }
+
+    // Подключённые клиенты, чьи экраны могут видеть точку появления (офлайн не смотрят). Для персонажей — только живые inWorld,
+    // для объектов мира (includeDead=true) и мёртвые: их камера ещё ~2 с до респавна стоит над местом гибели.
+    private collectSpawnViewers(exclude?: ServerPlayer, includeDead = false): ZombieSpawnPlayer[] {
+        const viewers: ZombieSpawnPlayer[] = [];
+        for (const p of this.players.values()) {
+            if (p === exclude || !p.connected) continue;
+            if (!includeDead && (p.isDead || !p.inWorld)) continue;
+            viewers.push({
+                x: p.body.position.x,
+                y: p.body.position.y,
+                viewRadius: p.viewRadius,
+                viewHalfWidth: p.viewHalfWidth,
+                viewHalfHeight: p.viewHalfHeight
+            });
+        }
+        return viewers;
     }
 
     spawnSpots(): readonly Point2D[] {
@@ -930,7 +957,15 @@ export class World {
         if (!boss || boss.inWorld) return;
         const obstacles = this.physicalColliderShapes();
         const players = this.collectBossTargets().map((t) => ({ x: t.x, y: t.y }));
-        const point = chooseBossSpawn(this.spawnSpots(), players, obstacles, this.worldSize, this.rng);
+        const point = chooseBossSpawn(
+            this.spawnSpots(),
+            players,
+            obstacles,
+            this.worldSize,
+            this.rng,
+            BOSS_RESPAWN_MIN_DIST,
+            this.collectSpawnViewers()
+        );
         const safe = resolveCircle(point.x, point.y, BOSS_RADIUS, [], this.worldSize);
         Matter.Body.setPosition(boss.body, { x: safe.x, y: safe.y });
         Matter.Body.setVelocity(boss.body, { x: 0, y: 0 });
@@ -2031,6 +2066,7 @@ export class World {
             }
         }
 
+        const viewers = this.collectSpawnViewers(undefined, true);
         for (const [templateId, entry] of Array.from(this.respawning.entries())) {
             if (nowMs + EPS_MS < entry.respawnAtMs) continue;
             const tooCloseToPlayer =
@@ -2038,7 +2074,22 @@ export class World {
                 playerShapes.some(
                     (p) => Math.hypot(p.x - entry.template.x, p.y - entry.template.y) < BARREL_RESPAWN_MIN_PLAYER_DIST
                 );
-            const occupied = tooCloseToPlayer || this.spotOccupied(entry.template, allShapes);
+            // Разрушаемые объекты (бочки, баки, стены и будущие с respawnMs > 0) обязаны дождаться невидимости:
+            // ни один подключённый зритель (включая мёртвых у экрана трупа) не видит центр и габарит объекта с запасом.
+            const preview = colliderFromRecord(entry.template);
+            const footprintR = preview
+                ? preview.kind === 'circle'
+                    ? preview.r
+                    : Math.hypot(preview.halfW, preview.halfH)
+                : 0;
+            const unseen = isSpawnUnseenByPlayers(
+                viewers,
+                entry.template.x,
+                entry.template.y,
+                footprintR,
+                this.worldSize
+            );
+            const occupied = tooCloseToPlayer || !unseen || this.spotOccupied(entry.template, allShapes);
             if (!occupied) {
                 this.respawning.delete(templateId);
                 if (!this.worldObjects.has(entry.template.id)) {
@@ -2055,7 +2106,9 @@ export class World {
         if (!preview) return false;
         for (const shape of shapes) {
             if (shape.id.startsWith('border')) continue;
-            if (collidersOverlap(preview, shape, 2)) return true;
+            // gap = 0 (без зазора): соседние сегменты thinWall стоят вплотную с шагом 32 px — касание не препятствие,
+            // иначе отложенный невидимостью сегмент навсегда блокировался бы уже вставшим соседом.
+            if (collidersOverlap(preview, shape, 0)) return true;
         }
         return false;
     }

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import Matter from 'matter-js';
 
+import { isSpawnUnseenByPlayers } from '../../../server/mapGen.ts';
 import { World } from '../../../server/World.ts';
 import {
     BLAST_PUSH_RADIUS,
@@ -22,7 +23,14 @@ import {
 } from '../../../shared/constants.ts';
 import { parseServerMessage } from '../../../shared/validators.ts';
 
-import { bodyInEngine, countBodyInEngine, expectedEnemyMaxHp, injectBullet, placePlayer } from './worldTestUtils.ts';
+import {
+    baseInput,
+    bodyInEngine,
+    countBodyInEngine,
+    expectedEnemyMaxHp,
+    injectBullet,
+    placePlayer
+} from './worldTestUtils.ts';
 
 function makeBossWorld(bossCount: 0 | 1 = 1, seed = 11): World {
     const world = new World({ seed, mapSeed: 42, bossCount });
@@ -561,4 +569,27 @@ test('Валидатор v3 принимает босса в players, его в�
     assert.ok(parsed && parsed.type === 'snapshot');
     assert.equal(parsed.players[0].id, BOSS_ID);
     assert.equal(parsed.events.length, 2);
+});
+
+test('World первый спавн босса: chooseBossSpawn получает зрителей — босс вне экрана игрока и не ближе BOSS_RESPAWN_MIN_DIST', () => {
+    const world = makeBossWorld(1, 11);
+    const p = placePlayer(world, 'p1', 3072, 3072);
+    world.applyInput(p, baseInput({ seq: 1, viewRadius: 2715, viewHalfWidth: 1280, viewHalfHeight: 720 }));
+    world.step(STEP_SECONDS, STEP_MS);
+
+    const boss = world.boss;
+    assert.ok(boss && boss.inWorld, 'босс появился на первом шаге при живом игроке');
+    const bx = boss.body.position.x;
+    const by = boss.body.position.y;
+    const viewers = [
+        {
+            x: p.body.position.x,
+            y: p.body.position.y,
+            viewRadius: p.viewRadius,
+            viewHalfWidth: p.viewHalfWidth,
+            viewHalfHeight: p.viewHalfHeight
+        }
+    ];
+    assert.ok(isSpawnUnseenByPlayers(viewers, bx, by, BOSS_RADIUS, world.worldSize), 'босс появился вне экрана игрока');
+    assert.ok(Math.hypot(bx - 3072, by - 3072) >= BOSS_RESPAWN_MIN_DIST, 'при этом соблюдён порог дистанции 2400');
 });
