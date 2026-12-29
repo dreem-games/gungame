@@ -1,6 +1,8 @@
 import type Phaser from 'phaser';
 
 import { BOSS_ID, isZombieId } from '../../shared/constants.ts';
+import { castRay } from '../../shared/geometry.ts';
+import type { ColliderShape } from '../../shared/geometry.ts';
 import type { GameEvent } from '../../shared/protocol.ts';
 
 import { DEPTHS } from './depths.ts';
@@ -33,10 +35,23 @@ export const BLOOD_PIERCE_ALPHA = 0.96;
 // Узкий кончик струи в левой части кадра (≈8% ширины): с таким origin точка пробития совпадает с раной, а веер идёт по ходу пули.
 export const BLOOD_PIERCE_ORIGIN_X = 0.08;
 
+// Стойкий след с вылета пули: живёт на земле после исчезновения короткой струи (650 мс).
+export const BLOOD_PIERCE_REACH_PX = 520;
+export const BLOOD_STAIN_TTL_MS = 30_000;
+export const BLOOD_STAIN_FADE_MS = 4_000;
+export const BLOOD_STAIN_DETACH_FADE_MS = 400;
+export const BLOOD_STAIN_RING_SIZE = 256;
+
 const BLOOD_DRIP_POOL_SIZE = 96;
 const BLOOD_PIERCE_POOL_SIZE = 32;
 const MAX_PIERCE_SPAWNS_PER_CALL = 8;
+const MAX_STAIN_EVENTS_PER_CALL = 12;
 const MAX_POOL_GROW = 0.12;
+const BLOOD_STAIN_FADE_IN_MS = 90;
+const BLOOD_GROUND_START_PX = 32;
+const BLOOD_GROUND_FAN_WIDTH = 230;
+const BLOOD_ON_OBJECT_LEN = 116;
+const BLOOD_DROP_FRACS = [0.22, 0.38, 0.55, 0.74, 0.93] as const;
 
 export interface BloodEntityState {
     id: string;
@@ -58,6 +73,272 @@ interface FxSlot {
     bornAtMs: number;
     ttlMs: number;
     active: boolean;
+}
+
+export interface BloodStainSpec {
+    frame: string;
+    x: number;
+    y: number;
+    rotation: number;
+    width: number;
+    originX: number;
+    depth: number;
+    alpha: number;
+    // null — пятно лежит на земле в мировых координатах; иначе id объекта, чей рендер-view носит пятно.
+    objectId: string | null;
+    // Локальные координаты пятна в системе объекта (для objectId !== null): сдвиг и поворот вместе с ящиком.
+    lx: number;
+    ly: number;
+    lrot: number;
+}
+
+interface StainSlot {
+    img: Phaser.GameObjects.Image;
+    bornAtMs: number;
+    ttlMs: number;
+    active: boolean;
+    baseAlpha: number;
+    objectId: string | null;
+    lx: number;
+    ly: number;
+    lrot: number;
+    detachedAtMs: number | null;
+}
+
+function hashUnit(seed: string): number {
+    return ((hashId(seed) % 2001) - 1000) / 1000;
+}
+
+function hashFrac(seed: string): number {
+    return (hashId(seed) % 1000) / 1000;
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+    return Math.max(lo, Math.min(hi, v));
+}
+
+// Длина луча (px, py) + t * (dx, dy) внутри локального бокса [-hw, hw] × [-hh, hh] от точки внутри бокса до выхода.
+function rayBoxExitDist(px: number, py: number, dx: number, dy: number, hw: number, hh: number): number {
+    let t = Infinity;
+    if (Math.abs(dx) > 1e-12) t = Math.min(t, dx > 0 ? (hw - px) / dx : (-hw - px) / dx);
+    if (Math.abs(dy) > 1e-12) t = Math.min(t, dy > 0 ? (hh - py) / dy : (-hh - py) / dy);
+    return Number.isFinite(t) ? Math.max(0, t) : 0;
+}
+
+function rayBoxEnterT(px: number, py: number, dx: number, dy: number, hw: number, hh: number): number | null {
+    let t0 = 0;
+    let t1 = Infinity;
+    for (const [p, d, h] of [
+        [px, dx, hw],
+        [py, dy, hh]
+    ] as const) {
+        if (Math.abs(d) < 1e-12) {
+            if (Math.abs(p) > h) return null;
+            continue;
+        }
+        const ta = (-h - p) / d;
+        const tb = (h - p) / d;
+        t0 = Math.max(t0, Math.min(ta, tb));
+        t1 = Math.min(t1, Math.max(ta, tb));
+    }
+    return t0 <= t1 ? t0 : null;
+}
+
+/**
+ * Раскладка стойкого следа от пробития на вылете (чистая функция без Phaser):
+ * 1) на земле вдоль траектории пули — веер брызг, лужа и конус капель; при укрытии впереди след обрезается перед ним
+ *    и у подножия ящика остаётся лужа;
+ * 2) на корпусе прочного укрытия kind === 'box' (ящик/бункер/станок, не периметр; в планировщик передаются уже без thinWall,
+ *    а бочки/танки взрываются от пули винтовки+) в пределах дальности разлёта — веер вдоль хода пули внутри OBB и капли
+ *    в локальных координатах корпуса, чтобы пятна ехали и исчезали вместе с ящиком и не висели в воздухе.
+ */
+export function planPierceBloodStains(
+    x: number,
+    y: number,
+    angle: number,
+    targetId: string,
+    colliders: readonly ColliderShape[],
+    seed = ''
+): BloodStainSpec[] {
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(angle)) return [];
+    const ux = Math.cos(angle);
+    const uy = Math.sin(angle);
+    const ray = castRay(x, y, ux, uy, BLOOD_PIERCE_REACH_PX, colliders);
+    const obstacle = ray.hit;
+    const attachId =
+        obstacle !== null && obstacle.kind === 'box' && !obstacle.id.startsWith('border-') ? obstacle.id : null;
+    const clearDist = obstacle ? ray.dist : BLOOD_PIERCE_REACH_PX;
+    const groundLimit = Math.max(0, clearDist - (obstacle ? 10 : 0));
+    const pierceFrame = bloodPierceFrameForTarget(targetId);
+    const poolFrame = BLOOD_POOL_FRAMES[hashId(`${seed}:pool`) & 1];
+    const specs: BloodStainSpec[] = [];
+    const pushGround = (
+        frame: string,
+        px: number,
+        py: number,
+        rotation: number,
+        width: number,
+        originX: number,
+        alpha: number
+    ): void => {
+        specs.push({
+            frame,
+            x: px,
+            y: py,
+            rotation,
+            width,
+            originX,
+            depth: DEPTHS.bloodSplatter,
+            alpha,
+            objectId: null,
+            lx: 0,
+            ly: 0,
+            lrot: 0
+        });
+    };
+
+    // Ширина спрайта = fanW; при originX = 0.08 позиция сдвинута на 0.08*fanW от узкого кончика,
+    // поэтому веер ложится ровно на [GROUND_START, GROUND_START + fanW] и не выходит за groundLimit.
+    if (groundLimit - BLOOD_GROUND_START_PX >= 80) {
+        const fanW = Math.min(BLOOD_GROUND_FAN_WIDTH, groundLimit - BLOOD_GROUND_START_PX);
+        const dFan = BLOOD_GROUND_START_PX + BLOOD_PIERCE_ORIGIN_X * fanW;
+        pushGround(pierceFrame, x + ux * dFan, y + uy * dFan, angle, fanW, BLOOD_PIERCE_ORIGIN_X, 0.88);
+    }
+
+    if (obstacle === null) {
+        const poolW = 88;
+        const dPool = 136;
+        const lat = hashUnit(`${seed}:plat`) * 12;
+        pushGround(
+            poolFrame,
+            x + ux * dPool - uy * lat,
+            y + uy * dPool + ux * lat,
+            angle + hashUnit(`${seed}:prot`) * 0.35,
+            poolW,
+            0.5,
+            0.94
+        );
+    } else if (groundLimit >= 56) {
+        // Лужа у подножия: дальний край лишь на 3 px заходит под спрайт ящика (глубина земли ниже ящика).
+        const poolW = Math.min(76, clearDist - 24);
+        const dPool = clearDist - 0.5 * poolW + 3;
+        pushGround(
+            poolFrame,
+            x + ux * dPool,
+            y + uy * dPool,
+            angle + hashUnit(`${seed}:bprot`) * 0.3,
+            poolW,
+            0.5,
+            0.94
+        );
+    }
+
+    if (groundLimit >= 56) {
+        for (let k = 0; k < BLOOD_DROP_FRACS.length; k++) {
+            const d = BLOOD_GROUND_START_PX + BLOOD_DROP_FRACS[k] * (groundLimit - BLOOD_GROUND_START_PX);
+            if (d > groundLimit - 5) continue;
+            const lat = hashUnit(`${seed}:dlat${k}`) * d * 0.22;
+            const px = x + ux * d - uy * lat;
+            const py = y + uy * d + ux * lat;
+            const distToDrop = Math.hypot(px - x, py - y);
+            const los = castRay(x, y, px - x, py - y, distToDrop, colliders);
+            if (los.hit !== null && los.dist < distToDrop - 6) continue;
+            const w = 32 + hashFrac(`${seed}:dw${k}`) * 20;
+            pushGround(
+                BLOOD_DROP_FRAMES[hashId(`${seed}:df${k}`) & 1],
+                px,
+                py,
+                angle + hashUnit(`${seed}:drot${k}`) * 1.4,
+                w,
+                0.5,
+                0.92
+            );
+        }
+    }
+
+    if (obstacle !== null && attachId !== null) {
+        const a = obstacle.angle;
+        const cA = Math.cos(a);
+        const sA = Math.sin(a);
+        const hw = obstacle.halfW;
+        const hh = obstacle.halfH;
+        const dx0 = x - obstacle.x;
+        const dy0 = y - obstacle.y;
+        const oxL = dx0 * cA + dy0 * sA;
+        const oyL = -dx0 * sA + dy0 * cA;
+        const dxL = ux * cA + uy * sA;
+        const dyL = -ux * sA + uy * cA;
+        const tEnter = rayBoxEnterT(oxL, oyL, dxL, dyL, hw, hh);
+        if (tEnter !== null) {
+            const exL = oxL + dxL * tEnter;
+            const eyL = oyL + dyL * tEnter;
+            const chord = rayBoxExitDist(exL, eyL, dxL, dyL, hw, hh);
+            if (chord >= 24) {
+                const padLx = Math.max(1, hw - 4);
+                const padLy = Math.min(20, hh * 0.4);
+                const tipRawX = oxL + dxL * (tEnter + 3);
+                const tipRawY = oyL + dyL * (tEnter + 3);
+                const tipX = clamp(tipRawX, -padLx, padLx);
+                const tipY = clamp(tipRawY, -padLy, padLy);
+                const avail = rayBoxExitDist(tipX, tipY, dxL, dyL, hw, hh) - 5;
+                const len = Math.min(BLOOD_ON_OBJECT_LEN, avail);
+                const pushOnCrate = (
+                    frame: string,
+                    lxRaw: number,
+                    lyRaw: number,
+                    rotation: number,
+                    width: number,
+                    originX: number,
+                    localPad: number
+                ): void => {
+                    const lx = clamp(lxRaw, -Math.max(1, hw - localPad), Math.max(1, hw - localPad));
+                    const ly = clamp(lyRaw, -Math.max(1, hh - localPad), Math.max(1, hh - localPad));
+                    specs.push({
+                        frame,
+                        x: obstacle.x + lx * cA - ly * sA,
+                        y: obstacle.y + lx * sA + ly * cA,
+                        rotation,
+                        width,
+                        originX,
+                        depth: DEPTHS.bloodObject,
+                        alpha: 0.95,
+                        objectId: attachId,
+                        lx,
+                        ly,
+                        lrot: rotation - a
+                    });
+                };
+                if (len >= 28) {
+                    const w = len;
+                    pushOnCrate(
+                        pierceFrame,
+                        tipX + dxL * BLOOD_PIERCE_ORIGIN_X * w,
+                        tipY + dyL * BLOOD_PIERCE_ORIGIN_X * w,
+                        angle,
+                        w,
+                        BLOOD_PIERCE_ORIGIN_X,
+                        2
+                    );
+                }
+                for (let j = 0; j < 2; j++) {
+                    const tj = tEnter + chord * (j === 0 ? 0.45 : 0.7);
+                    const perp = (j === 0 ? 1 : -1) * (10 + hashFrac(`${seed}:odp${j}`) * 12);
+                    const rot = angle + hashUnit(`${seed}:odr${j}`) * 1.2;
+                    pushOnCrate(
+                        BLOOD_DROP_FRAMES[hashId(`${seed}:odf${j}`) & 1],
+                        oxL + dxL * tj - dyL * perp,
+                        oyL + dyL * tj + dxL * perp,
+                        rot,
+                        18 + hashFrac(`${seed}:odw${j}`) * 10,
+                        0.5,
+                        Math.min(8, hw * 0.35, hh * 0.35)
+                    );
+                }
+            }
+        }
+    }
+
+    return specs;
 }
 
 // Чистые хелперы: порог капания, детерминированный вариант лужи (по id и волне/жизни) и кадр струи (левый игрок / правый зомби).
@@ -82,7 +363,9 @@ function setUniformWidth(img: Phaser.GameObjects.Image, width: number): void {
  * Кровь из набора кадров level1 (без тинта, работает и в WebGL через level1-objects, и в Phaser.CANVAS через level1):
  * 1) лужи под телами погибших игроков и трупами зомби (пока тело лежит, плавно тают после респавна/исчезновения);
  * 2) маленькие капли на земле под живыми персонажами с HP < 10% (оставляют след при движении);
- * 3) направленные струи вдоль траектории пули при пробитии тела насквозь винтовкой+ (по персонажу — левый кадр, по зомби — правый).
+ * 3) короткая струя на 650 мс поверх тела в момент пробития винтовкой+ (по персонажу — левый кадр, по зомби — правый);
+ * 4) стойкий след на земле по направлению пули на вылете (веер, лужа и конус капель) и пятна на корпусе ящика/укрытия
+ *    за жертвой (луч по коллайдерам обрезает землю перед укрытием), которые живут дольше струи на TTL и ограничены кольцом.
  */
 export class BloodFxManager {
     private readonly scene: Phaser.Scene;
@@ -93,6 +376,8 @@ export class BloodFxManager {
     private readonly nextDripAtMs = new Map<string, number>();
     private readonly burstRing: FxSlot[] = [];
     private burstCursor = 0;
+    private readonly stainRing: StainSlot[] = [];
+    private stainCursor = 0;
     private destroyed = false;
 
     constructor(scene: Phaser.Scene) {
@@ -104,13 +389,23 @@ export class BloodFxManager {
         return this.pools.size;
     }
 
-    handleEvents(events: readonly GameEvent[], nowMs: number): void {
+    handleEvents(events: readonly GameEvent[], nowMs: number, colliders: readonly ColliderShape[] = []): void {
         if (this.destroyed) return;
         let spawned = 0;
+        let stainsSpawned = 0;
+        let stainColliders: ColliderShape[] | null = null;
         for (const e of events) {
-            if (spawned >= MAX_PIERCE_SPAWNS_PER_CALL) break;
+            if (spawned >= MAX_PIERCE_SPAWNS_PER_CALL && stainsSpawned >= MAX_STAIN_EVENTS_PER_CALL) break;
             if (e.type !== 'impact' || e.surface !== 'flesh' || e.pierce !== true) continue;
             if (typeof e.angle !== 'number' || !Number.isFinite(e.angle)) continue;
+
+            if (stainsSpawned < MAX_STAIN_EVENTS_PER_CALL) {
+                // Сегменты thinWall винтовка+ пробивает и разрушает — луч крови идёт сквозь них, пятен на них нет.
+                stainColliders ??= colliders.filter((c) => !c.id.startsWith('thinWall-'));
+                this.spawnStains(e.x, e.y, e.angle, e.id, nowMs, stainColliders);
+                stainsSpawned += 1;
+            }
+            if (spawned >= MAX_PIERCE_SPAWNS_PER_CALL) continue;
 
             const index = this.burstCursor;
             this.burstCursor = (this.burstCursor + 1) % BLOOD_PIERCE_POOL_SIZE;
@@ -135,7 +430,11 @@ export class BloodFxManager {
         }
     }
 
-    update(nowMs: number, entities: readonly BloodEntityState[]): void {
+    update(
+        nowMs: number,
+        entities: readonly BloodEntityState[],
+        objectViews?: ReadonlyMap<string, { x: number; y: number; rotation: number }>
+    ): void {
         if (this.destroyed) return;
         if (!Number.isFinite(nowMs)) return;
 
@@ -228,6 +527,89 @@ export class BloodFxManager {
             setUniformWidth(slot.img, BLOOD_PIERCE_WIDTH * (1 + MAX_POOL_GROW * p));
             slot.img.setAlpha(BLOOD_PIERCE_ALPHA * fade);
         }
+
+        for (const slot of this.stainRing) {
+            if (!slot || !slot.active) continue;
+            if (slot.objectId !== null && objectViews) {
+                const view = objectViews.get(slot.objectId);
+                if (view) {
+                    slot.detachedAtMs = null;
+                    const c = Math.cos(view.rotation);
+                    const s = Math.sin(view.rotation);
+                    slot.img
+                        .setPosition(view.x + slot.lx * c - slot.ly * s, view.y + slot.lx * s + slot.ly * c)
+                        .setRotation(view.rotation + slot.lrot);
+                } else if (slot.detachedAtMs === null) {
+                    slot.detachedAtMs = nowMs;
+                }
+            }
+            const age = nowMs - slot.bornAtMs;
+            if (
+                age >= slot.ttlMs ||
+                (slot.detachedAtMs !== null && nowMs - slot.detachedAtMs >= BLOOD_STAIN_DETACH_FADE_MS)
+            ) {
+                slot.active = false;
+                slot.img.setVisible(false).setActive(false);
+                continue;
+            }
+            const fadeIn = Math.min(1, Math.max(0, age) / BLOOD_STAIN_FADE_IN_MS);
+            const fadeOut = Math.min(1, Math.max(0, slot.ttlMs - age) / BLOOD_STAIN_FADE_MS);
+            const detachFade =
+                slot.detachedAtMs === null
+                    ? 1
+                    : Math.max(0, 1 - Math.max(0, nowMs - slot.detachedAtMs) / BLOOD_STAIN_DETACH_FADE_MS);
+            slot.img.setAlpha(slot.baseAlpha * fadeIn * fadeOut * detachFade);
+        }
+    }
+
+    private spawnStains(
+        x: number,
+        y: number,
+        angle: number,
+        targetId: string,
+        nowMs: number,
+        colliders: readonly ColliderShape[]
+    ): void {
+        const specs = planPierceBloodStains(x, y, angle, targetId, colliders, `${targetId}:${Math.round(nowMs)}`);
+        for (const spec of specs) {
+            const index = this.stainCursor;
+            this.stainCursor = (this.stainCursor + 1) % BLOOD_STAIN_RING_SIZE;
+            let slot = this.stainRing[index];
+            if (!slot) {
+                slot = {
+                    img: this.createImage('bloodStain'),
+                    bornAtMs: 0,
+                    ttlMs: 0,
+                    active: false,
+                    baseAlpha: 1,
+                    objectId: null,
+                    lx: 0,
+                    ly: 0,
+                    lrot: 0,
+                    detachedAtMs: null
+                };
+                this.stainRing[index] = slot;
+            }
+            slot.bornAtMs = nowMs;
+            slot.ttlMs = BLOOD_STAIN_TTL_MS;
+            slot.active = true;
+            slot.baseAlpha = spec.alpha;
+            slot.objectId = spec.objectId;
+            slot.lx = spec.lx;
+            slot.ly = spec.ly;
+            slot.lrot = spec.lrot;
+            slot.detachedAtMs = null;
+            slot.img.setTexture(this.textureKey, spec.frame);
+            setUniformWidth(slot.img, spec.width);
+            slot.img
+                .setOrigin(spec.originX, 0.5)
+                .setPosition(spec.x, spec.y)
+                .setRotation(spec.rotation)
+                .setDepth(spec.depth)
+                .setAlpha(spec.alpha)
+                .setVisible(true)
+                .setActive(true);
+        }
     }
 
     private spawnDrip(x: number, y: number, id: string, nowMs: number): void {
@@ -259,14 +641,17 @@ export class BloodFxManager {
             .setActive(true);
     }
 
-    private createSlot(name: string, depth: number): FxSlot {
-        const img = this.scene.add
+    private createImage(name: string): Phaser.GameObjects.Image {
+        return this.scene.add
             .image(0, 0, this.textureKey, BLOOD_DROP_FRAMES[0])
             .setOrigin(0.5, 0.5)
-            .setDepth(depth)
             .setVisible(false)
             .setActive(false)
             .setName(name);
+    }
+
+    private createSlot(name: string, depth: number): FxSlot {
+        const img = this.createImage(name).setDepth(depth);
         return { img, bornAtMs: 0, ttlMs: 0, active: false };
     }
 
@@ -280,5 +665,7 @@ export class BloodFxManager {
         this.dropRing.length = 0;
         for (const slot of this.burstRing) if (slot) slot.img.destroy();
         this.burstRing.length = 0;
+        for (const slot of this.stainRing) if (slot) slot.img.destroy();
+        this.stainRing.length = 0;
     }
 }
