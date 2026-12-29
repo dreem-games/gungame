@@ -57,7 +57,7 @@ test('zombie assets: PNG и WebP слоёв согласованы, display-ра
     assert.equal(ZOMBIE_CORPSE_SPECS[0].crop, ZOMBIE_CORPSE_SPECS[1].crop, 'у обеих поз трупа один общий кроп');
     assert.equal(ZOMBIE_CORPSE_WEBP_WIDTH, 576, 'ширина WebP трупа закреплена литералом 576');
     assert.equal(ZOMBIE_CORPSE_WEBP_HEIGHT, 330, 'высота WebP трупа закреплена литералом 330');
-    assert.equal(ZOMBIE_CORPSE_SCALE, 0.3, 'единый масштаб трупа закреплён литералом 0.3');
+    assert.equal(ZOMBIE_CORPSE_SCALE, 0.33, 'единый масштаб трупа закреплён литералом 0.33 (+10% к прежнему 0.3)');
     assert.ok(Math.abs(576 / 330 - 1920 / 1100) < 1e-9, 'размер 576×330 точно сохраняет пропорцию кропа 1920×1100');
     assert.ok(
         Math.abs(ZOMBIE_CORPSE_WEBP_WIDTH / ZOMBIE_CORPSE_WEBP_HEIGHT - 1920 / 1100) < 1e-9,

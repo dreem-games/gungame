@@ -7,7 +7,6 @@ import {
     ZOMBIE_CORPSE_TEXTURE_KEYS,
     ZOMBIE_MELEE_SOUND_FAR_RATIO,
     ZOMBIE_MELEE_SOUND_MAX_DIST,
-    ZOMBIE_RADIUS,
     ZOMBIE_SCREAM_FAR_RATIO,
     ZOMBIE_SCREAM_MAX_HEAR_DIST,
     ZOMBIE_SCREAM_VOLUME,
@@ -45,7 +44,6 @@ export interface ZombieViewDeps {
     getSelfId: () => string | null;
 }
 
-const HIT_FLASH_MS = 90;
 const MAX_PENDING_BITES = 4;
 const STRIKE_WINDOW_END_MS = ZOMBIE_WINDUP_MS + ZOMBIE_BITE_STRIKE_MS;
 const GROWL_BASE_VOLUME = 0.85;
@@ -69,7 +67,6 @@ export class ZombieView {
     readonly torso: Phaser.GameObjects.Image;
     readonly head: Phaser.GameObjects.Image;
     readonly corpse: Phaser.GameObjects.Image;
-    readonly hitRing: Phaser.GameObjects.Graphics;
 
     private readonly deps: ZombieViewDeps;
     private animator: ZombieAnimator;
@@ -80,8 +77,6 @@ export class ZombieView {
     private corpseAngle = 0;
     private lastHp: number | null = null;
     private nextBiteVariant = 0;
-    private hitFlashUntilMs = 0;
-    private hitRingDrawn = false;
     private lastPoseInput: {
         x: number;
         y: number;
@@ -116,7 +111,6 @@ export class ZombieView {
             .setVisible(false)
             .setDepth(DEPTHS.zombieCorpse)
             .setName('zombieCorpse');
-        this.hitRing = scene.add.graphics().setDepth(DEPTHS.heroGlove).setName('zombieHitRing');
     }
 
     // Замах стартует сразу по событию (без INTERP_DELAY_MS), только у живого зомби.
@@ -151,9 +145,8 @@ export class ZombieView {
             this.exitCorpseToAlive(r);
         }
 
-        // Падение HP даёт только визуальную обратную связь (после респавна lastHp уже равен r.hp — фантомной крови нет).
+        // Падение HP даёт только брызги (после респавна lastHp уже равен r.hp — фантомных брызг нет).
         if (this.lastHp !== null && r.hp < this.lastHp) {
-            this.hitFlashUntilMs = nowMs + HIT_FLASH_MS;
             this.emitBlood([{ type: 'playerDamaged', id: this.id, damage: this.lastHp - r.hp, x: r.x, y: r.y }]);
         }
         this.lastHp = r.hp;
@@ -169,17 +162,6 @@ export class ZombieView {
             speedNorm: step.speedNorm
         };
         this.applyPose(computeZombieLayers({ ...this.lastPoseInput, biteElapsedMs }));
-
-        const flashMsLeft = this.hitFlashUntilMs - nowMs;
-        if (flashMsLeft > 0) {
-            this.hitRing.clear();
-            this.hitRing.fillStyle(0xff4b38, 0.28 * (flashMsLeft / HIT_FLASH_MS));
-            this.hitRing.fillCircle(r.x, r.y, ZOMBIE_RADIUS * 1.7);
-            this.hitRingDrawn = true;
-        } else if (this.hitRingDrawn) {
-            this.hitRing.clear();
-            this.hitRingDrawn = false;
-        }
         this.everUpdated = true;
     }
 
@@ -194,7 +176,6 @@ export class ZombieView {
         this.torso.destroy();
         this.head.destroy();
         this.corpse.destroy();
-        this.hitRing.destroy();
     }
 
     private enterCorpse(r: ZombieRenderState, transitionFromAlive: boolean): void {
@@ -204,9 +185,6 @@ export class ZombieView {
         this.corpseAngle = r.rotation + this.corpsePose.angleOffsetRad;
 
         for (const part of this.livingParts()) part.setVisible(false);
-        this.hitRing.clear();
-        this.hitRingDrawn = false;
-        this.hitFlashUntilMs = 0;
 
         this.corpse
             .setTexture(this.corpsePose.textureKey)
@@ -243,10 +221,7 @@ export class ZombieView {
         for (const part of this.livingParts()) part.setVisible(true);
         this.biteQueue.length = 0;
         this.corpsePose = null;
-        this.lastHp = r.hp; // синхронизирован с HP новой жизни — переход 0 → 100 не даёт крови/hitRing
-        this.hitFlashUntilMs = 0;
-        this.hitRing.clear();
-        this.hitRingDrawn = false;
+        this.lastHp = r.hp; // синхронизирован с HP новой жизни — переход 0 → 100 не даёт фантомных брызг
         // Свежий аниматор + teleportSeq: походка/дыхание не тянут фазу и позицию из старой точки смерти.
         this.animator = new ZombieAnimator(this.id);
     }

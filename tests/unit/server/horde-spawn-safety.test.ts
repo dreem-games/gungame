@@ -14,6 +14,7 @@ import type { ServerPlayer } from '../../../server/World.ts';
 import {
     BOSS_MAX_HP,
     HORDE_MAX_ALIVE,
+    HORDE_SPAWN_BATCH_SIZE,
     HORDE_VIEW_RECT_MARGIN_PX,
     STEP_MS,
     STEP_SECONDS,
@@ -23,7 +24,8 @@ import {
     ZOMBIE_RADIUS,
     ZOMBIE_RESPAWN_MIN_DIST,
     ZOMBIE_SPAWN_CLEARANCE,
-    ZOMBIE_SPAWN_RANDOM_CANDIDATES
+    ZOMBIE_SPAWN_RANDOM_CANDIDATES,
+    hordeSizeMultiplierForPlayers
 } from '../../../shared/constants.ts';
 import { collidersOverlap, makeCircleShape } from '../../../shared/geometry.ts';
 import { MAP_DATA } from '../../../shared/mapData.ts';
@@ -459,7 +461,7 @@ function mkApplyInput(seq: number, viewRadius?: number, hw?: number, hh?: number
     };
 }
 
-test('обычная орда 1–5 игроков (ярус 1): выбросы по 10 компактных зомби в живом World и фиксированный rng', () => {
+test('обычная орда 1–5 игроков (ярус 1): выбросы по 9 при 1 игроке и по 10 при 2–5 игроках, компактные, фиксированный rng', () => {
     {
         const probe = new World({ seed: 42, mapSeed: 42, bossCount: 0, zombieCount: 0 });
         let calls = 0;
@@ -491,7 +493,9 @@ test('обычная орда 1–5 игроков (ярус 1): выбросы 
             seconds: 15
         });
         assert.ok(r.batchSizes.length >= 2, `n=${n}: за 15 с прошло ≥2 выброса (${r.batchSizes.length})`);
-        for (const sz of r.batchSizes) assert.equal(sz, 10, `n=${n}: каждый выброс = ровно 10 зомби`);
+        const expectedBatch = Math.round(HORDE_SPAWN_BATCH_SIZE * hordeSizeMultiplierForPlayers(n));
+        for (const sz of r.batchSizes)
+            assert.equal(sz, expectedBatch, `n=${n}: каждый выброс = ${expectedBatch} зомби`);
         for (const rad of r.batchMaxRadii) assert.ok(rad < 220, `n=${n}: компактный радиус ${rad.toFixed(1)} < 220`);
         assert.equal(r.insideVrPairs, 0);
         assert.equal(r.inRealWorldView, 0, `n=${n}: вне клампнутого worldView`);

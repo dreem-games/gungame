@@ -40,6 +40,7 @@ import { computeClampedWorldViewRect, computeRequiredViewRadius } from '../../..
 import {
     baseInput,
     countBodyInEngine,
+    expectedEnemyMaxHp,
     injectBullet,
     placePlayer as placeRawPlayer,
     placePlayerWithViewRadius as placePlayer,
@@ -107,7 +108,7 @@ test('World зомби: по умолчанию выключены в чисто
     const minSpawnDist = ZOMBIE_RESPAWN_MIN_DIST;
     for (const z of world.zombies) {
         assert.equal(z.inWorld, true);
-        assert.equal(z.hp, ZOMBIE_MAX_HP);
+        assert.equal(z.hp, expectedEnemyMaxHp(ZOMBIE_MAX_HP, world));
         assert.equal(countBodyInEngine(world, z.body), 1);
         const dist = Math.hypot(z.body.position.x - p.body.position.x, z.body.position.y - p.body.position.y);
         assert.ok(dist >= minSpawnDist, `зомби появился далеко от игрока: ${dist.toFixed(0)} >= ${minSpawnDist}`);
@@ -281,19 +282,20 @@ test('World зомби: пули игроков ранят и останавли
     }
     world.drainEvents();
 
+    const zFullHp = expectedEnemyMaxHp(ZOMBIE_MAX_HP, world);
     injectBullet(world, {
         x: 1950,
         y: 2000,
         dirX: 1,
         dirY: 0,
         speedPxPerSec: 1800,
-        damage: 60,
+        damage: 40,
         piercing: true,
         ownerId: p.id
     });
     runTicks(world, 20, world.lastNowMs);
-    assert.equal(z0.hp, ZOMBIE_MAX_HP - 60, 'первый зомби получил урон пули игрока');
-    assert.equal(z1.hp, ZOMBIE_MAX_HP, 'второй зомби за ним не задет — piercing остановился о зомби');
+    assert.equal(z0.hp, zFullHp - 40, 'первый зомби получил урон пули игрока');
+    assert.equal(z1.hp, zFullHp, 'второй зомби за ним не задет — piercing остановился о зомби');
     assert.equal(world.projectiles.size, 0, 'пуля исчезла при попадании в зомби');
     assert.equal(
         world.drainEvents().filter((e) => e.type === 'playerDamaged').length,
@@ -402,7 +404,7 @@ test('World зомби: смерть убирает тело из Matter сра�
     nowMs = runTicks(world, Math.ceil((ZOMBIE_WAVE_DELAY_MS - 400) / STEP_MS) + 5, nowMs);
     for (const z of world.zombies) {
         assert.equal(z.inWorld, true);
-        assert.equal(z.hp, ZOMBIE_MAX_HP);
+        assert.equal(z.hp, expectedEnemyMaxHp(ZOMBIE_MAX_HP, world));
         assert.equal(z.teleportSeq, 2);
         assert.equal(countBodyInEngine(world, z.body), 1);
         const dist = Math.hypot(z.body.position.x - p.body.position.x, z.body.position.y - p.body.position.y);
@@ -907,6 +909,7 @@ test('World зомби: зомби не реагируют на босса — �
     }
     world.drainEvents();
 
+    const zFullHp = expectedEnemyMaxHp(ZOMBIE_MAX_HP, world);
     let bossShots = 0;
     let sawZombieHurt = false;
     let zombieDamagedEvents = 0;
@@ -922,13 +925,13 @@ test('World зомби: зомби не реагируют на босса — �
         for (const z of world.zombies) {
             assert.notEqual(z.ai.targetId, BOSS_ID, 'целью ИИ зомби никогда не является босс');
             assert.notEqual(z.biteTargetId, BOSS_ID);
-            if (z.inWorld && z.hp < ZOMBIE_MAX_HP) sawZombieHurt = true;
+            if (z.inWorld && z.hp < zFullHp) sawZombieHurt = true;
         }
     }
     assert.ok(bossShots > 0, 'босс стрелял по близким зомби (есть playerShot от BOSS_ID)');
     assert.ok(sawZombieHurt, 'пули босса реально ранили зомби в World');
     assert.equal(zombieDamagedEvents, 0, 'по зомби не создаются события playerDamaged');
-    assert.equal(boss.hp, BOSS_MAX_HP, 'босс не получил melee-урона от зомби');
+    assert.equal(boss.hp, expectedEnemyMaxHp(BOSS_MAX_HP, world), 'босс не получил melee-урона от зомби');
 });
 
 test('World зомби: босс стреляет по близкому зомби, а за далёким зомби не охотится и не целится', () => {
@@ -961,14 +964,12 @@ test('World зомби: босс стреляет по близкому зомб
             Matter.Body.setVelocity(zb.body, { x: 0, y: 0 });
         }
     }
+    const zbFullHp = expectedEnemyMaxHp(ZOMBIE_MAX_HP, nearWorld);
     assert.ok(bossShotCount > 0, 'босс выпустил серверные выстрелы (playerShot с id босса для клиентского BossView)');
-    assert.ok(
-        !zb.inWorld || zb.hp < ZOMBIE_MAX_HP,
-        `зомби получил урон от огня босса (hp=${zb.hp}, inWorld=${zb.inWorld})`
-    );
+    assert.ok(!zb.inWorld || zb.hp < zbFullHp, `зомби получил урон от огня босса (hp=${zb.hp}, inWorld=${zb.inWorld})`);
     if (zb.inWorld) {
         assert.equal(
-            (ZOMBIE_MAX_HP - zb.hp) % BOSS_BULLET_DAMAGE,
+            (zbFullHp - zb.hp) % BOSS_BULLET_DAMAGE,
             0,
             'урон зомби кратен BOSS_BULLET_DAMAGE — попали именно пули босса, а не что-то постороннее'
         );
@@ -997,7 +998,7 @@ test('World зомби: босс стреляет по близкому зомб
         farWorld.drainEvents();
     }
     assert.equal(targetedFarZombie, false, 'босс ни разу не выбрал зомби дальше BOSS_ZOMBIE_AGGRO_RANGE');
-    assert.equal(fz.hp, ZOMBIE_MAX_HP, 'далёкий зомби не получил урона от босса');
+    assert.equal(fz.hp, expectedEnemyMaxHp(ZOMBIE_MAX_HP, farWorld), 'далёкий зомби не получил урона от босса');
 });
 
 test('World зомби: взрыв смерти босса ранит и отбрасывает зомби через applyBlast ровно один раз и без цепного зацикливания', () => {

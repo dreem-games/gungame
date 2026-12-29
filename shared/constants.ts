@@ -212,8 +212,8 @@ export const ZOMBIE_CORPSE_SNAPSHOT_MS = 30_000;
 export const ZOMBIE_CORPSE_TEXTURE_KEYS = ['zombie-corpse-1', 'zombie-corpse-2'] as const;
 export const ZOMBIE_CORPSE_WEBP_WIDTH = 576;
 export const ZOMBIE_CORPSE_WEBP_HEIGHT = 330;
-// 576*0.3 = 172.8 px охват по кадру, 330*0.3 = 99 px высота кадра; равномерный setScale(0.3), пропорция 1920:1100 строго сохранена.
-export const ZOMBIE_CORPSE_SCALE = 0.3;
+// 576*0.33 = 190.08 px по кадру, 330*0.33 = 108.9 px высота кадра; равномерный setScale(0.33), пропорция 1920:1100 сохранена.
+export const ZOMBIE_CORPSE_SCALE = 0.33;
 export const ZOMBIE_CORPSE_ANGLE_JITTER_RAD = 0.18;
 // Фаза орды после гибели босса: трек horde_battle.ogg длится ~181.185 с, орда спавнится первые 156 с (2.6 мин),
 // босс не возрождается до конца саундтрека (hordeEndMs = hordeStartMs + HORDE_DURATION_MS).
@@ -225,6 +225,11 @@ export const HORDE_AUDIO_RETRY_MS = 3_000; // кулдаун повтора фо
 export const HORDE_SPAWN_INTERVAL_MS = 5000;
 export const HORDE_SPAWN_BATCH_SIZE = 10;
 export const HORDE_MAX_ALIVE = 40;
+// При одном подключённом игроке орда на 10% меньше (пачка 9, потолок живых 36); при 2+ игроках — базовые 10 и 40.
+export const HORDE_SOLO_SIZE_MULT = 0.9;
+// HP враждебных NPC (босса и зомби) по числу подключённых игроков: 1 → −20%, 2 → −10%, 3+ → базовое. HP героев не меняется.
+export const ENEMY_HP_MULT_1P = 0.8;
+export const ENEMY_HP_MULT_2P = 0.9;
 export const HORDE_SPAWN_CLUSTER_RADIUS = 180;
 export const HORDE_VIEW_RECT_MARGIN_PX = 320; // запас отступа яруса «вне клампнутого worldView»: покрывает расхождение предиктора камеры и серверного тела до ~304 px (дэш/отброс/сеть)
 export const ZOMBIE_HORDE_SPEED_MIN_MULT = 1.2;
@@ -304,6 +309,16 @@ export const MAX_OBJECTS_PER_SNAPSHOT = 2000;
 
 export function isZombieId(id: string): boolean {
     return id.startsWith(ZOMBIE_ID_PREFIX);
+}
+
+export function enemyHpMultiplierForPlayers(connectedPlayers: number): number {
+    if (connectedPlayers <= 1) return ENEMY_HP_MULT_1P;
+    if (connectedPlayers === 2) return ENEMY_HP_MULT_2P;
+    return 1;
+}
+
+export function hordeSizeMultiplierForPlayers(connectedPlayers: number): number {
+    return connectedPlayers <= 1 ? HORDE_SOLO_SIZE_MULT : 1;
 }
 
 export function clampViewRadius(radius: number): number {

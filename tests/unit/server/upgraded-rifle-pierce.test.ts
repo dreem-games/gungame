@@ -23,6 +23,7 @@ import { UPGRADED_WEAPONS, WEAPONS } from '../../../shared/weapons.ts';
 import {
     baseInput,
     countBodyInEngine,
+    expectedEnemyMaxHp,
     injectBullet,
     placePlayerWithViewRadius as placePlayer
 } from './worldTestUtils.ts';
@@ -79,12 +80,18 @@ function assertBulletHiddenFromSnapshot(world: World, bulletId: string, selfPlay
     );
 }
 
-test('ZOMBIE_MAX_HP = 100 у всех зомби; реальный выстрел прокачанной винтовки (120) убивает зомби с первой пули без playerDamaged', () => {
+test('ZOMBIE_MAX_HP = 100 базовое (в соло 80); реальный выстрел прокачанной винтовки (120) убивает зомби с первой пули без playerDamaged', () => {
     assert.equal(ZOMBIE_MAX_HP, 100);
     assert.equal(UPGRADED_RIFLE_PIERCE_BODIES, 1);
 
     const world = spawnCleanZombieWorld(3, 0);
-    for (const z of world.zombies) assert.equal(z.hp, 100, 'каждый зомби обычной волны стартует со 100 HP');
+    for (const z of world.zombies) {
+        assert.equal(
+            z.hp,
+            expectedEnemyMaxHp(ZOMBIE_MAX_HP, world),
+            'каждый зомби волны стартует с HP по шкале игроков'
+        );
+    }
 
     const shooter = world.players.get('shooter');
     assert.ok(shooter);
@@ -206,7 +213,7 @@ test('Пробитие 1 тела останавливается на укрыт
         }
         assert.equal(z1.inWorld, false, 'A: первый зомби убит пробивающей пулей');
         assert.equal(world.projectiles.has(b.id), false, 'A: пуля остановилась об ящик box и удалена');
-        assert.equal(z2.hp, 100);
+        assert.equal(z2.hp, expectedEnemyMaxHp(ZOMBIE_MAX_HP, world));
         assert.equal(z2.inWorld, true, 'A: зомби за ящиком не задет');
         assert.ok(
             world.drainEvents().some((e) => e.type === 'impact' && e.id === box.id && e.surface === 'wood'),
@@ -251,7 +258,7 @@ test('Пробитие 1 тела останавливается на укрыт
         );
         assert.equal(bPlayer.isDead, true, 'B: 120 урона убивают 100 HP человека');
         assert.equal(world.projectiles.has(b.id), false, 'B: пробитие исчерпано на человеке B — пуля остановилась');
-        assert.equal(zC.hp, 100);
+        assert.equal(zC.hp, expectedEnemyMaxHp(ZOMBIE_MAX_HP, world));
         assert.equal(zC.inWorld, true, 'B: зомби C за человеком B цел (пуля до него не дошла)');
     }
 
@@ -262,7 +269,8 @@ test('Пробитие 1 тела останавливается на укрыт
         boss.inWorld = true;
         boss.everSpawned = true;
         Matter.Composite.add(world.engine.world, boss.body);
-        boss.hp = BOSS_MAX_HP;
+        const bossMaxHp = expectedEnemyMaxHp(BOSS_MAX_HP, world);
+        boss.hp = bossMaxHp;
         const z1 = world.zombies[0];
         const zBehind = world.zombies[1];
         pinBody(z1.body, 2500, LINE_Y);
@@ -292,30 +300,29 @@ test('Пробитие 1 тела останавливается на укрыт
             world.step(STEP_SECONDS, now);
         }
         assert.equal(z1.inWorld, false, 'C: зомби перед боссом убит');
-        assert.equal(boss.hp, BOSS_MAX_HP - 120, 'C: босс получил ровно 120 урона один раз');
+        assert.equal(boss.hp, bossMaxHp - 120, 'C: босс получил ровно 120 урона один раз');
         assert.equal(world.projectiles.has(b.id), false, 'C: пуля остановилась в боссе');
-        assert.equal(zBehind.hp, 100);
+        assert.equal(zBehind.hp, expectedEnemyMaxHp(ZOMBIE_MAX_HP, world));
         assert.equal(zBehind.inWorld, true, 'C: цель за боссом цела — сквозь босса пуля не пролетает');
     }
 
-    // D. Базовая винтовка и ПП+ НЕ пробивают тело: первый зомби остаётся жив с частичным HP, второй цел на 100 HP.
+    // D. Базовая винтовка и ПП+ НЕ пробивают тело: первый зомби остаётся жив с частичным HP, второй цел на полном HP.
     for (const spec of [
         {
             weaponId: 'rifle' as const,
             damage: WEAPONS.rifle.damage,
             piercing: true,
-            upgraded: false,
-            expectedHp1: 100 - 55
+            upgraded: false
         },
         {
             weaponId: 'assaultRifle' as const,
             damage: UPGRADED_WEAPONS.assaultRifle.damage,
             piercing: false,
-            upgraded: true,
-            expectedHp1: 100 - 15
+            upgraded: true
         }
     ]) {
         const world = spawnCleanZombieWorld(3, 0);
+        const zMaxHp = expectedEnemyMaxHp(ZOMBIE_MAX_HP, world);
         const z1 = world.zombies[0];
         const z2 = world.zombies[1];
         pinBody(z1.body, 2500, LINE_Y);
@@ -340,21 +347,23 @@ test('Пробитие 1 тела останавливается на укрыт
             world.step(STEP_SECONDS, now);
         }
         assert.equal(z1.inWorld, true, `${spec.weaponId}: первый зомби выжил с уроном ${spec.damage}`);
-        assert.equal(z1.hp, spec.expectedHp1, `${spec.weaponId}: первый зомби получил ровно ${spec.damage}`);
-        assert.equal(z2.hp, 100, `${spec.weaponId}: второй зомби за ним НЕ задет — пробития у этого оружия нет`);
+        assert.equal(z1.hp, zMaxHp - spec.damage, `${spec.weaponId}: первый зомби получил ровно ${spec.damage}`);
+        assert.equal(z2.hp, zMaxHp, `${spec.weaponId}: второй зомби за ним НЕ задет — пробития у этого оружия нет`);
         assert.equal(z2.inWorld, true);
         assert.equal(world.projectiles.has(b.id), false);
     }
 
-    // E. Пули босса: pierceBodiesLeft нет, останавливаются о зомби и убивают 100 HP зомби ровно за ceil(100/26) = 4 попадания.
+    // E. Пули босса: pierceBodiesLeft нет, останавливаются о зомби и убивают зомби за ceil(maxHp/26) попаданий (и 80, и 100 — 4).
     {
         const world = spawnCleanZombieWorld(2, 0);
         const z1 = world.zombies[0];
         const z2 = world.zombies[1];
+        const zMaxHp = expectedEnemyMaxHp(ZOMBIE_MAX_HP, world);
+        const hitsToKill = Math.ceil(zMaxHp / BOSS_BULLET_DAMAGE);
         pinBody(z1.body, 2500, LINE_Y);
         pinBody(z2.body, 3050, LINE_Y);
-        assert.equal(Math.ceil(ZOMBIE_MAX_HP / BOSS_BULLET_DAMAGE), 4);
-        for (let hit = 1; hit <= 4; hit++) {
+        assert.equal(hitsToKill, 4);
+        for (let hit = 1; hit <= hitsToKill; hit++) {
             injectBullet(world, {
                 x: 2350,
                 y: LINE_Y,
@@ -371,13 +380,17 @@ test('Пробитие 1 тела останавливается на укрыт
                 pinBody(z2.body, 3050, LINE_Y);
                 world.step(STEP_SECONDS, now);
             }
-            if (hit < 4) {
+            if (hit < hitsToKill) {
                 assert.equal(z1.inWorld, true, `после ${hit} пуль босса зомби ещё жив`);
-                assert.equal(z1.hp, 100 - hit * BOSS_BULLET_DAMAGE, `HP после ${hit} попаданий = 100 - ${hit * 26}`);
+                assert.equal(
+                    z1.hp,
+                    zMaxHp - hit * BOSS_BULLET_DAMAGE,
+                    `HP после ${hit} попаданий = ${zMaxHp} - ${hit * BOSS_BULLET_DAMAGE}`
+                );
             }
         }
-        assert.equal(z1.inWorld, false, '4-я пуля босса убивает 100 HP зомби');
-        assert.equal(z2.hp, 100, 'второй зомби ни разу не задет — пули босса останавливаются о первый');
+        assert.equal(z1.inWorld, false, `${hitsToKill}-я пуля босса убивает зомби с ${zMaxHp} HP`);
+        assert.equal(z2.hp, zMaxHp, 'второй зомби ни разу не задет — пули босса останавливаются о первый');
         assert.equal(world.projectiles.size, 0, 'ни одна пуля босса не пролетела сквозь зомби');
     }
 });

@@ -54,22 +54,6 @@ interface MockImage {
     destroy(): void;
 }
 
-interface MockGraphics {
-    rects: { x: number; y: number; w: number; h: number }[];
-    circles: { x: number; y: number; r: number }[];
-    depth: number;
-    name: string;
-    visible: boolean;
-    destroyed: boolean;
-    clear(): MockGraphics;
-    fillStyle(color: number, alpha?: number): MockGraphics;
-    fillRect(x: number, y: number, w: number, h: number): MockGraphics;
-    fillCircle(x: number, y: number, r: number): MockGraphics;
-    setDepth(d: number): MockGraphics;
-    setName(n: string): MockGraphics;
-    destroy(): void;
-}
-
 interface SoundCall {
     key: string;
     volume: number;
@@ -150,48 +134,9 @@ function makeImage(texture: string): MockImage {
     return img;
 }
 
-function makeGraphics(): MockGraphics {
-    const g: MockGraphics = {
-        rects: [],
-        circles: [],
-        depth: 0,
-        name: '',
-        visible: true,
-        destroyed: false,
-        clear() {
-            g.rects.length = 0;
-            g.circles.length = 0;
-            return g;
-        },
-        fillStyle() {
-            return g;
-        },
-        fillRect(x, y, w, h) {
-            g.rects.push({ x, y, w, h });
-            return g;
-        },
-        fillCircle(x, y, r) {
-            g.circles.push({ x, y, r });
-            return g;
-        },
-        setDepth(d) {
-            g.depth = d;
-            return g;
-        },
-        setName(n) {
-            g.name = n;
-            return g;
-        },
-        destroy() {
-            g.destroyed = true;
-        }
-    };
-    return g;
-}
-
 function setup(heroPos = { x: 1000, y: 2000 }) {
     const images: MockImage[] = [];
-    const graphics: MockGraphics[] = [];
+    const graphics: object[] = [];
     const scene = {
         textures: { exists: () => true },
         add: {
@@ -201,7 +146,7 @@ function setup(heroPos = { x: 1000, y: 2000 }) {
                 return img;
             },
             graphics() {
-                const g = makeGraphics();
+                const g = {};
                 graphics.push(g);
                 return g;
             }
@@ -228,7 +173,7 @@ function setup(heroPos = { x: 1000, y: 2000 }) {
 
 const baseState = { id: 'zombie-1', x: 1000, y: 2000, rotation: 0.4, hp: 100, isDead: false, teleportSeq: 1 };
 
-test('ZombieView живой: 4 слоя живого зомби + 1 скрытый Image трупа на земле, ровно один Graphics без HP-полоски', () => {
+test('ZombieView живой: 4 слоя живого зомби + 1 скрытый Image трупа на земле, без Graphics (hitRing и HP-полоски нет)', () => {
     const { view, images, graphics } = setup();
     assert.equal(images.length, 5);
     assert.deepEqual(
@@ -260,32 +205,21 @@ test('ZombieView живой: 4 слоя живого зомби + 1 скрыты
         assert.ok(Math.hypot(img.x - 1000, img.y - 2000) < 60);
     }
     assert.equal(view.corpse.visible, false);
-    assert.deepEqual(
-        graphics.map((g) => g.name),
-        ['zombieHitRing']
-    );
-    assert.ok(
-        graphics.every((g) => g.rects.length === 0),
-        'никаких прямоугольников HP-полоски'
-    );
+    assert.equal(graphics.length, 0, 'ZombieView не создаёт ни одного Graphics (красный маркер hitRing удалён)');
 });
 
-test('ZombieView: попадание по HP у живого даёт только кровь и кольцо без звука и без HP-бара', () => {
+test('ZombieView: попадание по HP у живого даёт только кровь без звука, красного кольца и HP-бара', () => {
     const { view, graphics, bloodBatches, sounds } = setup();
-    const hitRing = view.hitRing as unknown as MockGraphics;
     view.update(baseState, 1 / 60, 1000);
     view.update({ ...baseState, hp: 65 }, 1 / 60, 1033);
     assert.equal(bloodBatches.length, 1);
-    assert.ok(hitRing.circles.length > 0);
+    assert.equal(graphics.length, 0);
     assert.equal(sounds.length, 0);
     assert.equal(view.corpse.visible, false);
-    assert.deepEqual(
-        graphics.map((g) => g.name),
-        ['zombieHitRing']
-    );
     view.update({ ...baseState, hp: 40 }, 1 / 60, 1100);
     view.update({ ...baseState, hp: 40 }, 1 / 60, 1200);
-    assert.equal(hitRing.circles.length, 0);
+    assert.equal(bloodBatches.length, 2, 'брызги только при снижении HP, без повторов на том же HP');
+    assert.equal(graphics.length, 0, 'после окна попадания Graphics по-прежнему не создаются');
 });
 
 test('ZombieView переход живой→мёртвый: труп виден с alpha=1 и не гаснет часами, слои скрыты, крик и кровь ровно 1 раз, очередь укусов пуста', () => {
@@ -301,13 +235,16 @@ test('ZombieView переход живой→мёртвый: труп виден
     assert.equal(view.corpse.x, 1020);
     assert.equal(view.corpse.y, 2010);
     assert.equal(view.corpse.flipX, false, 'голова трупа не зеркалится по X (остаётся по стороне rotation)');
-    assert.equal(ZOMBIE_CORPSE_SCALE, 0.3, 'ZOMBIE_CORPSE_SCALE закреплён литералом 0.3');
+    assert.equal(ZOMBIE_CORPSE_SCALE, 0.33, 'ZOMBIE_CORPSE_SCALE закреплён литералом 0.33');
     assert.equal(ZOMBIE_CORPSE_WEBP_WIDTH, 576);
     assert.equal(ZOMBIE_CORPSE_WEBP_HEIGHT, 330);
-    assert.equal(view.corpse.scaleX, 0.3);
-    assert.equal(view.corpse.scaleY, 0.3, 'равномерный масштаб X == Y');
-    assert.ok(Math.abs(ZOMBIE_CORPSE_WEBP_WIDTH * view.corpse.scaleX - 172.8) < 1e-9, 'мировая ширина кадра 172.8 px');
-    assert.ok(Math.abs(ZOMBIE_CORPSE_WEBP_HEIGHT * view.corpse.scaleY - 99) < 1e-9, 'мировая высота кадра 99 px');
+    assert.equal(view.corpse.scaleX, 0.33);
+    assert.equal(view.corpse.scaleY, 0.33, 'равномерный масштаб X == Y');
+    assert.ok(
+        Math.abs(ZOMBIE_CORPSE_WEBP_WIDTH * view.corpse.scaleX - 190.08) < 1e-9,
+        'мировая ширина кадра 190.08 px'
+    );
+    assert.ok(Math.abs(ZOMBIE_CORPSE_WEBP_HEIGHT * view.corpse.scaleY - 108.9) < 1e-9, 'мировая высота кадра 108.9 px');
     const cImg = view.corpse as unknown as MockImage;
     assert.ok(cImg.texture === 'zombie-corpse-1' || cImg.texture === 'zombie-corpse-2');
     assert.equal(ZOMBIE_CORPSE_ANGLE_JITTER_RAD, 0.18, 'джиттер угла закреплён литералом 0.18 рад');
@@ -373,14 +310,11 @@ test('ZombieView появление сразу мёртвым (игрок под
     }
     view.update({ ...baseState, hp: 0, isDead: true, teleportSeq: 3 }, 1 / 60, 5200);
     assert.equal(sounds.length, 0);
-    assert.deepEqual(
-        graphics.map((g) => g.name),
-        ['zombieHitRing']
-    );
+    assert.equal(graphics.length, 0);
 });
 
 test('ZombieView респавн слота новой волной (труп → живой с новым teleportSeq): слои видны в новой точке, без фантомной крови, новая смерть снова кричит', () => {
-    const { view, bloodBatches, sounds } = setup({ x: 1000, y: 2000 });
+    const { view, graphics, bloodBatches, sounds } = setup({ x: 1000, y: 2000 });
     view.update(baseState, 1 / 60, 1000);
     view.update({ ...baseState, hp: 0, isDead: true }, 1 / 60, 1100);
     assert.equal(sounds.filter((s) => s.key === 'zombie_scream').length, 1);
@@ -400,8 +334,7 @@ test('ZombieView респавн слота новой волной (труп →
         );
     }
     assert.equal(bloodBatches.length, bloodAtDeath, 'скачок HP 0→100 на респавне не даёт фантомную кровь');
-    const hitRing = view.hitRing as unknown as MockGraphics;
-    assert.equal(hitRing.circles.length, 0, 'при респавне нет красного кольца попадания');
+    assert.equal(graphics.length, 0, 'красное кольцо попадания полностью отсутствует');
     assert.equal(sounds.length, 1, 'респавн не играет крик смерти и звуки замаха');
 
     // Повторная смерть в новой жизни — снова 1 крик и поза трупа для нового teleportSeq.
@@ -450,7 +383,7 @@ test('ZombieView: очередь укусов ограничена 4, проту
     assert.equal(stale.sounds.length, 0, 'протухший после фоновой вкладки замах молчит');
 });
 
-test('ZombieView destroy() уничтожает все 5 Image и Graphics и идемпотентен; снаружи GameScene убирает по уходу id', () => {
+test('ZombieView destroy() уничтожает все 5 Image и идемпотентен; снаружи GameScene убирает по уходу id', () => {
     const { view, images, graphics } = setup();
     view.update({ ...baseState, isDead: true, hp: 0 }, 1 / 60, 1000);
     view.destroy();
@@ -459,12 +392,9 @@ test('ZombieView destroy() уничтожает все 5 Image и Graphics и и
         images.every((i) => i.destroyed),
         'все 5 Image (4 слоя + труп) уничтожены'
     );
-    assert.ok(
-        graphics.every((g) => g.destroyed),
-        'Graphics hitRing уничтожен'
-    );
+    assert.equal(graphics.length, 0, 'Graphics не создаются и не требуют очистки');
     view.destroy(); // повторный вызов безопасен
-    assert.ok(images.every((i) => i.destroyed) && graphics.every((g) => g.destroyed));
+    assert.ok(images.every((i) => i.destroyed));
     view.update({ ...baseState, isDead: true, hp: 0 }, 1 / 60, 2000);
     view.queueBite(2001);
 });

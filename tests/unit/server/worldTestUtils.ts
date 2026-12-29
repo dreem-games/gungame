@@ -2,7 +2,7 @@ import Matter from 'matter-js';
 
 import { World } from '../../../server/World.ts';
 import type { ServerInput, ServerPlayer, ServerProjectile } from '../../../server/World.ts';
-import { BULLET_TTL_SEC, STEP_SECONDS } from '../../../shared/constants.ts';
+import { BULLET_TTL_SEC, STEP_SECONDS, enemyHpMultiplierForPlayers } from '../../../shared/constants.ts';
 import { mulberry32 } from '../../../shared/rng.ts';
 
 export function makeCleanWorld(seed = 7, mapSeed = 42): World {
@@ -61,6 +61,16 @@ export function bodiesInEngine(world: World): Matter.Body[] {
 
 export function bodyInEngine(world: World, body: Matter.Body): boolean {
     return bodiesInEngine(world).some((b) => b.id === body.id);
+}
+
+export function connectedPlayerCount(world: World): number {
+    let n = 0;
+    for (const p of world.players.values()) if (p.connected) n += 1;
+    return n;
+}
+
+export function expectedEnemyMaxHp(baseMax: number, world: World): number {
+    return baseMax * enemyHpMultiplierForPlayers(connectedPlayerCount(world));
 }
 
 export function countBodyInEngine(world: World, body: Matter.Body): number {

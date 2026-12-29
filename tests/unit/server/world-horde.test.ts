@@ -31,6 +31,7 @@ import {
     ZOMBIE_RESPAWN_MIN_DIST,
     ZOMBIE_SPAWN_VIEW_MARGIN,
     ZOMBIE_VISION_RANGE,
+    hordeSizeMultiplierForPlayers,
     isZombieId
 } from '../../../shared/constants.ts';
 import { borderWallShapes, makeBoxShape, resolveCircle } from '../../../shared/geometry.ts';
@@ -38,7 +39,7 @@ import { PROTOCOL_VERSION } from '../../../shared/protocol.ts';
 import type { SnapshotMessage } from '../../../shared/protocol.ts';
 import { parseServerMessage } from '../../../shared/validators.ts';
 
-import { countBodyInEngine, placePlayer } from './worldTestUtils.ts';
+import { countBodyInEngine, expectedEnemyMaxHp, placePlayer } from './worldTestUtils.ts';
 
 function probeZombieAiDistancePx(moveSpeed?: number): number {
     const ai = createZombieAiState(0);
@@ -204,14 +205,23 @@ test('Босс НЕ респавнится до конца саундтрека 
     world.step(STEP_SECONDS, tKill + HORDE_DURATION_MS); // ровно hordeEndMs
     assert.equal(world.isHordeActive(tKill + HORDE_DURATION_MS), false, 'после hordeEndMs фаза завершена');
     assert.equal(boss.inWorld, true, 'после окончания саундтрека при живом игроке босс возродился');
-    assert.equal(boss.hp, BOSS_MAX_HP, 'полный HP босса после респавна');
+    assert.equal(
+        boss.hp,
+        expectedEnemyMaxHp(BOSS_MAX_HP, world),
+        'полный HP босса после респавна с учётом шкалы игроков'
+    );
     assert.ok(boss.teleportSeq > seqAtKill, 'teleportSeq босса вырос');
     assert.equal(countBodyInEngine(world, boss.body), 1);
     assert.ok(world.buildSelfState(p, world.lastNowMs).hordeRemainingMs === undefined);
 });
 
-test('Спавн орды идёт первые 156 с и останавливается при ещё идущем саундтреке; живых одновременно НИКОГДА не больше HORDE_MAX_ALIVE', () => {
-    // A. Без зачистки живых: потолок 40 не превышается ни в одном тике за все 183 с (учитываются и базовые 3 зомби!).
+test('Спавн орды идёт первые 156 с и останавливается при ещё идущем саундтреке; живых одновременно не больше потолка по числу игроков', () => {
+    const soloMaxAlive = Math.round(HORDE_MAX_ALIVE * hordeSizeMultiplierForPlayers(1));
+    const soloBatch = Math.round(HORDE_SPAWN_BATCH_SIZE * hordeSizeMultiplierForPlayers(1));
+    assert.equal(soloMaxAlive, 36);
+    assert.equal(soloBatch, 9);
+
+    // A. Без зачистки живых: соло-потолок 36 не превышается ни в одном тике за все 183 с (учитываются и базовые 3 зомби!).
     {
         const world = makeHordeWorld(42, 3);
         const p = placePlayer(world, 'p1', 3072, 3072);
@@ -226,11 +236,11 @@ test('Спавн орды идёт первые 156 с и останавлива
             const alive = world.zombies.filter((z) => z.inWorld && z.hp > 0).length;
             sawAliveMax = Math.max(sawAliveMax, alive);
             assert.ok(
-                alive <= HORDE_MAX_ALIVE,
-                `живых одновременно не больше ${HORDE_MAX_ALIVE}: ${alive} на t=${(now - tKill).toFixed(0)}`
+                alive <= soloMaxAlive,
+                `живых одновременно не больше соло-потолка ${soloMaxAlive}: ${alive} на t=${(now - tKill).toFixed(0)}`
             );
         }
-        assert.ok(sawAliveMax >= HORDE_SPAWN_BATCH_SIZE, 'орда реально заспавнилась до потолка/плотной группы');
+        assert.ok(sawAliveMax >= soloBatch, 'орда реально заспавнилась до потолка/плотной группы');
     }
 
     // B. С зачисткой части зомби (поддерживаем счётчик ниже потолка): спавнер продолжает выбросы на 30, 90, 155 с и стопится после 156 с,
@@ -255,7 +265,7 @@ test('Спавн орды идёт первые 156 с и останавлива
         keepAlive(world, p);
         world.step(STEP_SECONDS, (now += STEP_MS));
         markSpawns();
-        assert.ok(spawnedAtMs.length >= HORDE_SPAWN_BATCH_SIZE, 'первый кластер орды вышел сразу в начале фазы');
+        assert.ok(spawnedAtMs.length >= soloBatch, 'первый кластер орды вышел сразу в начале фазы');
 
         const spawnsInWindow = (fromMs: number, toMs: number): number =>
             spawnedAtMs.filter((t) => t >= tKill + fromMs && t <= tKill + toMs).length;
@@ -271,7 +281,7 @@ test('Спавн орды идёт первые 156 с и останавлива
             }
             world.step(STEP_SECONDS, now);
             markSpawns();
-            assert.ok(world.zombies.filter((z) => z.inWorld).length <= HORDE_MAX_ALIVE);
+            assert.ok(world.zombies.filter((z) => z.inWorld).length <= soloMaxAlive);
         }
 
         assert.ok(spawnsInWindow(20_000, 32_000) > 0, 'новые кластеры идут около 30 с');
@@ -288,6 +298,7 @@ test('Спавн орды идёт первые 156 с и останавлива
 });
 
 test('Кластеры орды: компактные («рядом друг с другом»), вне viewRadius и MIN_DIST игроков, без наложений, центры разнообразны', () => {
+    const soloBatch = Math.round(HORDE_SPAWN_BATCH_SIZE * hordeSizeMultiplierForPlayers(1));
     for (const mapSeed of [1, 7, 42, 123, 999]) {
         for (const rawPos of [
             { x: 3072, y: 3072 },
@@ -305,8 +316,8 @@ test('Кластеры орды: компактные («рядом друг с 
                 const alive = world.zombies.filter((z) => z.inWorld && z.hp > 0);
                 assert.equal(
                     alive.length,
-                    HORDE_SPAWN_BATCH_SIZE,
-                    `первый выброс = ${HORDE_SPAWN_BATCH_SIZE} зомби (zombieCount=0, потолок пуст)`
+                    soloBatch,
+                    `первый выброс при 1 игроке = ${soloBatch} зомби (zombieCount=0, потолок пуст)`
                 );
 
                 let pairSum = 0;

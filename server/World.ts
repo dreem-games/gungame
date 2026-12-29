@@ -102,8 +102,10 @@ import {
     ZOMBIE_WAVE_DELAY_MS,
     ZOMBIE_WINDUP_MS,
     clampViewRadius,
+    enemyHpMultiplierForPlayers,
     explosionDamageAt,
     grenadeThrowSpeedPxPerSec,
+    hordeSizeMultiplierForPlayers,
     isZombieId
 } from '../shared/constants.ts';
 import {
@@ -381,6 +383,7 @@ export class World {
     hordeEndMs = 0;
     private hordeNextSpawnAtMs = 0;
     private hordeActive = false;
+    private enemyHpScale = enemyHpMultiplierForPlayers(0);
 
     constructor(options: WorldOptions = {}) {
         this.engine = Matter.Engine.create({
@@ -621,6 +624,7 @@ export class World {
         };
         this.players.set(id, player);
         if (options.connected === false) this.setConnected(player, false);
+        this.syncEnemyHpScale();
         return player;
     }
 
@@ -686,6 +690,7 @@ export class World {
                 player.inWorld = false;
             }
         }
+        this.syncEnemyHpScale();
     }
 
     removePlayer(playerOrId: ServerPlayer | string): void {
@@ -696,6 +701,7 @@ export class World {
             player.inWorld = false;
         }
         this.players.delete(player.id);
+        this.syncEnemyHpScale();
     }
 
     applyInput(player: ServerPlayer, input: ServerInput & { viewRadius?: number }): void {
@@ -828,6 +834,36 @@ export class World {
         if (boss.hp <= 0) this.killBoss(nowMs);
     }
 
+    private connectedHumanCount(): number {
+        let count = 0;
+        for (const p of this.players.values()) {
+            if (p.connected) count += 1;
+        }
+        return count;
+    }
+
+    private currentBossMaxHp(): number {
+        return BOSS_MAX_HP * this.enemyHpScale;
+    }
+
+    private currentZombieMaxHp(): number {
+        return ZOMBIE_MAX_HP * this.enemyHpScale;
+    }
+
+    // Меняет только шкалу HP врагов (босса и зомби) пропорционально текущему HP: нормализованный hp в снимке не прыгает.
+    private syncEnemyHpScale(): void {
+        const next = enemyHpMultiplierForPlayers(this.connectedHumanCount());
+        if (next === this.enemyHpScale) return;
+        const prev = this.enemyHpScale;
+        this.enemyHpScale = next;
+        const rescale = (hp: number, nextMax: number): number =>
+            Math.min(nextMax, Math.max(0, Math.round((hp / prev) * next * 1e6) / 1e6));
+        if (this.boss && this.boss.inWorld) this.boss.hp = rescale(this.boss.hp, this.currentBossMaxHp());
+        for (const z of this.zombies) {
+            if (z.inWorld && z.hp > 0) z.hp = rescale(z.hp, this.currentZombieMaxHp());
+        }
+    }
+
     private createBossRecord(): ServerBoss {
         const body = Matter.Bodies.circle(0, 0, BOSS_RADIUS, {
             mass: BOSS_MASS,
@@ -841,7 +877,7 @@ export class World {
         return {
             id: BOSS_ID,
             body,
-            hp: BOSS_MAX_HP,
+            hp: this.currentBossMaxHp(),
             inWorld: false,
             everSpawned: false,
             lifeSeq: 0,
@@ -899,7 +935,8 @@ export class World {
         Matter.Composite.add(this.engine.world, boss.body);
         boss.inWorld = true;
         boss.everSpawned = true;
-        boss.hp = BOSS_MAX_HP;
+        this.syncEnemyHpScale();
+        boss.hp = this.currentBossMaxHp();
         boss.knockback = { x: 0, y: 0 };
         boss.teleportSeq += 1;
         boss.respawnAtMs = 0;
@@ -1029,7 +1066,7 @@ export class World {
             vx: Math.round(boss.body.velocity.x * TICK_HZ),
             vy: Math.round(boss.body.velocity.y * TICK_HZ),
             rotation: Math.round(boss.body.angle * 1000) / 1000,
-            hp: Math.max(1, Math.ceil((boss.hp * 100) / BOSS_MAX_HP)),
+            hp: Math.min(100, Math.max(1, Math.ceil((boss.hp * 100) / this.currentBossMaxHp()))),
             isDead: false,
             teleportSeq: boss.teleportSeq
         };
@@ -1049,7 +1086,7 @@ export class World {
             id: body.label,
             slot,
             body,
-            hp: ZOMBIE_MAX_HP,
+            hp: this.currentZombieMaxHp(),
             inWorld: false,
             lifeSeq: 0,
             teleportSeq: 0,
@@ -1148,7 +1185,8 @@ export class World {
         Matter.Body.setAngle(z.body, angle);
         if (!z.inWorld) Matter.Composite.add(this.engine.world, z.body);
         z.inWorld = true;
-        z.hp = ZOMBIE_MAX_HP;
+        this.syncEnemyHpScale();
+        z.hp = this.currentZombieMaxHp();
         z.knockback = { x: 0, y: 0 };
         z.teleportSeq += 1;
         z.corpseUntilMs = 0;
@@ -1182,8 +1220,11 @@ export class World {
     // Сколько валидных точек нашлось — столько тел и ставим (меньше batch лучше, чем на экране игрока). Таймер
     // следующей попытки в stepZombies сдвигается на HORDE_SPAWN_INTERVAL_MS в любом случае — штурма тиков нет.
     private spawnHordeCluster(nowMs: number, players: readonly ZombieSpawnPlayer[]): boolean {
+        const hordeMult = hordeSizeMultiplierForPlayers(this.connectedHumanCount());
+        const maxAlive = Math.round(HORDE_MAX_ALIVE * hordeMult);
+        const batchSize = Math.round(HORDE_SPAWN_BATCH_SIZE * hordeMult);
         const aliveCount = this.zombies.reduce((n, z) => n + (z.inWorld && z.hp > 0 ? 1 : 0), 0);
-        const batch = Math.min(HORDE_SPAWN_BATCH_SIZE, HORDE_MAX_ALIVE - aliveCount);
+        const batch = Math.min(batchSize, maxAlive - aliveCount);
         if (batch <= 0) return false;
 
         const obstacles = this.zombieSpawnObstacles();
@@ -1419,7 +1460,7 @@ export class World {
             vx: alive ? Math.round(zombie.body.velocity.x * TICK_HZ) : 0,
             vy: alive ? Math.round(zombie.body.velocity.y * TICK_HZ) : 0,
             rotation: Math.round(zombie.body.angle * 1000) / 1000,
-            hp: alive ? Math.max(1, Math.ceil((zombie.hp * 100) / ZOMBIE_MAX_HP)) : 0,
+            hp: alive ? Math.min(100, Math.max(1, Math.ceil((zombie.hp * 100) / this.currentZombieMaxHp()))) : 0,
             isDead: !alive,
             teleportSeq: zombie.teleportSeq
         };
@@ -1750,6 +1791,7 @@ export class World {
     step(dtSeconds: number = STEP_SECONDS, nowMs?: number): void {
         this.tick += 1;
         this.lastNowMs = nowMs ?? (this.tick * 1000) / 60;
+        this.syncEnemyHpScale();
         const time = this.lastNowMs;
         this.playerGunshots.length = 0;
         this.impactEventsThisTick = 0;

@@ -22,7 +22,7 @@ import {
 } from '../../../shared/constants.ts';
 import { parseServerMessage } from '../../../shared/validators.ts';
 
-import { bodyInEngine, countBodyInEngine, injectBullet, placePlayer } from './worldTestUtils.ts';
+import { bodyInEngine, countBodyInEngine, expectedEnemyMaxHp, injectBullet, placePlayer } from './worldTestUtils.ts';
 
 function makeBossWorld(bossCount: 0 | 1 = 1, seed = 11): World {
     const world = new World({ seed, mapSeed: 42, bossCount });
@@ -45,7 +45,7 @@ function placeBoss(world: World, x: number, y: number, angle = 0): void {
     boss.body.force.x = 0;
     boss.body.force.y = 0;
     Matter.Body.setAngle(boss.body, angle);
-    boss.hp = BOSS_MAX_HP;
+    boss.hp = expectedEnemyMaxHp(BOSS_MAX_HP, world);
     boss.knockback = { x: 0, y: 0 };
 }
 
@@ -76,7 +76,7 @@ test('World босс: по умолчанию выключен в чистом W
     assert.equal(world.players.size, 1);
     assert.equal(countBodyInEngine(world, boss.body), 1);
     assert.equal(boss.body.circleRadius, BOSS_RADIUS);
-    assert.equal(boss.hp, BOSS_MAX_HP);
+    assert.equal(boss.hp, expectedEnemyMaxHp(BOSS_MAX_HP, world));
 
     const distToPlayer = Math.hypot(boss.body.position.x - 3000, boss.body.position.y - 3000);
     assert.ok(distToPlayer >= BOSS_RESPAWN_MIN_DIST, `первый спавн далеко от игрока: ${distToPlayer}`);
@@ -236,7 +236,7 @@ test('World босс: пули игроков ранят босса, свои п
     assert.equal(boss.hp, hpBefore - 55);
     const normalized = world.buildPlayerStates().find((s) => s.id === BOSS_ID);
     assert.ok(normalized);
-    assert.equal(normalized.hp, Math.ceil(((hpBefore - 55) * 100) / BOSS_MAX_HP));
+    assert.equal(normalized.hp, Math.ceil(((hpBefore - 55) * 100) / hpBefore));
 
     // 2) Своя пуля босса не ранит его самого.
     const ownHp = boss.hp;
@@ -427,7 +427,7 @@ test('World босс: смерть от реальной пули — ровно
     }
     assert.ok(respawnMs >= tDeathMs + HORDE_DURATION_MS - 1, 'респавн наступил не раньше конца саундтрека');
     assert.equal(bAfterShort.inWorld, true, 'после окончания саундтрека босс возродился');
-    assert.equal(bAfterShort.hp, BOSS_MAX_HP);
+    assert.equal(bAfterShort.hp, expectedEnemyMaxHp(BOSS_MAX_HP, worldB));
     assert.ok(bAfterShort.teleportSeq > seqBefore, 'teleportSeq вырос — клиент сделает snap');
     assert.equal(countBodyInEngine(worldB, bAfterShort.body), 1, 'тело ровно одно в Composite');
     for (const st of [pNear, pFar]) {

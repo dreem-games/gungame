@@ -22,7 +22,13 @@ import {
 import type { GameEvent, ImpactEvent } from '../../../shared/protocol.ts';
 import { parseServerMessage } from '../../../shared/validators.ts';
 
-import { baseInput, injectBullet, placePlayerWithViewRadius as placePlayer, runTicks } from './worldTestUtils.ts';
+import {
+    baseInput,
+    expectedEnemyMaxHp,
+    injectBullet,
+    placePlayerWithViewRadius as placePlayer,
+    runTicks
+} from './worldTestUtils.ts';
 
 function clearObjects(world: World): void {
     for (const id of world.worldObjects.keys()) world.removeWorldObjectNow(id);
@@ -249,7 +255,7 @@ test('impact не влияет на слух зомби (нет событий �
         null,
         'зомби в 400 px от удара по ящику не услышал impact (слух только от реального выстрела из оружия)'
     );
-    assert.equal(z.hp, ZOMBIE_MAX_HP);
+    assert.equal(z.hp, expectedEnemyMaxHp(ZOMBIE_MAX_HP, world));
 });
 
 test('impact при плотном обстреле: не больше IMPACT_EVENTS_MAX_PER_TICK за тик, playerShot/playerDamaged не вытесняются, снимки валидны', () => {
