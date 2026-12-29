@@ -421,3 +421,162 @@ test('Heart: stopZombieBossHeart останавливает и уничтожа�
         assert.equal(h.destroyCalls, 1);
     }
 });
+
+// Доводит уже уходящий хвост до конца fade-out с постоянным слайдером: монотонное убывание к 0, stop+destroy ровно 1 раз
+// и ни одного setVolume после уничтожения.
+function assertOutgoingFinishesSmoothly(
+    mgr: HeartSoundManagerLike & { handles: FakeLoop[] },
+    st: ReturnType<HeartModule['createZombieBossHeartState']>,
+    hOut: FakeLoop,
+    stage: number,
+    sfxVolumeScale: number,
+    firstOutVol: number
+): void {
+    const fadeVols: number[] = [];
+    for (let i = 0; i < 30 && hOut.destroyCalls === 0; i++) {
+        heart.stepZombieBossHeart(mgr, st, params({ stage, sfxVolumeScale, dtSec: 0.05 }));
+        if (hOut.destroyCalls === 0) {
+            fadeVols.push(hOut.volume);
+            assert.ok(hOut.volume <= firstOutVol + 1e-12, 'хвост не поднимается выше первого кадра fade-out');
+        }
+    }
+    assert.ok(fadeVols.length >= 5, `достаточно кадров плавного затухания до stop (${fadeVols.length})`);
+    for (let i = 1; i < fadeVols.length; i++) {
+        assert.ok(
+            fadeVols[i] <= fadeVols[i - 1] + 1e-12,
+            `громкость хвоста монотонно не возрастает: ${fadeVols.join(', ')}`
+        );
+    }
+    assert.ok(
+        fadeVols[fadeVols.length - 1] < Math.max(1e-9, firstOutVol * 0.2),
+        `хвост сходит к 0 перед остановкой (последний ${fadeVols[fadeVols.length - 1]} из ${firstOutVol})`
+    );
+    assert.equal(hOut.stopCalls, 1, 'хвост остановлен ровно 1 раз');
+    assert.equal(hOut.destroyCalls, 1, 'хвост уничтожен ровно 1 раз');
+    const callsAfterDestroy = hOut.setVolumeCalls;
+    for (let i = 0; i < 10; i++) {
+        heart.stepZombieBossHeart(mgr, st, params({ stage, sfxVolumeScale, dtSec: 0.05 }));
+    }
+    assert.equal(hOut.setVolumeCalls, callsAfterDestroy, 'после destroy нет новых setVolume');
+    assert.equal(hOut.stopCalls, 1);
+    assert.equal(hOut.destroyCalls, 1);
+    assertCleanLifecycle(mgr.handles);
+}
+
+function warmHeartFull(
+    mgr: HeartSoundManagerLike & { handles: FakeLoop[] },
+    st: ReturnType<HeartModule['createZombieBossHeartState']>,
+    stage: number,
+    sfxVolumeScale: number
+): number {
+    heart.stepZombieBossHeart(mgr, st, params({ stage, sfxVolumeScale, dtSec: 0 }));
+    heart.stepZombieBossHeart(mgr, st, params({ stage, sfxVolumeScale, dtSec: 0.225 }));
+    heart.stepZombieBossHeart(mgr, st, params({ stage, sfxVolumeScale, dtSec: 0.225 }));
+    return mgr.handles[0].volume;
+}
+
+test('Heart P2-B: одновременная смена стадии и слайдера SFX в одном step не даёт скачка громкости хвоста (startScale=lastScale)', () => {
+    // A. Стадия 1 → 2 и слайдер 1.0 → 0.5 ровно в одном step(dtSec = 1/60): раньше хвост оставался 0.95 вместо 0.475.
+    {
+        const mgr = makeFakeManager();
+        const st = heart.createZombieBossHeartState();
+        const prevVol = warmHeartFull(mgr, st, 1, 1);
+        const hOut = mgr.handles[0];
+        assert.ok(Math.abs(prevVol - heart.ZB_HEART_VOLUME) < 1e-9);
+
+        heart.stepZombieBossHeart(mgr, st, params({ stage: 2, sfxVolumeScale: 0.5, dtSec: 1 / 60 }));
+        const expected = prevVol * 0.5;
+        assert.ok(hOut.volume <= expected + 1e-6, `нет вверх-бампа: ${hOut.volume} <= ${expected}`);
+        assert.ok(Math.abs(hOut.volume - expected) < 1e-9, `непрерывность 1.0→0.5: ${hOut.volume} = ${expected}`);
+        assert.equal(hOut.stopCalls, 0, 'хвост ещё затухает');
+        assert.equal(st.voices.length, 2);
+        assertOutgoingFinishesSmoothly(mgr, st, hOut, 2, 0.5, hOut.volume);
+        assert.equal(st.voices.length, 1, 'остался только новый main boss_heart_high');
+        assert.equal(st.voices[0].key, 'boss_heart_high');
+    }
+
+    // B. Стадия 1 → 4 и слайдер 0.8 → 1.0 ровно в одном step: хвост масштабируется множителем 1.0/0.8 от prevVol.
+    {
+        const mgr = makeFakeManager();
+        const st = heart.createZombieBossHeartState();
+        const prevVol = warmHeartFull(mgr, st, 1, 0.8);
+        const hOut = mgr.handles[0];
+        assert.ok(Math.abs(prevVol - heart.ZB_HEART_VOLUME * 0.8) < 1e-9);
+
+        heart.stepZombieBossHeart(mgr, st, params({ stage: 4, sfxVolumeScale: 1, dtSec: 1 / 60 }));
+        const expected = prevVol * 1.25;
+        assert.ok(hOut.volume <= expected + 1e-6, 'нет скачка выше prevVol*(sfxNew/sfxPrev)');
+        assert.ok(Math.abs(hOut.volume - expected) < 1e-9, `непрерывность 0.8→1.0: ${hOut.volume} = ${expected}`);
+        assertOutgoingFinishesSmoothly(mgr, st, hOut, 4, 1, hOut.volume);
+        assert.equal(st.voices.length, 1);
+        assert.equal(st.voices[0].key, 'boss_heart_fire');
+    }
+
+    // C. Вход в silence fade-out из-за падения слайдера в том же кадре, что и смена стадии:
+    //    1) слайдер 1.0 → 0.04 (targetVol падает ниже MIN_PLAY_VOLUME, но sfxScale > 0 — плавный хвост с ratio 0.04);
+    //    2) слайдер 1.0 → 0 (мгновенный 0 без единого setVolume > 0, затем stop+destroy ровно 1 раз).
+    {
+        const mgr = makeFakeManager();
+        const st = heart.createZombieBossHeartState();
+        const prevVol = warmHeartFull(mgr, st, 1, 1);
+        const hOut = mgr.handles[0];
+
+        heart.stepZombieBossHeart(mgr, st, params({ stage: 4, sfxVolumeScale: 0.04, dtSec: 1 / 60 }));
+        const expected = prevVol * 0.04;
+        assert.equal(st.voices.length, 1, 'в тишине новый main не создаётся, только гаснущий хвост');
+        assert.ok(hOut.volume <= expected + 1e-6, 'нет вверх-бампа при входе в silence fade');
+        assert.ok(
+            Math.abs(hOut.volume - expected) < 1e-9,
+            `silence fade от текущего prevVol: ${hOut.volume} = ${expected}`
+        );
+        assertOutgoingFinishesSmoothly(mgr, st, hOut, 4, 0.04, hOut.volume);
+        assert.equal(st.voices.length, 0);
+    }
+    {
+        const mgr = makeFakeManager();
+        const st = heart.createZombieBossHeartState();
+        warmHeartFull(mgr, st, 1, 1);
+        const hOut = mgr.handles[0];
+        const fromIdx = hOut.volumes.length;
+
+        heart.stepZombieBossHeart(mgr, st, params({ stage: 4, sfxVolumeScale: 0, dtSec: 1 / 60 }));
+        assert.equal(hOut.volume, 0, 'при слайдере 0 хвост сразу 0');
+        assertOutgoingFinishesSmoothly(mgr, st, hOut, 4, 0, 0);
+        assert.ok(
+            hOut.volumes.slice(fromIdx).every((v) => v === 0),
+            'после sfx=0 ни одного setVolume > 0'
+        );
+        assert.equal(st.voices.length, 0);
+    }
+});
+
+test('Heart P2-B: слайдер 0.5 → 0.25 позже в середине кроссфейда после одновременной смены масштабирует хвост плавно', () => {
+    const mgr = makeFakeManager();
+    const st = heart.createZombieBossHeartState();
+    const prevVol = warmHeartFull(mgr, st, 1, 1);
+    const hOut = mgr.handles[0];
+
+    // Одновременная смена стадии 1→4 и слайдера 1.0→0.5 (dtSec = 0, чтобы проверить точный линейный график (1 - p)).
+    heart.stepZombieBossHeart(mgr, st, params({ stage: 4, sfxVolumeScale: 0.5, dtSec: 0 }));
+    const firstOut = prevVol * 0.5;
+    assert.ok(Math.abs(hOut.volume - firstOut) < 1e-9);
+    const outVoice = st.voices.find((v) => v.role === 'out');
+    assert.ok(outVoice, 'голос хвоста найден');
+    assert.equal(outVoice.startScale, 1, 'startScale зафиксирован на шкале прошлого кадра (1.0)');
+
+    heart.stepZombieBossHeart(mgr, st, params({ stage: 4, sfxVolumeScale: 0.5, dtSec: 0.15 }));
+    const volBeforeLaterChange = hOut.volume;
+    assert.ok(Math.abs(volBeforeLaterChange - prevVol * (1 - 150 / 450) * 0.5) < 1e-9);
+
+    // Поздний кадр: слайдер 0.5 → 0.25 при неизменном startScale=1.0 → хвост ровно вдвое тише предыдущего кадра.
+    heart.stepZombieBossHeart(mgr, st, params({ stage: 4, sfxVolumeScale: 0.25, dtSec: 0 }));
+    assert.ok(
+        Math.abs(hOut.volume - volBeforeLaterChange * 0.5) < 1e-9,
+        `слайдер 0.5→0.25 делит текущий остаток ровно пополам: ${hOut.volume} vs ${volBeforeLaterChange * 0.5}`
+    );
+    assert.equal(outVoice.startScale, 1, 'startScale НЕ перезаписывается на последующих кадрах out');
+    assert.equal(outVoice.startVol, prevVol, 'startVol зафиксирован на переходе');
+
+    assertOutgoingFinishesSmoothly(mgr, st, hOut, 4, 0.25, hOut.volume);
+    assert.equal(st.voices.length, 1);
+});

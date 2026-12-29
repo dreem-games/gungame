@@ -39,6 +39,7 @@ export interface HeartVoice {
     startVol: number;
     startScale: number;
     lastVol: number;
+    lastScale: number;
 }
 
 export interface ZombieBossHeartState {
@@ -87,7 +88,12 @@ function removeOutgoingNow(state: ZombieBossHeartState): void {
     state.voices.length = write;
 }
 
-function startMainVoice(manager: HeartSoundManagerLike, state: ZombieBossHeartState, track: HeartTrackKey): void {
+function startMainVoice(
+    manager: HeartSoundManagerLike,
+    state: ZombieBossHeartState,
+    track: HeartTrackKey,
+    sfxScale: number
+): void {
     const handle = manager.add(track, { loop: true, volume: 0 });
     if (!handle) return;
     handle.play();
@@ -98,8 +104,9 @@ function startMainVoice(manager: HeartSoundManagerLike, state: ZombieBossHeartSt
         role: 'main',
         startedAtMs: state.elapsedMs,
         startVol: 0,
-        startScale: 1,
-        lastVol: 0
+        startScale: sfxScale,
+        lastVol: 0,
+        lastScale: sfxScale
     });
 }
 
@@ -137,7 +144,7 @@ export function stepZombieBossHeart(
             if (v.role !== 'out') {
                 v.role = 'out';
                 v.startVol = v.lastVol;
-                v.startScale = sfxScale;
+                v.startScale = v.lastScale;
                 v.startedAtMs = state.elapsedMs;
             }
         }
@@ -155,12 +162,12 @@ export function stepZombieBossHeart(
             removeOutgoingNow(state);
             main.role = 'out';
             main.startVol = main.lastVol;
-            main.startScale = sfxScale;
+            main.startScale = main.lastScale;
             main.startedAtMs = state.elapsedMs;
-            startMainVoice(manager, state, track);
+            startMainVoice(manager, state, track, sfxScale);
         } else if (!main) {
             removeOutgoingNow(state);
-            startMainVoice(manager, state, track);
+            startMainVoice(manager, state, track, sfxScale);
         }
     }
 
@@ -173,6 +180,7 @@ export function stepZombieBossHeart(
             state.voices.splice(i, 1);
         } else if (v.role === 'main') {
             applyVolume(v, targetVol * p);
+            v.lastScale = sfxScale;
         } else {
             // Хвост следует текущему SFX-слайдеру; при 0% или заблокированном аудио громкость сразу 0 (без слышимого хвоста).
             const scaleRatio = params.audioUnlocked && sfxScale > 0 && v.startScale > 0 ? sfxScale / v.startScale : 0;

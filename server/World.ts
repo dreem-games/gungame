@@ -257,6 +257,10 @@ export interface ServerPlayer {
     reloadUntilMs: number;
     reloadForWeapon: WeaponId | null;
     nextFireAtMs: number;
+    // Время последнего выстрела любого режима (серверное, не сериализуется): защищает infiniteAmmo от переключения тик-в-тик.
+    lastShotAtMs: number;
+    // До какого момента действует чит-кулдаун после отмены релоада/долива магазина infiniteAmmo (вне чита -Infinity, не сериализуется).
+    cheatFireLockUntilMs: number;
     switchUntilMs: number;
     respawnAtMs: number;
     lastDamageAtMs: number;
@@ -674,6 +678,8 @@ export class World {
             reloadUntilMs: 0,
             reloadForWeapon: null,
             nextFireAtMs: 0,
+            lastShotAtMs: -Infinity,
+            cheatFireLockUntilMs: -Infinity,
             switchUntilMs: 0,
             respawnAtMs: 0,
             lastDamageAtMs: -Infinity,
@@ -756,6 +762,8 @@ export class World {
         player.pendingCheats.length = 0;
         player.dashQueued = null;
         player.tickAckInputSeq = -1;
+        player.lastShotAtMs = -Infinity;
+        player.cheatFireLockUntilMs = -Infinity;
         // При офлайне и новом подключении (reconnect с возможно другим окном) ждём свежий viewRadius клиента заново.
         if (!connected || !wasConnected) {
             player.hasViewRadiusInput = false;
@@ -2120,6 +2128,8 @@ export class World {
         player.reloadUntilMs = 0;
         player.reloadForWeapon = null;
         player.nextFireAtMs = nowMs;
+        player.lastShotAtMs = -Infinity;
+        player.cheatFireLockUntilMs = -Infinity;
         player.switchUntilMs = 0;
         player.dashUntilMs = 0;
         player.dashReadyAtMs = nowMs;
@@ -2146,10 +2156,16 @@ export class World {
             player.consumedTriggerPressSeq = player.triggerPressSeq;
         }
         const triggerActive = spec.semiAuto ? semiAutoPress : player.input.trigger;
+        const cheatIntervalMs =
+            spec.fireIntervalMs <= 0 ? CHEAT_INFINITE_AMMO_MIN_FIRE_INTERVAL_MS : spec.fireIntervalMs;
         if (player.cheats.infiniteAmmo) {
             player.reloadUntilMs = 0;
             player.reloadForWeapon = null;
             player.ammoByWeapon[player.selectedWeapon] = spec.maxAmmo;
+            // Пока чит включён, отмена релоада и долив магазина действуют с кулдауном от последнего выстрела
+            // (250 мс у базового дробовика, spec.fireIntervalMs у остальных). Значение остаётся в силе и сразу после
+            // выключения чита, чтобы долитый патрон не дал обычный залп через 1 тик после предыдущего залпа.
+            player.cheatFireLockUntilMs = player.lastShotAtMs + cheatIntervalMs;
         } else {
             this.completeReloadIfDue(player, nowMs);
             if (player.reloadUntilMs === 0 && player.ammoByWeapon[player.selectedWeapon] === 0) {
@@ -2157,10 +2173,12 @@ export class World {
             }
         }
         if (!triggerActive || player.isDead) return;
+        const fireIntervalMs = player.cheats.infiniteAmmo ? cheatIntervalMs : spec.fireIntervalMs;
         if (
             player.reloadUntilMs > 0 ||
             nowMs + EPS_MS < player.switchUntilMs ||
             nowMs + EPS_MS < player.nextFireAtMs ||
+            nowMs + EPS_MS < player.cheatFireLockUntilMs ||
             player.ammoByWeapon[player.selectedWeapon] <= 0
         ) {
             return;
@@ -2207,10 +2225,7 @@ export class World {
                 this.startReloadIfNeeded(player, nowMs, false);
             }
         }
-        const fireIntervalMs =
-            player.cheats.infiniteAmmo && spec.fireIntervalMs <= 0
-                ? CHEAT_INFINITE_AMMO_MIN_FIRE_INTERVAL_MS
-                : spec.fireIntervalMs;
+        player.lastShotAtMs = nowMs;
         player.nextFireAtMs = nowMs + fireIntervalMs;
         this.shotsFired += 1;
         if (player.inWorld) {

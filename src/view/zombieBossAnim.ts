@@ -57,6 +57,9 @@ export const ZB_FRAME_JUMP_MARGIN_PX = 40;
 export const ZB_RUN_ENTER_SPEED = 580;
 export const ZB_RUN_EXIT_SPEED = 500;
 export const ZB_RUN_BLEND_TAU_SEC = 0.14;
+// Допустимый анатомический размах ноги на мировом якоре: при боковом сносе/развороте вне диапазона стопа отпускает якорь и переступает.
+export const ZB_STANCE_ANCHOR_MIN_SCALE = 0.6;
+export const ZB_STANCE_ANCHOR_MAX_SCALE = 1.55;
 
 const ZB_DODGE_LEG_MIN_LATERAL = 900;
 const ZB_DODGE_LEG_DOMINANCE = 1.3;
@@ -533,7 +536,8 @@ export function stepZombieBossAnim(
     }
 
     // В стойке стопа закреплена в мировой точке (anchor) только в обычном ходе/беге; боковой уворот и выпад идут
-    // по чистой Variant B с dodge-разлётом без якоря, иначе бедро проходит над якорем и схлопывает ногу.
+    // по чистой Variant B с dodge-разлётом без якоря. Если бедро ушло от якоря так, что scale вышел из анатомического
+    // диапазона (боковой снос вдоль укрытия при курсе на цель или поворот на месте), якорь отпускается и стопа переступает.
     const allowStanceAnchor = !(Math.abs(lateral) > ZB_DODGE_LEG_MIN_LATERAL || speed >= ZB_LUNGE_DETECT_SPEED);
     const legPart = (
         raw: ReturnType<typeof computeZombieBossLegPose>,
@@ -542,33 +546,43 @@ export function stepZombieBossAnim(
     ): ZbLegPartPose => {
         const lx = ZB_GAIT_BASE.hipX;
         const ly = side * ZB_GAIT_BASE.hipAbsY;
+        const basePose = (): ZbLegPartPose => ({
+            lx,
+            ly,
+            angle: raw.angleRad + side * ZB_DODGE_LEG_SPREAD_RAD * state.dodgeLegBlend,
+            scale: raw.scaleFactor,
+            alpha: 1,
+            inStance: raw.inStance
+        });
         if (!allowStanceAnchor || !raw.inStance) {
             anchor.active = false;
-            return {
-                lx,
-                ly,
-                angle: raw.angleRad + side * ZB_DODGE_LEG_SPREAD_RAD * state.dodgeLegBlend,
-                scale: raw.scaleFactor,
-                alpha: 1,
-                inStance: raw.inStance
-            };
+            return basePose();
         }
         const hipWorld = placeLocalOnBody(input.x, input.y, rot, lx, ly);
+        let ax = anchor.x;
+        let ay = anchor.y;
         if (!anchor.active) {
             const footLocal = placeLocalOnBody(input.x, input.y, rot, lx + raw.fx, ly + raw.fy);
-            anchor.x = footLocal.x;
-            anchor.y = footLocal.y;
-            anchor.active = true;
+            ax = footLocal.x;
+            ay = footLocal.y;
         }
-        const dx = anchor.x - hipWorld.x;
-        const dy = anchor.y - hipWorld.y;
+        const dx = ax - hipWorld.x;
+        const dy = ay - hipWorld.y;
         const localX = dx * cosR + dy * sinR;
         const localY = -dx * sinR + dy * cosR;
+        const nextScale = Math.hypot(localX, localY) / (ZB_GAIT_BASE.footLength * ZB_GAIT_BASE.legScale);
+        if (nextScale < ZB_STANCE_ANCHOR_MIN_SCALE || nextScale > ZB_STANCE_ANCHOR_MAX_SCALE) {
+            anchor.active = false;
+            return basePose();
+        }
+        anchor.x = ax;
+        anchor.y = ay;
+        anchor.active = true;
         return {
             lx,
             ly,
             angle: Math.atan2(localY, localX),
-            scale: Math.hypot(localX, localY) / (ZB_GAIT_BASE.footLength * ZB_GAIT_BASE.legScale),
+            scale: nextScale,
             alpha: 1,
             inStance: true
         };

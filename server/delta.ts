@@ -43,27 +43,9 @@ export interface DeltaBuildInput {
     serverStatsJson?: string;
 }
 
-type Entry = { id: string; x: number; y: number };
-
-type LookupCache<V extends Entry> = {
-    map: Map<string, V>;
-    duplicates: boolean;
-};
-
-const objectLookups = new WeakMap<readonly ObjectEntry[], LookupCache<ObjectEntry>>();
-
-function cachedLookup<V extends Entry>(
-    arr: readonly V[],
-    cache: WeakMap<readonly V[], LookupCache<V>>
-): LookupCache<V> {
-    let cached = cache.get(arr);
-    if (!cached) {
-        const map = new Map<string, V>();
-        for (const entry of arr) map.set(entry.id, entry);
-        cached = { map, duplicates: map.size !== arr.length };
-        cache.set(arr, cached);
-    }
-    return cached;
+// Все пули (игроков и босса) имеют type 'projectile' в JSON ObjectState; ObjectEntry не дублирует поле type.
+function isProjectileObject(entry: ObjectEntry): boolean {
+    return entry.json.includes('"type":"projectile"');
 }
 
 /**
@@ -77,8 +59,8 @@ export class RecipientDelta {
     pendingEvents: GameEvent[] = [];
     pendingEventJsons: string[] = [];
 
-    private readonly dedupeObjectIds = new Set<string>();
     private readonly budgetObjectIds = new Set<string>();
+    private readonly budgetObjectEntries: ObjectEntry[] = [];
     private readonly budgetPlayerIds = new Set<string>();
     private readonly budgetPlayerEntries: PlayerEntry[] = [];
 
@@ -150,11 +132,35 @@ export class RecipientDelta {
         return selected;
     }
 
-    buildJson(input: DeltaBuildInput): { json: string; isBaseline: boolean } | null {
-        const isBaseline = this.needsBaseline;
+    // Стабильная выборка объектов в бюджет MAX_OBJECTS_PER_SNAPSHOT: сначала ВСЕ не-пулевые объекты
+    // (worldObjects, grenade, oilPuddle, scorch, fire) в исходном порядке, затем пули на оставшийся бюджет.
+    // prevObjects и removedObjects согласуются строго через этот набор (как selectBudgetPlayers для игроков).
+    private selectBudgetObjects(input: DeltaBuildInput): ObjectEntry[] {
+        const selected = this.budgetObjectEntries;
+        const budgetIds = this.budgetObjectIds;
+        selected.length = 0;
+        budgetIds.clear();
         const r2 = input.radius * input.radius;
         const cx = input.centerX;
         const cy = input.centerY;
+        for (let pass = 0; pass < 2; pass++) {
+            const wantProjectile = pass === 1;
+            for (const entry of input.objects) {
+                if (selected.length >= MAX_OBJECTS_PER_SNAPSHOT) return selected;
+                if (isProjectileObject(entry) !== wantProjectile) continue;
+                if (budgetIds.has(entry.id)) continue;
+                const dx = entry.x - cx;
+                const dy = entry.y - cy;
+                if (dx * dx + dy * dy > r2) continue;
+                selected.push(entry);
+                budgetIds.add(entry.id);
+            }
+        }
+        return selected;
+    }
+
+    buildJson(input: DeltaBuildInput): { json: string; isBaseline: boolean } | null {
+        const isBaseline = this.needsBaseline;
         const selfId = input.self.id;
         const prevPlayers = this.prevPlayers;
         const prevObjects = this.prevObjects;
@@ -170,27 +176,11 @@ export class RecipientDelta {
             }
         }
 
-        const objLookup = cachedLookup(input.objects, objectLookups);
-        const dedupe = objLookup.duplicates ? this.dedupeObjectIds : null;
-        if (dedupe) dedupe.clear();
-
+        const selectedObjects = this.selectBudgetObjects(input);
+        const budgetIds = this.budgetObjectIds;
         let objectsJson = '';
         let firstObject = true;
-        let objectBudget = MAX_OBJECTS_PER_SNAPSHOT;
-        const budgetIds = this.budgetObjectIds;
-        budgetIds.clear();
-        for (const entry of input.objects) {
-            if (objectBudget <= 0) break;
-            const dx = entry.x - cx;
-            const dy = entry.y - cy;
-            if (dx * dx + dy * dy > r2) continue;
-            if (dedupe) {
-                const before = dedupe.size;
-                dedupe.add(entry.id);
-                if (dedupe.size === before) continue;
-            }
-            objectBudget -= 1;
-            budgetIds.add(entry.id);
+        for (const entry of selectedObjects) {
             if (isBaseline || prevObjects.get(entry.id) !== entry.json) {
                 objectsJson += (firstObject ? '' : ',') + entry.json;
                 firstObject = false;
@@ -243,29 +233,12 @@ export class RecipientDelta {
         for (const entry of selectedPlayers) {
             this.prevPlayers.set(entry.id, entry.json);
         }
-        const r2 = input.radius * input.radius;
-        const cx = input.centerX;
-        const cy = input.centerY;
+        const selectedObjects = this.selectBudgetObjects(input);
         const budgetIds = this.budgetObjectIds;
         for (const id of this.prevObjects.keys()) {
             if (!budgetIds.has(id)) this.prevObjects.delete(id);
         }
-        let budget = MAX_OBJECTS_PER_SNAPSHOT;
-        const dedupe = this.dedupeObjectIds;
-        dedupe.clear();
-        const hasDup = cachedLookup(input.objects, objectLookups).duplicates;
-        for (const entry of input.objects) {
-            if (budget <= 0) break;
-            const dx = entry.x - cx;
-            const dy = entry.y - cy;
-            if (dx * dx + dy * dy > r2) continue;
-            if (hasDup) {
-                const before = dedupe.size;
-                dedupe.add(entry.id);
-                if (dedupe.size === before) continue;
-            }
-            budget -= 1;
-            budgetIds.add(entry.id);
+        for (const entry of selectedObjects) {
             this.prevObjects.set(entry.id, entry.json);
         }
         this.needsBaseline = false;

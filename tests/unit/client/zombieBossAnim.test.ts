@@ -4,6 +4,9 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { checkZombieBossTextures } from '../../../scripts/pack_zombie_boss_textures.mjs';
+import { INTERP_DELAY_MS } from '../../../shared/constants.ts';
+import { RemoteInterpolator } from '../../../shared/interpolator.ts';
+import { mulberry32 } from '../../../shared/rng.ts';
 import type { ZombieBossSoundInput } from '../../../src/view/zombieBossAnim.ts';
 import type { ZbGaitParams } from '../../../src/view/zombieBossArt.ts';
 
@@ -770,12 +773,12 @@ test('Реалистичный replay стадии 2 (chase/burst/lunge/пауз
     assert.ok(stancePairs > 300, `проверено stance-пар в replay: ${stancePairs}`);
     assert.ok(maxSlip < 1e-7, `replay maxStanceSlipPx=${maxSlip} должен быть < 1e-7`);
     assert.ok(
-        minAllScale >= 0.5 && maxAllScale <= 1.8,
-        `ВСЕ 2400 кадров replay (включая увороты и выпады): scaleFactor в 0.5..1.8 (факт ${minAllScale}..${maxAllScale})`
+        minAllScale >= 0.6 && maxAllScale <= 1.8,
+        `ВСЕ 2400 кадров replay (включая увороты и выпады): scaleFactor в 0.6..1.8 (факт ${minAllScale}..${maxAllScale})`
     );
     assert.ok(
-        minForwardScale >= 0.5 && maxForwardScale <= 1.8,
-        `scaleFactor в нормальном ходе/беге в 0.5..1.8 (факт ${minForwardScale}..${maxForwardScale})`
+        minForwardScale >= 0.6 && maxForwardScale <= 1.8,
+        `scaleFactor в нормальном ходе/беге в 0.6..1.8 (факт ${minForwardScale}..${maxForwardScale})`
     );
 });
 
@@ -1338,4 +1341,379 @@ test('boss_roar: спавн 1 раз (hp ≥ 98, слышно), эскалаци
         1,
         'новая жизнь teleportSeq получает свой спавн-рык'
     );
+});
+
+// Сегмент дугового пути с линейно меняющимся углом скорости v0→v1 и независимым курсом корпуса r0→r1.
+interface WallPathSegment {
+    dur: number;
+    speed: number;
+    v0: number;
+    v1: number;
+    r0: number;
+    r1: number;
+    x0: number;
+    y0: number;
+}
+
+function buildWallPathSegments(): WallPathSegment[] {
+    const specs = [
+        // 1. Чистый боковой снос вдоль +Y вдоль стены (350 px/s, 1.5 с = 525 px) при курсе 0 на цель в +X (dAlongPx ≈ 0).
+        { dur: 1.5, speed: 350, v0: Math.PI / 2, v1: Math.PI / 2, r0: 0, r1: 0 },
+        // 2. Дуга вокруг угла укрытия с плавным доворотом курса к цели.
+        { dur: 1.5, speed: 350, v0: Math.PI / 2, v1: 0.35, r0: 0, r1: 0.5 },
+        // 3. Ход вперёд по направлению курса.
+        { dur: 1.5, speed: 400, v0: 0.35, v1: 0.9, r0: 0.5, r1: 0.8 },
+        // 4. Изгиб траектории назад-вбок при развороте курса к цели.
+        { dur: 1.5, speed: 380, v0: 0.9, v1: Math.PI, r0: 0.8, r1: 0.3 },
+        // 5. Почти задний/боковой стрейф вдоль -X при курсе ~0.3.
+        { dur: 1.5, speed: 350, v0: Math.PI, v1: Math.PI, r0: 0.3, r1: 0.3 },
+        // 6. Разворот дугой обратно к ходу вперёд.
+        { dur: 1.5, speed: 360, v0: Math.PI, v1: Math.PI * 2, r0: 0.3, r1: 0.6 }
+    ];
+    const out: WallPathSegment[] = [];
+    let x0 = 0;
+    let y0 = 0;
+    for (const s of specs) {
+        out.push({ ...s, x0, y0 });
+        const end = wallPathSegmentOffset(s, s.dur);
+        x0 += end.x;
+        y0 += end.y;
+    }
+    return out;
+}
+
+function wallPathSegmentOffset(s: Omit<WallPathSegment, 'x0' | 'y0'>, tLocal: number): { x: number; y: number } {
+    const k = (s.v1 - s.v0) / s.dur;
+    if (Math.abs(k) < 1e-9) {
+        return { x: s.speed * tLocal * Math.cos(s.v0), y: s.speed * tLocal * Math.sin(s.v0) };
+    }
+    return {
+        x: (s.speed * (Math.sin(s.v0 + k * tLocal) - Math.sin(s.v0))) / k,
+        y: (s.speed * (-Math.cos(s.v0 + k * tLocal) + Math.cos(s.v0))) / k
+    };
+}
+
+function sampleWallPath(segments: readonly WallPathSegment[], t: number): { x: number; y: number; rotation: number } {
+    const total = segments.reduce((acc, s) => acc + s.dur, 0);
+    let rem = Math.min(Math.max(0, t), total - 1e-9);
+    for (const s of segments) {
+        if (rem <= s.dur) {
+            const off = wallPathSegmentOffset(s, rem);
+            return {
+                x: s.x0 + off.x,
+                y: s.y0 + off.y,
+                rotation: s.r0 + ((s.r1 - s.r0) * rem) / s.dur
+            };
+        }
+        rem -= s.dur;
+    }
+    const last = segments[segments.length - 1];
+    const off = wallPathSegmentOffset(last, last.dur);
+    return { x: last.x0 + off.x, y: last.y0 + off.y, rotation: last.r1 };
+}
+
+interface LegMotionCheckResult {
+    minScale: number;
+    maxScale: number;
+    maxAnchoredSlip: number;
+    anchoredPairs: number;
+    releaseCount: number;
+    replantCount: number;
+    phaseFrozenSidewaysFrames: number;
+}
+
+// Общая проверка каждого кадра: scale обеих ног строго в [MIN, MAX], non-slip < 1e-7 на парах с непрерывным якорем,
+// на кадре освобождения — чистая Variant B поза, а на следующем кадре стойки с якорем — свежий захват.
+function runCheckedLegSequence(
+    samples: ReadonlyArray<{ x: number; y: number; rotation: number; dtSec: number; nowMs: number }>,
+    label: string
+): LegMotionCheckResult {
+    assert.equal(anim.ZB_STANCE_ANCHOR_MIN_SCALE, 0.6);
+    assert.equal(anim.ZB_STANCE_ANCHOR_MAX_SCALE, 1.55);
+    const minBound = anim.ZB_STANCE_ANCHOR_MIN_SCALE;
+    const maxBound = anim.ZB_STANCE_ANCHOR_MAX_SCALE;
+    const state = anim.createZombieBossAnimState();
+    const trackers = [0, 1].map(() => ({
+        prevBoot: null as { x: number; y: number } | null,
+        prevAnchor: false,
+        prevStance: false,
+        needReplant: false
+    }));
+
+    let minScale = Infinity;
+    let maxScale = -Infinity;
+    let maxAnchoredSlip = 0;
+    let anchoredPairs = 0;
+    let releaseCount = 0;
+    let replantCount = 0;
+    let phaseFrozenSidewaysFrames = 0;
+    let prevPhase = state.phaseCycles;
+
+    for (let f = 0; f < samples.length; f++) {
+        const s = samples[f];
+        const pose = anim.stepZombieBossAnim(state, {
+            x: s.x,
+            y: s.y,
+            rotation: s.rotation,
+            hp: 90,
+            teleportSeq: 0,
+            dtSec: s.dtSec,
+            nowMs: s.nowMs
+        });
+        const allowAnchorByPose =
+            Math.abs(pose.lateral) <= anim.ZB_DODGE_MIN_LATERAL_SPEED && pose.speed < anim.ZB_LUNGE_DETECT_SPEED;
+        const params = gaitParamsForBlend(pose.runBlend);
+        const uA = ((pose.phaseCycles % 1) + 1) % 1;
+        const uB = (uA + 0.5) % 1;
+        const pureLegs = [anim.computeZombieBossLegPose(uA, -1, params), anim.computeZombieBossLegPose(uB, +1, params)];
+        const legPoses = [pose.legL, pose.legR];
+
+        for (let i = 0; i < 2; i++) {
+            const leg = legPoses[i];
+            const pure = pureLegs[i];
+            const anchor = state.footAnchors[i];
+            const tr = trackers[i];
+            const anchorableStance = leg.inStance && allowAnchorByPose;
+
+            assert.ok(
+                Number.isFinite(leg.scale) &&
+                    Number.isFinite(leg.angle) &&
+                    leg.scale >= minBound &&
+                    leg.scale <= maxBound,
+                `${label} кадр ${f} leg${i}: scale=${leg.scale} обязан быть в [${minBound}, ${maxBound}]`
+            );
+
+            // Первая стойка с разрешённым якорем после освобождения обязана перезахватить свежий якорь (не старый).
+            if (tr.needReplant && anchorableStance) {
+                assert.equal(anchor.active, true, `${label} кадр ${f} leg${i}: перезахват на следующей стойке`);
+                tr.needReplant = false;
+                replantCount += 1;
+            }
+
+            if (anchorableStance && !anchor.active) {
+                // Кадр освобождения: scale вернулся к чистому raw.scaleFactor.
+                assert.ok(
+                    Math.abs(leg.scale - pure.scaleFactor) < 1e-12,
+                    `${label} кадр ${f} leg${i}: scale освобождения = raw.scaleFactor (${leg.scale} vs ${pure.scaleFactor})`
+                );
+                tr.needReplant = true;
+                releaseCount += 1;
+            }
+
+            const boot = renderedBootFromLegPose(leg, s.x, s.y, s.rotation);
+            if (tr.prevAnchor && anchor.active && tr.prevStance && leg.inStance && tr.prevBoot) {
+                const slip = Math.hypot(boot.x - tr.prevBoot.x, boot.y - tr.prevBoot.y);
+                maxAnchoredSlip = Math.max(maxAnchoredSlip, slip);
+                anchoredPairs += 1;
+            }
+            tr.prevBoot = boot;
+            tr.prevAnchor = anchor.active;
+            tr.prevStance = leg.inStance;
+            minScale = Math.min(minScale, leg.scale);
+            maxScale = Math.max(maxScale, leg.scale);
+        }
+
+        if (Math.abs(pose.phaseCycles - prevPhase) < 1e-12 && pose.speed > 300 && Math.abs(pose.forward) < 1e-6) {
+            phaseFrozenSidewaysFrames += 1;
+        }
+        prevPhase = pose.phaseCycles;
+    }
+
+    return {
+        minScale,
+        maxScale,
+        maxAnchoredSlip,
+        anchoredPairs,
+        releaseCount,
+        replantCount,
+        phaseFrozenSidewaysFrames
+    };
+}
+
+test('P2-A: боковой снос вдоль стены при курсе на цель (60 Гц, 30 Гц, 30 Гц stepwise и RemoteInterpolator на 60 Гц) — scale в [0.6, 1.55]', () => {
+    const segments = buildWallPathSegments();
+    const totalSec = segments.reduce((acc, s) => acc + s.dur, 0);
+
+    // 1. Плавные 60 Гц кадры.
+    const smooth60 = Array.from({ length: Math.round(totalSec * 60) }, (_, f) => {
+        const t = f / 60;
+        return { ...sampleWallPath(segments, t), dtSec: 1 / 60, nowMs: t * 1000 };
+    });
+
+    // 2. Прямая подача 30 Гц снимков.
+    const direct30 = Array.from({ length: Math.round(totalSec * 30) }, (_, k) => {
+        const t = k / 30;
+        return { ...sampleWallPath(segments, t), dtSec: 1 / 30, nowMs: t * 1000 };
+    });
+
+    // 3. 30 Гц снимки, позиция обновляется раз в 2 кадра рендера (stepwise), dt рендера 60 Гц.
+    const stepwise30at60 = Array.from({ length: Math.round(totalSec * 60) }, (_, f) => {
+        const snapT = Math.floor(f / 2) / 30;
+        return { ...sampleWallPath(segments, snapT), dtSec: 1 / 60, nowMs: (f / 60) * 1000 };
+    });
+
+    // 4. 30 Гц серверные снимки через настоящий RemoteInterpolator (приход снимков по времени, задержка INTERP_DELAY_MS).
+    const interp = new RemoteInterpolator();
+    const snapshotCount = Math.ceil(totalSec * 30) + 2;
+    const viaInterpolator: Array<{ x: number; y: number; rotation: number; dtSec: number; nowMs: number }> = [];
+    let nextSnap = 0;
+    for (let f = 0; f < Math.round(totalSec * 60); f++) {
+        const nowMs = (f * 1000) / 60;
+        while (nextSnap < snapshotCount && (nextSnap * 1000) / 30 <= nowMs) {
+            const p = sampleWallPath(segments, nextSnap / 30);
+            interp.push('zb-boss', (nextSnap * 1000) / 30, {
+                ...p,
+                vx: 0,
+                vy: 0,
+                hp: 90,
+                isDead: false,
+                teleportSeq: 0,
+                bossKind: 'zombie'
+            });
+            nextSnap += 1;
+        }
+        const r = interp.sample('zb-boss', nowMs - INTERP_DELAY_MS);
+        assert.ok(r, `интерполированный сэмпл на кадре ${f}`);
+        viaInterpolator.push({ x: r.x, y: r.y, rotation: r.rotation, dtSec: 1 / 60, nowMs });
+    }
+
+    for (const [label, samples] of [
+        ['60Hz-smooth', smooth60],
+        ['30Hz-direct', direct30],
+        ['30Hz-stepwise-60Hz-render', stepwise30at60],
+        ['30Hz-RemoteInterpolator-60Hz-render', viaInterpolator]
+    ] as const) {
+        const r = runCheckedLegSequence(samples, label);
+        assert.ok(r.anchoredPairs > 100, `${label}: достаточно пар с непрерывным якорем (${r.anchoredPairs})`);
+        assert.ok(r.maxAnchoredSlip < 1e-7, `${label}: non-slip на парах с якорем ${r.maxAnchoredSlip} < 1e-7`);
+        assert.ok(r.releaseCount > 0, `${label}: боковой снос реально вызвал отпускание якоря (${r.releaseCount})`);
+        assert.ok(r.replantCount > 0, `${label}: перезахват после отпускания проверен (${r.replantCount})`);
+        assert.ok(
+            r.phaseFrozenSidewaysFrames > 20,
+            `${label}: фаза замерзала на боковом сносе (${r.phaseFrozenSidewaysFrames} кадров)`
+        );
+    }
+});
+
+test('P2-A: патологический путь 3600 кадров (развороты, tight circles, стрейфы 350–500 px/s при независимом курсе ±180°)', () => {
+    const dtSec = 1 / 60;
+    const minBound = anim.ZB_STANCE_ANCHOR_MIN_SCALE;
+    const maxBound = anim.ZB_STANCE_ANCHOR_MAX_SCALE;
+
+    for (const seed of [0x5eed1234, 987654321]) {
+        const rng = mulberry32(seed);
+        const state = anim.createZombieBossAnimState();
+        let x = 0;
+        let y = 0;
+        let heading = 0.4;
+        let velAngle = 0;
+        let speed = 400;
+        let turnRate = 0;
+        let headingRate = 0;
+        let segFramesLeft = 0;
+        let maxRelAngle = 0;
+        let maxSlip = 0;
+        let anchoredPairs = 0;
+        let releaseCount = 0;
+        let minScale = Infinity;
+        let maxScale = -Infinity;
+        let prevBootL: { x: number; y: number } | null = null;
+        let prevBootR: { x: number; y: number } | null = null;
+        let prevAnchorL = false;
+        let prevAnchorR = false;
+        let prevStanceL = false;
+        let prevStanceR = false;
+
+        for (let f = 0; f < 3600; f++) {
+            if (segFramesLeft <= 0) {
+                segFramesLeft = 8 + Math.floor(rng() * 30);
+                const mode = Math.floor(rng() * 4);
+                speed = 350 + rng() * 150;
+                if (mode === 0) {
+                    // Почти чистый задний ход относительно текущего курса (разница ~180°).
+                    velAngle = heading + Math.PI + (rng() - 0.5) * 0.3;
+                    turnRate = 0;
+                    headingRate = (rng() - 0.5) * 1.2;
+                } else if (mode === 1) {
+                    // Чистый боковой стрейф ±90° к курсу, курс залочен.
+                    velAngle = heading + (rng() < 0.5 ? 1 : -1) * (Math.PI / 2) + (rng() - 0.5) * 0.2;
+                    turnRate = (rng() - 0.5) * 4;
+                    headingRate = 0;
+                } else if (mode === 2) {
+                    // Tight circle: угол скорости вращается на 5–13 рад/с независимо от курса.
+                    velAngle = rng() * Math.PI * 2;
+                    turnRate = (rng() < 0.5 ? -1 : 1) * (5 + rng() * 8);
+                    headingRate = (rng() - 0.5) * 2;
+                } else {
+                    // Случайный вейпоинт в любую сторону + плавная или нулевая скорость поворота курса.
+                    velAngle = rng() * Math.PI * 2;
+                    turnRate = (rng() - 0.5) * 6;
+                    headingRate = (rng() - 0.5) * 3;
+                }
+            }
+            segFramesLeft -= 1;
+            velAngle += turnRate * dtSec;
+            heading += headingRate * dtSec;
+
+            x += Math.cos(velAngle) * speed * dtSec;
+            y += Math.sin(velAngle) * speed * dtSec;
+
+            const relAngle = Math.abs(Math.atan2(Math.sin(velAngle - heading), Math.cos(velAngle - heading)));
+            maxRelAngle = Math.max(maxRelAngle, relAngle);
+
+            const pose = anim.stepZombieBossAnim(state, {
+                x,
+                y,
+                rotation: heading,
+                hp: 80,
+                teleportSeq: 0,
+                dtSec,
+                nowMs: f * dtSec * 1000
+            });
+            assert.equal(pose.teleportedThisFrame, f === 0, `seed=${seed} кадр ${f}: телепорт только на 1-м кадре`);
+
+            const allowAnchorByPose =
+                Math.abs(pose.lateral) <= anim.ZB_DODGE_MIN_LATERAL_SPEED && pose.speed < anim.ZB_LUNGE_DETECT_SPEED;
+            const curAnchorL = state.footAnchors[0].active;
+            const curAnchorR = state.footAnchors[1].active;
+            const releasedL = pose.legL.inStance && allowAnchorByPose && !curAnchorL;
+            const releasedR = pose.legR.inStance && allowAnchorByPose && !curAnchorR;
+            if (releasedL || releasedR) releaseCount += 1;
+
+            const bootL = renderedBootFromLegPose(pose.legL, x, y, heading);
+            const bootR = renderedBootFromLegPose(pose.legR, x, y, heading);
+            if (prevAnchorL && curAnchorL && prevStanceL && pose.legL.inStance && prevBootL) {
+                maxSlip = Math.max(maxSlip, Math.hypot(bootL.x - prevBootL.x, bootL.y - prevBootL.y));
+                anchoredPairs += 1;
+            }
+            if (prevAnchorR && curAnchorR && prevStanceR && pose.legR.inStance && prevBootR) {
+                maxSlip = Math.max(maxSlip, Math.hypot(bootR.x - prevBootR.x, bootR.y - prevBootR.y));
+                anchoredPairs += 1;
+            }
+            prevBootL = bootL;
+            prevBootR = bootR;
+            prevAnchorL = curAnchorL;
+            prevAnchorR = curAnchorR;
+            prevStanceL = pose.legL.inStance;
+            prevStanceR = pose.legR.inStance;
+
+            for (const leg of [pose.legL, pose.legR]) {
+                assert.ok(
+                    Number.isFinite(leg.scale) &&
+                        Number.isFinite(leg.angle) &&
+                        leg.scale >= minBound &&
+                        leg.scale <= maxBound,
+                    `seed=${seed} кадр ${f}: scale=${leg.scale} в [${minBound}, ${maxBound}] и конечный angle`
+                );
+                minScale = Math.min(minScale, leg.scale);
+                maxScale = Math.max(maxScale, leg.scale);
+            }
+        }
+
+        assert.ok(maxRelAngle > Math.PI * 0.9, `seed=${seed}: разница скорость/курс покрывает ±180° (${maxRelAngle})`);
+        assert.ok(anchoredPairs > 500, `seed=${seed}: проверено anchored-пар ${anchoredPairs}`);
+        assert.ok(maxSlip < 1e-7, `seed=${seed}: maxSlip=${maxSlip} < 1e-7 на парах с непрерывным якорем`);
+        assert.ok(releaseCount > 50, `seed=${seed}: освобождений якоря достаточно (${releaseCount})`);
+        assert.ok(minScale >= minBound && maxScale <= maxBound);
+    }
 });
