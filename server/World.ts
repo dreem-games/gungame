@@ -131,6 +131,7 @@ import {
 import { MAP_DATA, type Point2D } from '../shared/mapData.ts';
 import {
     canonicalAngle,
+    computeDashDirection,
     computeMoveSpeedPxPerSec,
     isSlowedAt,
     normalizeMove,
@@ -195,7 +196,12 @@ export interface ServerPlayer {
     hasViewRadiusInput: boolean;
     viewRadiusWaitStartMs: number | null;
     lastInputSeq: number;
-    dashQueued: boolean;
+    // Пакет ввода с dash:true, ожидающий потребления тиком (фиксирует направление/seq рывка, а не позднейший input).
+    dashQueued: ServerInput | null;
+    // seq последнего ввода, обработанного завершённым тиком симуляции (эхо ackInputSeq в снимках, без опережения тика).
+    tickAckInputSeq: number;
+    // seq input последнего принятого сервером рывка (для self.dash во время кулдауна).
+    lastDashSeq: number;
     dashUntilMs: number;
     dashReadyAtMs: number;
     dashDir: { x: number; y: number };
@@ -594,7 +600,9 @@ export class World {
             hasViewRadiusInput: false,
             viewRadiusWaitStartMs: null,
             lastInputSeq: -1,
-            dashQueued: false,
+            dashQueued: null,
+            tickAckInputSeq: -1,
+            lastDashSeq: 0,
             dashUntilMs: 0,
             dashReadyAtMs: 0,
             dashDir: { x: 1, y: 0 },
@@ -682,6 +690,8 @@ export class World {
 
     setConnected(player: ServerPlayer, connected: boolean): void {
         const wasConnected = player.connected;
+        player.dashQueued = null;
+        player.tickAckInputSeq = -1;
         // При офлайне и новом подключении (reconnect с возможно другим окном) ждём свежий viewRadius клиента заново.
         if (!connected || !wasConnected) {
             player.hasViewRadiusInput = false;
@@ -701,7 +711,6 @@ export class World {
             }
         } else {
             player.connected = false;
-            player.dashQueued = false;
             player.wantReload = false;
             player.wantRespawn = false;
             player.wantWeapon = null;
@@ -753,7 +762,7 @@ export class World {
             trigger: Boolean(input.trigger),
             dash: Boolean(input.dash)
         };
-        if (input.dash) player.dashQueued = true;
+        if (input.dash && player.dashQueued === null) player.dashQueued = { ...player.input };
         if (input.viewRadius !== undefined && Number.isFinite(input.viewRadius)) {
             player.viewRadius = clampViewRadius(input.viewRadius);
         }
@@ -838,7 +847,7 @@ export class World {
         player.corpseRotation = player.body.angle;
         player.knockback = { x: 0, y: 0 };
         player.dashUntilMs = 0;
-        player.dashQueued = false;
+        player.dashQueued = null;
         player.reloadUntilMs = 0;
         player.reloadForWeapon = null;
         player.wantReload = false;
@@ -1725,9 +1734,10 @@ export class World {
         player.switchUntilMs = 0;
         player.dashUntilMs = 0;
         player.dashReadyAtMs = nowMs;
+        player.dashQueued = null;
+        player.lastDashSeq = 0;
         player.input.trigger = false;
         player.consumedTriggerPressSeq = player.triggerPressSeq;
-        player.dashQueued = false;
         player.lastDamageAtMs = -Infinity;
         player.nextRegenAtMs = Number.POSITIVE_INFINITY;
         player.grenadeAmmo = GRENADE_AMMO_COUNT;
@@ -1820,27 +1830,26 @@ export class World {
         const moving = Math.hypot(move.x, move.y) > 1e-6;
         const isDashing = nowMs + EPS_MS < player.dashUntilMs;
 
-        player.stamina = stepStamina(player.stamina, {
-            dtSeconds,
-            running: player.input.running,
-            moving,
-            isDashing
-        });
-
-        if (player.dashQueued) {
-            player.dashQueued = false;
+        // Сначала проверка/списание стамины рывка и старт дэша, затем stepStamina (как в предикторе: без траты бега в стартовый тик).
+        if (player.dashQueued !== null) {
+            const dashInput = player.dashQueued;
+            player.dashQueued = null;
             if (!isDashing && player.stamina >= DASH_STAMINA_COST && nowMs + EPS_MS >= player.dashReadyAtMs) {
                 player.stamina = Math.max(0, player.stamina - DASH_STAMINA_COST);
                 player.dashUntilMs = nowMs + DASH_DURATION_MS;
                 player.dashReadyAtMs = nowMs + DASH_COOLDOWN_MS;
-                const dashDir = moving
-                    ? move
-                    : { x: Math.cos(player.input.aimAngle), y: Math.sin(player.input.aimAngle) };
-                player.dashDir = dashDir;
+                player.dashDir = computeDashDirection(dashInput.moveX, dashInput.moveY, dashInput.aimAngle);
+                player.lastDashSeq = dashInput.seq;
             }
         }
 
         const dashingNow = nowMs + EPS_MS < player.dashUntilMs;
+        player.stamina = stepStamina(player.stamina, {
+            dtSeconds,
+            running: player.input.running,
+            moving,
+            isDashing: dashingNow
+        });
         const slowed = isSlowedAt(player.body.position.x, player.body.position.y, this.puddles.values());
         const speed = computeMoveSpeedPxPerSec({
             running: player.input.running,
@@ -1952,7 +1961,9 @@ export class World {
 
         const decay = Math.exp(-KNOCKBACK_DECAY_PER_SEC * dtSeconds);
         for (const player of this.players.values()) {
-            if (!player.connected || player.isDead) continue;
+            if (!player.connected) continue;
+            player.tickAckInputSeq = player.lastInputSeq;
+            if (player.isDead) continue;
             player.knockback.x *= decay;
             player.knockback.y *= decay;
             if (Math.hypot(player.knockback.x, player.knockback.y) < 5) {
@@ -2810,7 +2821,16 @@ export class World {
             grenadeAmmo: player.grenadeAmmo,
             ...(upgradedIds.length > 0 ? { upgradedWeaponIds: upgradedIds } : {}),
             ...(benchedIds.length > 0 ? { benchedWeaponIds: benchedIds } : {}),
-            ...(this.hordeEndMs > nowMs ? { hordeRemainingMs: Math.max(0, Math.ceil(this.hordeEndMs - nowMs)) } : {})
+            ...(this.hordeEndMs > nowMs ? { hordeRemainingMs: Math.max(0, Math.ceil(this.hordeEndMs - nowMs)) } : {}),
+            ...(player.dashReadyAtMs > nowMs
+                ? {
+                      dash: {
+                          seq: player.lastDashSeq,
+                          remainingMs: Math.max(0, Math.round(player.dashUntilMs - nowMs - STEP_MS)),
+                          cooldownMs: Math.max(1, Math.ceil(player.dashReadyAtMs - nowMs))
+                      }
+                  }
+                : {})
         };
     }
 

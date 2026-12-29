@@ -100,7 +100,7 @@ test('Дэш: на месте по aimAngle проходит ~750px по +Y, с�
     w.applyInput(p, baseInput({ seq: 1, moveX: 0, moveY: 0, aimAngle: Math.PI / 2, dash: true }));
     w.step(STEP_SECONDS, 1000);
     assert.equal(p.stamina, STAMINA_MAX - 30, 'ровно 30 стамины списано на старте дэша');
-    assert.equal(p.dashQueued, false, 'импульс dash сбрасывается после одного step');
+    assert.equal(p.dashQueued, null, 'импульс dash сбрасывается после одного step');
     assert.equal(p.dashUntilMs, 1000 + DASH_DURATION_MS);
     assert.equal(p.dashReadyAtMs, 1000 + 1000);
 
@@ -108,7 +108,7 @@ test('Дэш: на месте по aimAngle проходит ~750px по +Y, с�
     for (let tick = 2; tick <= 15; tick++) {
         w.applyInput(p, baseInput({ seq: tick, aimAngle: Math.PI / 2, dash: true }));
         w.step(STEP_SECONDS, 1000 + (tick - 1) * DT_MS);
-        assert.equal(p.dashQueued, false);
+        assert.equal(p.dashQueued, null);
     }
     const dx = p.body.position.x - x0;
     const dy = p.body.position.y - y0;
@@ -169,7 +169,7 @@ test('Дэш кулдаун 1000 мс на целочисленных тиках
     wLow.applyInput(pLow, baseInput({ seq: 1, dash: true }));
     wLow.step(STEP_SECONDS, 1000);
     assert.equal(pLow.dashUntilMs, 0);
-    assert.equal(pLow.dashQueued, false);
+    assert.equal(pLow.dashQueued, null);
 });
 
 test('Масляная лужа: ходьба 135 px/s (300*0.45) и бег 243 px/s (540*0.45), после истечения TTL замедление пропадает', () => {

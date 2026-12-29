@@ -6,6 +6,7 @@ import {
     BOSS_ID,
     BLAST_KNOCKBACK_SPEED,
     DASH_SPEED,
+    DASH_STAMINA_COST,
     DEFAULT_VIEW_RADIUS,
     GRENADE_BLAST_RADIUS,
     GRENADE_CHARGE_FULL_MS,
@@ -14,6 +15,7 @@ import {
     OIL_SLOW_MULTIPLIER,
     RUN_SPEED,
     SERVER_TICK_STATS_REFRESH_MS,
+    STEP_MS,
     SWITCH_DELAY_MS,
     WEAPON_BENCH_INTERACT_RANGE,
     WORLD_SIZE,
@@ -23,6 +25,7 @@ import {
 } from '../../shared/constants.ts';
 import { colliderFromState, muzzlePosition } from '../../shared/geometry.ts';
 import type { ColliderShape } from '../../shared/geometry.ts';
+import { computeDashStaminaGate } from '../../shared/movement.ts';
 import type { GameEvent, ObjectState, PlayerShotEvent, SnapshotMessage } from '../../shared/protocol.ts';
 import { computeClampedWorldViewRect, computeRequiredViewRadius } from '../../shared/viewRadius.ts';
 import { START_WEAPON, WEAPONS, weaponSpecFor } from '../../shared/weapons.ts';
@@ -259,6 +262,7 @@ export class GameScene extends Phaser.Scene {
 
         this.network.onSnapshot = (msg) => this.handleSnapshot(msg);
         this.network.onStateChange = () => this.pushOverlay();
+        this.network.onWelcome = () => this.localHero.resetPrediction();
         this.unsubscribeUiReady = onUiReady(this.game, () => {
             this.pushHud();
             this.pushMenu(true);
@@ -381,7 +385,32 @@ export class GameScene extends Phaser.Scene {
         let slowed = false;
         for (const o of this.network.objects.values())
             if (o.type === 'oilPuddle' && Math.hypot(o.x - visual.x, o.y - visual.y) <= (o.radius ?? 0)) slowed = true;
-        this.localHero.applyPendingReconcile();
+        const ageNowMs =
+            typeof this.network.getSnapshotServerAgeMs === 'function'
+                ? this.network.getSnapshotServerAgeMs()
+                : undefined;
+        this.localHero.applyPendingReconcile(ageNowMs);
+        // Разблокировка рывка: серверная стамина (с запасом на расход бега, пока сервер может исполнять бег), серверный кулдаун (self.dash) и нет неподтверждённого рывка.
+        const pingMs = typeof this.network.getPingMs === 'function' ? this.network.getPingMs() : null;
+        const oneWayMs = pingMs !== null ? pingMs / 2 : 0;
+        const serverMayDrain =
+            typeof this.network.canServerDrainStamina === 'function'
+                ? this.network.canServerDrainStamina()
+                : inputEnabled &&
+                  this.inputManager.running &&
+                  Math.hypot(this.inputManager.moveX, this.inputManager.moveY) > 1e-6;
+        const serverStaminaForGate = computeDashStaminaGate({
+            serverStamina: self ? self.stamina : 0,
+            serverMayDrain,
+            stateAgeMs: this.network.getSnapshotAgeMs() + oneWayMs,
+            transitMs: oneWayMs + STEP_MS
+        });
+        const pendingDashSeq = this.localHero.predictor.pendingDashSeq ?? null;
+        const serverDashGateOk =
+            self !== null &&
+            self.dash === undefined &&
+            pendingDashSeq === null &&
+            serverStaminaForGate >= DASH_STAMINA_COST;
         const dashStarted = this.localHero.predictor.advance(
             delta / 1000,
             { x: inputEnabled ? this.inputManager.moveX : 0, y: inputEnabled ? this.inputManager.moveY : 0 },
@@ -391,14 +420,15 @@ export class GameScene extends Phaser.Scene {
             WORLD_SIZE,
             inputEnabled,
             inputEnabled && dashEdge,
-            slowed ? OIL_SLOW_MULTIPLIER : 1
+            slowed ? OIL_SLOW_MULTIPLIER : 1,
+            serverDashGateOk
         );
-        if (dashStarted) this.playSfx(Math.random() < 0.5 ? 'dash_1' : 'dash_2');
         this.updateGrenadeIndicator(
             inputEnabled && Boolean(self && self.grenadeAmmo > 0 && this.inputManager.grenadeHeld)
         );
 
         this.inputAccumMs += delta;
+        let dashSentOk = false;
         if (this.inputAccumMs >= 33 || (inputEnabled && dashEdge) || step.action === 'opened') {
             this.inputAccumMs = 0;
             // До первого авторитетного self input не отправляем (ранний пропуск только sendInput — остальной update идёт дальше).
@@ -415,20 +445,33 @@ export class GameScene extends Phaser.Scene {
                     computeRequiredViewRadius(expectedView, viewPos.x, viewPos.y)
                 );
                 viewRadius = Math.max(viewRadius, computeRequiredViewRadius(expectedView, self.x, self.y));
-                this.network.sendInput({
+                const sendOk = this.network.sendInput({
                     moveX: inputEnabled ? this.inputManager.moveX : 0,
                     moveY: inputEnabled ? this.inputManager.moveY : 0,
                     aimAngle: this.localHero.predictor.renderAngle,
                     running: inputEnabled && this.inputManager.running,
                     trigger: inputEnabled && (triggerNow || this.triggerPressedSinceInput),
-                    dash: inputEnabled && dashEdge,
+                    // На сервер уходит только фактически предсказанный рывок — сервер не дэшится там, где клиент не дэшился.
+                    dash: dashStarted,
                     viewRadius,
                     viewHalfWidth: hw,
                     viewHalfHeight: hh
                 });
                 this.triggerPressedSinceInput = false;
+                if (dashStarted) {
+                    if (sendOk !== false) {
+                        dashSentOk = true;
+                        if (typeof this.network.getLastInputSeq === 'function') {
+                            this.localHero.predictor.noteDashSent(this.network.getLastInputSeq());
+                        }
+                    } else {
+                        this.localHero.predictor.rollbackLocalDashStart();
+                    }
+                }
             }
         }
+        const dashStartedConfirmed = dashStarted && dashSentOk;
+        if (dashStartedConfirmed) this.playSfx(Math.random() < 0.5 ? 'dash_1' : 'dash_2');
 
         const lp = this.localPrev;
         const dtSec = delta > 0 && delta <= 250 ? delta / 1000 : 0;
@@ -558,7 +601,7 @@ export class GameScene extends Phaser.Scene {
             speed,
             running: enabled && this.inputManager.running,
             trigger: enabled && this.inputManager.trigger,
-            dashStarted,
+            dashStarted: dashStartedConfirmed,
             remotes,
             heroPos: { x: sp.x, y: sp.y },
             suppressed: this.hordeMusicState.active,
@@ -573,7 +616,7 @@ export class GameScene extends Phaser.Scene {
             this.lastPlayerId = self.id;
             this.localHero.snapTo(self.x, self.y);
         }
-        this.localHero.applyServerState(self, this.network.getSnapshotServerAgeMs());
+        this.localHero.applyServerState(self, this.network.getSnapshotServerAgeMs(), msg.ackInputSeq);
         this.inputManager.syncWeaponId(self.weaponId);
         for (const ev of msg.events) {
             if (ev.type === 'playerShot' && ev.playerId !== BOSS_ID) {
@@ -1077,6 +1120,7 @@ export class GameScene extends Phaser.Scene {
         this.scale?.off('resize', this.onScaleResizeDpr);
         this.network.onSnapshot = undefined;
         this.network.onStateChange = undefined;
+        this.network.onWelcome = undefined;
         this.objectViewSync.destroyAll();
         this.inputManager.destroy();
         this.localHero.destroy();

@@ -1,4 +1,6 @@
 import {
+    DASH_COOLDOWN_MS,
+    DASH_DURATION_MS,
     HORDE_DURATION_MS,
     GRENADE_AMMO_COUNT,
     MAX_EVENTS_PER_SNAPSHOT,
@@ -227,6 +229,25 @@ function parseSelfState(v: unknown): SelfState | null {
     const upgradedIds = parseWeaponIdList(v.upgradedWeaponIds);
     const benchedIds = parseWeaponIdList(v.benchedWeaponIds);
     if (!upgradedIds || !benchedIds) return null;
+    let dash: SelfState['dash'];
+    if (v.dash !== undefined) {
+        if (!isRecord(v.dash)) return null;
+        const seq = v.dash.seq;
+        const remainingMs = v.dash.remainingMs;
+        const cooldownMs = v.dash.cooldownMs;
+        if (
+            !Number.isSafeInteger(seq) ||
+            (seq as number) < 0 ||
+            !isNonNegFinite(remainingMs) ||
+            (remainingMs as number) > DASH_DURATION_MS ||
+            !isNonNegFinite(cooldownMs) ||
+            (cooldownMs as number) <= 0 ||
+            (cooldownMs as number) > DASH_COOLDOWN_MS
+        ) {
+            return null;
+        }
+        dash = { seq: seq as number, remainingMs: remainingMs as number, cooldownMs: cooldownMs as number };
+    }
     if (
         !isFiniteNumber(v.stamina) ||
         v.stamina < 0 ||
@@ -254,7 +275,8 @@ function parseSelfState(v: unknown): SelfState | null {
         grenadeAmmo: v.grenadeAmmo as number,
         ...(upgradedIds.length > 0 ? { upgradedWeaponIds: upgradedIds } : {}),
         ...(benchedIds.length > 0 ? { benchedWeaponIds: benchedIds } : {}),
-        ...(hordeRemainingMs !== undefined ? { hordeRemainingMs } : {})
+        ...(hordeRemainingMs !== undefined ? { hordeRemainingMs } : {}),
+        ...(dash !== undefined ? { dash } : {})
     };
 }
 
