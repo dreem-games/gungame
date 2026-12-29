@@ -38,6 +38,9 @@ export interface DeltaBuildInput {
     events: readonly EventEntry[];
     tick: number;
     serverTimeMs: number;
+    ackInputSeq?: number;
+    /** Предсериализованный общий фрагмент {"p95Ms":...,"p99Ms":...} (считается раз в секунду на всех получателей). */
+    serverStatsJson?: string;
 }
 
 type Entry = { id: string; x: number; y: number };
@@ -214,6 +217,9 @@ export class RecipientDelta {
 
         const eventJsons =
             this.pendingEventJsons.length > 256 ? this.pendingEventJsons.slice(-256) : this.pendingEventJsons;
+        const diagnosticsJson =
+            (input.ackInputSeq !== undefined ? `,"ackInputSeq":${input.ackInputSeq}` : '') +
+            (input.serverStatsJson !== undefined ? `,"serverStats":${input.serverStatsJson}` : '');
         const json =
             `{"v":${PROTOCOL_VERSION},"type":"snapshot","baseline":${isBaseline ? 'true' : 'false'},` +
             `"tick":${input.tick},"serverTimeMs":${Math.round(input.serverTimeMs * 10) / 10},` +
@@ -222,7 +228,7 @@ export class RecipientDelta {
             `"objects":[${objectsJson}],` +
             `"removedPlayers":[${removedPlayersJson}],` +
             `"removedObjects":[${removedObjectsJson}],` +
-            `"events":[${eventJsons.join(',')}]}`;
+            `"events":[${eventJsons.join(',')}]${diagnosticsJson}}`;
 
         return { json, isBaseline };
     }

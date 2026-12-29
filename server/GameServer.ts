@@ -17,6 +17,8 @@ import {
     MAX_PLAYERS,
     MAX_WS_MESSAGE_BYTES,
     REPLACED_TERMINATE_MS,
+    SERVER_TICK_STATS_REFRESH_MS,
+    SERVER_TICK_STATS_WINDOW_MS,
     SESSION_GRACE_MS,
     STEP_MS,
     STEP_SECONDS,
@@ -164,6 +166,61 @@ class NumericRing {
     }
 }
 
+/**
+ * Скользящее временно́е окно длительностей работы сервера (для P95/P99 за 5 минут в меню).
+ * Перцентили считаются из выборки без выделения массивов (переиспользуемый scratch + TypedArray.sort),
+ * поэтому вызывать их можно редко (раз в секунду) без фризов GC.
+ */
+export class ServerFrameTimeWindow {
+    private readonly times: Float64Array;
+    private readonly values: Float64Array;
+    private readonly scratch: Float64Array;
+    private readonly capacity: number;
+    private readonly windowMs: number;
+    private head = 0;
+    private count = 0;
+
+    constructor(capacity = 32_768, windowMs = SERVER_TICK_STATS_WINDOW_MS) {
+        this.capacity = capacity;
+        this.windowMs = windowMs;
+        this.times = new Float64Array(capacity);
+        this.values = new Float64Array(capacity);
+        this.scratch = new Float64Array(capacity);
+    }
+
+    reset(): void {
+        this.head = 0;
+        this.count = 0;
+    }
+
+    push(nowMs: number, durationMs: number): void {
+        if (!Number.isFinite(nowMs) || !Number.isFinite(durationMs) || durationMs < 0) return;
+        this.times[this.head] = nowMs;
+        this.values[this.head] = durationMs;
+        this.head = (this.head + 1) % this.capacity;
+        if (this.count < this.capacity) this.count += 1;
+    }
+
+    percentiles(nowMs: number): { p95Ms: number; p99Ms: number } {
+        const cutoff = nowMs - this.windowMs;
+        const start = (this.head - this.count + this.capacity) % this.capacity;
+        let n = 0;
+        for (let k = 0; k < this.count; k++) {
+            const idx = (start + k) % this.capacity;
+            const t = this.times[idx];
+            if (t >= cutoff && t <= nowMs) {
+                this.scratch[n] = this.values[idx];
+                n += 1;
+            }
+        }
+        if (n === 0) return { p95Ms: 0, p99Ms: 0 };
+        const slice = this.scratch.subarray(0, n);
+        slice.sort();
+        const pick = (p: number): number => slice[Math.min(n - 1, Math.max(0, Math.ceil((p / 100) * n) - 1))];
+        return { p95Ms: pick(95), p99Ms: pick(99) };
+    }
+}
+
 export class GameServer {
     world: World;
     readonly opts: GameServerOptions;
@@ -212,6 +269,9 @@ export class GameServer {
     private readonly eventLoopHistogram = monitorEventLoopDelay({ resolution: 5 });
     private readonly simRing = new NumericRing();
     private readonly broadcastRing = new NumericRing();
+    private readonly serverFrameWindow = new ServerFrameTimeWindow();
+    private serverStatsJson = '{"p95Ms":0,"p99Ms":0}';
+    private serverStatsCalculatedAtMs = Number.NEGATIVE_INFINITY;
     private metricsTimer: ReturnType<typeof setInterval> | null = null;
     private readonly metricsEnabled: boolean;
 
@@ -294,6 +354,9 @@ export class GameServer {
         this.world = this.createWorld();
         this.simulationTimeMs = 0;
         this.simAccumulatorMs = 0;
+        this.serverFrameWindow.reset();
+        this.serverStatsJson = '{"p95Ms":0,"p99Ms":0}';
+        this.serverStatsCalculatedAtMs = Number.NEGATIVE_INFINITY;
         this.sessionsByToken.clear();
         this.socketToSession.clear();
         this.pendingSockets.clear();
@@ -751,7 +814,9 @@ export class GameServer {
             this.world.step(STEP_SECONDS, this.simulationTimeMs);
             this.pruneExpiredSessions(this.simulationTimeMs);
             this.checkPendingHellos();
-            this.simRing.push(performance.now() - t0);
+            const stepMs = performance.now() - t0;
+            this.simRing.push(stepMs);
+            this.serverFrameWindow.push(t0 + stepMs, stepMs);
             this.simAccumulatorMs -= STEP_MS;
             steps += 1;
         }
@@ -789,6 +854,13 @@ export class GameServer {
             .drainEvents()
             .map((ev) => ({ event: ev, json: JSON.stringify(ev) }));
 
+        const nowPerfMs = performance.now();
+        if (nowPerfMs - this.serverStatsCalculatedAtMs >= SERVER_TICK_STATS_REFRESH_MS) {
+            this.serverStatsCalculatedAtMs = nowPerfMs;
+            const stats = this.serverFrameWindow.percentiles(nowPerfMs);
+            this.serverStatsJson = `{"p95Ms":${Math.round(stats.p95Ms * 10) / 10},"p99Ms":${Math.round(stats.p99Ms * 10) / 10}}`;
+        }
+
         for (const session of this.sessionsByToken.values()) {
             const ws = session.socket;
             if (!ws || ws.readyState !== WebSocket.OPEN) continue;
@@ -817,7 +889,9 @@ export class GameServer {
                 objects,
                 events: eventEntries,
                 tick,
-                serverTimeMs
+                serverTimeMs,
+                ackInputSeq: player.lastInputSeq,
+                serverStatsJson: this.serverStatsJson
             };
             const built = session.delta.buildJson(input);
             if (!built) continue;
@@ -833,7 +907,10 @@ export class GameServer {
                 session.delta.markBackpressureSkipped();
             }
         }
-        this.broadcastRing.push(performance.now() - t0);
+        const broadcastEndMs = performance.now();
+        const broadcastMs = broadcastEndMs - t0;
+        this.broadcastRing.push(broadcastMs);
+        this.serverFrameWindow.push(broadcastEndMs, broadcastMs);
         this.broadcastCountInWindow += 1;
     }
 

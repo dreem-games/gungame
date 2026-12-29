@@ -11,7 +11,14 @@ const menuMod = await loadSrcModule<typeof import('../../../src/core/pauseMenu.t
 const eventsMod = await loadSrcModule<typeof import('../../../src/core/events.ts')>('src/core/events.ts');
 const { UIScene } = await loadSrcModule<typeof import('../../../src/scenes/UIScene.ts')>('src/scenes/UIScene.ts');
 
-const { PAUSE_MENU_INDEX, PAUSE_MENU_ITEM_COUNT, initialPauseMenuState, stepPauseMenu, computePauseMenuView } = menuMod;
+const {
+    PAUSE_MENU_INDEX,
+    PAUSE_MENU_ITEM_COUNT,
+    initialPauseMenuState,
+    stepPauseMenu,
+    computePauseMenuView,
+    formatMenuDiagnosticsLine
+} = menuMod;
 const { HUD_EVENTS, emitHudMenu, onHudMenu } = eventsMod;
 
 type MenuState = ReturnType<typeof initialPauseMenuState>;
@@ -491,6 +498,15 @@ test('UIScene layoutPauseMenu: кегль body ≥ 18px на 480×640, белы�
     checkSharpAndInteger('480×640 корень');
     emitHudMenu(h.game, computePauseMenuView({ open: true, page: 'menu', selectedIndex: 1 }, { sfx: 50, music: 60 }));
     checkSharpAndInteger('480×640 корень на слайдере эффектов');
+    emitHudMenu(
+        h.game,
+        computePauseMenuView({ open: true, page: 'menu', selectedIndex: 0 }, undefined, 'normal', '1a2b3c4', {
+            pingMs: 12,
+            serverP95Ms: 0.8,
+            serverP99Ms: 1.4
+        })
+    );
+    checkSharpAndInteger('480×640 корень с диагностикой');
 
     for (const [w, ht] of [
         [1367, 773],
@@ -506,4 +522,45 @@ test('UIScene layoutPauseMenu: кегль body ≥ 18px на 480×640, белы�
     }
 
     h.cleanup();
+});
+
+test('computePauseMenuView с diagnostics: строка пинга и серверных P95/P99 (5 мин) в футере корня, справка без изменений', () => {
+    const state = { open: true, page: 'menu' as const, selectedIndex: 0 };
+    const view = computePauseMenuView(state, undefined, 'normal', '1a2b3c4', {
+        pingMs: 23.6,
+        serverP95Ms: 0.84,
+        serverP99Ms: 1.46
+    });
+    assert.equal(
+        view.footer,
+        '↑/↓ — выбор · ←/→ — настройка · Enter / A — действие · Esc / Start — закрыть\n' +
+            'Сборка: 1a2b3c4\n' +
+            'Пинг: 24 мс · Сервер P95/P99 (5 мин): 0.8 / 1.5 мс'
+    );
+    assert.equal(
+        formatMenuDiagnosticsLine({ pingMs: null, serverP95Ms: null, serverP99Ms: null }),
+        'Пинг: — · Сервер P95/P99 (5 мин): —'
+    );
+    assert.equal(formatMenuDiagnosticsLine(null), 'Пинг: — · Сервер P95/P99 (5 мин): —');
+    assert.equal(
+        formatMenuDiagnosticsLine({ pingMs: 12, serverP95Ms: null, serverP99Ms: null }),
+        'Пинг: 12 мс · Сервер P95/P99 (5 мин): —'
+    );
+
+    const nullView = computePauseMenuView(state, undefined, 'normal', '1a2b3c4', {
+        pingMs: null,
+        serverP95Ms: null,
+        serverP99Ms: null
+    });
+    assert.ok(nullView.footer.endsWith('\nПинг: — · Сервер P95/P99 (5 мин): —'));
+
+    // Страница «Управление» не зашумляется диагностикой — там одна строка выхода.
+    const controls = computePauseMenuView(
+        { open: true, page: 'controls', selectedIndex: 4 },
+        undefined,
+        'normal',
+        '1a2b3c4',
+        { pingMs: 10, serverP95Ms: 0.5, serverP99Ms: 1 }
+    );
+    assert.equal(controls.footer, 'Esc / B / Start — назад');
 });

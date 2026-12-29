@@ -262,6 +262,12 @@ export const BARREL_RESPAWN_MIN_PLAYER_DIST = 800;
 // Запас за пределами прямоугольника экрана (сверх габарита объекта) для «никто не видит»: накрывает сдвиг камеры клиентского
 // предиктора predictor.visual() относительно серверного тела при беге/дэше и задержке сети (иначе точка вне серверного rect могла быть на экране).
 export const SPAWN_UNSEEN_MARGIN_PX = 512;
+
+// Меню диагностики: скользящее окно перцентилей времени работы серверного кадра (5 мин) и период пересчёта/обновления строки (1 с).
+export const SERVER_TICK_STATS_WINDOW_MS = 300_000;
+export const SERVER_TICK_STATS_REFRESH_MS = 1_000;
+// Возраст последнего измерения пинга/снимка статистики, после которого меню показывает прочерк (защита от замерзших цифр при зависшем канале).
+export const MENU_DIAGNOSTICS_STALE_MS = 3_000;
 export const THIN_WALL_RESPAWN_MS = 45_000;
 export const OIL_TANK_RESPAWN_MS = 60_000;
 export const SWITCH_DELAY_MS = 250;

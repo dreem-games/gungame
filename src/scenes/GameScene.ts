@@ -13,6 +13,7 @@ import {
     HORDE_ROAR_VOLUME,
     OIL_SLOW_MULTIPLIER,
     RUN_SPEED,
+    SERVER_TICK_STATS_REFRESH_MS,
     SWITCH_DELAY_MS,
     WEAPON_BENCH_INTERACT_RANGE,
     WORLD_SIZE,
@@ -157,6 +158,7 @@ export class GameScene extends Phaser.Scene {
     private graphicsQuality: GraphicsQuality = 'normal';
     private readonly sfxBaseVolumes = new WeakMap<Phaser.Sound.BaseSound, number>();
     private lastMenuKey = '';
+    private lastMenuDiagnosticsMs = Number.NEGATIVE_INFINITY;
     private readonly onScaleResizeDpr = (): void => {
         const cam = this.cameras?.main;
         if (!cam) return;
@@ -193,6 +195,7 @@ export class GameScene extends Phaser.Scene {
         this.volumes = loadVolumeSettings();
         this.graphicsQuality = getActiveGraphicsQuality();
         this.lastMenuKey = '';
+        this.lastMenuDiagnosticsMs = Number.NEGATIVE_INFINITY;
         this.zombieViews.clear();
         this.lastOverlay = { text: '', visible: false };
         this.remoteSprites.clear();
@@ -316,6 +319,13 @@ export class GameScene extends Phaser.Scene {
                 this.grenadeChargeMs = 0;
             }
             this.pushMenu();
+        }
+        if (this.pauseMenu.open && this.pauseMenu.page === 'menu') {
+            const nowPerfMs = performance.now();
+            if (nowPerfMs - this.lastMenuDiagnosticsMs >= SERVER_TICK_STATS_REFRESH_MS) {
+                this.lastMenuDiagnosticsMs = nowPerfMs;
+                this.pushMenu();
+            }
         }
 
         const self = this.network.self;
@@ -965,7 +975,9 @@ export class GameScene extends Phaser.Scene {
     }
 
     private pushMenu(force = false): void {
-        const view = computePauseMenuView(this.pauseMenu, this.volumes, this.graphicsQuality);
+        const diagnostics =
+            typeof this.network.getMenuDiagnostics === 'function' ? this.network.getMenuDiagnostics() : null;
+        const view = computePauseMenuView(this.pauseMenu, this.volumes, this.graphicsQuality, undefined, diagnostics);
         const key = JSON.stringify(view);
         if (force || key !== this.lastMenuKey) {
             this.lastMenuKey = key;
@@ -1045,6 +1057,7 @@ export class GameScene extends Phaser.Scene {
         this.lastActionKey = '';
         this.pauseMenu = initialPauseMenuState();
         this.lastMenuKey = '';
+        this.lastMenuDiagnosticsMs = Number.NEGATIVE_INFINITY;
         emitHudMenu(this.game, computePauseMenuView(this.pauseMenu));
         this.triggerPressedSinceInput = false;
         this.prevTriggerLevel = false;

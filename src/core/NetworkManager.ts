@@ -1,6 +1,11 @@
-import { DEFAULT_VIEW_RADIUS, INTERP_DELAY_MS, clampViewRadius } from '../../shared/constants.ts';
+import {
+    DEFAULT_VIEW_RADIUS,
+    INTERP_DELAY_MS,
+    MENU_DIAGNOSTICS_STALE_MS,
+    clampViewRadius
+} from '../../shared/constants.ts';
 import { PROTOCOL_VERSION } from '../../shared/protocol.ts';
-import type { InputPayload, ObjectState, SelfState, SnapshotMessage } from '../../shared/protocol.ts';
+import type { InputPayload, ObjectState, SelfState, ServerTickStats, SnapshotMessage } from '../../shared/protocol.ts';
 import {
     createMemoryStorage,
     defaultTokenStorage,
@@ -13,6 +18,7 @@ import { parseServerMessage } from '../../shared/validators.ts';
 import { isWeaponId, type WeaponId } from '../../shared/weapons.ts';
 
 import { RemoteInterpolator } from './interpolator.ts';
+import type { MenuDiagnostics } from './pauseMenu.ts';
 
 export { TOKEN_STORAGE_KEY, type TokenStorage };
 
@@ -78,6 +84,11 @@ export class NetworkManager {
     private lastServerTimeMs = 0;
     private lastSnapshotLocalMs = 0;
     private seq = 0;
+    private pingMs: number | null = null;
+    private pingMeasuredAtMs = -1;
+    private serverStats: ServerTickStats | null = null;
+    private readonly sentInputAtMs = new Float64Array(256).fill(-1);
+    private lastAckedInputSeq = -1;
     private destroyed = false;
 
     constructor(options: NetworkManagerOptions = {}) {
@@ -123,6 +134,11 @@ export class NetworkManager {
         this.ws = socket;
         this.welcomedSocket = null;
         this.seq = 0;
+        this.pingMs = null;
+        this.pingMeasuredAtMs = -1;
+        this.serverStats = null;
+        this.lastAckedInputSeq = -1;
+        this.sentInputAtMs.fill(-1);
 
         socket.onopen = () => {
             if (this.destroyed || socket !== this.ws) return;
@@ -200,6 +216,21 @@ export class NetworkManager {
         this.self = msg.self;
         this.lastServerTimeMs = msg.serverTimeMs;
 
+        // RTT считаем только по новому эхо input.seq (повторные снимки с тем же ack не дублируют замер).
+        if (msg.ackInputSeq !== undefined && msg.ackInputSeq > this.lastAckedInputSeq) {
+            this.lastAckedInputSeq = msg.ackInputSeq;
+            const ack = msg.ackInputSeq;
+            if (ack >= 1 && ack <= this.seq && this.seq - ack < this.sentInputAtMs.length) {
+                const sentAtMs = this.sentInputAtMs[ack & (this.sentInputAtMs.length - 1)];
+                if (sentAtMs >= 0) {
+                    const rttMs = Math.max(0, nowMs - sentAtMs);
+                    this.pingMs = this.pingMs === null ? rttMs : this.pingMs * 0.8 + rttMs * 0.2;
+                    this.pingMeasuredAtMs = nowMs;
+                }
+            }
+        }
+        if (msg.serverStats) this.serverStats = msg.serverStats;
+
         if (msg.baseline) {
             const ids = new Set(msg.objects.map((o) => o.id));
             for (const id of Array.from(this.objects.keys())) if (!ids.has(id)) this.objects.delete(id);
@@ -249,8 +280,24 @@ export class NetworkManager {
     sendInput(payload: InputPayload): boolean {
         if (!this.isReady()) return false;
         const viewRadius = clampViewRadius(payload.viewRadius ?? this.viewRadius ?? DEFAULT_VIEW_RADIUS);
-        return this.sendJson({ v: PROTOCOL_VERSION, type: 'input', seq: ++this.seq, ...payload, viewRadius });
+        const seq = ++this.seq;
+        const ok = this.sendJson({ v: PROTOCOL_VERSION, type: 'input', seq, ...payload, viewRadius });
+        if (ok) this.sentInputAtMs[seq & (this.sentInputAtMs.length - 1)] = this.now();
+        return ok;
     }
+
+    getMenuDiagnostics = (): MenuDiagnostics => {
+        if (!this.isReady()) return { pingMs: null, serverP95Ms: null, serverP99Ms: null };
+        const nowMs = this.now();
+        // При зависшем сокете (OPEN, но данных нет дольше MENU_DIAGNOSTICS_STALE_MS) показываем прочерк, а не старые цифры.
+        const pingFresh = this.pingMeasuredAtMs >= 0 && nowMs - this.pingMeasuredAtMs <= MENU_DIAGNOSTICS_STALE_MS;
+        const statsFresh = this.serverStats !== null && nowMs - this.lastSnapshotLocalMs <= MENU_DIAGNOSTICS_STALE_MS;
+        return {
+            pingMs: pingFresh ? this.pingMs : null,
+            serverP95Ms: statsFresh ? (this.serverStats?.p95Ms ?? null) : null,
+            serverP99Ms: statsFresh ? (this.serverStats?.p99Ms ?? null) : null
+        };
+    };
 
     sendReload = (): boolean => this.isReady() && this.sendJson({ v: PROTOCOL_VERSION, type: 'reload' });
     sendInteract = (): boolean => this.isReady() && this.sendJson({ v: PROTOCOL_VERSION, type: 'interact' });

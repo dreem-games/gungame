@@ -126,11 +126,30 @@ export function menuItemLabel(itemId: PauseMenuItemId, volumes: VolumeSettings, 
     return base;
 }
 
+export type MenuDiagnostics = {
+    pingMs: number | null;
+    serverP95Ms: number | null;
+    serverP99Ms: number | null;
+};
+
+export function formatMenuDiagnosticsLine(diagnostics?: MenuDiagnostics | null): string {
+    const pingMs = diagnostics?.pingMs ?? null;
+    const p95Ms = diagnostics?.serverP95Ms ?? null;
+    const p99Ms = diagnostics?.serverP99Ms ?? null;
+    const pingText = pingMs !== null && Number.isFinite(pingMs) ? `${Math.round(Math.max(0, pingMs))} мс` : '—';
+    const serverText =
+        p95Ms !== null && p99Ms !== null && Number.isFinite(p95Ms) && Number.isFinite(p99Ms)
+            ? `${Math.max(0, p95Ms).toFixed(1)} / ${Math.max(0, p99Ms).toFixed(1)} мс`
+            : '—';
+    return `Пинг: ${pingText} · Сервер P95/P99 (5 мин): ${serverText}`;
+}
+
 export function computePauseMenuView(
     state: PauseMenuState,
     volumes: VolumeSettings = defaultVolumeSettings(),
     graphics: GraphicsQuality = 'normal',
-    commitHash: string = import.meta.env.VITE_COMMIT_HASH
+    commitHash: string = import.meta.env.VITE_COMMIT_HASH,
+    diagnostics?: MenuDiagnostics | null
 ): HudMenuPayload {
     if (!state.open) return { visible: false, page: 'menu', title: '', body: '', footer: '' };
     if (state.page === 'controls') {
@@ -142,6 +161,9 @@ export function computePauseMenuView(
             footer: 'Esc / B / Start — назад'
         };
     }
+    const baseFooter =
+        '↑/↓ — выбор · ←/→ — настройка · Enter / A — действие · Esc / Start — закрыть\nСборка: ' +
+        (typeof commitHash === 'string' && commitHash.length > 0 ? commitHash : 'dev');
     return {
         visible: true,
         page: 'menu',
@@ -149,8 +171,6 @@ export function computePauseMenuView(
         body: PAUSE_MENU_ITEMS.map(
             (item, i) => (i === state.selectedIndex ? '▸ ' : '  ') + menuItemLabel(item.id, volumes, graphics)
         ).join('\n'),
-        footer:
-            '↑/↓ — выбор · ←/→ — настройка · Enter / A — действие · Esc / Start — закрыть\nСборка: ' +
-            (typeof commitHash === 'string' && commitHash.length > 0 ? commitHash : 'dev')
+        footer: diagnostics ? `${baseFooter}\n${formatMenuDiagnosticsLine(diagnostics)}` : baseFooter
     };
 }

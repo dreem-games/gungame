@@ -443,6 +443,19 @@ function parseServerMessageInner(v: unknown): ServerMessage | null {
     const removedObjects = parseStringArray(v.removedObjects, MAX_REMOVED_PER_SNAPSHOT);
     if (!removedPlayers || !removedObjects) return null;
 
+    let ackInputSeq: number | undefined;
+    if (v.ackInputSeq !== undefined) {
+        if (!Number.isSafeInteger(v.ackInputSeq) || (v.ackInputSeq as number) < -1) return null;
+        ackInputSeq = v.ackInputSeq as number;
+    }
+    let serverStats: { p95Ms: number; p99Ms: number } | undefined;
+    if (v.serverStats !== undefined) {
+        if (!isRecord(v.serverStats) || !isNonNegFinite(v.serverStats.p95Ms) || !isNonNegFinite(v.serverStats.p99Ms)) {
+            return null;
+        }
+        serverStats = { p95Ms: v.serverStats.p95Ms, p99Ms: v.serverStats.p99Ms };
+    }
+
     const events: GameEvent[] = [];
     for (const ev of v.events) {
         const parsed = parseGameEvent(ev);
@@ -461,7 +474,9 @@ function parseServerMessageInner(v: unknown): ServerMessage | null {
         objects,
         removedPlayers,
         removedObjects,
-        events
+        events,
+        ...(ackInputSeq !== undefined ? { ackInputSeq } : {}),
+        ...(serverStats ? { serverStats } : {})
     };
 }
 

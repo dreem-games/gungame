@@ -944,3 +944,101 @@ test('8. «Графика: Обычная / Низкая» переключае�
         await context.close();
     }
 });
+
+test('9. В корне меню видны живой пинг и серверные P95/P99 за 5 минут, без наложений на окнах и без разрыва связи', async ({
+    page,
+    errors
+}) => {
+    test.setTimeout(60_000);
+    await openAndWaitReady(page);
+    await page.mouse.move(640, 360);
+
+    await tapKey(page, 'Escape');
+    await expectMenuOpen(page);
+
+    const statsLineRe = /Пинг: \d+ мс · Сервер P95\/P99 \(5 мин\): \d+\.\d \/ \d+\.\d мс/;
+    await expect
+        .poll(async () => (await readMenuUi(page))?.footer ?? '', {
+            timeout: 8000,
+            message: 'Футер корня меню показывает числовые пинг и серверные P95/P99 за 5 минут'
+        })
+        .toMatch(statsLineRe);
+    expect((await readMenuUi(page))?.footerVisible, 'футер с диагностикой виден').toBe(true);
+
+    // Живое обновление БЕЗ клавиатурных событий: меняем отдаваемые значения и ждём периодический pushMenu из GameScene.update.
+    await page.evaluate(() => {
+        const w = window as unknown as {
+            savedMenuDiag?: GameScene['network']['getMenuDiagnostics'];
+            __GAME__?: { scene: { getScene(name: string): GameScene | null } };
+        };
+        const gs = w.__GAME__?.scene.getScene('GameScene');
+        if (!gs || !w.__GAME__) throw new Error('GameScene не найдена');
+        w.savedMenuDiag = gs.network.getMenuDiagnostics;
+        gs.network.getMenuDiagnostics = () => ({ pingMs: 333, serverP95Ms: 12.3, serverP99Ms: 45.6 });
+    });
+    try {
+        await expect
+            .poll(async () => (await readMenuUi(page))?.footer ?? '', {
+                timeout: 5000,
+                message: 'Меню само обновляет строку диагностики раз в секунду без клавиш'
+            })
+            .toContain('Пинг: 333 мс · Сервер P95/P99 (5 мин): 12.3 / 45.6 мс');
+    } finally {
+        await page.evaluate(() => {
+            const w = window as unknown as {
+                savedMenuDiag?: GameScene['network']['getMenuDiagnostics'];
+                __GAME__?: { scene: { getScene(name: string): GameScene | null } };
+            };
+            const gs = w.__GAME__?.scene.getScene('GameScene');
+            if (gs && w.savedMenuDiag) gs.network.getMenuDiagnostics = w.savedMenuDiag;
+            delete w.savedMenuDiag;
+        });
+    }
+    await expect
+        .poll(
+            async () => {
+                const footer = (await readMenuUi(page))?.footer ?? '';
+                return statsLineRe.test(footer) && !footer.includes('Пинг: 333 мс');
+            },
+            { timeout: 5000, message: 'После снятия мока футер вернулся к реальным данным, а не к строке с 333 мс' }
+        )
+        .toBe(true);
+
+    const isLaidOutCleanly = async (): Promise<boolean> => {
+        const m = await readMenuBounds(page);
+        return Boolean(m && m.footer.top - m.body.bottom >= 4 && m.footer.bottom <= m.bg.bottom + 2);
+    };
+    await expect.poll(isLaidOutCleanly).toBe(true);
+    expectMenuSharpness(await readMenuSharpness(page), 'корень с диагностикой');
+
+    // На узком окне 480×640 ждём реального пересчёта ширины фона (720 → 456) и проверяем отсутствие наложений.
+    await page.setViewportSize({ width: 480, height: 640 });
+    await expect
+        .poll(
+            async () => {
+                const m = await readMenuBounds(page);
+                return m ? Math.abs(m.bg.right - m.bg.left - 456) < 2 : false;
+            },
+            { timeout: 5000, message: 'После resize фон меню пересчитан под логическую ширину 480' }
+        )
+        .toBe(true);
+    await expect.poll(isLaidOutCleanly, { timeout: 5000 }).toBe(true);
+    expectMenuSharpness(await readMenuSharpness(page), '480×640 корень с диагностикой');
+
+    // Страница «Управление» остаётся с однострочным футером, обратно в корень — строка диагностики на месте.
+    await tapKey(page, 'ArrowUp');
+    await tapKey(page, 'Enter');
+    await expect.poll(async () => (await readMenuUi(page))?.title ?? '').toBe('Управление');
+    expect((await readMenuUi(page))?.footer).toBe('Esc / B / Start — назад');
+    await tapKey(page, 'Escape');
+    await expect.poll(async () => (await readMenuUi(page))?.footer ?? '').toMatch(statsLineRe);
+
+    const stillReady = await page.evaluate(() => {
+        const game = window.__GAME__;
+        if (!game) return false;
+        const gs = game.scene.getScene('GameScene') as GameScene | null;
+        return Boolean(gs?.network?.isReady());
+    });
+    expect(stillReady, 'диагностика в меню не разрывает соединение').toBe(true);
+    expectNoErrors(errors);
+});
