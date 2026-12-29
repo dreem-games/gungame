@@ -331,12 +331,26 @@ test('струи крови при пробитии винтовкой+: тол�
     );
 
     // Wrap-around кольца струй (> 32 спавнов): Image переиспользуются, общее число Image не растёт выше размера кольца 32.
+    let lastBurstAtMs = t0;
     for (let batch = 0; batch < 20; batch++) {
-        fx.handleEvents(many.slice(0, 8), t0 + 20 + batch);
+        lastBurstAtMs = t0 + 20 + batch;
+        fx.handleEvents(many.slice(0, 8), lastBurstAtMs);
     }
     const pierceImages = images.filter((i) => i.name === 'bloodPierce');
     assert.ok(pierceImages.length <= 32, `кольцо струй ограничено 32 Image, фактически ${pierceImages.length}`);
     assert.ok(pierceImages.length < 170, 'кольцо переиспользует слоты при > 170 спавнах, а не создаёт новые Image');
+
+    // TTL струй проверяется ДО destroy(): по истечении TTL последних струй все слоты струй гаснут по age >= ttlMs.
+    fx.update(lastBurstAtMs + mod.BLOOD_PIERCE_TTL_MS - 10, []);
+    assert.ok(
+        pierceImages.some((b) => b.visible),
+        'до истечения TTL последняя волна струй ещё видна'
+    );
+    fx.update(lastBurstAtMs + mod.BLOOD_PIERCE_TTL_MS + 10, []);
+    assert.ok(
+        pierceImages.every((b) => !b.visible && !b.active),
+        'струи крови исчезают после TTL (проверено на живом менеджере до destroy)'
+    );
 
     // Wrap-around кольца капель (> 96 спавнов) за много секунд кровотечения: Image капель переиспользуются, ≤ 96.
     const fxDrip = new mod.BloodFxManager(scene);
@@ -349,22 +363,16 @@ test('струи крови при пробитии винтовкой+: тол�
         `кольцо капель ≤ 96 Image, фактически ${dripImages.length}`
     );
 
+    // destroy() — последний блок: уничтожает всё, идемпотентен, после него ни update, ни handleEvents не создают Image.
     const beforeDestroyCount = images.length;
     fx.destroy();
-    fx.handleEvents(many, t0 + 500);
-    fx.update(t0 + 500, [{ id: 'p9', x: 1, y: 1, isDead: true, hp: 0, teleportSeq: 1 }]);
+    fx.handleEvents(many, lastBurstAtMs + 500);
+    fx.update(lastBurstAtMs + 500, [{ id: 'p9', x: 1, y: 1, isDead: true, hp: 0, teleportSeq: 1 }]);
     fxDrip.destroy();
     fxDrip.update(400_000, [{ id: 'bleeder', x: 1, y: 1, isDead: false, hp: 2, teleportSeq: 1 }]);
     assert.equal(
         images.length,
         beforeDestroyCount,
         'после destroy() ни update, ни handleEvents не создают новых Image'
-    );
-
-    // Через TTL струи погасли и скрыты.
-    fx.update(t0 + mod.BLOOD_PIERCE_TTL_MS + 100, []);
-    assert.ok(
-        images.filter((i) => i.name === 'bloodPierce').every((b) => !b.visible && !b.active),
-        'струи крови исчезают после TTL'
     );
 });

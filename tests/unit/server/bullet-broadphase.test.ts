@@ -152,6 +152,57 @@ test('collectBulletHits broadphase: не пропускает срез у вер
         world.drainEvents().some((e) => e.type === 'impact' && e.id === bunker.id && e.surface === 'metal'),
         'штатное событие impact metal от угла бункера присутствует'
     );
+
+    // Все 4 типа боксов: точка строго внутри раздутого локального бокса у максимальной вершины сегмента по X,
+    // её мировой сдвиг по X превосходит старый ошибочный радиус hypot(hw, hh) + pad — старый broadphase отсекал такой отрезок.
+    const dims: Array<[string, number, number]> = [
+        ['box', BOX_SIZE / 2, BOX_SIZE / 2],
+        ['bunker', BUNKER_SIZE / 2, BUNKER_SIZE / 2],
+        ['thinWall', THIN_WALL_SEGMENT_SIZE / 2, THIN_WALL_SEGMENT_SIZE / 2],
+        ['weaponBench', WEAPON_BENCH_WIDTH / 2, WEAPON_BENCH_HEIGHT / 2]
+    ];
+    for (const [type, hw, hh] of dims) {
+        const w = new World({ seed: 11, mapSeed: 42, bossCount: 0, zombieCount: 0 });
+        const target = [...w.worldObjects.values()].find((o) => o.type === type);
+        assert.ok(target !== undefined, `на карте есть объект типа ${type}`);
+        for (const id of w.worldObjects.keys()) {
+            if (id !== target.id) w.removeWorldObjectNow(id);
+        }
+        w.respawning.clear();
+        const pad = BULLET_RADIUS;
+        const angleOpt = Math.atan2(hh + pad, hw + pad);
+        Matter.Body.setPosition(target.body, { x: 3000, y: 3000 });
+        Matter.Body.setAngle(target.body, angleOpt);
+        runTicks(w, 2, 0);
+
+        const lx = hw + pad - 0.05;
+        const ly = -(hh + pad - 0.05);
+        const c = Math.cos(angleOpt);
+        const s = Math.sin(angleOpt);
+        const dxOff = lx * c - ly * s;
+        const dyOff = lx * s + ly * c;
+        assert.ok(
+            dxOff > Math.hypot(hw, hh) + pad + 0.1,
+            `${type}: контроль — точка лежит в полосе старого слепого пятна (${dxOff.toFixed(2)} > ${(Math.hypot(hw, hh) + pad).toFixed(2)})`
+        );
+        const sx = 3000 + dxOff;
+        const y1 = 3000 + dyOff - 0.01;
+        const y2 = 3000 + dyOff + 0.01;
+        const refT = refObjectT(sx - 3000, y1 - 3000, sx - 3000, y2 - 3000, type, angleOpt);
+        assert.ok(refT !== null, `${type}: эталон narrowphase видит попадание сегмента в угол`);
+        const hits = (w as unknown as BulletHitsProbe).collectBulletHits(
+            mkBullet(sx, y1, `corner-${type}`),
+            sx,
+            y2,
+            0,
+            10,
+            new Map()
+        );
+        assert.ok(
+            hits.some((h) => h.targetId === target.id),
+            `${type}: collectBulletHits не пропускает попадание у вершины (${dxOff.toFixed(2)} px)`
+        );
+    }
 });
 
 test('collectBulletHits broadphase ≡ эталон без broadphase на случайных swept-отрезках, движении и tStartFrac', () => {
