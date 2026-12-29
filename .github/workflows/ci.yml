@@ -77,10 +77,57 @@ jobs:
                   nix eval --raw .#packages.aarch64-linux.gungame-server.drvPath
                   nix eval --raw .#packages.aarch64-linux.gungame-frontend.drvPath
 
+    e2e-gate:
+        name: E2E skip gate
+        runs-on: ubuntu-latest
+        timeout-minutes: 2
+        if: ${{ github.event_name == 'pull_request' }}
+        outputs:
+            skip: ${{ steps.check.outputs.skip }}
+        steps:
+            # Не checkout, а один REST-запрос встроенным fetch системного node образа (~1 с раннера): сообщение ПОСЛЕДНЕГО коммита PR
+            # (в payload pull_request поля head_commit нет, поэтому contains(head_commit.message) на PR не работает).
+            # Fail-open: при ошибке API/сети пишем skip=false и exit 0, чтобы E2E побежал, а не падал весь CI.
+            - name: Check [skip e2e] marker in last PR commit
+              id: check
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+                  REPO: ${{ github.repository }}
+              run: |
+                  node --input-type=module -e '
+                      import { appendFileSync } from "node:fs";
+                      const url = `https://api.github.com/repos/${process.env.REPO}/commits/${process.env.HEAD_SHA}`;
+                      const writeSkip = (skip) => appendFileSync(process.env.GITHUB_OUTPUT, `skip=${skip}\n`);
+                      try {
+                          const res = await fetch(url, {
+                              headers: {
+                                  Authorization: `Bearer ${process.env.GH_TOKEN}`,
+                                  Accept: "application/vnd.github+json",
+                                  "User-Agent": "gungame-ci-e2e-gate"
+                              }
+                          });
+                          if (!res.ok) throw new Error(`GitHub API HTTP ${res.status}`);
+                          const body = await res.json();
+                          const msg = typeof body?.commit?.message === "string" ? body.commit.message : "";
+                          const skip = msg.includes("[skip e2e]");
+                          writeSkip(skip);
+                          console.log(skip ? "Marker [skip e2e] found in last PR commit: E2E skipped on this PR." : "No [skip e2e] marker: E2E will run.");
+                      } catch (err) {
+                          writeSkip(false);
+                          console.log(`::warning::[skip e2e] check failed (${err instanceof Error ? err.message : String(err)}); running E2E.`);
+                      }
+                  '
+
     e2e:
         name: E2E
         runs-on: ubuntu-latest
         timeout-minutes: 30
+        needs: [e2e-gate]
+        # !cancelled() — функция статуса, поэтому неявный success() не добавляется: на push/workflow_dispatch
+        # (где e2e-gate skipped) джоба e2e запускается, но при отмене workflow (concurrency) останавливается.
+        # Пропускается только на pull_request при явном маркере [skip e2e] в последнем коммите PR.
+        if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.e2e-gate.outputs.skip != 'true') }}
         steps:
             - name: Checkout
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
