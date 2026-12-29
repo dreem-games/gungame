@@ -1950,12 +1950,12 @@ export class World {
             let vx = obj.body.velocity.x;
             let vy = obj.body.velocity.y;
             if (obj.type === 'box') {
+                const boxShape = makeBoxShape(obj.id, px, py, BOX_SIZE / 2, BOX_SIZE / 2, obj.body.angle);
                 for (let pass = 0; pass < 4; pass++) {
                     for (const wall of this.staticBorderShapes) {
-                        const push = pushBoxOutOfWall(
-                            makeBoxShape(obj.id, px, py, BOX_SIZE / 2, BOX_SIZE / 2, obj.body.angle),
-                            wall
-                        );
+                        boxShape.x = px;
+                        boxShape.y = py;
+                        const push = pushBoxOutOfWall(boxShape, wall);
                         if (!push) continue;
                         const len = Math.hypot(push.x, push.y);
                         if (len <= 0) continue;
@@ -2306,28 +2306,38 @@ export class World {
         prevPositions: Map<number, { x: number; y: number }>
     ): HitCandidate[] {
         const hits: HitCandidate[] = [];
+        const segMinX = bullet.x < nx ? bullet.x : nx;
+        const segMaxX = bullet.x > nx ? bullet.x : nx;
+        const segMinY = bullet.y < ny ? bullet.y : ny;
+        const segMaxY = bullet.y > ny ? bullet.y : ny;
 
         for (const wall of this.staticBorderShapes) {
             const t = segmentShapeT(wall, bullet.x, bullet.y, nx, ny, BULLET_RADIUS);
             if (t !== null) hits.push({ targetId: wall.id, t, kind: 'border', shape: wall });
         }
 
+        // Broadphase по консервативному мировому AABB (охватывает prev на отрезке basePrev→next и circumradius фигуры):
+        // отсекает далёкие укрытия/цели без аллокаций prev и без вызова точной геометрии пересечения.
         for (const obj of this.worldObjects.values()) {
             if (!obj.inWorld) continue;
             if (bullet.ignoreIds?.has(obj.id)) continue;
             if (bullet.piercing && obj.type === 'thinWall' && bullet.hitIds.has(obj.id)) continue;
-            const basePrev = prevPositions.get(obj.body.id) ?? obj.body.position;
             const next = obj.body.position;
-            const prev =
-                tStartFrac === 0
-                    ? basePrev
-                    : {
-                          x: basePrev.x + (next.x - basePrev.x) * tStartFrac,
-                          y: basePrev.y + (next.y - basePrev.y) * tStartFrac
-                      };
+            const basePrev = prevPositions.get(obj.body.id) ?? next;
+            const reach = OBJECT_BULLET_BROADPHASE_R[obj.type];
+            const minOX = Math.min(basePrev.x, next.x) - reach;
+            if (minOX > segMaxX) continue;
+            const maxOX = Math.max(basePrev.x, next.x) + reach;
+            if (maxOX < segMinX) continue;
+            const minOY = Math.min(basePrev.y, next.y) - reach;
+            if (minOY > segMaxY) continue;
+            const maxOY = Math.max(basePrev.y, next.y) + reach;
+            if (maxOY < segMinY) continue;
+            const prevX = tStartFrac === 0 ? basePrev.x : basePrev.x + (next.x - basePrev.x) * tStartFrac;
+            const prevY = tStartFrac === 0 ? basePrev.y : basePrev.y + (next.y - basePrev.y) * tStartFrac;
             const t = intersectLocalShape(
-                bullet.x - prev.x,
-                bullet.y - prev.y,
+                bullet.x - prevX,
+                bullet.y - prevY,
                 nx - next.x,
                 ny - next.y,
                 obj.type,
@@ -2342,6 +2352,11 @@ export class World {
                 if (!player.connected || player.isDead || !player.inWorld || player.id === bullet.ownerId) continue;
                 const basePrev = prevPositions.get(player.body.id) ?? player.body.position;
                 const next = player.body.position;
+                const pReach = PLAYER_RADIUS + BULLET_RADIUS;
+                if (Math.max(basePrev.x, next.x) + pReach < segMinX) continue;
+                if (Math.min(basePrev.x, next.x) - pReach > segMaxX) continue;
+                if (Math.max(basePrev.y, next.y) + pReach < segMinY) continue;
+                if (Math.min(basePrev.y, next.y) - pReach > segMaxY) continue;
                 const prev =
                     tStartFrac === 0
                         ? basePrev
@@ -2387,26 +2402,18 @@ export class World {
 
         // Пули игроков и босса (любой владелец не из зомби) ранят живых зомби; пули самих зомби зомби не бьют.
         if (!isZombieId(bullet.ownerId)) {
+            const zReach = ZOMBIE_RADIUS + BULLET_RADIUS;
             for (const z of this.zombies) {
                 if (!z.inWorld || z.hp <= 0 || z.id === bullet.ownerId) continue;
-                const basePrev = prevPositions.get(z.body.id) ?? z.body.position;
                 const next = z.body.position;
-                const prev =
-                    tStartFrac === 0
-                        ? basePrev
-                        : {
-                              x: basePrev.x + (next.x - basePrev.x) * tStartFrac,
-                              y: basePrev.y + (next.y - basePrev.y) * tStartFrac
-                          };
-                const t = segmentCircleT(
-                    bullet.x - prev.x,
-                    bullet.y - prev.y,
-                    nx - next.x,
-                    ny - next.y,
-                    0,
-                    0,
-                    ZOMBIE_RADIUS + BULLET_RADIUS
-                );
+                const basePrev = prevPositions.get(z.body.id) ?? next;
+                if (Math.max(basePrev.x, next.x) + zReach < segMinX) continue;
+                if (Math.min(basePrev.x, next.x) - zReach > segMaxX) continue;
+                if (Math.max(basePrev.y, next.y) + zReach < segMinY) continue;
+                if (Math.min(basePrev.y, next.y) - zReach > segMaxY) continue;
+                const prevX = tStartFrac === 0 ? basePrev.x : basePrev.x + (next.x - basePrev.x) * tStartFrac;
+                const prevY = tStartFrac === 0 ? basePrev.y : basePrev.y + (next.y - basePrev.y) * tStartFrac;
+                const t = segmentCircleT(bullet.x - prevX, bullet.y - prevY, nx - next.x, ny - next.y, 0, 0, zReach);
                 if (t !== null) hits.push({ targetId: z.id, t, kind: 'zombie', zombie: z });
             }
         }
@@ -2826,22 +2833,36 @@ export class World {
 
 function pushBoxOutOfWall(box: ColliderShape, wall: ColliderShape): { x: number; y: number } | null {
     if (wall.kind !== 'box') return null;
+    const dx = box.x - wall.x;
+    const dy = box.y - wall.y;
+    // Консервативный AABB без тригонометрии (halfW+halfH ≥ любой проекции повёрнутого бокса): отсекает стены далеко от ящика.
+    const reach = box.halfW + box.halfH + wall.halfW + wall.halfH;
+    if (Math.abs(dx) > reach || Math.abs(dy) > reach) return null;
+
     const bc = Math.cos(box.angle);
     const bs = Math.sin(box.angle);
     const wc = Math.cos(wall.angle);
     const ws = Math.sin(wall.angle);
-    const dx = box.x - wall.x;
-    const dy = box.y - wall.y;
-    const axes: ReadonlyArray<readonly [number, number]> = [
-        [bc, bs],
-        [-bs, bc],
-        [wc, ws],
-        [-ws, wc]
-    ];
     let minOverlap = Infinity;
     let nx = 0;
     let ny = 0;
-    for (const [ux, uy] of axes) {
+    // 4 оси SAT без массивов-кортежей на каждую проверку (те же значения ux/uy и та же формула overlap).
+    for (let axis = 0; axis < 4; axis++) {
+        let ux: number;
+        let uy: number;
+        if (axis === 0) {
+            ux = bc;
+            uy = bs;
+        } else if (axis === 1) {
+            ux = -bs;
+            uy = bc;
+        } else if (axis === 2) {
+            ux = wc;
+            uy = ws;
+        } else {
+            ux = -ws;
+            uy = wc;
+        }
         const rb = box.halfW * Math.abs(bc * ux + bs * uy) + box.halfH * Math.abs(-bs * ux + bc * uy);
         const rw = wall.halfW * Math.abs(wc * ux + ws * uy) + wall.halfH * Math.abs(-ws * ux + wc * uy);
         const dist = dx * ux + dy * uy;
@@ -2857,6 +2878,15 @@ function pushBoxOutOfWall(box: ColliderShape, wall: ColliderShape): { x: number;
     const len = minOverlap + 0.05;
     return { x: nx * len, y: ny * len };
 }
+
+const OBJECT_BULLET_BROADPHASE_R: Record<PhysicalObjectType, number> = {
+    box: Math.hypot(BOX_SIZE / 2, BOX_SIZE / 2) + BULLET_RADIUS,
+    bunker: Math.hypot(BUNKER_SIZE / 2, BUNKER_SIZE / 2) + BULLET_RADIUS,
+    weaponBench: Math.hypot(WEAPON_BENCH_WIDTH / 2, WEAPON_BENCH_HEIGHT / 2) + BULLET_RADIUS,
+    thinWall: Math.hypot(THIN_WALL_SEGMENT_SIZE / 2, THIN_WALL_SEGMENT_SIZE / 2) + BULLET_RADIUS,
+    barrel: BARREL_RADIUS + BULLET_RADIUS,
+    oilTank: OIL_TANK_RADIUS + BULLET_RADIUS
+};
 
 function Body_setZeroVelocity(body: Matter.Body): void {
     Matter.Body.setVelocity(body, { x: 0, y: 0 });
