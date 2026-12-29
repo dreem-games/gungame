@@ -45,6 +45,7 @@ export const BLOOD_STAIN_RING_SIZE = 256;
 const BLOOD_DRIP_POOL_SIZE = 96;
 const BLOOD_PIERCE_POOL_SIZE = 32;
 const MAX_PIERCE_SPAWNS_PER_CALL = 8;
+const MAX_STAIN_EVENTS_PER_CALL = 12;
 const MAX_POOL_GROW = 0.12;
 const BLOOD_STAIN_FADE_IN_MS = 90;
 const BLOOD_GROUND_START_PX = 32;
@@ -147,7 +148,8 @@ function rayBoxEnterT(px: number, py: number, dx: number, dy: number, hw: number
  * Раскладка стойкого следа от пробития на вылете (чистая функция без Phaser):
  * 1) на земле вдоль траектории пули — веер брызг, лужа и конус капель; при укрытии впереди след обрезается перед ним
  *    и у подножия ящика остаётся лужа;
- * 2) на корпусе укрытия (не периметра) в пределах дальности разлёта — веер вдоль хода пули внутри OBB и капли
+ * 2) на корпусе прочного укрытия kind === 'box' (ящик/бункер/станок, не периметр; в планировщик передаются уже без thinWall,
+ *    а бочки/танки взрываются от пули винтовки+) в пределах дальности разлёта — веер вдоль хода пули внутри OBB и капли
  *    в локальных координатах корпуса, чтобы пятна ехали и исчезали вместе с ящиком и не висели в воздухе.
  */
 export function planPierceBloodStains(
@@ -163,7 +165,8 @@ export function planPierceBloodStains(
     const uy = Math.sin(angle);
     const ray = castRay(x, y, ux, uy, BLOOD_PIERCE_REACH_PX, colliders);
     const obstacle = ray.hit;
-    const attachId = obstacle !== null && !obstacle.id.startsWith('border-') ? obstacle.id : null;
+    const attachId =
+        obstacle !== null && obstacle.kind === 'box' && !obstacle.id.startsWith('border-') ? obstacle.id : null;
     const clearDist = obstacle ? ray.dist : BLOOD_PIERCE_REACH_PX;
     const groundLimit = Math.max(0, clearDist - (obstacle ? 10 : 0));
     const pierceFrame = bloodPierceFrameForTarget(targetId);
@@ -194,13 +197,10 @@ export function planPierceBloodStains(
         });
     };
 
-    // Веер: originX = 0.08 у узкого кончика, поэтому центр картинки сдвинут на 0.08*width от начала веера;
-    // дальний край веера (0.92*width от центра) гарантированно не дальше groundLimit.
+    // Ширина спрайта = fanW; при originX = 0.08 позиция сдвинута на 0.08*fanW от узкого кончика,
+    // поэтому веер ложится ровно на [GROUND_START, GROUND_START + fanW] и не выходит за groundLimit.
     if (groundLimit - BLOOD_GROUND_START_PX >= 80) {
-        const fanW = Math.min(
-            BLOOD_GROUND_FAN_WIDTH,
-            (groundLimit - BLOOD_GROUND_START_PX) / (1 - BLOOD_PIERCE_ORIGIN_X)
-        );
+        const fanW = Math.min(BLOOD_GROUND_FAN_WIDTH, groundLimit - BLOOD_GROUND_START_PX);
         const dFan = BLOOD_GROUND_START_PX + BLOOD_PIERCE_ORIGIN_X * fanW;
         pushGround(pierceFrame, x + ux * dFan, y + uy * dFan, angle, fanW, BLOOD_PIERCE_ORIGIN_X, 0.88);
     }
@@ -309,7 +309,7 @@ export function planPierceBloodStains(
                     });
                 };
                 if (len >= 28) {
-                    const w = len / (1 - BLOOD_PIERCE_ORIGIN_X);
+                    const w = len;
                     pushOnCrate(
                         pierceFrame,
                         tipX + dxL * BLOOD_PIERCE_ORIGIN_X * w,
@@ -392,10 +392,20 @@ export class BloodFxManager {
     handleEvents(events: readonly GameEvent[], nowMs: number, colliders: readonly ColliderShape[] = []): void {
         if (this.destroyed) return;
         let spawned = 0;
+        let stainsSpawned = 0;
+        let stainColliders: ColliderShape[] | null = null;
         for (const e of events) {
-            if (spawned >= MAX_PIERCE_SPAWNS_PER_CALL) break;
+            if (spawned >= MAX_PIERCE_SPAWNS_PER_CALL && stainsSpawned >= MAX_STAIN_EVENTS_PER_CALL) break;
             if (e.type !== 'impact' || e.surface !== 'flesh' || e.pierce !== true) continue;
             if (typeof e.angle !== 'number' || !Number.isFinite(e.angle)) continue;
+
+            if (stainsSpawned < MAX_STAIN_EVENTS_PER_CALL) {
+                // Сегменты thinWall винтовка+ пробивает и разрушает — луч крови идёт сквозь них, пятен на них нет.
+                stainColliders ??= colliders.filter((c) => !c.id.startsWith('thinWall-'));
+                this.spawnStains(e.x, e.y, e.angle, e.id, nowMs, stainColliders);
+                stainsSpawned += 1;
+            }
+            if (spawned >= MAX_PIERCE_SPAWNS_PER_CALL) continue;
 
             const index = this.burstCursor;
             this.burstCursor = (this.burstCursor + 1) % BLOOD_PIERCE_POOL_SIZE;
@@ -416,7 +426,6 @@ export class BloodFxManager {
                 .setAlpha(BLOOD_PIERCE_ALPHA)
                 .setVisible(true)
                 .setActive(true);
-            this.spawnStains(e.x, e.y, e.angle, e.id, nowMs, colliders);
             spawned += 1;
         }
     }

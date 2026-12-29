@@ -4,7 +4,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { BOSS_ID, WALL_THICKNESS } from '../../../shared/constants.ts';
-import { makeBoxShape } from '../../../shared/geometry.ts';
+import { makeBoxShape, makeCircleShape } from '../../../shared/geometry.ts';
 import type { GameEvent } from '../../../shared/protocol.ts';
 
 import { loadSrcModule } from './srcModuleLoader.ts';
@@ -486,9 +486,14 @@ test('пятна на ящике: внутри габаритов ящика п�
         assert.ok(img.depth < DEPTHS.worldObject, 'земляное пятно строго ниже спрайта ящика');
         assert.ok(img.x < 3136, `земляное пятно не заползает под ящик (x=${img.x.toFixed(1)} < 3136)`);
         if (img.originX < 0.5) {
-            // Веер с узким кончиком: его дальний правый край тоже не должен перелезать за грань ящика.
+            // Веер с узким кончиком: его дальний правый край не заходит дальше groundLimit (clearDist - 10).
+            const clearDist = 3136 - 3000;
+            const fanLimit = 3000 + clearDist - 10;
             const farEdge = img.x + (1 - img.originX) * img.displayWidth;
-            assert.ok(farEdge <= 3136 + 1, `веер на земле обрезан перед ящиком (край ${farEdge.toFixed(1)})`);
+            assert.ok(
+                farEdge <= fanLimit + 1e-6,
+                `веер на земле обрезан до groundLimit (край ${farEdge.toFixed(2)} ≤ ${fanLimit})`
+            );
         }
     }
 
@@ -534,21 +539,40 @@ test('периметр, кольцо ограниченного размера, 
         assert.ok(spec.x >= WALL_THICKNESS - 1e-6, `пятно не за стеной периметра (x=${spec.x})`);
     }
 
-    // Узкое укрытие вплотную к жертве: пятна не пролезают сквозь него, кровь садится на укрытие.
-    const wall = makeBoxShape('thinWall-9', 3090, 3000, 16, 16, 0);
-    const closeSpecs = mod.planPierceBloodStains(3000, 3000, 0, 'zombie-2', [wall], 'close');
-    assert.ok(
-        closeSpecs.some((s) => s.objectId === 'thinWall-9'),
-        'при укрытии вплотную кровь есть на укрытии'
-    );
-    for (const s of closeSpecs.filter((sp) => sp.objectId === null)) {
-        assert.ok(s.x < 3074, `пятно на земле не пересекает тонкую стенку (x=${s.x})`);
-    }
-
     const { scene, images } = makeMockScene();
     const fx = new mod.BloodFxManager(scene);
-    // Фильтр событий: только pierce:true + surface flesh + конечный angle.
+
+    // Винтовка+ пробивает и уничтожает деревянный сегмент thinWall: след на земле идёт сквозь него, пятен на нём нет.
+    const wall = makeBoxShape('thinWall-9', 3090, 3000, 16, 16, 0);
     fx.handleEvents(
+        [{ type: 'impact', id: 'zombie-2', x: 3000, y: 3000, surface: 'flesh', pierce: true, angle: 0 }],
+        500_000,
+        [wall]
+    );
+    const throughWallGround = images.filter((i) => i.name === 'bloodStain' && i.depth !== DEPTHS.bloodObject);
+    assert.ok(
+        throughWallGround.some((s) => s.x > 3106),
+        'след на земле проходит сквозь пробитый сегмент thinWall'
+    );
+    assert.equal(
+        images.filter((i) => i.name === 'bloodStain' && i.depth === DEPTHS.bloodObject).length,
+        0,
+        'на разрушаемом сегменте thinWall пятен на корпусе не ставится'
+    );
+
+    // Круглые бочка/танк взрываются от пули винтовки+: они тормозят наземный луч, но пятен на корпусе не несут.
+    const barrel = makeCircleShape('barrel-1', 3150, 3000, 64);
+    const barrelSpecs = mod.planPierceBloodStains(3000, 3000, 0, 'p1', [barrel], 'b1');
+    assert.ok(barrelSpecs.length > 0 && barrelSpecs.every((s) => s.objectId === null));
+    assert.ok(
+        barrelSpecs.every((s) => s.x < 3086),
+        'земля обрезана перед ближней гранью бочки (x = 3086)'
+    );
+
+    // Фильтр событий: только pierce:true + surface flesh + конечный angle (на отдельном чистом менеджере).
+    const { scene: sceneFilter, images: imagesFilter } = makeMockScene();
+    const fxFilter = new mod.BloodFxManager(sceneFilter);
+    fxFilter.handleEvents(
         [
             { type: 'impact', id: 'p1', x: 3000, y: 3000, surface: 'flesh' },
             { type: 'impact', id: 'p2', x: 3000, y: 3000, surface: 'metal', pierce: true, angle: 0 },
@@ -559,10 +583,11 @@ test('периметр, кольцо ограниченного размера, 
         []
     );
     assert.equal(
-        images.filter((i) => i.name === 'bloodStain').length,
+        imagesFilter.filter((i) => i.name === 'bloodStain').length,
         0,
         'обычные попадания не создают стойкий след пробития'
     );
+    fxFilter.destroy();
 
     // Кольцо ограничено BLOOD_STAIN_RING_SIZE Image при сотнях пробитий подряд, слоты переиспользуются.
     for (let batch = 0; batch < 40; batch++) {
@@ -590,4 +615,103 @@ test('периметр, кольцо ограниченного размера, 
         []
     );
     assert.equal(images.length, beforeDestroy, 'после destroy() пятна не создаются');
+});
+
+test('повёрнутый ящик и непрямой угол пули: веер и капли строго внутри OBB, отдельный лимит пятен 12/вызов и переход кольца объект→земля', () => {
+    const { scene, images } = makeMockScene();
+    const fx = new mod.BloodFxManager(scene);
+    const t0 = 700_000;
+
+    // Повёрнутый ящик 128×128, луч идёт под ненулевым углом через центр ящика.
+    const box = makeBoxShape('box-rot', 3200, 3000, 52, 52, 0.55);
+    const angle = 0.3;
+    const sx = box.x - Math.cos(angle) * 210;
+    const sy = box.y - Math.sin(angle) * 210;
+    const objectViews = new Map([['box-rot', { x: box.x, y: box.y, rotation: box.angle }]]);
+    fx.handleEvents([{ type: 'impact', id: 'p-rot', x: sx, y: sy, surface: 'flesh', pierce: true, angle }], t0, [box]);
+    fx.update(t0 + 150, [], objectViews);
+
+    const onCrate = images.filter((i) => i.name === 'bloodStain' && i.depth === DEPTHS.bloodObject && i.visible);
+    assert.ok(onCrate.length >= 3, 'на повёрнутом ящике есть пятна');
+    const toLocal = (wx: number, wy: number) => {
+        const dx = wx - box.x;
+        const dy = wy - box.y;
+        const c = Math.cos(box.angle);
+        const s = Math.sin(box.angle);
+        return { lx: dx * c + dy * s, ly: -dx * s + dy * c };
+    };
+    for (const img of onCrate) {
+        const { lx, ly } = toLocal(img.x, img.y);
+        assert.ok(Math.abs(lx) < 51.5 && Math.abs(ly) < 51.5, `центр пятна внутри повёрнутого OBB (${lx}, ${ly})`);
+        if (img.originX < 0.5) {
+            const farX = img.x + Math.cos(img.rotation) * (1 - img.originX) * img.displayWidth;
+            const farY = img.y + Math.sin(img.rotation) * (1 - img.originX) * img.displayWidth;
+            const farL = toLocal(farX, farY);
+            assert.ok(
+                Math.abs(farL.lx) < 51.5 && Math.abs(farL.ly) < 51.5,
+                `дальний кончик веера не свисает за дальнюю грань повёрнутого ящика (${farL.lx.toFixed(2)}, ${farL.ly.toFixed(2)})`
+            );
+        }
+    }
+
+    // В одном снимке 12 пробитий: струй по-прежнему ≤ 8, но следы на земле получают все 12 (свой потолок ≥ 12).
+    const { scene: scene2, images: images2 } = makeMockScene();
+    const fx12 = new mod.BloodFxManager(scene2);
+    const many: GameEvent[] = Array.from({ length: 12 }, (_, i) => ({
+        type: 'impact',
+        id: `zombie-row-${i}`,
+        x: 2000,
+        y: 800 + i * 360,
+        surface: 'flesh',
+        pierce: true,
+        angle: 0
+    }));
+    fx12.handleEvents(many, t0, []);
+    fx12.update(t0 + 50, [], new Map());
+    assert.equal(
+        images2.filter((i) => i.name === 'bloodPierce' && i.visible).length,
+        8,
+        'коротких струй по-прежнему не больше 8 за вызов'
+    );
+    for (let i = 0; i < 12; i++) {
+        const rowY = 800 + i * 360;
+        const rowStains = images2.filter(
+            (s) => s.name === 'bloodStain' && s.visible && Math.abs(s.y - rowY) < 90 && s.x > 2000
+        );
+        assert.ok(rowStains.length > 0, `пробитие #${i + 1} тоже оставило след на земле (не отрезано лимитом струй)`);
+    }
+
+    // Переиспользование слотов кольца от пятна на ящике к пятну на земле: objectId сбрасывается, пятна не ездят за старым ящиком.
+    const ringProbe = images.filter((i) => i.name === 'bloodStain' && i.depth === DEPTHS.bloodObject);
+    assert.ok(ringProbe.length > 0);
+    for (let k = 0; k < 40; k++) {
+        fx.handleEvents(
+            Array.from({ length: 8 }, (_, j) => ({
+                type: 'impact',
+                id: `z-${k}-${j}`,
+                x: 4000 + j * 20,
+                y: 4200 + k * 10,
+                surface: 'flesh' as const,
+                pierce: true as const,
+                angle: 0.5
+            })),
+            t0 + 500 + k * 40,
+            []
+        );
+    }
+    fx.update(t0 + 3000, [], objectViews);
+    objectViews.set('box-rot', { x: 5500, y: 1000, rotation: 1.3 });
+    fx.update(t0 + 3050, [], objectViews);
+    const visibleStains = images.filter((i) => i.name === 'bloodStain' && i.visible);
+    assert.ok(visibleStains.length > 20, 'после перезаписи кольца живые пятна остались');
+    const posBefore = visibleStains.map((s) => ({ s, x: s.x, y: s.y }));
+    objectViews.set('box-rot', { x: 1000, y: 5500, rotation: -0.7 });
+    fx.update(t0 + 3100, [], objectViews);
+    for (const p of posBefore) {
+        assert.equal(p.s.x, p.x, 'переиспользованное пятно больше не привязано к старому objectId');
+        assert.equal(p.s.y, p.y);
+    }
+
+    fx.destroy();
+    fx12.destroy();
 });

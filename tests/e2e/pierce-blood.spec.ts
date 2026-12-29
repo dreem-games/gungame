@@ -205,9 +205,10 @@ test('Кровь на вылете винтовки+: стойкий след н
     await waitBrowserMs(page, 600);
     const stillThere = await readStains();
     expect(stillThere.burstsVisible).toBe(0);
-    expect(stillThere.ground.filter((s) => s.visible).length, 'след на земле не исчезает со временем (TTL 30 с)').toBe(
-        visibleGround.length
-    );
+    expect(
+        stillThere.ground.filter((s) => s.visible).length,
+        'след на земле остаётся лежать после струи и между кадрами (TTL 30 с, без перезаписи кольца)'
+    ).toBe(visibleGround.length);
     expect(stillThere.onCrate.filter((s) => s.visible).length).toBe(afterJet.onCrate.filter((s) => s.visible).length);
 
     // Центры пятен на корпусе ящика лежат внутри живого view ящика.
