@@ -10,7 +10,6 @@ import {
     GRENADE_BLAST_RADIUS,
     GRENADE_CHARGE_FULL_MS,
     HORDE_AUDIO_RETRY_MS,
-    HORDE_MUSIC_VOLUME,
     HORDE_ROAR_VOLUME,
     OIL_SLOW_MULTIPLIER,
     RUN_SPEED,
@@ -50,6 +49,16 @@ import { NetworkManager, type RemotePlayerViewState } from '../core/NetworkManag
 import { computeOverlayState } from '../core/overlay.ts';
 import { computePauseMenuView, initialPauseMenuState, stepPauseMenu, type PauseMenuState } from '../core/pauseMenu.ts';
 import { computeGameCameraZoom, getBrowserDevicePixelRatio } from '../core/renderResolution.ts';
+import {
+    DEFAULT_VOLUME_PERCENT,
+    adjustVolumePercent,
+    computeHordeMusicVolume,
+    defaultVolumeSettings,
+    loadVolumeSettings,
+    saveVolumeSettings,
+    volumeScale,
+    type VolumeSettings
+} from '../core/volumeSettings.ts';
 import { pickDeadVariant, pickSkinVariant } from '../player/heroFrame.ts';
 import { createHeroLegSprites } from '../player/heroLegs.ts';
 import { LocalHeroController } from '../player/LocalHeroController.ts';
@@ -84,6 +93,15 @@ import { drawArenaBackdrop, ObjectViewSync, type ObjectViewObject } from '../vie
 import { ZombieView } from '../view/zombieView.ts';
 
 const MAX_VFX_SPEED = DASH_SPEED + BLAST_KNOCKBACK_SPEED;
+
+type AdjustableSound = { volume: number; setVolume(value: number): unknown };
+
+function adjustableSound(sound: Phaser.Sound.BaseSound): AdjustableSound | null {
+    const candidate = sound as Partial<AdjustableSound>;
+    return typeof candidate.setVolume === 'function' && typeof candidate.volume === 'number'
+        ? (candidate as AdjustableSound)
+        : null;
+}
 
 export class GameScene extends Phaser.Scene {
     network!: NetworkManager;
@@ -129,6 +147,8 @@ export class GameScene extends Phaser.Scene {
     private bloodFx: BloodFxManager | null = null;
     private lastActionKey = '';
     private pauseMenu: PauseMenuState = initialPauseMenuState();
+    private volumes: VolumeSettings = defaultVolumeSettings();
+    private readonly sfxBaseVolumes = new WeakMap<Phaser.Sound.BaseSound, number>();
     private lastMenuKey = '';
     private readonly onScaleResizeDpr = (): void => {
         const cam = this.cameras?.main;
@@ -163,6 +183,7 @@ export class GameScene extends Phaser.Scene {
         this.bloodFx = null;
         this.lastActionKey = '';
         this.pauseMenu = initialPauseMenuState();
+        this.volumes = loadVolumeSettings();
         this.lastMenuKey = '';
         this.zombieViews.clear();
         this.lastOverlay = { text: '', visible: false };
@@ -249,6 +270,8 @@ export class GameScene extends Phaser.Scene {
         const menuToggle = this.inputManager.consumeMenuToggle?.() ?? false;
         const menuUp = this.inputManager.consumeMenuUp?.() ?? false;
         const menuDown = this.inputManager.consumeMenuDown?.() ?? false;
+        const menuLeft = this.inputManager.consumeMenuLeft?.() ?? false;
+        const menuRight = this.inputManager.consumeMenuRight?.() ?? false;
         const menuBack = this.inputManager.consumeMenuBack?.() ?? false;
         const confirmEdge = this.inputManager.consumeConfirm();
         const menuWasOpen = this.pauseMenu.open;
@@ -256,9 +279,23 @@ export class GameScene extends Phaser.Scene {
             toggle: menuToggle,
             up: menuUp,
             down: menuDown,
+            left: menuLeft,
+            right: menuRight,
             back: menuBack,
             confirm: menuWasOpen ? confirmEdge : false
         });
+        if (step.volumeStep) {
+            const target = step.volumeStep.target;
+            const next = adjustVolumePercent(this.volumes[target], step.volumeStep.deltaPercent);
+            if (next !== this.volumes[target]) {
+                const prevSfxScale = this.sfxVolumeScale();
+                const prevMusicScale = this.musicVolumeScale();
+                this.volumes = { ...this.volumes, [target]: next };
+                saveVolumeSettings(this.volumes);
+                this.applyVolumesToPlaying(prevSfxScale, prevMusicScale);
+                this.pushMenu();
+            }
+        }
         if (step.state !== this.pauseMenu || step.action !== 'none') {
             this.pauseMenu = step.state;
             if (step.action === 'opened') {
@@ -334,7 +371,7 @@ export class GameScene extends Phaser.Scene {
             inputEnabled && dashEdge,
             slowed ? OIL_SLOW_MULTIPLIER : 1
         );
-        if (dashStarted) this.sound.play(Math.random() < 0.5 ? 'dash_1' : 'dash_2');
+        if (dashStarted) this.playSfx(Math.random() < 0.5 ? 'dash_1' : 'dash_2');
         this.updateGrenadeIndicator(
             inputEnabled && Boolean(self && self.grenadeAmmo > 0 && this.inputManager.grenadeHeld)
         );
@@ -491,14 +528,17 @@ export class GameScene extends Phaser.Scene {
             {
                 startMusic: () => {
                     this.sound.removeByKey(HORDE_MUSIC_AUDIO_KEY);
-                    this.sound.play(HORDE_MUSIC_AUDIO_KEY, { volume: HORDE_MUSIC_VOLUME, loop: false });
+                    this.sound.play(HORDE_MUSIC_AUDIO_KEY, {
+                        volume: computeHordeMusicVolume(this.volumes.music),
+                        loop: false
+                    });
                 },
                 stopMusic: () => {
                     this.sound.removeByKey(HORDE_MUSIC_AUDIO_KEY);
                 },
                 playRoar: () => {
                     this.sound.removeByKey(HORDE_ROAR_AUDIO_KEY);
-                    this.sound.play(HORDE_ROAR_AUDIO_KEY, { volume: HORDE_ROAR_VOLUME });
+                    this.playSfx(HORDE_ROAR_AUDIO_KEY, { volume: HORDE_ROAR_VOLUME });
                 }
             }
         );
@@ -512,7 +552,8 @@ export class GameScene extends Phaser.Scene {
             dashStarted,
             remotes,
             heroPos: { x: sp.x, y: sp.y },
-            suppressed: this.hordeMusicState.active
+            suppressed: this.hordeMusicState.active,
+            volumeScale: this.musicVolumeScale()
         });
         this.pushOverlay();
     }
@@ -551,7 +592,7 @@ export class GameScene extends Phaser.Scene {
         const reloadSound = stepReloadSound(this.reloadSoundState, self, this.network.isReady(), msg.baseline);
         this.reloadSoundState = reloadSound.state;
         if (reloadSound.stop || reloadSound.play) this.sound.removeByKey('reload');
-        if (reloadSound.play) this.sound.play('reload');
+        if (reloadSound.play) this.playSfx('reload');
 
         const heroPos = this.localHero.predictor.visual();
         this.music?.handleSnapshot(msg, heroPos, this.network.isReady());
@@ -565,7 +606,7 @@ export class GameScene extends Phaser.Scene {
             heroPos
         );
         this.deathSoundState = deathSound.state;
-        if (deathSound.volume > 0) this.sound.play('death', { volume: deathSound.volume });
+        if (deathSound.volume > 0) this.playSfx('death', { volume: deathSound.volume });
         const damageSound = stepDamageSound(
             this.lastDamageSoundAtMs,
             this.time.now,
@@ -576,7 +617,7 @@ export class GameScene extends Phaser.Scene {
         );
         this.lastDamageSoundAtMs = damageSound.lastPlayedAtMs;
         if (damageSound.play) {
-            this.sound.play(Math.random() < 0.5 ? 'damage_1' : 'damage_2', { volume: damageSound.volume });
+            this.playSfx(Math.random() < 0.5 ? 'damage_1' : 'damage_2', { volume: damageSound.volume });
         }
         const soundNowMs = this.time.now;
         this.impactSoundState ??= initialImpactSoundState();
@@ -589,7 +630,7 @@ export class GameScene extends Phaser.Scene {
             soundNowMs,
             this.impactSoundState,
             (key, volume, rate) => {
-                this.sound.play(key, { volume, rate });
+                this.playSfx(key, { volume, rate });
             }
         );
         stepZombieAggroSounds(
@@ -599,7 +640,7 @@ export class GameScene extends Phaser.Scene {
             soundNowMs,
             this.zombieAggroSoundState,
             (key, volume, rate) => {
-                this.sound.play(key, { volume, rate });
+                this.playSfx(key, { volume, rate });
             }
         );
 
@@ -632,7 +673,8 @@ export class GameScene extends Phaser.Scene {
             this.network.playerId,
             this.flashManager,
             () => this.localHero.flashDamage(),
-            this.effects
+            this.effects,
+            this.sfxVolumeScale()
         );
         if (bossShots.length > 0) {
             // performance.now() идёт и при остановленном RAF в фоновой вкладке — часы очереди не замирают.
@@ -645,7 +687,8 @@ export class GameScene extends Phaser.Scene {
                     this.network.playerId,
                     this.flashManager,
                     () => this.localHero.flashDamage(),
-                    this.effects
+                    this.effects,
+                    this.sfxVolumeScale()
                 );
             }
         }
@@ -673,7 +716,8 @@ export class GameScene extends Phaser.Scene {
                     flashManager: this.flashManager,
                     effects: this.effects,
                     getHeroPos: () => this.localHero.predictor.visual(),
-                    getSelfId: () => this.network.playerId
+                    getSelfId: () => this.network.playerId,
+                    getSfxVolumeScale: () => this.sfxVolumeScale()
                 });
             }
             this.bossView.update(bossState, performance.now());
@@ -696,7 +740,7 @@ export class GameScene extends Phaser.Scene {
                     view = new ZombieView(this, r.id, {
                         effects: this.effects,
                         playSound: (key, volume, rate) => {
-                            this.sound.play(key, rate !== undefined ? { volume, rate } : { volume });
+                            this.playSfx(key, rate !== undefined ? { volume, rate } : { volume });
                         },
                         getHeroPos: () => this.localHero.predictor.visual(),
                         getSelfId: () => this.network.playerId
@@ -897,11 +941,48 @@ export class GameScene extends Phaser.Scene {
     }
 
     private pushMenu(force = false): void {
-        const view = computePauseMenuView(this.pauseMenu);
+        const view = computePauseMenuView(this.pauseMenu, this.volumes);
         const key = JSON.stringify(view);
         if (force || key !== this.lastMenuKey) {
             this.lastMenuKey = key;
             emitHudMenu(this.game, view);
+        }
+    }
+
+    private sfxVolumeScale(): number {
+        return volumeScale(this.volumes?.sfx ?? DEFAULT_VOLUME_PERCENT);
+    }
+
+    private musicVolumeScale(): number {
+        return volumeScale(this.volumes?.music ?? DEFAULT_VOLUME_PERCENT);
+    }
+
+    private playSfx(key: string, opts?: { volume?: number; rate?: number }): void {
+        const scale = this.sfxVolumeScale();
+        const baseVolume = opts?.volume ?? 1;
+        if (scale <= 0 || baseVolume <= 0) return;
+        const volume = Math.min(1, baseVolume * scale);
+        this.sound.play(key, opts?.rate !== undefined ? { volume, rate: opts.rate } : { volume });
+    }
+
+    private applyVolumesToPlaying(prevSfxScale: number, prevMusicScale: number): void {
+        const sfxScale = this.sfxVolumeScale();
+        if (sfxScale !== prevSfxScale && typeof this.sound.getAllPlaying === 'function') {
+            for (const item of this.sound.getAllPlaying()) {
+                if (item.key === HORDE_MUSIC_AUDIO_KEY) continue;
+                const sound = adjustableSound(item);
+                if (!sound) continue;
+                const base = this.sfxBaseVolumes.get(item) ?? (prevSfxScale > 0 ? sound.volume / prevSfxScale : 1);
+                this.sfxBaseVolumes.set(item, base);
+                sound.setVolume(Math.min(1, base * sfxScale));
+            }
+        }
+        const musicScale = this.musicVolumeScale();
+        if (musicScale !== prevMusicScale && typeof this.sound.getAll === 'function') {
+            const volume = computeHordeMusicVolume(this.volumes.music);
+            for (const item of this.sound.getAll(HORDE_MUSIC_AUDIO_KEY)) {
+                adjustableSound(item)?.setVolume(volume);
+            }
         }
     }
 

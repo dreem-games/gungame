@@ -34,6 +34,7 @@ export interface BossViewDeps {
     effects?: EffectsManager;
     getHeroPos: () => { x: number; y: number };
     getSelfId: () => string | null;
+    getSfxVolumeScale?: () => number;
 }
 
 export function bossDamageStage(hpPct: number): { cracks: boolean; sparks: boolean; critical: boolean } {
@@ -430,7 +431,8 @@ export class BossView {
             this.deps.getSelfId(),
             this.deps.flashManager,
             () => {},
-            this.deps.effects
+            this.deps.effects,
+            this.deps.getSfxVolumeScale?.() ?? 1
         );
     }
 

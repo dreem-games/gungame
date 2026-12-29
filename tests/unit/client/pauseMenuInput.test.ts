@@ -165,6 +165,55 @@ test('InputManager: consumeMenuUp/consumeMenuDown по UP/DOWN и D-pad 12/13, 1
     assert.equal(input.consumeMenuDown(), false);
 });
 
+test('InputManager: consumeMenuLeft/consumeMenuRight по LEFT/RIGHT и D-pad 14/15 по фронту, destroy() сбрасывает их', () => {
+    const pad = makePad();
+    const h = makeFakeScene();
+    const input = new InputManager(h.scene, () => [pad]);
+
+    input.update();
+    assert.equal(input.consumeMenuLeft(), false);
+    assert.equal(input.consumeMenuRight(), false);
+
+    h.keys.LEFT.isDown = true;
+    for (let i = 0; i < 4; i++) {
+        input.update();
+        assert.equal(input.consumeMenuLeft(), i === 0);
+        assert.equal(input.consumeMenuRight(), false);
+    }
+    h.keys.LEFT.isDown = false;
+    input.update();
+    h.keys.RIGHT.isDown = true;
+    input.update();
+    assert.equal(input.consumeMenuRight(), true);
+    assert.equal(input.consumeMenuRight(), false);
+    assert.equal(input.consumeMenuLeft(), false);
+    h.keys.RIGHT.isDown = false;
+    input.update();
+
+    pad.buttons[14] = makeButton(true, 1);
+    input.update();
+    assert.equal(input.consumeMenuLeft(), true);
+    assert.equal(input.consumeMenuRight(), false);
+    assert.equal(input.consumeMenuLeft(), false, 'D-pad 14 удержание — без повторного menuLeft');
+    pad.buttons[14] = makeButton(false, 0);
+    input.update();
+
+    pad.buttons[15] = makeButton(true, 1);
+    input.update();
+    assert.equal(input.consumeMenuRight(), true);
+    assert.equal(input.consumeMenuLeft(), false);
+    pad.buttons[15] = makeButton(false, 0);
+    input.update();
+
+    const fresh = new InputManager(makeFakeScene().scene, () => [pad]);
+    h.keys.LEFT.isDown = true;
+    pad.buttons[15] = makeButton(true, 1);
+    fresh.update();
+    fresh.destroy();
+    assert.equal(fresh.consumeMenuLeft(), false);
+    assert.equal(fresh.consumeMenuRight(), false);
+});
+
 test('InputManager: consumeMenuBack по кнопке 1 (B) по фронту, смысл consumeDash не изменён, destroy() сбрасывает menu-фронты', () => {
     const pad = makePad();
     const h = makeFakeScene();
@@ -286,6 +335,7 @@ function makeGameHarness() {
         closeSocket: 0
     };
     const sounds: string[] = [];
+    const played: Array<{ key: string; opts?: { volume?: number; rate?: number } }> = [];
     const advances: Array<{ moveX: number; moveY: number; running: boolean; enabled: boolean; dash: boolean }> = [];
 
     const network = {
@@ -374,8 +424,9 @@ function makeGameHarness() {
         computeAimTarget: () => 0,
         syncRemotePlayers: () => [],
         sound: {
-            play: (key: string) => {
+            play: (key: string, opts?: { volume?: number; rate?: number }) => {
                 sounds.push(key);
+                played.push({ key, ...(opts !== undefined ? { opts } : {}) });
             },
             removeByKey: noop
         }
@@ -394,6 +445,7 @@ function makeGameHarness() {
         overlays,
         advances,
         sounds,
+        played,
         isMenuOpen: () => (scene as unknown as { pauseMenu: { open: boolean } }).pauseMenu.open,
         setMouseDown(v: boolean) {
             mouseDown = v;
@@ -513,18 +565,26 @@ test('GameScene меню: отпускание гранаты в открыто�
     assert.equal(h.counts.grenadeEnd, 1, 'отпускание G в меню шлёт grenadeEnd на сервер');
 });
 
-test('GameScene меню: ни один шаг навигации и подтверждения в 2-пунктном меню не зовёт closeSocketForReload и не рвёт связь', () => {
+test('GameScene меню: ни один шаг навигации и подтверждения в 4-пунктном меню не зовёт closeSocketForReload и не рвёт связь', () => {
     const h = makeGameHarness();
     h.tapKey('ESC');
     assert.equal(h.isMenuOpen(), true);
-    assert.equal(h.menus.at(-1)?.body, '▸ Продолжить\n  Управление');
+    const root0 = '▸ Продолжить\n  Громкость эффектов: 100%\n  Громкость музыки: 100%\n  Управление';
+    const root3 = '  Продолжить\n  Громкость эффектов: 100%\n  Громкость музыки: 100%\n▸ Управление';
+    assert.equal(h.menus.at(-1)?.body, root0);
 
-    h.tapKey('DOWN');
-    assert.equal(h.menus.at(-1)?.body, '  Продолжить\n▸ Управление');
-    h.tapKey('DOWN');
-    assert.equal(h.menus.at(-1)?.body, '▸ Продолжить\n  Управление', 'down с индекса 1 циклически возвращает на 0');
     h.tapKey('UP');
-    assert.equal(h.menus.at(-1)?.body, '  Продолжить\n▸ Управление', 'up с индекса 0 циклически ведёт на 1');
+    assert.equal(h.menus.at(-1)?.body, root3, 'up с индекса 0 циклически ведёт на 3 («Управление»)');
+    h.tapKey('DOWN');
+    assert.equal(h.menus.at(-1)?.body, root0, 'down с индекса 3 циклически возвращает на 0');
+    h.tapKey('DOWN');
+    h.tapKey('DOWN');
+    assert.equal(
+        h.menus.at(-1)?.body,
+        '  Продолжить\n  Громкость эффектов: 100%\n▸ Громкость музыки: 100%\n  Управление'
+    );
+    h.tapKey('DOWN');
+    assert.equal(h.menus.at(-1)?.body, root3);
     assert.ok(!h.menus.some((m) => m.body.includes('Отключиться')), 'ни в одном кадре меню не было «Отключиться»');
 
     h.tapKey('ENTER');
@@ -533,9 +593,11 @@ test('GameScene меню: ни один шаг навигации и подтв�
 
     h.tapKey('ESC');
     assert.equal(h.menus.at(-1)?.page, 'menu', 'Esc из справки вернул в корень');
-    assert.equal(h.menus.at(-1)?.body, '  Продолжить\n▸ Управление');
+    assert.equal(h.menus.at(-1)?.body, root3);
     h.tapKey('UP');
-    assert.equal(h.menus.at(-1)?.body, '▸ Продолжить\n  Управление');
+    h.tapKey('UP');
+    h.tapKey('UP');
+    assert.equal(h.menus.at(-1)?.body, root0);
     h.tapKey('ENTER');
     assert.equal(h.isMenuOpen(), false, 'Enter на «Продолжить» закрыл меню');
 
@@ -550,8 +612,8 @@ test('GameScene меню: геймпад Start (9) открывает меню, 
     h.tapPadButton(9);
     assert.equal(h.isMenuOpen(), true, 'Start (кнопка 9) открыл меню');
 
-    // Выделить «Управление» (D-pad ↓ = 13) и войти через A (кнопка 0).
-    h.tapPadButton(13);
+    // Выделить «Управление» (D-pad ↑ = 12 циклически с 0 на 3) и войти через A (кнопка 0).
+    h.tapPadButton(12);
     assert.ok(h.menus.at(-1)?.body.includes('▸ Управление'));
     h.tapPadButton(0);
     assert.equal(h.menus.at(-1)?.page, 'controls', 'A на «Управление» открыл страницу справки');
@@ -668,20 +730,23 @@ test('GameScene меню + реальный NetworkManager: Продолжить
             assert.ok(!r.h.menus.at(-1)?.body.includes('Отключиться'), `${label}: в меню нет «Отключиться»`);
         };
 
-        // Клавиатура: Esc → цикл ↓/↑ между 2 пунктами → Enter в «Управление» → Esc назад → Enter на «Продолжить».
+        // Клавиатура: Esc → цикл ↓/↑ по 4 пунктам → Enter в «Управление» → Esc назад → Enter на «Продолжить».
+        const root0 = '▸ Продолжить\n  Громкость эффектов: 100%\n  Громкость музыки: 100%\n  Управление';
+        const root1 = '  Продолжить\n▸ Громкость эффектов: 100%\n  Громкость музыки: 100%\n  Управление';
+        const root3 = '  Продолжить\n  Громкость эффектов: 100%\n  Громкость музыки: 100%\n▸ Управление';
         r.h.tapKey('ESC');
         assert.equal(r.h.isMenuOpen(), true);
-        assert.equal(r.h.menus.at(-1)?.body, '▸ Продолжить\n  Управление');
+        assert.equal(r.h.menus.at(-1)?.body, root0);
         assertConnected('после Esc');
 
         r.h.tapKey('DOWN');
-        assert.equal(r.h.menus.at(-1)?.body, '  Продолжить\n▸ Управление');
+        assert.equal(r.h.menus.at(-1)?.body, root1);
         assertConnected('после первого DOWN');
-        r.h.tapKey('DOWN');
-        assert.equal(r.h.menus.at(-1)?.body, '▸ Продолжить\n  Управление');
-        assertConnected('после циклического DOWN');
         r.h.tapKey('UP');
-        assert.equal(r.h.menus.at(-1)?.body, '  Продолжить\n▸ Управление');
+        assert.equal(r.h.menus.at(-1)?.body, root0);
+        assertConnected('после возврата UP');
+        r.h.tapKey('UP');
+        assert.equal(r.h.menus.at(-1)?.body, root3);
         assertConnected('после циклического UP');
 
         r.h.tapKey('ENTER');
@@ -689,19 +754,21 @@ test('GameScene меню + реальный NetworkManager: Продолжить
         assertConnected('после Enter на «Управление»');
         r.h.tapKey('ESC');
         assert.equal(r.h.menus.at(-1)?.page, 'menu');
-        assert.equal(r.h.menus.at(-1)?.body, '  Продолжить\n▸ Управление');
+        assert.equal(r.h.menus.at(-1)?.body, root3);
         assertConnected('после Esc из справки');
 
+        r.h.tapKey('UP');
+        r.h.tapKey('UP');
         r.h.tapKey('UP');
         r.h.tapKey('ENTER');
         assert.equal(r.h.isMenuOpen(), false);
         assertConnected('после Enter на «Продолжить»');
 
-        // Геймпад: Start (9) → D-pad ↓ (13) → A (0) → B (1) → B (1) закрывает без рывка и разрыва.
+        // Геймпад: Start (9) → D-pad ↑ (12) → A (0) → B (1) → B (1) закрывает без рывка и разрыва.
         r.h.tapPadButton(9);
         assert.equal(r.h.isMenuOpen(), true);
-        r.h.tapPadButton(13);
-        assert.equal(r.h.menus.at(-1)?.body, '  Продолжить\n▸ Управление');
+        r.h.tapPadButton(12);
+        assert.equal(r.h.menus.at(-1)?.body, root3);
         r.h.tapPadButton(0);
         assert.equal(r.h.menus.at(-1)?.page, 'controls');
         assertConnected('после геймпад A на «Управление»');

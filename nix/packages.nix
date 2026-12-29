@@ -1,4 +1,4 @@
-{ pkgs }:
+{ pkgs, commitRev ? "dev" }:
 
 let
   lib = pkgs.lib;
@@ -49,6 +49,7 @@ in
     src = frontendSource;
 
     npmBuildScript = "build";
+    VITE_COMMIT_HASH = commitRev;
 
     installPhase = ''
       runHook preInstall

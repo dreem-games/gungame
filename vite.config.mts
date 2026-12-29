@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import type http from 'node:http';
 
 import { defineConfig } from 'vite';
@@ -54,6 +55,25 @@ export function gameWs(options: { allowedOrigins?: string[] } = {}): Plugin {
 
 const assetVersion = Date.now().toString(36);
 
+export function resolveCommitHash(env: NodeJS.ProcessEnv = process.env): string {
+    for (const candidate of [env.VITE_COMMIT_HASH, env.GITHUB_SHA]) {
+        if (typeof candidate === 'string' && candidate.trim().length > 0) {
+            return candidate.trim().slice(0, 7);
+        }
+    }
+    try {
+        const sha = execFileSync('git', ['rev-parse', '--short=7', 'HEAD'], {
+            encoding: 'utf8',
+            stdio: ['ignore', 'pipe', 'ignore']
+        }).trim();
+        return sha.length > 0 ? sha.slice(0, 7) : 'dev';
+    } catch {
+        return 'dev';
+    }
+}
+
+const commitHash = resolveCommitHash();
+
 export function buildVersionPlugin(): Plugin {
     const json = JSON.stringify({ build: assetVersion });
     return {
@@ -79,7 +99,8 @@ export function buildVersionPlugin(): Plugin {
 export default defineConfig({
     plugins: [gameWs(), buildVersionPlugin()],
     define: {
-        'import.meta.env.VITE_ASSET_VERSION': JSON.stringify(assetVersion)
+        'import.meta.env.VITE_ASSET_VERSION': JSON.stringify(assetVersion),
+        'import.meta.env.VITE_COMMIT_HASH': JSON.stringify(commitHash)
     },
     build: {
         chunkSizeWarningLimit: 1400,

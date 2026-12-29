@@ -15,7 +15,12 @@
         "aarch64-darwin"
       ];
       forAllPackageSystems = lib.genAttrs packageSystems;
-      packagesFor = system: import ./nix/packages.nix { pkgs = nixpkgs.legacyPackages.${system}; };
+      packagesFor =
+        system:
+        import ./nix/packages.nix {
+          pkgs = nixpkgs.legacyPackages.${system};
+          commitRev = self.shortRev or (self.dirtyShortRev or "dev");
+        };
     in
     {
       packages = forAllPackageSystems (

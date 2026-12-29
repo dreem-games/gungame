@@ -88,12 +88,16 @@ export function playServerEventsFeedback(
     selfId: string | null,
     flashManager: FlashManager,
     onSelfDamaged: () => void,
-    effects?: EffectsManager
+    effects?: EffectsManager,
+    sfxVolumeScale = 1
 ): void {
+    const soundScale = Number.isFinite(sfxVolumeScale) ? Math.max(0, Math.min(1, sfxVolumeScale)) : 1;
     for (const event of events) {
         if (event.type === 'playerShot') {
             const spec = WEAPONS[event.weaponId];
-            const volume = computeShotVolume(Math.hypot(event.x - heroPos.x, event.y - heroPos.y), DEFAULT_VIEW_RADIUS);
+            const volume =
+                computeShotVolume(Math.hypot(event.x - heroPos.x, event.y - heroPos.y), DEFAULT_VIEW_RADIUS) *
+                soundScale;
             if (volume > 0) scene.sound.play(spec.sound, { volume });
             if (isInPaddedWorldView(scene, event.x, event.y, spec.flashRadius)) {
                 flashManager.createShotFlash(event.x, event.y, event.angle, spec.flashRadius);
@@ -113,7 +117,7 @@ export function playServerEventsFeedback(
                 scene.cameras.main.worldView.contains(event.x, event.y),
                 DEFAULT_VIEW_RADIUS
             );
-            if (fb.play) scene.sound.play('barrel_explosion', { volume: fb.volume });
+            if (fb.play && soundScale > 0) scene.sound.play('barrel_explosion', { volume: fb.volume * soundScale });
             if (fb.shakeIntensity > 0) scene.cameras.main.shake(fb.shakeMs, fb.shakeIntensity);
         } else if (event.type === 'playerDamaged' && event.id === selfId) {
             onSelfDamaged();

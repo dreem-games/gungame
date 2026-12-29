@@ -18,6 +18,8 @@ const KEY_CODES = [
     'ESC',
     'UP',
     'DOWN',
+    'LEFT',
+    'RIGHT',
     'ONE',
     'TWO',
     'THREE'
@@ -53,6 +55,8 @@ export class InputManager {
         menuToggle: false,
         menuUp: false,
         menuDown: false,
+        menuLeft: false,
+        menuRight: false,
         menuBack: false
     };
     private prevGrenadeHeld = false;
@@ -106,6 +110,8 @@ export class InputManager {
             menuToggle: this.keyEdge('ESC') || edge(9),
             menuUp: this.keyEdge('UP') || edge(12),
             menuDown: this.keyEdge('DOWN') || edge(13),
+            menuLeft: this.keyEdge('LEFT') || edge(14),
+            menuRight: this.keyEdge('RIGHT') || edge(15),
             menuBack: edge(1)
         };
         this.prevGrenadeHeld = grenadeHeld;
@@ -146,6 +152,8 @@ export class InputManager {
             | 'menuToggle'
             | 'menuUp'
             | 'menuDown'
+            | 'menuLeft'
+            | 'menuRight'
             | 'menuBack'
     ): boolean => {
         const value = this.edges[kind];
@@ -161,6 +169,8 @@ export class InputManager {
     consumeMenuToggle = (): boolean => this.take('menuToggle');
     consumeMenuUp = (): boolean => this.take('menuUp');
     consumeMenuDown = (): boolean => this.take('menuDown');
+    consumeMenuLeft = (): boolean => this.take('menuLeft');
+    consumeMenuRight = (): boolean => this.take('menuRight');
     consumeMenuBack = (): boolean => this.take('menuBack');
     getSelectedSlot = (): number => this.selectedSlot;
     syncWeaponId = (id: WeaponId): void => void (this.selectedSlot = Math.max(0, WEAPON_IDS.indexOf(id)));
@@ -188,6 +198,8 @@ export class InputManager {
         this.edges.menuToggle = false;
         this.edges.menuUp = false;
         this.edges.menuDown = false;
+        this.edges.menuLeft = false;
+        this.edges.menuRight = false;
         this.edges.menuBack = false;
         this.trigger = false;
         this.grenadeHeld = false;

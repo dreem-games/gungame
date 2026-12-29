@@ -290,6 +290,7 @@ export const IMPACT_WOOD_VOLUME = 0.85;
 export const IMPACT_CONCRETE_INTERVAL_MS = 80;
 export const IMPACT_CONCRETE_VOLUME = 0.85;
 export const HORDE_MUSIC_VOLUME = 0.45;
+export const HORDE_MUSIC_VOLUME_BOOST = 1.1; // +10% к громкости трека на волне (орде) зомби
 export const HORDE_ROAR_VOLUME = 0.9;
 
 export const MAX_PAYLOAD_BYTES = 16_384;
