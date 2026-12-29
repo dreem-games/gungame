@@ -184,3 +184,107 @@ test('GameScene.computeAimTarget: аналитический угол без о�
     scene.inputManager = { rightStick: { active: true, x: 1, y: 1 } };
     assert.ok(Math.abs(compute(px, py, 0) - Math.PI / 4) < 1e-9, 'стик геймпада приоритетнее мыши');
 });
+
+test('GameScene.handleSnapshot: маршрутизирует impact/zombieAggro в звуки в обход FX-пайплайна и экрана, не ломая playerShot', async () => {
+    const mod = await loadSrcModule<typeof import('../../../src/scenes/GameScene.ts')>('src/scenes/GameScene.ts');
+    const self = selfAt(900, 900);
+    const played: Array<{ key: string; opts: { volume?: number; rate?: number } }> = [];
+    let flashes = 0;
+    let sprites = 0;
+    let fxEventTypes: string[] | null = null;
+
+    const scene = Object.create(mod.GameScene.prototype) as Record<string, unknown>;
+    Object.assign(scene, {
+        network: {
+            objects: new Map<string, ObjectState>(),
+            self,
+            playerId: 'p1',
+            connectionState: 'ready',
+            getSnapshotServerAgeMs: () => 10,
+            getSnapshotAgeMs: () => 10,
+            isReady: () => true
+        },
+        localHero: {
+            snapTo() {},
+            applyServerState() {},
+            flashDamage() {},
+            predictor: { visual: () => ({ x: 900, y: 900 }) }
+        },
+        inputManager: { syncWeaponId() {} },
+        recoilByPlayer: new Map(),
+        remoteWeaponIds: new Map(),
+        remoteWeaponUpgraded: new Map(),
+        zombieViews: new Map(),
+        game: { events: { emit() {} } },
+        cameras: { main: { shake() {}, worldView: { contains: () => false } } },
+        flashManager: {
+            createShotFlash() {
+                flashes += 1;
+            }
+        },
+        add: {
+            sprite() {
+                sprites += 1;
+            }
+        },
+        effects: {
+            handleEvents(events: readonly { type: string }[]) {
+                fxEventTypes = events.map((e) => e.type);
+            }
+        },
+        sound: {
+            play(key: string, opts: { volume?: number; rate?: number }) {
+                played.push({ key, opts });
+                return true;
+            },
+            removeByKey: () => 0
+        },
+        time: { now: 1000 },
+        lastDamageSoundAtMs: Number.NEGATIVE_INFINITY,
+        lastPlayerId: 'p1',
+        lastAmmoKey: `${self.weaponId}:${self.ammo}:${self.grenadeAmmo}:false`,
+        lastOverlay: { text: '', visible: false }
+    });
+
+    const msg: SnapshotMessage = {
+        v: 3,
+        type: 'snapshot',
+        baseline: false,
+        tick: 2,
+        serverTimeMs: 1000,
+        self,
+        players: [],
+        objects: [],
+        removedObjects: [],
+        removedPlayers: [],
+        events: [
+            { type: 'impact', id: 'zombie-1', x: 920, y: 900, surface: 'flesh' },
+            { type: 'impact', id: 'box-1', x: 930, y: 900, surface: 'wood' },
+            { type: 'impact', id: 'bunker-1', x: 940, y: 900, surface: 'concrete' },
+            { type: 'impact', id: 'boss', x: 950, y: 900, surface: 'metal' },
+            { type: 'zombieAggro', id: 'zombie-2', x: 900 + 3300, y: 900 },
+            { type: 'playerShot', playerId: 'p2', weaponId: 'assaultRifle', x: 1000, y: 900, angle: 0 }
+        ]
+    };
+
+    (scene as unknown as { handleSnapshot(m: SnapshotMessage): void }).handleSnapshot(msg);
+
+    const keys = played.map((p) => p.key);
+    for (const k of ['impact_flesh', 'impact_wood', 'impact_concrete', 'impact_metal', 'zombie_scream']) {
+        assert.ok(keys.includes(k), `сыгран звук ${k} (всего: ${keys.join(',')})`);
+    }
+    const scream = played.find((p) => p.key === 'zombie_scream');
+    assert.ok(
+        scream && scream.opts.volume !== undefined && scream.opts.volume >= 0.15,
+        'дальний крик аггро играет слышно и с rate'
+    );
+    assert.equal(scream.opts.rate !== undefined, true, 'zombie_scream играется с rate');
+    assert.equal(flashes, 1, 'чужой playerShot по-прежнему делает вспышку (не проглочен фильтром)');
+    assert.ok(keys.includes('smg_shot_sound'), 'звук выстрела ПП проигран');
+    assert.equal(sprites, 0, 'ни impact, ни zombieAggro не создают спрайт взрыва');
+    assert.deepEqual(
+        fxEventTypes,
+        ['playerShot'],
+        'в playServerEventsFeedback/EffectsManager попадает только playerShot'
+    );
+});

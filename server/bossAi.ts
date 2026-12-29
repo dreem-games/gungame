@@ -1,6 +1,7 @@
 import {
     BOSS_AGGRO_RANGE,
     BOSS_BULLET_SPEED,
+    BOSS_ZOMBIE_AGGRO_RANGE,
     BOSS_BURST_PAUSE_MS,
     BOSS_BURST_SHOTS,
     BOSS_ESCAPE_COMMIT_MS,
@@ -39,7 +40,8 @@ import {
     BOSS_WAYPOINT_RADIUS,
     BULLET_RADIUS,
     RUN_SPEED,
-    WALL_THICKNESS
+    WALL_THICKNESS,
+    isZombieId
 } from '../shared/constants.ts';
 import { segmentShapeT, type ColliderShape, type Point } from '../shared/geometry.ts';
 import { canonicalAngle, turnTowards } from '../shared/movement.ts';
@@ -92,6 +94,7 @@ export interface BossAiInput {
     worldSize: number;
     obstacles: readonly ColliderShape[]; // включает OBB границ и срезов (как physicalColliderShapes)
     targets: readonly BossTargetState[]; // только живые подключённые игроки
+    zombies?: readonly BossTargetState[]; // живые зомби — опциональные цели ближнего огня (никогда для охоты)
     rng: () => number;
 }
 
@@ -258,15 +261,27 @@ export function selectBossTarget(
     y: number,
     obstacles: readonly ColliderShape[],
     targets: readonly BossTargetState[],
-    nowMs: number
+    nowMs: number,
+    zombies: readonly BossTargetState[] = []
 ): BossTargetState | null {
-    const current = ai.targetId !== null ? targets.find((t) => t.id === ai.targetId) : undefined;
+    const current = ai.targetId !== null ? targets.find((t) => t.id === ai.targetId && !isZombieId(t.id)) : undefined;
     if (current) return current;
+    if (ai.targetId !== null && isZombieId(ai.targetId)) {
+        const curZ = zombies.find((t) => t.id === ai.targetId);
+        if (
+            curZ &&
+            Math.hypot(curZ.x - x, curZ.y - y) <= BOSS_ZOMBIE_AGGRO_RANGE &&
+            hasBossLineOfSight(x, y, curZ.x, curZ.y, obstacles)
+        ) {
+            return curZ;
+        }
+    }
 
     const visibleNear: { t: BossTargetState; d: number }[] = [];
     const near: { t: BossTargetState; d: number }[] = [];
     const all: { t: BossTargetState; d: number }[] = [];
     for (const t of targets) {
+        if (isZombieId(t.id)) continue;
         const d = Math.hypot(t.x - x, t.y - y);
         all.push({ t, d });
         if (d <= BOSS_AGGRO_RANGE) {
@@ -274,7 +289,16 @@ export function selectBossTarget(
             if (hasBossLineOfSight(x, y, t.x, t.y, obstacles)) visibleNear.push({ t, d });
         }
     }
-    const chosen = minDistItem(visibleNear) ?? minDistItem(near) ?? minDistItem(all);
+    const visibleZombies: { t: BossTargetState; d: number }[] = [];
+    for (const z of zombies) {
+        const d = Math.hypot(z.x - x, z.y - y);
+        if (d <= BOSS_ZOMBIE_AGGRO_RANGE && hasBossLineOfSight(x, y, z.x, z.y, obstacles)) {
+            visibleZombies.push({ t: z, d });
+        }
+    }
+    // Приоритет первичного выбора: ближайшая видимая цель среди людей в BOSS_AGGRO_RANGE и зомби в BOSS_ZOMBIE_AGGRO_RANGE
+    // (при равенстве minDistItem отдаёт меньшему id — человеку). Fallback охоты — только люди, никогда зомби.
+    const chosen = minDistItem([...visibleNear, ...visibleZombies]) ?? minDistItem(near) ?? minDistItem(all);
     applyTargetSwitch(ai, chosen ? chosen.id : null, nowMs);
     return chosen;
 }
@@ -291,8 +315,8 @@ export function retargetBossOnHit(
     attackerId: string,
     targets: readonly BossTargetState[]
 ): boolean {
-    if (ai.targetId === attackerId || nowMs + EPS_MS < ai.retargetReadyAtMs) return false;
-    const attacker = targets.find((t) => t.id === attackerId);
+    if (isZombieId(attackerId) || ai.targetId === attackerId || nowMs + EPS_MS < ai.retargetReadyAtMs) return false;
+    const attacker = targets.find((t) => t.id === attackerId && !isZombieId(t.id));
 
     let incX = -bulletDirX;
     let incY = -bulletDirY;
@@ -306,7 +330,7 @@ export function retargetBossOnHit(
     const inCone: { t: BossTargetState; d: number }[] = [];
     if (incLen > 1e-6) {
         for (const t of targets) {
-            if (t.id === ai.targetId) continue;
+            if (t.id === ai.targetId || isZombieId(t.id)) continue;
             const dx = t.x - bossX;
             const dy = t.y - bossY;
             const d = Math.hypot(dx, dy);
@@ -376,12 +400,13 @@ export function findBossPath(
     targetY: number,
     obstacles: readonly ColliderShape[],
     worldSize: number,
-    firingOnly = true
+    firingOnly = true,
+    clearRadius: number = BOSS_RADIUS + BOSS_NAV_CLEARANCE
 ): Point[] {
     const cols = Math.max(1, Math.ceil(worldSize / BOSS_NAV_CELL));
     const total = cols * cols;
     const cell = BOSS_NAV_CELL;
-    const clearR = BOSS_RADIUS + BOSS_NAV_CLEARANCE;
+    const clearR = clearRadius;
     const minB = WALL_THICKNESS + clearR;
     const maxB = worldSize - WALL_THICKNESS - clearR;
 
@@ -506,7 +531,9 @@ export function findBossPath(
     }
 
     if (foundIdx < 0) {
-        if (firingOnly) return findBossPath(startX, startY, targetX, targetY, obstacles, worldSize, false);
+        if (firingOnly) {
+            return findBossPath(startX, startY, targetX, targetY, obstacles, worldSize, false, clearRadius);
+        }
         return [];
     }
 
@@ -618,13 +645,44 @@ export function stepBossAi(ai: BossAiState, input: BossAiInput): BossAiDecision 
         ai.strafeSwitchAtMs = nowMs + BOSS_STRAFE_SWITCH_MS;
     }
 
-    let target = ai.targetId !== null ? (targets.find((t) => t.id === ai.targetId) ?? null) : null;
-    if (!target || nowMs + EPS_MS >= ai.nextThinkAtMs) {
-        if (target) {
-            ai.nextThinkAtMs = nowMs + BOSS_THINK_INTERVAL_MS;
+    const zombieList = input.zombies ?? [];
+    const isValidZombieTarget = (z: BossTargetState | undefined): z is BossTargetState =>
+        z !== undefined &&
+        Math.hypot(z.x - x, z.y - y) <= BOSS_ZOMBIE_AGGRO_RANGE &&
+        hasBossLineOfSight(x, y, z.x, z.y, obstacles);
+
+    let target = ai.targetId !== null ? (targets.find((t) => t.id === ai.targetId && !isZombieId(t.id)) ?? null) : null;
+    if (ai.targetId !== null && isZombieId(ai.targetId)) {
+        const z = zombieList.find((t) => t.id === ai.targetId);
+        if (isValidZombieTarget(z)) {
+            target = z;
         } else {
-            target = selectBossTarget(ai, x, y, obstacles, targets, nowMs);
-            ai.nextThinkAtMs = nowMs + BOSS_THINK_INTERVAL_MS;
+            // Зомби-цель отпускается сразу при смерти, уходе за BOSS_ZOMBIE_AGGRO_RANGE или потере LOS — без погони A*.
+            applyTargetSwitch(ai, null, nowMs);
+            ai.nextThinkAtMs = 0; // немедленный пересмотр человека уже на этом тике
+            target = null;
+        }
+    }
+    if (!target) {
+        // Цели нет (первый выбор, смерть/офлайн человека, отпущенный зомби) — пересмотр в этот же тик, не ждём think-тика.
+        ai.nextThinkAtMs = nowMs + BOSS_THINK_INTERVAL_MS;
+        target = selectBossTarget(ai, x, y, obstacles, targets, nowMs, zombieList);
+    } else if (nowMs + EPS_MS >= ai.nextThinkAtMs) {
+        ai.nextThinkAtMs = nowMs + BOSS_THINK_INTERVAL_MS;
+        if (target && isZombieId(target.id)) {
+            // Ближнюю зомби-цель доводим до убийства/выхода из радиуса, не переключаясь на каждый тик мимоходом.
+        } else {
+            // Политика приоритета: человек удерживается, пока видим и ближе ближайшего видимого зомби в BOSS_ZOMBIE_AGGRO_RANGE.
+            // Близкий видимый зомби перехватывает огонь, если он ближе текущей цели-человека или человек сейчас не на LOS.
+            const humanVisible = hasBossLineOfSight(x, y, target.x, target.y, obstacles);
+            const humanDist = Math.hypot(target.x - x, target.y - y);
+            const nearZ = minDistItem(
+                zombieList.filter((z) => isValidZombieTarget(z)).map((z) => ({ t: z, d: Math.hypot(z.x - x, z.y - y) }))
+            );
+            if (nearZ && (!humanVisible || Math.hypot(nearZ.x - x, nearZ.y - y) < humanDist)) {
+                applyTargetSwitch(ai, nearZ.id, nowMs);
+                target = nearZ;
+            }
         }
     }
 

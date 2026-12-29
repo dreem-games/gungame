@@ -1,4 +1,10 @@
-import { MAX_BUFFERED_BYTES, MAX_OBJECTS_PER_SNAPSHOT, MAX_PENDING_EVENTS } from '../shared/constants.ts';
+import {
+    MAX_BUFFERED_BYTES,
+    MAX_OBJECTS_PER_SNAPSHOT,
+    MAX_PENDING_EVENTS,
+    MAX_PLAYERS_PER_SNAPSHOT,
+    ZOMBIE_SCREAM_MAX_HEAR_DIST
+} from '../shared/constants.ts';
 import { PROTOCOL_VERSION } from '../shared/protocol.ts';
 import type { GameEvent, PlayerState, SelfState } from '../shared/protocol.ts';
 
@@ -41,7 +47,6 @@ type LookupCache<V extends Entry> = {
     duplicates: boolean;
 };
 
-const playerLookups = new WeakMap<readonly PlayerEntry[], LookupCache<PlayerEntry>>();
 const objectLookups = new WeakMap<readonly ObjectEntry[], LookupCache<ObjectEntry>>();
 
 function cachedLookup<V extends Entry>(
@@ -71,6 +76,8 @@ export class RecipientDelta {
 
     private readonly dedupeObjectIds = new Set<string>();
     private readonly budgetObjectIds = new Set<string>();
+    private readonly budgetPlayerIds = new Set<string>();
+    private readonly budgetPlayerEntries: PlayerEntry[] = [];
 
     canSend(bufferedAmount: number): boolean {
         return bufferedAmount <= MAX_BUFFERED_BYTES;
@@ -96,12 +103,16 @@ export class RecipientDelta {
         selfId: string
     ): void {
         const r2 = radius * radius;
+        const screamR = Math.max(radius, ZOMBIE_SCREAM_MAX_HEAR_DIST);
+        const screamR2 = screamR * screamR;
         for (const entry of entries) {
             const ev = entry.event;
             const dx = ev.x - centerX;
             const dy = ev.y - centerY;
             const isVictim = ev.type === 'playerDamaged' && ev.id === selfId;
-            if (isVictim || dx * dx + dy * dy <= r2) {
+            // Крик аггро слышен дальше viewRadius (до ZOMBIE_SCREAM_MAX_HEAR_DIST); остальные события — строго по viewRadius.
+            const limitR2 = ev.type === 'zombieAggro' ? screamR2 : r2;
+            if (isVictim || dx * dx + dy * dy <= limitR2) {
                 this.pendingEvents.push(ev);
                 this.pendingEventJsons.push(entry.json);
             }
@@ -113,6 +124,29 @@ export class RecipientDelta {
         }
     }
 
+    // Стабильная выборка первых MAX_PLAYERS_PER_SNAPSHOT видимых id в порядке input.players (без перетасовки между кадрами).
+    // prevPlayers и removedPlayers согласуются строго через этот набор: вытесненные бюджетом id уходят в removedPlayers.
+    private selectBudgetPlayers(input: DeltaBuildInput): PlayerEntry[] {
+        const selected = this.budgetPlayerEntries;
+        const budgetIds = this.budgetPlayerIds;
+        selected.length = 0;
+        budgetIds.clear();
+        const r2 = input.radius * input.radius;
+        const cx = input.centerX;
+        const cy = input.centerY;
+        const selfId = input.self.id;
+        for (const entry of input.players) {
+            if (selected.length >= MAX_PLAYERS_PER_SNAPSHOT) break;
+            if (entry.id === selfId || budgetIds.has(entry.id)) continue;
+            const dx = entry.x - cx;
+            const dy = entry.y - cy;
+            if (dx * dx + dy * dy > r2) continue;
+            selected.push(entry);
+            budgetIds.add(entry.id);
+        }
+        return selected;
+    }
+
     buildJson(input: DeltaBuildInput): { json: string; isBaseline: boolean } | null {
         const isBaseline = this.needsBaseline;
         const r2 = input.radius * input.radius;
@@ -122,13 +156,11 @@ export class RecipientDelta {
         const prevPlayers = this.prevPlayers;
         const prevObjects = this.prevObjects;
 
+        const selectedPlayers = this.selectBudgetPlayers(input);
+        const budgetPlayerIds = this.budgetPlayerIds;
         let playersJson = '';
         let firstPlayer = true;
-        for (const entry of input.players) {
-            if (entry.id === selfId) continue;
-            const dx = entry.x - cx;
-            const dy = entry.y - cy;
-            if (dx * dx + dy * dy > r2) continue;
+        for (const entry of selectedPlayers) {
             if (isBaseline || prevPlayers.get(entry.id) !== entry.json) {
                 playersJson += (firstPlayer ? '' : ',') + entry.json;
                 firstPlayer = false;
@@ -162,20 +194,14 @@ export class RecipientDelta {
             }
         }
 
-        const pLookup = cachedLookup(input.players, playerLookups).map;
         let removedPlayersJson = '';
         let removedObjectsJson = '';
         if (!isBaseline) {
             let firstRemovedP = true;
             for (const id of prevPlayers.keys()) {
-                if (id === selfId) continue;
-                const entry = pLookup.get(id);
-                const dx = entry ? entry.x - cx : 0;
-                const dy = entry ? entry.y - cy : 0;
-                if (!entry || dx * dx + dy * dy > r2) {
-                    removedPlayersJson += (firstRemovedP ? '' : ',') + JSON.stringify(id);
-                    firstRemovedP = false;
-                }
+                if (id === selfId || budgetPlayerIds.has(id)) continue;
+                removedPlayersJson += (firstRemovedP ? '' : ',') + JSON.stringify(id);
+                firstRemovedP = false;
             }
             let firstRemovedO = true;
             for (const id of prevObjects.keys()) {
@@ -203,31 +229,20 @@ export class RecipientDelta {
 
     /** Вызывается ТОЛЬКО после успешного синхронного вызова ws.send(text). */
     commitAfterSend(input: DeltaBuildInput): void {
+        const selectedPlayers = this.selectBudgetPlayers(input);
+        const budgetPlayerIds = this.budgetPlayerIds;
+        for (const id of this.prevPlayers.keys()) {
+            if (!budgetPlayerIds.has(id)) this.prevPlayers.delete(id);
+        }
+        for (const entry of selectedPlayers) {
+            this.prevPlayers.set(entry.id, entry.json);
+        }
         const r2 = input.radius * input.radius;
         const cx = input.centerX;
         const cy = input.centerY;
-        const selfId = input.self.id;
-        const pMap = cachedLookup(input.players, playerLookups).map;
         const budgetIds = this.budgetObjectIds;
-        for (const id of this.prevPlayers.keys()) {
-            if (id === selfId) {
-                this.prevPlayers.delete(id);
-                continue;
-            }
-            const entry = pMap.get(id);
-            const dx = entry ? entry.x - cx : 0;
-            const dy = entry ? entry.y - cy : 0;
-            if (!entry || dx * dx + dy * dy > r2) this.prevPlayers.delete(id);
-        }
         for (const id of this.prevObjects.keys()) {
             if (!budgetIds.has(id)) this.prevObjects.delete(id);
-        }
-        for (const entry of input.players) {
-            if (entry.id !== selfId) {
-                const dx = entry.x - cx;
-                const dy = entry.y - cy;
-                if (dx * dx + dy * dy <= r2) this.prevPlayers.set(entry.id, entry.json);
-            }
         }
         let budget = MAX_OBJECTS_PER_SNAPSHOT;
         const dedupe = this.dedupeObjectIds;

@@ -19,7 +19,9 @@ import {
     REPLACED_TERMINATE_MS,
     SESSION_GRACE_MS,
     STEP_MS,
-    STEP_SECONDS
+    STEP_SECONDS,
+    ZOMBIE_GROUP_SIZE,
+    ZOMBIE_MAX_GROUP_SIZE
 } from '../shared/constants.ts';
 import { PROTOCOL_VERSION } from '../shared/protocol.ts';
 import type { SelfState } from '../shared/protocol.ts';
@@ -44,6 +46,17 @@ export interface GameServerOptions {
     mapSeed?: number;
     heartbeatIntervalMs?: number;
     bossCount?: 0 | 1;
+    zombieCount?: number;
+    zombieCorpseMs?: number;
+}
+
+export function zombieCountFromEnv(env: NodeJS.ProcessEnv = process.env): number {
+    const fallback = env.GUNGAME_BOSSES === '0' ? 0 : ZOMBIE_GROUP_SIZE;
+    const raw = env.GUNGAME_ZOMBIES;
+    if (raw === undefined || raw.trim() === '') return fallback;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(0, Math.min(ZOMBIE_MAX_GROUP_SIZE, Math.floor(n)));
 }
 
 export interface SessionEntry {
@@ -212,7 +225,9 @@ export class GameServer {
         return new World({
             seed: this.opts.seed ?? 12345,
             mapSeed: this.opts.mapSeed ?? 42,
-            bossCount: this.opts.bossCount ?? 0
+            bossCount: this.opts.bossCount ?? 0,
+            zombieCount: this.opts.zombieCount ?? 0,
+            ...(this.opts.zombieCorpseMs !== undefined ? { zombieCorpseMs: this.opts.zombieCorpseMs } : {})
         });
     }
 
@@ -545,7 +560,10 @@ export class GameServer {
                             running: cmd.running,
                             trigger: cmd.trigger,
                             dash: cmd.dash,
-                            ...(cmd.viewRadius !== undefined ? { viewRadius: cmd.viewRadius } : {})
+                            ...(cmd.viewRadius !== undefined ? { viewRadius: cmd.viewRadius } : {}),
+                            ...(cmd.viewHalfWidth !== undefined && cmd.viewHalfHeight !== undefined
+                                ? { viewHalfWidth: cmd.viewHalfWidth, viewHalfHeight: cmd.viewHalfHeight }
+                                : {})
                         });
                     }
                     break;

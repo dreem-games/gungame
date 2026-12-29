@@ -1,4 +1,6 @@
 import {
+    HORDE_SPAWN_CLUSTER_RADIUS,
+    HORDE_VIEW_RECT_MARGIN_PX,
     BARREL_RADIUS,
     BARREL_RESPAWN_MS,
     BOSS_RADIUS,
@@ -15,17 +17,27 @@ import {
     WEAPON_BENCH_COUNT,
     WEAPON_BENCH_HEIGHT,
     WEAPON_BENCH_WIDTH,
-    WORLD_SIZE
+    WORLD_SIZE,
+    ZOMBIE_RADIUS,
+    ZOMBIE_RESPAWN_IDEAL_DIST,
+    ZOMBIE_RESPAWN_MIN_DIST,
+    ZOMBIE_SPAWN_CLEARANCE,
+    ZOMBIE_SPAWN_GRID_STEP,
+    ZOMBIE_SPAWN_MIN_SEPARATION,
+    ZOMBIE_SPAWN_RANDOM_CANDIDATES,
+    ZOMBIE_SPAWN_VIEW_MARGIN
 } from '../shared/constants.ts';
 import {
     borderWallShapes,
     collidersOverlap,
     makeBoxShape,
     makeCircleShape,
+    resolveCircle,
     type ColliderShape
 } from '../shared/geometry.ts';
 import { MAP_DATA, MIN_SPAWN_SEPARATION_PX, type Point2D } from '../shared/mapData.ts';
 import { mulberry32 } from '../shared/rng.ts';
+import { computeClampedWorldViewRect } from '../shared/viewRadius.ts';
 
 export type PhysicalObjectType = 'box' | 'bunker' | 'barrel' | 'oilTank' | 'thinWall' | 'weaponBench';
 
@@ -473,6 +485,600 @@ export function chooseBossSpawn(
         }
     }
     return { x: best.p.x, y: best.p.y };
+}
+
+export interface ZombieSpawnPlayer extends Point2D {
+    viewRadius?: number;
+    viewHalfWidth?: number | null;
+    viewHalfHeight?: number | null;
+}
+
+interface ZombieSpawnCandidate {
+    x: number;
+    y: number;
+    minPlayerDist: number;
+    inMain: boolean;
+    inSafety: boolean;
+}
+
+type ZombieSpawnMode = 'main' | 'safety' | 'distance';
+
+interface ZombieSpawnScore {
+    a: number;
+    b: number;
+}
+
+interface ZombieSpawnPick {
+    cand: ZombieSpawnCandidate;
+    safe: Point2D;
+}
+
+function compareScoreDesc(a: ZombieSpawnScore, b: ZombieSpawnScore): number {
+    if (Math.abs(a.a - b.a) > 1e-6) return a.a > b.a ? -1 : 1;
+    if (Math.abs(a.b - b.b) > 1e-6) return a.b > b.b ? -1 : 1;
+    return 0;
+}
+
+const SUPPLEMENTAL_GRID_STEP = 96;
+const SUPPLEMENTAL_ARC_ANGLES = 64;
+const SUPPLEMENTAL_ARC_RADIAL_OFFSETS = [0, 48, 128] as const;
+const SUPPLEMENTAL_MAX_PLAYERS = 12;
+
+// Детерминированный спавн зомби вне экрана. Основное множество (inMain) — жёсткий фильтр ДО разноса: для каждого игрока
+// dist ≥ ZOMBIE_RESPAWN_MIN_DIST (2400) и dist ≥ его viewRadius + ZOMBIE_SPAWN_VIEW_MARGIN (96) — и на кандидате, и на
+// итоговом теле ПОСЛЕ resolveCircle. Внутри него чистый maximin (разнос до 1400, затем близость к 2650) по неиспользованным
+// индексам. Если свободные непересекающиеся точки main исчерпаны — доп. детерминированный пул (мелкая сетка 96 + дуги радиусов
+// вокруг игроков, без rng) и добор из внешнего контура строго вне viewRadius (d ≥ viewRadius + 0.5, MIN_DIST, без кольца 2650).
+// Fallback (только если ни main, ни внешний контур не дали ещё одного корпуса): максимизация точного minPlayerDist до
+// ближайшего игрока, затем разнос до 1400 — тоже строго без пересечения корпусов и стен. Вызовов rng всегда ровно
+// 2*ZOMBIE_SPAWN_RANDOM_CANDIDATES (для любого count), выбор без rng и без while-циклов.
+export function chooseZombieSpawns(
+    count: number,
+    players: readonly ZombieSpawnPlayer[],
+    obstacles: readonly ColliderShape[],
+    rng: () => number,
+    worldSize: number = WORLD_SIZE
+): Point2D[] {
+    const n = Math.max(0, Math.floor(count));
+    const clearRadius = ZOMBIE_RADIUS + ZOMBIE_SPAWN_CLEARANCE;
+    const minB = WALL_THICKNESS + clearRadius;
+    const maxB = worldSize - WALL_THICKNESS - clearRadius;
+
+    const candidates: Point2D[] = [];
+    for (let x = minB; x <= maxB; x += ZOMBIE_SPAWN_GRID_STEP) {
+        for (let y = minB; y <= maxB; y += ZOMBIE_SPAWN_GRID_STEP) {
+            candidates.push({ x, y });
+        }
+    }
+    for (let i = 0; i < ZOMBIE_SPAWN_RANDOM_CANDIDATES; i++) {
+        candidates.push({
+            x: minB + rng() * (maxB - minB),
+            y: minB + rng() * (maxB - minB)
+        });
+    }
+    if (n === 0) return [];
+
+    const free = candidates.filter((p) => isSpawnAreaFree(p.x, p.y, clearRadius, obstacles, worldSize));
+    const pool = free.length > 0 ? free : candidates;
+    const makeCandidate = (x: number, y: number): ZombieSpawnCandidate => {
+        let minPlayerDist = Number.POSITIVE_INFINITY;
+        let inMain = free.length > 0;
+        let inSafety = free.length > 0;
+        for (const p of players) {
+            const d = Math.hypot(x - p.x, y - p.y);
+            if (d < minPlayerDist) minPlayerDist = d;
+            const vr = p.viewRadius ?? DEFAULT_VIEW_RADIUS;
+            if (d + 1e-6 < ZOMBIE_RESPAWN_MIN_DIST || d + 1e-6 < vr + ZOMBIE_SPAWN_VIEW_MARGIN) inMain = false;
+            if (d + 1e-6 < ZOMBIE_RESPAWN_MIN_DIST || d + 1e-6 < vr) inSafety = false;
+        }
+        if (!Number.isFinite(minPlayerDist)) minPlayerDist = worldSize * 2;
+        return { x, y, minPlayerDist, inMain, inSafety };
+    };
+
+    const allList: ZombieSpawnCandidate[] = pool.map((c) => makeCandidate(c.x, c.y));
+    const mainList: ZombieSpawnCandidate[] = allList.filter((c) => c.inMain);
+    const safetyList: ZombieSpawnCandidate[] = allList.filter((c) => c.inSafety);
+
+    const used = new Set<ZombieSpawnCandidate>();
+    const chosen: Point2D[] = [];
+    const placedCircles: ColliderShape[] = [];
+
+    const obstacleBounds = obstacles.map((s) => ({
+        shape: s,
+        reach: s.kind === 'box' ? Math.hypot(s.halfW, s.halfH) : s.r
+    }));
+
+    const ensureSupplemental = (): void => {
+        const known = new Set(allList.map((c) => `${c.x},${c.y}`));
+        const pushPoint = (x: number, y: number): void => {
+            if (!Number.isFinite(x) || !Number.isFinite(y) || x < minB || x > maxB || y < minB || y > maxB) return;
+            const key = `${x},${y}`;
+            if (known.has(key)) return;
+            known.add(key);
+            const cand = makeCandidate(x, y);
+            allList.push(cand);
+            if (cand.inMain) mainList.push(cand);
+            if (cand.inSafety) safetyList.push(cand);
+        };
+        for (let x = minB; x <= maxB; x += SUPPLEMENTAL_GRID_STEP) {
+            for (let y = minB; y <= maxB; y += SUPPLEMENTAL_GRID_STEP) pushPoint(x, y);
+        }
+        for (const p of players.slice(0, SUPPLEMENTAL_MAX_PLAYERS)) {
+            const vr = p.viewRadius ?? DEFAULT_VIEW_RADIUS;
+            const rMain = Math.max(ZOMBIE_RESPAWN_MIN_DIST, vr + ZOMBIE_SPAWN_VIEW_MARGIN);
+            const rSafe = Math.max(ZOMBIE_RESPAWN_MIN_DIST, vr);
+            for (let k = 0; k < SUPPLEMENTAL_ARC_ANGLES; k++) {
+                const angle = (2 * Math.PI * k) / SUPPLEMENTAL_ARC_ANGLES;
+                const cx = Math.cos(angle);
+                const sy = Math.sin(angle);
+                for (const baseR of [rMain, rSafe]) {
+                    for (const off of SUPPLEMENTAL_ARC_RADIAL_OFFSETS) {
+                        const r = baseR + off;
+                        pushPoint(p.x + cx * r, p.y + sy * r);
+                    }
+                }
+            }
+        }
+    };
+
+    const pickFrom = (
+        list: readonly ZombieSpawnCandidate[],
+        mode: ZombieSpawnMode,
+        allowUsed: boolean
+    ): ZombieSpawnPick | null => {
+        const slotShapes = [...obstacles, ...placedCircles];
+        const scored: { cand: ZombieSpawnCandidate; score: ZombieSpawnScore }[] = [];
+        for (const cand of list) {
+            if (!allowUsed && used.has(cand)) continue;
+            let minZombieDist = Number.POSITIVE_INFINITY;
+            for (const prev of chosen) {
+                const d = Math.hypot(cand.x - prev.x, cand.y - prev.y);
+                if (d < minZombieDist) minZombieDist = d;
+            }
+            const separation = Math.min(minZombieDist, ZOMBIE_SPAWN_MIN_SEPARATION);
+            const score: ZombieSpawnScore =
+                mode === 'main'
+                    ? { a: separation, b: -Math.abs(cand.minPlayerDist - ZOMBIE_RESPAWN_IDEAL_DIST) }
+                    : mode === 'safety'
+                      ? { a: separation, b: cand.minPlayerDist }
+                      : { a: cand.minPlayerDist, b: separation };
+            scored.push({ cand, score });
+        }
+        const ordered = scored.toSorted((a, b) => compareScoreDesc(a.score, b.score));
+
+        for (const entry of ordered) {
+            const cand = entry.cand;
+            const safe = resolveCircle(cand.x, cand.y, ZOMBIE_RADIUS, slotShapes, worldSize);
+            let minBodyGap = Number.POSITIVE_INFINITY;
+            let minViewClear = Number.POSITIVE_INFINITY;
+            let minMinDistClear = Number.POSITIVE_INFINITY;
+            for (const prev of placedCircles) {
+                minBodyGap = Math.min(minBodyGap, Math.hypot(safe.x - prev.x, safe.y - prev.y));
+            }
+            if (minBodyGap < 2 * ZOMBIE_RADIUS - 1e-3) continue;
+            if (mode !== 'distance') {
+                for (const p of players) {
+                    const d = Math.hypot(safe.x - p.x, safe.y - p.y);
+                    minViewClear = Math.min(minViewClear, d - (p.viewRadius ?? DEFAULT_VIEW_RADIUS));
+                    minMinDistClear = Math.min(minMinDistClear, d - ZOMBIE_RESPAWN_MIN_DIST);
+                }
+                if (mode === 'main' && (minViewClear < ZOMBIE_SPAWN_VIEW_MARGIN || minMinDistClear < 0.5)) continue;
+                if (mode === 'safety' && (minViewClear < 0.5 || minMinDistClear < 0.5)) continue;
+            }
+            let obsOk = true;
+            for (const ob of obstacleBounds) {
+                if (ob.shape.id.startsWith('border')) continue; // border в физдвижке нет, периметр и срезы обрабатывает resolveCircle
+                if (Math.hypot(safe.x - ob.shape.x, safe.y - ob.shape.y) > ZOMBIE_RADIUS + ob.reach) continue;
+                // Допуск 0.5 px на касание после pushOutOfCollider (не считаем контакт 1e-13 перекрытием).
+                if (collidersOverlap(makeCircleShape('sc', safe.x, safe.y, ZOMBIE_RADIUS - 0.5), ob.shape, 0)) {
+                    obsOk = false;
+                    break;
+                }
+            }
+            if (!obsOk) continue;
+            return { cand, safe };
+        }
+        return null;
+    };
+
+    if (mainList.length < n || safetyList.length < n) ensureSupplemental();
+
+    for (let slot = 0; slot < n; slot++) {
+        let picked = pickFrom(mainList, 'main', false);
+        if (!picked) picked = pickFrom(safetyList, 'safety', false);
+        if (!picked) picked = pickFrom(allList, 'distance', false) ?? pickFrom(allList, 'distance', true);
+        if (!picked) {
+            // Вырожденная микроарена: кандидат разрешается через resolveCircle заново с актуальными placedCircles.
+            const cand = allList[0];
+            picked = {
+                cand,
+                safe: resolveCircle(cand.x, cand.y, ZOMBIE_RADIUS, [...obstacles, ...placedCircles], worldSize)
+            };
+        }
+
+        used.add(picked.cand);
+        chosen.push(picked.safe);
+        placedCircles.push(makeCircleShape(`placed-zombie-${slot}`, picked.safe.x, picked.safe.y, ZOMBIE_RADIUS));
+    }
+    return chosen;
+}
+
+interface HordeCandidate {
+    x: number;
+    y: number;
+    minPlayerDist: number;
+    // Запас до max(viewRadius, MIN_DIST) каждого игрока (минимум по всем игрокам).
+    edgeClear: number;
+}
+
+const HORDE_CLUSTER_MAIN_CENTER_MARGIN = HORDE_SPAWN_CLUSTER_RADIUS + ZOMBIE_SPAWN_VIEW_MARGIN;
+const HORDE_TIER1_BODY_CLEAR = 1; // px запаса к max(viewRadius, MIN_DIST) у каждой фактически ставимой позиции
+const HORDE_OBSTACLE_CLEAR_GAP = 1.5; // px зазора от укрытий после resolveCircle — поглощает микро-сдвиг солвера за тик
+const HORDE_MAX_CENTER_TRIES = 64;
+const HORDE_CENTER_STRIDE = 37;
+
+function inHordeMainTier(edgeClear: number): boolean {
+    return edgeClear >= HORDE_CLUSTER_MAIN_CENTER_MARGIN;
+}
+
+function inHordeSafetyCenterTier(edgeClear: number): boolean {
+    return edgeClear >= HORDE_SPAWN_CLUSTER_RADIUS;
+}
+
+// Общий построитель кандидатов орды: грубая сетка 384 + фиксированные 2*ZOMBIE_SPAWN_RANDOM_CANDIDATES случайных точек,
+// лениво — мелкая сетка 96. Каждая точка пропускается через resolveCircle по статическим укрытиям и проверяется на строгое
+// непересечение с ними (gap 0); для каждой считаются minPlayerDist и edgeClear до max(viewRadius, MIN_DIST).
+function createHordeCandidatePool(obstacles: readonly ColliderShape[], rng: () => number, worldSize: number) {
+    const R = ZOMBIE_RADIUS;
+    const clearRadius = R + ZOMBIE_SPAWN_CLEARANCE;
+    const minB = WALL_THICKNESS + clearRadius;
+    const maxB = worldSize - WALL_THICKNESS - clearRadius;
+    const randomRaw: Point2D[] = [];
+    for (let i = 0; i < ZOMBIE_SPAWN_RANDOM_CANDIDATES; i++) {
+        randomRaw.push({
+            x: minB + rng() * (maxB - minB),
+            y: minB + rng() * (maxB - minB)
+        });
+    }
+    const uPick = rng();
+    const rotPick = rng();
+
+    const nonBorder = obstacles
+        .filter((s) => !s.id.startsWith('border'))
+        .map((s) => ({ s, reach: s.kind === 'box' ? Math.hypot(s.halfW, s.halfH) : s.r }));
+
+    const seen = new Set<string>();
+    const coarse: HordeCandidate[] = [];
+    const fine: HordeCandidate[] = [];
+    let fineBuilt = false;
+
+    const pushResolved = (rawX: number, rawY: number, out: HordeCandidate[]): void => {
+        const safe = resolveCircle(rawX, rawY, R, obstacles, worldSize);
+        const key = `${Math.round(safe.x * 10)},${Math.round(safe.y * 10)}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+        const body = makeCircleShape('horde-cand', safe.x, safe.y, R);
+        for (const o of nonBorder) {
+            if (Math.hypot(safe.x - o.s.x, safe.y - o.s.y) > R + o.reach + 1) continue;
+            if (collidersOverlap(body, o.s, HORDE_OBSTACLE_CLEAR_GAP)) return; // строго ноль пересечения + запас 1.5 px
+        }
+        out.push({ x: safe.x, y: safe.y, minPlayerDist: 0, edgeClear: 0 });
+    };
+
+    for (let x = minB; x <= maxB; x += ZOMBIE_SPAWN_GRID_STEP) {
+        for (let y = minB; y <= maxB; y += ZOMBIE_SPAWN_GRID_STEP) pushResolved(x, y, coarse);
+    }
+    for (const r of randomRaw) pushResolved(r.x, r.y, coarse);
+
+    return {
+        uPick,
+        rot: rotPick * Math.PI * 2,
+        coarse,
+        fine,
+        ensureFine: (players: readonly ZombieSpawnPlayer[]) => {
+            if (fineBuilt) return;
+            fineBuilt = true;
+            const before = fine.length;
+            for (let x = minB; x <= maxB; x += SUPPLEMENTAL_GRID_STEP) {
+                for (let y = minB; y <= maxB; y += SUPPLEMENTAL_GRID_STEP) pushResolved(x, y, fine);
+            }
+            scoreHordeCandidates(fine, before, fine.length, players);
+        },
+        scoreCoarse: (players: readonly ZombieSpawnPlayer[]) => scoreHordeCandidates(coarse, 0, coarse.length, players),
+        isObstacleFree: (x: number, y: number): boolean => {
+            const body = makeCircleShape('horde-pt', x, y, R);
+            for (const o of nonBorder) {
+                if (Math.hypot(x - o.s.x, y - o.s.y) > R + o.reach + 1) continue;
+                if (collidersOverlap(body, o.s, HORDE_OBSTACLE_CLEAR_GAP)) return false;
+            }
+            return true;
+        }
+    };
+}
+
+function scoreHordeCandidates(
+    list: HordeCandidate[],
+    from: number,
+    to: number,
+    players: readonly ZombieSpawnPlayer[]
+): void {
+    for (let i = from; i < to; i++) {
+        const c = list[i];
+        let minD = Number.POSITIVE_INFINITY;
+        let edgeClear = Number.POSITIVE_INFINITY;
+        for (const p of players) {
+            const d = Math.hypot(c.x - p.x, c.y - p.y);
+            if (d < minD) minD = d;
+            const ec = d - Math.max(p.viewRadius ?? DEFAULT_VIEW_RADIUS, ZOMBIE_RESPAWN_MIN_DIST);
+            if (ec < edgeClear) edgeClear = ec;
+        }
+        if (!Number.isFinite(minD)) minD = Number.MAX_SAFE_INTEGER;
+        if (!Number.isFinite(edgeClear)) edgeClear = Number.MAX_SAFE_INTEGER;
+        c.minPlayerDist = minD;
+        c.edgeClear = edgeClear;
+    }
+}
+
+function orderCenters(list: readonly HordeCandidate[], uPick: number): HordeCandidate[] {
+    if (list.length === 0) return [];
+    const start = Math.min(list.length - 1, Math.floor(uPick * list.length));
+    const out: HordeCandidate[] = [];
+    for (let k = 0; k < list.length; k++) out.push(list[(start + k * HORDE_CENTER_STRIDE) % list.length]);
+    return out;
+}
+
+// Консервативный экран игрока: клампнутый в границы мира прямоугольник worldView по половинам worldView или (если половин нет)
+// весь круг viewRadius вокруг позиции игрока. Тот же мир worldSize, что у вызывающего (по умолчанию WORLD_SIZE).
+export function isPointInPlayerViewRect(
+    player: ZombieSpawnPlayer,
+    x: number,
+    y: number,
+    worldSize: number = WORLD_SIZE
+): boolean {
+    const vr = player.viewRadius ?? DEFAULT_VIEW_RADIUS;
+    const hw = player.viewHalfWidth;
+    const hh = player.viewHalfHeight;
+    if (
+        typeof hw !== 'number' ||
+        typeof hh !== 'number' ||
+        !Number.isFinite(hw) ||
+        !Number.isFinite(hh) ||
+        hw <= 0 ||
+        hh <= 0
+    ) {
+        return Math.hypot(x - player.x, y - player.y) <= vr;
+    }
+    const rect = computeClampedWorldViewRect(player.x, player.y, hw, hh, worldSize);
+    return x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height;
+}
+
+// Точка строго вне клампнутого экрана игрока с запасом margin (по умолчанию HORDE_VIEW_RECT_MARGIN_PX = 320 px на сдвиг камеры
+// клиентского предиктора относительно серверного тела). В null-режиме половин — строго вне круга viewRadius (hypot > vr).
+// При margin > 0 любая точка внутри клампнутого прямоугольника rect гарантированно даёт false («не вне экрана»).
+export function isOutsidePlayerScreen(
+    player: ZombieSpawnPlayer,
+    x: number,
+    y: number,
+    margin: number = HORDE_VIEW_RECT_MARGIN_PX,
+    worldSize: number = WORLD_SIZE
+): boolean {
+    const hw = player.viewHalfWidth;
+    const hh = player.viewHalfHeight;
+    if (
+        typeof hw !== 'number' ||
+        typeof hh !== 'number' ||
+        !Number.isFinite(hw) ||
+        !Number.isFinite(hh) ||
+        hw <= 0 ||
+        hh <= 0
+    ) {
+        const vr = player.viewRadius ?? DEFAULT_VIEW_RADIUS;
+        return Math.hypot(x - player.x, y - player.y) > vr;
+    }
+    const rect = computeClampedWorldViewRect(player.x, player.y, hw, hh, worldSize);
+    return (
+        x < rect.x - margin ||
+        x > rect.x + rect.width + margin ||
+        y < rect.y - margin ||
+        y > rect.y + rect.height + margin
+    );
+}
+
+function edgeClearAt(players: readonly ZombieSpawnPlayer[], x: number, y: number): number {
+    let ec = Number.POSITIVE_INFINITY;
+    for (const p of players) {
+        const d = Math.hypot(x - p.x, y - p.y);
+        const e = d - Math.max(p.viewRadius ?? DEFAULT_VIEW_RADIUS, ZOMBIE_RESPAWN_MIN_DIST);
+        if (e < ec) ec = e;
+    }
+    return ec;
+}
+
+// Планировщик стартовых позиций кластера орды (0..count точек). Все позиции проверены ПОСЛЕ resolveCircle на ноль
+// пересечения с укрытиями (зазор 1.5 px) и корпусами (2R + 14), без bestBackup с нарушением проверок.
+// Лестница трёх ярусов по убыванию невидимости (понижение только при глобальной пустоте пула текущего яруса):
+// 1) Ярус 1 — вне круга max(viewRadius, MIN_DIST)+1 для каждого игрока (пока глобальный пул яруса 1 непуст — только он, 0..n).
+// 2) Ярус 2 — вне всех экранов игроков (worldView прямоугольники через viewHalfWidth/viewHalfHeight либо консервативный круг)
+//    с запасом HORDE_VIEW_RECT_MARGIN_PX: 2a ещё и d >= MIN_DIST, 2b просто вне экранов (недобор 0..n, на экран не ставим).
+// 3) Ярус 3 — максимизация точного minPlayerDist без наложений, только когда пул вне всех экранов пуст (экраны накрыли карту).
+// rng: ровно 2*ZOMBIE_SPAWN_RANDOM_CANDIDATES + 2 вызова при любом count (до раннего выхода).
+export function chooseHordeClusterPoints(
+    count: number,
+    players: readonly ZombieSpawnPlayer[],
+    obstacles: readonly ColliderShape[],
+    existingBodies: readonly ColliderShape[],
+    rng: () => number,
+    worldSize: number = WORLD_SIZE
+): Point2D[] {
+    const pool = createHordeCandidatePool(obstacles, rng, worldSize);
+    const n = Math.max(0, Math.floor(count));
+    if (n === 0 || players.length === 0) return [];
+
+    pool.scoreCoarse(players);
+    const placed: Point2D[] = existingBodies.map((b) => ({ x: b.x, y: b.y }));
+    const result: Point2D[] = [];
+    // +14 px к диаметру: перекрывает максимальный сдвиг уже бегущего корпуса за один тик Engine.update (630 px/s / 60 ≈ 10.5 px) без контакта.
+    const bodyClearGap = 2 * ZOMBIE_RADIUS + 14;
+
+    const fitsBodies = (x: number, y: number): boolean => {
+        for (const b of placed) {
+            if (Math.hypot(x - b.x, y - b.y) < bodyClearGap) return false;
+        }
+        return true;
+    };
+    const accept = (x: number, y: number): void => {
+        result.push({ x, y });
+        placed.push({ x, y });
+    };
+
+    const offsets: Point2D[] = [{ x: 0, y: 0 }];
+    const pushRing = (countRing: number, rFrac: number, phase = 0): void => {
+        for (let k = 0; k < countRing; k++) {
+            const a = pool.rot + phase + (2 * Math.PI * k) / countRing;
+            const r = HORDE_SPAWN_CLUSTER_RADIUS * rFrac;
+            offsets.push({ x: Math.cos(a) * r, y: Math.sin(a) * r });
+        }
+    };
+    pushRing(5, 78 / 180);
+    pushRing(11, 148 / 180, Math.PI / 11);
+    pushRing(24, 164 / 180, Math.PI / 24);
+
+    const triedCenters = new Set<string>();
+    let centersTried = 0;
+    let bestPartial: Point2D[] = [];
+    const tryCompactCenters = (
+        centers: readonly HordeCandidate[],
+        maxTries: number,
+        pointOk: (x: number, y: number) => boolean
+    ): void => {
+        for (const c of centers) {
+            if (result.length >= n || centersTried >= maxTries) break;
+            const ck = `${Math.round(c.x)},${Math.round(c.y)}`;
+            if (triedCenters.has(ck)) continue;
+            triedCenters.add(ck);
+            centersTried++;
+            const need = n - result.length;
+            const localPicked: Point2D[] = [];
+            for (const off of offsets) {
+                if (localPicked.length >= need) break;
+                const safe = resolveCircle(c.x + off.x, c.y + off.y, ZOMBIE_RADIUS, obstacles, worldSize);
+                if (!pointOk(safe.x, safe.y) || !pool.isObstacleFree(safe.x, safe.y)) continue;
+                let bodyOk = fitsBodies(safe.x, safe.y);
+                for (const e of localPicked) {
+                    if (Math.hypot(e.x - safe.x, e.y - safe.y) < bodyClearGap) {
+                        bodyOk = false;
+                        break;
+                    }
+                }
+                if (bodyOk) localPicked.push({ x: safe.x, y: safe.y });
+            }
+            if (localPicked.length >= need) {
+                for (const lp of localPicked) accept(lp.x, lp.y);
+                return;
+            }
+            if (localPicked.length > bestPartial.length) bestPartial = localPicked;
+        }
+    };
+    const flushBestPartial = (): void => {
+        for (const bp of bestPartial) {
+            if (result.length >= n) break;
+            if (!fitsBodies(bp.x, bp.y)) continue;
+            accept(bp.x, bp.y);
+        }
+        bestPartial = [];
+    };
+    const fillFromPool = (cands: readonly HordeCandidate[], pointOk: (x: number, y: number) => boolean): void => {
+        if (result.length >= n) return;
+        const ordered = cands.filter((c) => pointOk(c.x, c.y)).toSorted((a, b) => b.minPlayerDist - a.minPlayerDist);
+        for (const c of ordered) {
+            if (result.length >= n) break;
+            if (!fitsBodies(c.x, c.y)) continue;
+            accept(c.x, c.y);
+        }
+    };
+
+    const okTier1 = (x: number, y: number): boolean => edgeClearAt(players, x, y) >= HORDE_TIER1_BODY_CLEAR;
+    const outsideAllScreens = (x: number, y: number): boolean => {
+        for (const p of players)
+            if (!isOutsidePlayerScreen(p, x, y, HORDE_VIEW_RECT_MARGIN_PX, worldSize)) return false;
+        return true;
+    };
+    const okTier2MinD = (x: number, y: number): boolean => {
+        if (!outsideAllScreens(x, y)) return false;
+        for (const p of players) {
+            if (Math.hypot(x - p.x, y - p.y) < ZOMBIE_RESPAWN_MIN_DIST) return false;
+        }
+        return true;
+    };
+
+    // ── Ярус 1: вне круга max(viewRadius, MIN_DIST)+1 (прежний проверенный поток без изменений) ──
+    const mainCenters = pool.coarse.filter((c) => inHordeMainTier(c.edgeClear));
+    const wideCenters = pool.coarse.filter((c) => inHordeSafetyCenterTier(c.edgeClear));
+    tryCompactCenters(
+        [...orderCenters(mainCenters, pool.uPick), ...orderCenters(wideCenters, pool.uPick)],
+        HORDE_MAX_CENTER_TRIES,
+        okTier1
+    );
+    if (result.length >= n) return result;
+    fillFromPool(pool.coarse, okTier1);
+    if (result.length >= n) return result;
+
+    pool.ensureFine(players);
+    const all = [...pool.coarse, ...pool.fine];
+    const hasAnyGlobalTier1 = all.some((c) => c.edgeClear >= HORDE_TIER1_BODY_CLEAR);
+    if (hasAnyGlobalTier1) {
+        const fineWide = pool.fine.filter((c) => inHordeSafetyCenterTier(c.edgeClear));
+        tryCompactCenters(orderCenters(fineWide, pool.uPick), HORDE_MAX_CENTER_TRIES * 2, okTier1);
+        if (result.length >= n) return result;
+        flushBestPartial();
+        fillFromPool(pool.coarse, okTier1);
+        fillFromPool(pool.fine, okTier1);
+        return result;
+    }
+
+    // Дальше только при полностью пустом глобальном пуле яруса 1 (result на этой точке пуст — тело ставится только полным набором).
+    bestPartial = [];
+    // ── Ярус 2: вне всех экранов игроков (worldView). Глобальный пул вне экранов — независимая свободная решётка 96
+    // (isSpawnAreaFree + isOutsidePlayerScreen), лениво и только здесь, чтобы гейт «есть ли место вне экрана» был честным.
+    const offScreenCands: HordeCandidate[] = [];
+    {
+        const clearR = ZOMBIE_RADIUS + ZOMBIE_SPAWN_CLEARANCE;
+        const minB = WALL_THICKNESS + clearR;
+        const maxB = worldSize - WALL_THICKNESS - clearR;
+        for (let x = minB; x <= maxB; x += SUPPLEMENTAL_GRID_STEP) {
+            for (let y = minB; y <= maxB; y += SUPPLEMENTAL_GRID_STEP) {
+                if (!isSpawnAreaFree(x, y, clearR, obstacles, worldSize) || !outsideAllScreens(x, y)) continue;
+                offScreenCands.push({ x, y, minPlayerDist: 0, edgeClear: 0 });
+            }
+        }
+        scoreHordeCandidates(offScreenCands, 0, offScreenCands.length, players);
+    }
+    const offMinDCands = offScreenCands.filter((c) => okTier2MinD(c.x, c.y));
+
+    if (offScreenCands.some((c) => fitsBodies(c.x, c.y))) {
+        // 2a: вне экранов И не ближе MIN_DIST (пока 2a вмещает корпуса).
+        if (offMinDCands.some((c) => fitsBodies(c.x, c.y))) {
+            tryCompactCenters(orderCenters(offMinDCands, pool.uPick), HORDE_MAX_CENTER_TRIES, okTier2MinD);
+            flushBestPartial();
+            fillFromPool(offMinDCands, okTier2MinD);
+        }
+        // 2b: если 2a больше не вмещает корпусов — добор только вне всех экранов (не в экран при наличии места вне экрана).
+        if (result.length < n && !offMinDCands.some((c) => fitsBodies(c.x, c.y))) {
+            tryCompactCenters(orderCenters(offScreenCands, pool.uPick), HORDE_MAX_CENTER_TRIES, outsideAllScreens);
+            flushBestPartial();
+            fillFromPool(offScreenCands, outsideAllScreens);
+        }
+        return result;
+    }
+
+    // ── Ярус 3: и прямоугольники worldView физически покрывают карту (пул вне всех экранов пуст) ──
+    const fallbackPool = all.toSorted((a, b) => b.minPlayerDist - a.minPlayerDist);
+    for (const c of fallbackPool) {
+        if (result.length >= n) break;
+        if (!fitsBodies(c.x, c.y)) continue;
+        accept(c.x, c.y);
+    }
+    return result;
 }
 
 export { DEFAULT_VIEW_RADIUS };

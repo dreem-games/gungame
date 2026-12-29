@@ -2,7 +2,7 @@ import Matter from 'matter-js';
 
 import { World } from '../../../server/World.ts';
 import type { ServerInput, ServerPlayer, ServerProjectile } from '../../../server/World.ts';
-import { BULLET_TTL_SEC, STEP_SECONDS } from '../../../shared/constants.ts';
+import { BULLET_TTL_SEC, STEP_SECONDS, enemyHpMultiplierForPlayers } from '../../../shared/constants.ts';
 import { mulberry32 } from '../../../shared/rng.ts';
 
 export function makeCleanWorld(seed = 7, mapSeed = 42): World {
@@ -21,6 +21,16 @@ export function placePlayer(world: World, id: string, x: number, y: number): Ser
     player.body.force.x = 0;
     player.body.force.y = 0;
     return player;
+}
+
+// Штатный клиент протокола v:3 шлёт конечный viewRadius в каждом input с первого кадра. Этот хелпер для тестов обычных
+// волн/боя моделирует такого клиента: один applyInput с текущим p.viewRadius (значение не меняется, seq = lastInputSeq + 1 = 0).
+export function placePlayerWithViewRadius(world: World, id: string, x: number, y: number): ServerPlayer {
+    const p = placePlayer(world, id, x, y);
+    if (!p.hasViewRadiusInput) {
+        world.applyInput(p, { ...baseInput({ seq: p.lastInputSeq + 1 }), viewRadius: p.viewRadius });
+    }
+    return p;
 }
 
 export function baseInput(overrides: Partial<ServerInput> = {}): ServerInput {
@@ -51,6 +61,16 @@ export function bodiesInEngine(world: World): Matter.Body[] {
 
 export function bodyInEngine(world: World, body: Matter.Body): boolean {
     return bodiesInEngine(world).some((b) => b.id === body.id);
+}
+
+export function connectedPlayerCount(world: World): number {
+    let n = 0;
+    for (const p of world.players.values()) if (p.connected) n += 1;
+    return n;
+}
+
+export function expectedEnemyMaxHp(baseMax: number, world: World): number {
+    return baseMax * enemyHpMultiplierForPlayers(connectedPlayerCount(world));
 }
 
 export function countBodyInEngine(world: World, body: Matter.Body): number {

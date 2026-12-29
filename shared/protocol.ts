@@ -24,6 +24,8 @@ export interface SelfState extends PlayerState {
     grenadeAmmo: number;
     upgradedWeaponIds?: WeaponId[];
     benchedWeaponIds?: WeaponId[];
+    /** Остаток фазы саундтрека орды/блока респавна босса в мс; ключ присутствует только пока фаза активна. */
+    hordeRemainingMs?: number;
 }
 
 export type ObjectType =
@@ -85,7 +87,38 @@ export interface ExplosionEvent {
     radius: number;
 }
 
-export type GameEvent = PlayerShotEvent | PlayerDamagedEvent | ExplosionEvent;
+export interface ZombieAttackEvent {
+    type: 'zombieAttack';
+    id: string;
+    x: number;
+    y: number;
+    angle: number;
+}
+
+export type ImpactSurface = 'flesh' | 'metal' | 'wood' | 'concrete';
+
+export interface ImpactEvent {
+    type: 'impact';
+    id: string;
+    x: number;
+    y: number;
+    surface: ImpactSurface;
+}
+
+export interface ZombieAggroEvent {
+    type: 'zombieAggro';
+    id: string;
+    x: number;
+    y: number;
+}
+
+export type GameEvent =
+    | PlayerShotEvent
+    | PlayerDamagedEvent
+    | ExplosionEvent
+    | ZombieAttackEvent
+    | ImpactEvent
+    | ZombieAggroEvent;
 
 export type ClientCommand =
     | { type: 'hello'; sessionToken?: string }
@@ -99,6 +132,8 @@ export type ClientCommand =
           trigger: boolean;
           dash: boolean;
           viewRadius?: number;
+          viewHalfWidth?: number;
+          viewHalfHeight?: number;
       }
     | { type: 'reload' }
     | { type: 'switchWeapon'; weaponId: WeaponId }
@@ -138,4 +173,6 @@ export interface InputPayload {
     trigger: boolean;
     dash: boolean;
     viewRadius?: number;
+    viewHalfWidth?: number;
+    viewHalfHeight?: number;
 }

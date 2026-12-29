@@ -1,7 +1,26 @@
 import type Phaser from 'phaser';
 
-import { DEFAULT_VIEW_RADIUS } from '../../shared/constants.ts';
-import type { GameEvent, PlayerState, SelfState } from '../../shared/protocol.ts';
+import {
+    ADAPTIVE_VOLUME_KNEE_RATIO,
+    DEFAULT_VIEW_RADIUS,
+    IMPACT_CONCRETE_INTERVAL_MS,
+    IMPACT_CONCRETE_VOLUME,
+    IMPACT_FLESH_INTERVAL_MS,
+    IMPACT_FLESH_VOLUME,
+    IMPACT_METAL_INTERVAL_MS,
+    IMPACT_METAL_VOLUME,
+    IMPACT_SOUND_FAR_RATIO,
+    IMPACT_SOUND_MAX_DIST,
+    IMPACT_WOOD_INTERVAL_MS,
+    HORDE_ROAR_DELAY_MS,
+    IMPACT_WOOD_VOLUME,
+    ZOMBIE_AGGRO_SCREAM_INTERVAL_MS,
+    ZOMBIE_SCREAM_FAR_RATIO,
+    ZOMBIE_SCREAM_MAX_HEAR_DIST,
+    ZOMBIE_SCREAM_VOLUME,
+    isZombieId
+} from '../../shared/constants.ts';
+import type { GameEvent, ImpactSurface, PlayerState, SelfState } from '../../shared/protocol.ts';
 import { WEAPONS, type WeaponId } from '../../shared/weapons.ts';
 import type { FlashManager } from '../core/FlashManager.ts';
 
@@ -20,6 +39,19 @@ export function computeShotVolume(distance: number, interestRadius: number): num
     if (distance >= Math.min(SHOT_AUDIBLE_RADIUS, interestRadius)) return 0;
     const volume = Math.max(0, Math.min(1, 1 - distance / SHOT_AUDIBLE_RADIUS));
     return volume >= MIN_PLAY_VOLUME ? volume : 0;
+}
+
+// Плавная адаптивная громкость без потолка 2200 px: 1 при d ≤ 0, линейно до farRatio на 0.85*maxDist и далее до 0 на maxDist.
+export function computeAdaptiveVolume(distPx: number, maxDistPx: number, farRatio: number): number {
+    if (!Number.isFinite(distPx) || !Number.isFinite(maxDistPx) || maxDistPx <= 0) return 0;
+    if (distPx >= maxDistPx) return 0;
+    if (distPx <= 0) return 1;
+    const knee = ADAPTIVE_VOLUME_KNEE_RATIO * maxDistPx;
+    const far = Math.max(0, Math.min(1, farRatio));
+    if (distPx <= knee) {
+        return 1 - (1 - far) * (distPx / knee);
+    }
+    return far * (1 - (distPx - knee) / (maxDistPx - knee));
 }
 
 export function computeExplosionFeedback(
@@ -125,6 +157,133 @@ export function stepDamageSound(
     return { play: true, volume, lastPlayedAtMs: nowMs };
 }
 
+export interface ImpactSoundFields {
+    flesh: number;
+    metal: number;
+    wood: number;
+    concrete: number;
+}
+
+export interface ImpactSoundState {
+    lastAtMs: ImpactSoundFields;
+    playCount: ImpactSoundFields;
+}
+
+export function initialImpactSoundState(): ImpactSoundState {
+    return {
+        lastAtMs: {
+            flesh: Number.NEGATIVE_INFINITY,
+            metal: Number.NEGATIVE_INFINITY,
+            wood: Number.NEGATIVE_INFINITY,
+            concrete: Number.NEGATIVE_INFINITY
+        },
+        playCount: { flesh: 0, metal: 0, wood: 0, concrete: 0 }
+    };
+}
+
+const IMPACT_SURFACE_ORDER = ['flesh', 'metal', 'wood', 'concrete'] as const satisfies readonly ImpactSurface[];
+const IMPACT_INTERVAL_MS: ImpactSoundFields = {
+    flesh: IMPACT_FLESH_INTERVAL_MS,
+    metal: IMPACT_METAL_INTERVAL_MS,
+    wood: IMPACT_WOOD_INTERVAL_MS,
+    concrete: IMPACT_CONCRETE_INTERVAL_MS
+};
+const IMPACT_VOLUME: ImpactSoundFields = {
+    flesh: IMPACT_FLESH_VOLUME,
+    metal: IMPACT_METAL_VOLUME,
+    wood: IMPACT_WOOD_VOLUME,
+    concrete: IMPACT_CONCRETE_VOLUME
+};
+const IMPACT_SOUND_KEY: Record<ImpactSurface, string> = {
+    flesh: 'impact_flesh',
+    metal: 'impact_metal',
+    wood: 'impact_wood',
+    concrete: 'impact_concrete'
+};
+const IMPACT_RATES = [0.96, 1.04, 1, 0.92, 1.08] as const;
+
+// До 1 звука каждой поверхности за снимок (ближайший к слушателю), независимый троттлинг и детерминированный rate.
+// Свой flesh (свой герой по id) молчит: свой урон уже озвучивает stepDamageSound, а металл/дерево/бетон по чужим id играют.
+export function stepImpactSounds(
+    events: readonly GameEvent[],
+    selfId: string | null,
+    listenerX: number,
+    listenerY: number,
+    nowMs: number,
+    state: ImpactSoundState,
+    playSound: (key: string, volume: number, rate: number) => void
+): void {
+    for (const surface of IMPACT_SURFACE_ORDER) {
+        if (nowMs - state.lastAtMs[surface] < IMPACT_INTERVAL_MS[surface]) continue;
+        let bestId: string | null = null;
+        let bestD2 = Number.POSITIVE_INFINITY;
+        for (const ev of events) {
+            if (ev.type !== 'impact' || ev.surface !== surface) continue;
+            if (surface === 'flesh' && selfId !== null && ev.id === selfId) continue;
+            const dx = ev.x - listenerX;
+            const dy = ev.y - listenerY;
+            const d2 = dx * dx + dy * dy;
+            if (d2 < bestD2 - 1e-6 || (Math.abs(d2 - bestD2) <= 1e-6 && (bestId === null || ev.id < bestId))) {
+                bestD2 = d2;
+                bestId = ev.id;
+            }
+        }
+        if (bestId === null) continue;
+        const dist = Math.sqrt(bestD2);
+        const volume =
+            computeAdaptiveVolume(dist, IMPACT_SOUND_MAX_DIST, IMPACT_SOUND_FAR_RATIO) * IMPACT_VOLUME[surface];
+        if (!Number.isFinite(volume) || volume < MIN_PLAY_VOLUME || volume <= 0) continue;
+        playSound(IMPACT_SOUND_KEY[surface], volume, IMPACT_RATES[state.playCount[surface] % IMPACT_RATES.length]);
+        state.lastAtMs[surface] = nowMs;
+        state.playCount[surface] += 1;
+    }
+}
+
+export interface ZombieAggroSoundState {
+    lastAtMs: number;
+    count: number;
+}
+
+export function initialZombieAggroSoundState(): ZombieAggroSoundState {
+    return { lastAtMs: Number.NEGATIVE_INFINITY, count: 0 };
+}
+
+const AGGRO_SCREAM_RATES = [0.95, 1.02, 1.06] as const;
+
+// Крик аггро зомби (zombieAggro): играет даже вне экрана, не чаще 1 в ZOMBIE_AGGRO_SCREAM_INTERVAL_MS и не больше 1 за снимок.
+export function stepZombieAggroSounds(
+    events: readonly GameEvent[],
+    listenerX: number,
+    listenerY: number,
+    nowMs: number,
+    state: ZombieAggroSoundState,
+    playSound: (key: string, volume: number, rate: number) => void
+): void {
+    if (nowMs - state.lastAtMs < ZOMBIE_AGGRO_SCREAM_INTERVAL_MS) return;
+    const limitD2 = ZOMBIE_SCREAM_MAX_HEAR_DIST * ZOMBIE_SCREAM_MAX_HEAR_DIST;
+    let best: { id: string; x: number; y: number } | null = null;
+    let bestD2 = Number.POSITIVE_INFINITY;
+    for (const ev of events) {
+        if (ev.type !== 'zombieAggro') continue;
+        const dx = ev.x - listenerX;
+        const dy = ev.y - listenerY;
+        const d2 = dx * dx + dy * dy;
+        if (d2 >= limitD2) continue;
+        if (!best || d2 < bestD2 - 1e-6 || (Math.abs(d2 - bestD2) <= 1e-6 && ev.id < best.id)) {
+            best = ev;
+            bestD2 = d2;
+        }
+    }
+    if (!best) return;
+    const dist = Math.hypot(best.x - listenerX, best.y - listenerY);
+    const volume =
+        computeAdaptiveVolume(dist, ZOMBIE_SCREAM_MAX_HEAR_DIST, ZOMBIE_SCREAM_FAR_RATIO) * ZOMBIE_SCREAM_VOLUME;
+    if (!Number.isFinite(volume) || volume < MIN_PLAY_VOLUME || volume <= 0) return;
+    playSound('zombie_scream', volume, AGGRO_SCREAM_RATES[state.count % AGGRO_SCREAM_RATES.length]);
+    state.lastAtMs = nowMs;
+    state.count += 1;
+}
+
 export interface DeathSoundState {
     selfDead: boolean | null;
     remoteDead: Map<string, boolean>;
@@ -149,7 +308,7 @@ export function stepDeathSounds(
     const remoteDead = new Map(prev.remoteDead);
     for (const id of removedIds) remoteDead.delete(id);
     for (const p of players) {
-        if (p.id === selfId) continue;
+        if (p.id === selfId || isZombieId(p.id)) continue;
         const wasDead = remoteDead.get(p.id);
         remoteDead.set(p.id, p.isDead);
         if (wasDead === false && p.isDead) {
@@ -209,4 +368,52 @@ export function stepReloadSound(
     const cancelled =
         prev.playing && (self.isDead || self.teleportSeq !== prev.teleportSeq || self.weaponId !== prev.weaponId);
     return { state, play: false, stop: cancelled };
+}
+
+export interface HordeMusicState {
+    active: boolean;
+    startedAtMs: number;
+    roarPlayed: boolean;
+}
+
+export function initialHordeMusicState(): HordeMusicState {
+    return { active: false, startedAtMs: 0, roarPlayed: false };
+}
+
+export interface HordeMusicCallbacks {
+    startMusic: () => void;
+    stopMusic: () => void;
+    playRoar: () => void;
+}
+
+// Чистый планировщик музыки орды: стартует трек только при активной серверной фазе И готовности обоих аудио в кэше,
+// рык — ровно один раз через HORDE_ROAR_DELAY_MS от локального старта трека, стоп — по окончании фазы сервера.
+export function stepHordeMusic(
+    hordeRemainingMs: number | undefined,
+    nowMs: number,
+    audioReady: boolean,
+    state: HordeMusicState,
+    callbacks: HordeMusicCallbacks
+): void {
+    const activeNow = typeof hordeRemainingMs === 'number' && hordeRemainingMs > 0;
+    if (!activeNow) {
+        if (state.active) {
+            state.active = false;
+            state.roarPlayed = false;
+            callbacks.stopMusic();
+        }
+        return;
+    }
+    if (!state.active) {
+        if (!audioReady) return;
+        state.active = true;
+        state.startedAtMs = nowMs;
+        state.roarPlayed = false;
+        callbacks.startMusic();
+        return;
+    }
+    if (!state.roarPlayed && nowMs - state.startedAtMs >= HORDE_ROAR_DELAY_MS) {
+        state.roarPlayed = true;
+        callbacks.playRoar();
+    }
 }

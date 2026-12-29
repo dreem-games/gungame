@@ -35,16 +35,16 @@ test('6. Чужой выстрел слышен, даёт вспышку и сн
     const page2 = second.page;
     try {
         await Promise.all([openAndWaitReady(page), openAndWaitReady(page2)]);
-        await waitForPlayersWithin(page, page2, 1200, 50_000);
+        await waitForPlayersWithin(page, page2, 600, 50_000);
         await expect
             .poll(
                 async () => {
                     const [a, b] = await Promise.all([requireSelf(page), requireSelf(page2)]);
                     return Math.hypot(a.x - b.x, a.y - b.y);
                 },
-                { timeout: 5000, message: 'Координаты self второго игрока в пределах 1500 px от первого' }
+                { timeout: 5000, message: 'Координаты self второго игрока в пределах 800 px от первого' }
             )
-            .toBeLessThanOrEqual(1500);
+            .toBeLessThanOrEqual(800);
 
         await installSoundSpy(page2);
         await installFlashSpy(page2);
@@ -61,9 +61,50 @@ test('6. Чужой выстрел слышен, даёт вспышку и сн
             )
             .toBe(true);
 
+        const p1Id = (await requireSelf(page)).id;
+        // Гарантия «p1 и дуло p1 на экране page2»: дуло в пределах hypot(116, 36) ≈ 121.5 px от корпуса p1,
+        // поэтому при внутреннем отступе корпуса 80 px от worldView любое дуло лежит внутри worldView (+pad 200) ещё с запасом ~158.5 px.
+        // Смещения offsets шпионов снимаем только ПОСЛЕ этого предусловия, исключая фазу сближения и доворот камеры.
+        await expect
+            .poll(
+                async () => {
+                    const p1s = await requireSelf(page);
+                    return page2.evaluate(
+                        ({ pid, x1, y1 }) => {
+                            const game = window.__GAME__;
+                            if (!game) return false;
+                            const gs = game.scene.getScene('GameScene') as GameScene;
+                            const s2 = gs.network.self;
+                            if (!s2) return false;
+                            const cam = gs.cameras.main;
+                            cam.preRender();
+                            const wv = cam.worldView;
+                            if (!(wv.width > 0 && wv.height > 0)) return false;
+                            const inner = 80;
+                            const inInnerView = (x: number, y: number): boolean =>
+                                x >= wv.x + inner &&
+                                x <= wv.x + wv.width - inner &&
+                                y >= wv.y + inner &&
+                                y <= wv.y + wv.height - inner;
+                            const r1 = gs.network.getRemotePlayers(gs.network.getNowMs()).find((r) => r.id === pid);
+                            if (!r1) return false;
+                            const dist = Math.hypot(x1 - s2.x, y1 - s2.y);
+                            return (
+                                dist <= 800 &&
+                                Math.hypot(r1.x - s2.x, r1.y - s2.y) <= 800 &&
+                                inInnerView(x1, y1) &&
+                                inInnerView(r1.x, r1.y)
+                            );
+                        },
+                        { pid: p1Id, x1: p1s.x, y1: p1s.y }
+                    );
+                },
+                { timeout: 8000, message: 'На page2 камера стабилизировалась: p1 и дуло внутри экрана, dist <= 800' }
+            )
+            .toBe(true);
+
         const soundOffset = (await readSoundCalls(page2)).length;
         const flashOffset = (await readFlashCalls(page2)).length;
-        const p1Id = (await requireSelf(page)).id;
 
         const sawProjectilesInViewsOnP2 = await page2.evaluate(() => {
             const game = window.__GAME__;

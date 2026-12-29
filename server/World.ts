@@ -1,6 +1,14 @@
 import Matter from 'matter-js';
 
 import {
+    HORDE_DURATION_MS,
+    HORDE_MAX_ALIVE,
+    HORDE_SPAWN_BATCH_SIZE,
+    HORDE_SPAWN_DURATION_MS,
+    HORDE_SPAWN_INTERVAL_MS,
+    UPGRADED_RIFLE_PIERCE_BODIES,
+    ZOMBIE_HORDE_SPEED_MAX_MULT,
+    ZOMBIE_HORDE_SPEED_MIN_MULT,
     BARREL_CHAIN_DELAY_MS,
     BARREL_HP,
     BARREL_MASS,
@@ -44,7 +52,10 @@ import {
     HEALTH_REGEN_AMOUNT,
     HEALTH_REGEN_DELAY_MS,
     HEALTH_REGEN_INTERVAL_MS,
+    IMPACT_EVENTS_MAX_PER_TICK,
+    IMPACT_EVENT_IMPORTANT_RESERVE,
     KNOCKBACK_DECAY_PER_SEC,
+    MAX_EVENTS_PER_SNAPSHOT,
     OIL_PUDDLE_RING_COUNT,
     OIL_PUDDLE_RING_DIST,
     OIL_PUDDLE_RING_RADIUS,
@@ -73,9 +84,29 @@ import {
     WEAPON_BENCH_UPGRADE_MS,
     WEAPON_BENCH_WIDTH,
     WORLD_SIZE,
+    ZOMBIE_AI_STAGGER_MS,
+    ZOMBIE_AGGRO_EVENT_COOLDOWN_MS,
+    ZOMBIE_ATTACK_INTERVAL_MS,
+    ZOMBIE_ATTACK_RANGE,
+    ZOMBIE_CORPSE_SNAPSHOT_MS,
+    ZOMBIE_DAMAGE,
+    ZOMBIE_ID_PREFIX,
+    ZOMBIE_KNOCKBACK_FACTOR,
+    ZOMBIE_MASS,
+    ZOMBIE_MAX_GROUP_SIZE,
+    ZOMBIE_MAX_HP,
+    ZOMBIE_MOVE_SPEED,
+    ZOMBIE_RADIUS,
+    ZOMBIE_TURN_RAD_PER_SEC,
+    ZOMBIE_VIEW_INPUT_WAIT_MAX_MS,
+    ZOMBIE_WAVE_DELAY_MS,
+    ZOMBIE_WINDUP_MS,
     clampViewRadius,
+    enemyHpMultiplierForPlayers,
     explosionDamageAt,
-    grenadeThrowSpeedPxPerSec
+    grenadeThrowSpeedPxPerSec,
+    hordeSizeMultiplierForPlayers,
+    isZombieId
 } from '../shared/constants.ts';
 import {
     borderWallShapes,
@@ -100,14 +131,16 @@ import {
     computeMoveSpeedPxPerSec,
     isSlowedAt,
     normalizeMove,
-    stepStamina
+    stepStamina,
+    turnTowards
 } from '../shared/movement.ts';
-import type { GameEvent, ObjectState, ObjectType, PlayerState, SelfState } from '../shared/protocol.ts';
+import type { GameEvent, ImpactSurface, ObjectState, ObjectType, PlayerState, SelfState } from '../shared/protocol.ts';
 import { mulberry32 } from '../shared/rng.ts';
 import { START_WEAPON, WEAPON_IDS, WEAPONS, sampleSpreadRad, weaponSpecFor, type WeaponId } from '../shared/weapons.ts';
 
 import {
     createBossAiState,
+    isSegmentBlocked,
     retargetBossOnHit,
     stepBossAi,
     type BossAiState,
@@ -117,11 +150,15 @@ import {
 import {
     chooseBossSpawn,
     chooseSpawn,
+    chooseHordeClusterPoints,
+    chooseZombieSpawns,
     defaultRespawnMs,
     generateMap,
     type PhysicalObjectType,
-    type SpawnTemplate
+    type SpawnTemplate,
+    type ZombieSpawnPlayer
 } from './mapGen.ts';
+import { createZombieAiState, stepZombieAi, type ZombieAiState, type ZombieGunshotSound } from './zombieAi.ts';
 
 const EPS_MS = 1e-4;
 
@@ -133,6 +170,9 @@ export interface ServerInput {
     running: boolean;
     trigger: boolean;
     dash: boolean;
+    viewRadius?: number;
+    viewHalfWidth?: number;
+    viewHalfHeight?: number;
 }
 
 export interface ServerPlayer {
@@ -145,6 +185,11 @@ export interface ServerPlayer {
     inWorld: boolean;
     input: ServerInput;
     viewRadius: number;
+    viewHalfWidth: number | null;
+    viewHalfHeight: number | null;
+    // Только серверная память (не сериализуется): клиент уже прислал конечный input.viewRadius и начало ожидания по nowMs шага.
+    hasViewRadiusInput: boolean;
+    viewRadiusWaitStartMs: number | null;
     lastInputSeq: number;
     dashQueued: boolean;
     dashUntilMs: number;
@@ -222,6 +267,7 @@ export interface ServerProjectile {
     ignoreIds?: Set<string>;
     upgraded?: boolean;
     ricochetsLeft?: number;
+    pierceBodiesLeft?: number;
 }
 
 export interface TimedCircleEffect {
@@ -245,6 +291,24 @@ export interface ServerBoss {
     ai: BossAiState;
 }
 
+export interface ServerZombie {
+    id: string;
+    slot: number;
+    body: Matter.Body;
+    hp: number;
+    inWorld: boolean;
+    lifeSeq: number;
+    teleportSeq: number;
+    corpseUntilMs: number;
+    nextAttackAtMs: number;
+    biteAtMs: number;
+    biteTargetId: string | null;
+    knockback: Point2D;
+    lastAggroEventAtMs: number;
+    speedMult: number;
+    ai: ZombieAiState;
+}
+
 interface HitCandidate {
     targetId: string;
     t: number;
@@ -258,10 +322,12 @@ interface HitCandidate {
         | 'border'
         | 'grenade'
         | 'boss'
-        | 'weaponBench';
+        | 'weaponBench'
+        | 'zombie';
     object?: WorldObject;
     player?: ServerPlayer;
     boss?: ServerBoss;
+    zombie?: ServerZombie;
     shape?: ColliderShape;
 }
 
@@ -274,16 +340,20 @@ export interface WorldOptions {
     mapSeed?: number;
     worldSize?: number;
     bossCount?: 0 | 1;
+    zombieCount?: number;
+    zombieCorpseMs?: number;
 }
 
 export class World {
     readonly engine: Matter.Engine;
     readonly worldSize: number;
+    private readonly zombieCorpseMs: number;
     rng: () => number;
     tick = 0;
     lastNowMs = 0;
     players = new Map<string, ServerPlayer>();
     boss: ServerBoss | null = null;
+    readonly zombies: ServerZombie[] = [];
     readonly worldObjects = new Map<string, WorldObject>();
     readonly spawnTemplates: SpawnTemplate[] = [];
     readonly respawning = new Map<string, { template: SpawnTemplate; respawnAtMs: number }>();
@@ -296,12 +366,24 @@ export class World {
     nextGrenadeSeq = 0;
     shotsFired = 0;
     private events: GameEvent[] = [];
+    private readonly playerGunshots: ZombieGunshotSound[] = [];
+    private impactEventsThisTick = 0;
     private readonly explosionQueue: { barrelId: string; explodeAtMs: number }[] = [];
     private readonly scheduledExplosionIds = new Set<string>();
     private readonly grenadeExplosionQueue: { id: string; explodeAtMs: number }[] = [];
     private readonly scheduledGrenadeIds = new Set<string>();
     private readonly ruptureQueue = new Set<string>();
     private readonly staticBorderShapes: ColliderShape[];
+    private zombiesRespawnAtMs = 0;
+    private zombiesEverSpawned = false;
+    private readonly baseZombieCount: number;
+    private nextZombieSlot = 0;
+    hordeStartMs = 0;
+    hordeSpawnEndMs = 0;
+    hordeEndMs = 0;
+    private hordeNextSpawnAtMs = 0;
+    private hordeActive = false;
+    private enemyHpScale = enemyHpMultiplierForPlayers(0);
 
     constructor(options: WorldOptions = {}) {
         this.engine = Matter.Engine.create({
@@ -310,10 +392,24 @@ export class World {
             velocityIterations: 6
         });
         this.worldSize = options.worldSize ?? WORLD_SIZE;
+        const rawCorpseMs = options.zombieCorpseMs ?? ZOMBIE_CORPSE_SNAPSHOT_MS;
+        this.zombieCorpseMs =
+            Number.isFinite(rawCorpseMs) && rawCorpseMs >= 0 ? rawCorpseMs : ZOMBIE_CORPSE_SNAPSHOT_MS;
         this.rng = mulberry32(options.seed ?? 12345);
         this.staticBorderShapes = borderWallShapes(this.worldSize);
         this.loadInitialMap(options.mapSeed ?? 42);
         if ((options.bossCount ?? 0) > 0) this.boss = this.createBossRecord();
+        const requestedZombies = options.zombieCount ?? 0;
+        const zombieCount = Number.isFinite(requestedZombies)
+            ? Math.max(0, Math.min(ZOMBIE_MAX_GROUP_SIZE, Math.floor(requestedZombies)))
+            : 0;
+        this.baseZombieCount = zombieCount;
+        this.nextZombieSlot = zombieCount;
+        for (let slot = 0; slot < zombieCount; slot++) this.zombies.push(this.createZombieRecord(slot));
+    }
+
+    isHordeActive(nowMs: number = this.lastNowMs): boolean {
+        return this.hordeEndMs > 0 && nowMs < this.hordeEndMs;
     }
 
     get activeObjects(): Map<string, WorldObject> {
@@ -486,6 +582,10 @@ export class World {
             inWorld: true,
             input: { seq: 0, moveX: 0, moveY: 0, aimAngle: 0, running: false, trigger: false, dash: false },
             viewRadius: DEFAULT_VIEW_RADIUS,
+            viewHalfWidth: null,
+            viewHalfHeight: null,
+            hasViewRadiusInput: false,
+            viewRadiusWaitStartMs: null,
             lastInputSeq: -1,
             dashQueued: false,
             dashUntilMs: 0,
@@ -524,6 +624,7 @@ export class World {
         };
         this.players.set(id, player);
         if (options.connected === false) this.setConnected(player, false);
+        this.syncEnemyHpScale();
         return player;
     }
 
@@ -537,6 +638,9 @@ export class World {
         if (this.boss && this.boss.inWorld) {
             enemyPositions.push({ x: this.boss.body.position.x, y: this.boss.body.position.y });
         }
+        for (const z of this.zombies) {
+            if (z.inWorld) enemyPositions.push({ x: z.body.position.x, y: z.body.position.y });
+        }
         return chooseSpawn(this.spawnSpots(), enemyPositions, this.physicalColliderShapes(), this.worldSize, this.rng);
     }
 
@@ -545,6 +649,12 @@ export class World {
     }
 
     setConnected(player: ServerPlayer, connected: boolean): void {
+        const wasConnected = player.connected;
+        // При офлайне и новом подключении (reconnect с возможно другим окном) ждём свежий viewRadius клиента заново.
+        if (!connected || !wasConnected) {
+            player.hasViewRadiusInput = false;
+            player.viewRadiusWaitStartMs = null;
+        }
         if (connected) {
             // После офлайна не догоняем пропущенные интервалы: ждём полную задержку от последнего тика симуляции.
             if (!player.connected && Number.isFinite(player.nextRegenAtMs)) {
@@ -580,6 +690,7 @@ export class World {
                 player.inWorld = false;
             }
         }
+        this.syncEnemyHpScale();
     }
 
     removePlayer(playerOrId: ServerPlayer | string): void {
@@ -590,6 +701,7 @@ export class World {
             player.inWorld = false;
         }
         this.players.delete(player.id);
+        this.syncEnemyHpScale();
     }
 
     applyInput(player: ServerPlayer, input: ServerInput & { viewRadius?: number }): void {
@@ -612,6 +724,35 @@ export class World {
         if (input.dash) player.dashQueued = true;
         if (input.viewRadius !== undefined && Number.isFinite(input.viewRadius)) {
             player.viewRadius = clampViewRadius(input.viewRadius);
+        }
+        if (typeof input.viewRadius === 'number' && Number.isFinite(input.viewRadius)) {
+            player.hasViewRadiusInput = true;
+        }
+        // Полуразмеры worldView клиента — только в паре и валидные; вписываем прямоугольник в круг viewRadius,
+        // иначе null = консервативный режим (экраном считается весь круг viewRadius). В снимки не сериализуются.
+        const hwIn = input.viewHalfWidth;
+        const hhIn = input.viewHalfHeight;
+        if (
+            typeof hwIn === 'number' &&
+            typeof hhIn === 'number' &&
+            Number.isFinite(hwIn) &&
+            Number.isFinite(hhIn) &&
+            hwIn > 0 &&
+            hhIn > 0
+        ) {
+            let hw = Math.min(hwIn, player.viewRadius);
+            let hh = Math.min(hhIn, player.viewRadius);
+            const diag = Math.hypot(hw, hh);
+            if (diag > player.viewRadius) {
+                const k = player.viewRadius / diag;
+                hw *= k;
+                hh *= k;
+            }
+            player.viewHalfWidth = hw;
+            player.viewHalfHeight = hh;
+        } else {
+            player.viewHalfWidth = null;
+            player.viewHalfHeight = null;
         }
     }
 
@@ -693,6 +834,36 @@ export class World {
         if (boss.hp <= 0) this.killBoss(nowMs);
     }
 
+    private connectedHumanCount(): number {
+        let count = 0;
+        for (const p of this.players.values()) {
+            if (p.connected) count += 1;
+        }
+        return count;
+    }
+
+    private currentBossMaxHp(): number {
+        return BOSS_MAX_HP * this.enemyHpScale;
+    }
+
+    private currentZombieMaxHp(): number {
+        return ZOMBIE_MAX_HP * this.enemyHpScale;
+    }
+
+    // Меняет только шкалу HP врагов (босса и зомби) пропорционально текущему HP: нормализованный hp в снимке не прыгает.
+    private syncEnemyHpScale(): void {
+        const next = enemyHpMultiplierForPlayers(this.connectedHumanCount());
+        if (next === this.enemyHpScale) return;
+        const prev = this.enemyHpScale;
+        this.enemyHpScale = next;
+        const rescale = (hp: number, nextMax: number): number =>
+            Math.min(nextMax, Math.max(0, Math.round((hp / prev) * next * 1e6) / 1e6));
+        if (this.boss && this.boss.inWorld) this.boss.hp = rescale(this.boss.hp, this.currentBossMaxHp());
+        for (const z of this.zombies) {
+            if (z.inWorld && z.hp > 0) z.hp = rescale(z.hp, this.currentZombieMaxHp());
+        }
+    }
+
     private createBossRecord(): ServerBoss {
         const body = Matter.Bodies.circle(0, 0, BOSS_RADIUS, {
             mass: BOSS_MASS,
@@ -706,7 +877,7 @@ export class World {
         return {
             id: BOSS_ID,
             body,
-            hp: BOSS_MAX_HP,
+            hp: this.currentBossMaxHp(),
             inWorld: false,
             everSpawned: false,
             lifeSeq: 0,
@@ -733,6 +904,22 @@ export class World {
         return targets;
     }
 
+    private collectBossZombieTargets(): BossTargetState[] {
+        const targets: BossTargetState[] = [];
+        for (const z of this.zombies) {
+            if (z.inWorld && z.hp > 0) {
+                targets.push({
+                    id: z.id,
+                    x: z.body.position.x,
+                    y: z.body.position.y,
+                    vx: z.body.velocity.x * TICK_HZ,
+                    vy: z.body.velocity.y * TICK_HZ
+                });
+            }
+        }
+        return targets;
+    }
+
     private spawnBossBody(nowMs: number): void {
         const boss = this.boss;
         if (!boss || boss.inWorld) return;
@@ -748,7 +935,8 @@ export class World {
         Matter.Composite.add(this.engine.world, boss.body);
         boss.inWorld = true;
         boss.everSpawned = true;
-        boss.hp = BOSS_MAX_HP;
+        this.syncEnemyHpScale();
+        boss.hp = this.currentBossMaxHp();
         boss.knockback = { x: 0, y: 0 };
         boss.teleportSeq += 1;
         boss.respawnAtMs = 0;
@@ -759,6 +947,8 @@ export class World {
         const boss = this.boss;
         if (!boss) return;
         if (!boss.inWorld) {
+            // Жёсткий предохранитель: до окончания саундтрека орды босс не возрождается ни при каких boss.respawnAtMs.
+            if (this.hordeEndMs > 0 && nowMs < this.hordeEndMs) return;
             if (!boss.everSpawned || nowMs + EPS_MS >= boss.respawnAtMs) this.spawnBossBody(nowMs);
             return;
         }
@@ -771,6 +961,7 @@ export class World {
             worldSize: this.worldSize,
             obstacles: this.physicalColliderShapes(),
             targets: this.collectBossTargets(),
+            zombies: this.collectBossZombieTargets(),
             rng: this.rng
         });
         Matter.Body.setVelocity(boss.body, {
@@ -838,6 +1029,14 @@ export class World {
             radius: EXPLOSION_VISUAL_RADIUS
         });
         this.applyBlast(center, BOSS_ID, nowMs);
+
+        // После взрыва босса начинается фаза орды: спавн первые 156 с (2.6 мин), саундтрек/блок респавна босса 181.2 с.
+        this.hordeStartMs = nowMs;
+        this.hordeSpawnEndMs = nowMs + HORDE_SPAWN_DURATION_MS;
+        this.hordeEndMs = nowMs + HORDE_DURATION_MS;
+        this.hordeNextSpawnAtMs = nowMs; // первый кластер — сразу на первом шаге фазы
+        this.hordeActive = true;
+        boss.respawnAtMs = this.hordeEndMs;
     }
 
     private applyBlastToBoss(center: Point2D, blastRadius: number, pushRadius: number, nowMs: number): void {
@@ -867,9 +1066,403 @@ export class World {
             vx: Math.round(boss.body.velocity.x * TICK_HZ),
             vy: Math.round(boss.body.velocity.y * TICK_HZ),
             rotation: Math.round(boss.body.angle * 1000) / 1000,
-            hp: Math.max(1, Math.ceil((boss.hp * 100) / BOSS_MAX_HP)),
+            hp: Math.min(100, Math.max(1, Math.ceil((boss.hp * 100) / this.currentBossMaxHp()))),
             isDead: false,
             teleportSeq: boss.teleportSeq
+        };
+    }
+
+    private createZombieRecord(slot: number): ServerZombie {
+        const body = Matter.Bodies.circle(0, 0, ZOMBIE_RADIUS, {
+            mass: ZOMBIE_MASS,
+            frictionAir: 0,
+            friction: 0,
+            frictionStatic: 0,
+            restitution: 0,
+            inertia: Number.POSITIVE_INFINITY,
+            label: `${ZOMBIE_ID_PREFIX}${slot + 1}`
+        });
+        return {
+            id: body.label,
+            slot,
+            body,
+            hp: this.currentZombieMaxHp(),
+            inWorld: false,
+            lifeSeq: 0,
+            teleportSeq: 0,
+            corpseUntilMs: 0,
+            nextAttackAtMs: 0,
+            biteAtMs: 0,
+            biteTargetId: null,
+            knockback: { x: 0, y: 0 },
+            lastAggroEventAtMs: Number.NEGATIVE_INFINITY,
+            speedMult: 1,
+            ai: createZombieAiState(0, slot * ZOMBIE_AI_STAGGER_MS)
+        };
+    }
+
+    // Косметический impact пуль не вытесняет важные события: ограничен за тик и не пишется в резерв слотов под урон/выстрелы.
+    private pushImpactEvent(id: string, x: number, y: number, surface: ImpactSurface): void {
+        if (this.impactEventsThisTick >= IMPACT_EVENTS_MAX_PER_TICK) return;
+        if (this.events.length >= MAX_EVENTS_PER_SNAPSHOT - IMPACT_EVENT_IMPORTANT_RESERVE) return;
+        this.impactEventsThisTick += 1;
+        this.events.push({ type: 'impact', id, x: r1(x), y: r1(y), surface });
+    }
+
+    damageZombie(zombie: ServerZombie, damage: number, nowMs: number = this.lastNowMs): void {
+        if (!zombie.inWorld || zombie.hp <= 0 || damage <= 0) return;
+        zombie.hp = Math.max(0, zombie.hp - damage);
+        if (zombie.hp <= 0) this.killZombie(zombie, nowMs);
+    }
+
+    private killZombie(zombie: ServerZombie, nowMs: number): void {
+        if (!zombie.inWorld) return;
+        zombie.hp = 0;
+        zombie.inWorld = false;
+        zombie.lifeSeq += 1;
+        zombie.corpseUntilMs = nowMs + this.zombieCorpseMs;
+        zombie.biteAtMs = 0;
+        zombie.biteTargetId = null;
+        zombie.knockback = { x: 0, y: 0 };
+        Matter.Body.setVelocity(zombie.body, { x: 0, y: 0 });
+        Matter.Composite.remove(this.engine.world, zombie.body);
+        if (this.zombies.every((z) => !z.inWorld)) {
+            this.zombiesRespawnAtMs = nowMs + ZOMBIE_WAVE_DELAY_MS;
+        }
+    }
+
+    private zombieSpawnObstacles(): ColliderShape[] {
+        const obstacles = this.physicalColliderShapes();
+        if (this.boss && this.boss.inWorld) {
+            // Босс — не worldObject: учитываем его круг, чтобы тела зомби не ставились на босса и не сдвигались Engine.update.
+            obstacles.push(makeCircleShape(BOSS_ID, this.boss.body.position.x, this.boss.body.position.y, BOSS_RADIUS));
+        }
+        return obstacles;
+    }
+
+    private collectZombieSpawnPlayers(): {
+        x: number;
+        y: number;
+        viewRadius: number;
+        viewHalfWidth: number | null;
+        viewHalfHeight: number | null;
+    }[] {
+        const players: {
+            x: number;
+            y: number;
+            viewRadius: number;
+            viewHalfWidth: number | null;
+            viewHalfHeight: number | null;
+        }[] = [];
+        for (const p of this.players.values()) {
+            if (p.connected && !p.isDead && p.inWorld) {
+                players.push({
+                    x: p.body.position.x,
+                    y: p.body.position.y,
+                    viewRadius: p.viewRadius,
+                    viewHalfWidth: p.viewHalfWidth,
+                    viewHalfHeight: p.viewHalfHeight
+                });
+            }
+        }
+        return players;
+    }
+
+    private placeZombieBody(z: ServerZombie, safe: Point2D, players: readonly Point2D[], nowMs: number): void {
+        Matter.Body.setPosition(z.body, safe);
+        Matter.Body.setVelocity(z.body, { x: 0, y: 0 });
+        z.body.force.x = 0;
+        z.body.force.y = 0;
+        let angle = 0;
+        let bestDist = Infinity;
+        for (const p of players) {
+            const d = Math.hypot(p.x - safe.x, p.y - safe.y);
+            if (d < bestDist) {
+                bestDist = d;
+                angle = Math.atan2(p.y - safe.y, p.x - safe.x);
+            }
+        }
+        Matter.Body.setAngle(z.body, angle);
+        if (!z.inWorld) Matter.Composite.add(this.engine.world, z.body);
+        z.inWorld = true;
+        this.syncEnemyHpScale();
+        z.hp = this.currentZombieMaxHp();
+        z.knockback = { x: 0, y: 0 };
+        z.teleportSeq += 1;
+        z.corpseUntilMs = 0;
+        z.biteAtMs = 0;
+        z.biteTargetId = null;
+        z.nextAttackAtMs = nowMs + ZOMBIE_ATTACK_INTERVAL_MS;
+        z.lastAggroEventAtMs = Number.NEGATIVE_INFINITY;
+        z.ai = createZombieAiState(nowMs, z.slot * ZOMBIE_AI_STAGGER_MS);
+    }
+
+    private spawnZombieGroup(nowMs: number): void {
+        const baseSlots = this.zombies.filter((z) => z.slot < this.baseZombieCount);
+        if (baseSlots.length === 0) return;
+        const obstacles = this.zombieSpawnObstacles();
+        const players = this.collectZombieSpawnPlayers();
+        const spots = chooseZombieSpawns(baseSlots.length, players, obstacles, this.rng, this.worldSize);
+        for (let i = 0; i < baseSlots.length; i++) {
+            const z = baseSlots[i];
+            const spot = spots[i];
+            // Точка уже проверена и неподвижна под resolveCircle в chooseZombieSpawns — ставим тело прямо в неё.
+            this.placeZombieBody(z, { x: spot.x, y: spot.y }, players, nowMs);
+            z.speedMult = 1; // обычная волна — базовая скорость ZOMBIE_MOVE_SPEED
+        }
+        this.zombiesEverSpawned = true;
+        this.zombiesRespawnAtMs = 0;
+    }
+
+    // Выброс орды: кольца зомби внутри радиуса HORDE_SPAWN_CLUSTER_RADIUS с поворотом от rng. Позиции целиком
+    // готовит и проверяет chooseHordeClusterPoints (ярус 1 вне круга max(viewRadius, MIN_DIST)+1; ярус 2 вне всех
+    // прямоугольников worldView через viewHalfWidth/viewHalfHeight; ярус 3 minPlayerDist — только если и экраны накрыли карту).
+    // Сколько валидных точек нашлось — столько тел и ставим (меньше batch лучше, чем на экране игрока). Таймер
+    // следующей попытки в stepZombies сдвигается на HORDE_SPAWN_INTERVAL_MS в любом случае — штурма тиков нет.
+    private spawnHordeCluster(nowMs: number, players: readonly ZombieSpawnPlayer[]): boolean {
+        const hordeMult = hordeSizeMultiplierForPlayers(this.connectedHumanCount());
+        const maxAlive = Math.round(HORDE_MAX_ALIVE * hordeMult);
+        const batchSize = Math.round(HORDE_SPAWN_BATCH_SIZE * hordeMult);
+        const aliveCount = this.zombies.reduce((n, z) => n + (z.inWorld && z.hp > 0 ? 1 : 0), 0);
+        const batch = Math.min(batchSize, maxAlive - aliveCount);
+        if (batch <= 0) return false;
+
+        const obstacles = this.zombieSpawnObstacles();
+        const existingBodies = this.zombies
+            .filter((z) => z.inWorld)
+            .map((z) => makeCircleShape(z.id, z.body.position.x, z.body.position.y, ZOMBIE_RADIUS));
+        const points = chooseHordeClusterPoints(batch, players, obstacles, existingBodies, this.rng, this.worldSize);
+        if (points.length === 0) return false;
+
+        // Мёртвые доп. слоты переиспользуются первыми (сохраняем трупы базовых слотов, пока есть мёртвые доп. слоты).
+        const reusable = this.zombies
+            .filter((z) => !z.inWorld)
+            .toSorted(
+                (a, b) =>
+                    (a.slot >= this.baseZombieCount ? 0 : 1) - (b.slot >= this.baseZombieCount ? 0 : 1) ||
+                    a.slot - b.slot
+            );
+        const targetCount = Math.min(points.length, batch);
+        const slots: ServerZombie[] = reusable.slice(0, targetCount);
+        const maxSlots = Math.max(this.baseZombieCount, HORDE_MAX_ALIVE);
+        for (let k = slots.length; k < targetCount && this.zombies.length < maxSlots; k++) {
+            const rec = this.createZombieRecord(this.nextZombieSlot++);
+            this.zombies.push(rec);
+            slots.push(rec);
+        }
+
+        let spawnedCount = 0;
+        for (const z of slots) {
+            const pt = points[spawnedCount];
+            this.placeZombieBody(z, pt, players, nowMs);
+            z.speedMult =
+                ZOMBIE_HORDE_SPEED_MIN_MULT + this.rng() * (ZOMBIE_HORDE_SPEED_MAX_MULT - ZOMBIE_HORDE_SPEED_MIN_MULT);
+            spawnedCount++;
+        }
+        this.zombiesEverSpawned = true;
+        return spawnedCount > 0;
+    }
+
+    private stepZombies(dtSeconds: number, nowMs: number): void {
+        const hordeInWindow = this.isHordeActive(nowMs);
+
+        // Однократный переход фазы орды -> мир: сброс скрытого аггро/памяти/ускорения выживших и пауза обычной волны ещё на 8 с.
+        if (this.hordeActive && !hordeInWindow) {
+            this.hordeActive = false;
+            for (const z of this.zombies) {
+                if (z.inWorld) {
+                    z.ai = createZombieAiState(nowMs, z.slot * ZOMBIE_AI_STAGGER_MS);
+                    z.speedMult = 1;
+                }
+            }
+            this.zombiesRespawnAtMs = nowMs + ZOMBIE_WAVE_DELAY_MS;
+            this.zombiesEverSpawned = true;
+        }
+
+        if (hordeInWindow && nowMs + EPS_MS >= this.hordeNextSpawnAtMs) {
+            // Таймер сдвигается на интервал от текущего шага — без накопления «долгов» пачек при потолке живых.
+            this.hordeNextSpawnAtMs = nowMs + HORDE_SPAWN_INTERVAL_MS;
+            if (nowMs + EPS_MS <= this.hordeSpawnEndMs) {
+                const spawnPlayers = this.collectZombieSpawnPlayers();
+                // В тик постановки нового кластера AI не двигает тела (как у обычной волны): чистые позиции спавна без наложений.
+                if (spawnPlayers.length > 0 && this.spawnHordeCluster(nowMs, spawnPlayers)) return;
+            }
+        }
+
+        // Дополнительные слоты (индекс >= базового размера пачки) вычищаются из массива только после окончания орды,
+        // смерти слота и истечения срока его трупа — до этого труп корректно живёт в снимках и уходит через removedPlayers.
+        if (this.hordeEndMs > 0 && nowMs >= this.hordeEndMs) {
+            for (let i = this.zombies.length - 1; i >= 0; i--) {
+                const z = this.zombies[i];
+                if (z.slot >= this.baseZombieCount && !z.inWorld && z.corpseUntilMs <= nowMs) {
+                    this.zombies.splice(i, 1);
+                }
+            }
+        }
+
+        if (this.zombies.length === 0) return;
+        const targets = this.collectBossTargets();
+
+        // Штатный волновой таймер приостановлен на всё время фазы орды (включая хвост саундтрека 156–181.2 с).
+        if (!hordeInWindow && !this.zombies.some((z) => z.inWorld)) {
+            if (this.baseZombieCount === 0 || targets.length === 0) return;
+            if (!this.zombiesEverSpawned || nowMs + EPS_MS >= this.zombiesRespawnAtMs) {
+                // Гейт первого конечного viewRadius от каждого живого inWorld игрока (до ZOMBIE_VIEW_INPUT_WAIT_MAX_MS):
+                // без него стартовая группа вставала по дефолтному 2715 на большом окне игрока. При гейте намерение
+                // спавна НЕ сгорает: zombiesEverSpawned и zombiesRespawnAtMs не меняются — группа встаёт на ближайшем
+                // тике после получения viewRadius (или сразу после дедлайна для молчащего клиента).
+                let waitingForViewRadius = false;
+                for (const p of this.players.values()) {
+                    if (!p.connected || p.isDead || !p.inWorld || p.hasViewRadiusInput) continue;
+                    if (p.viewRadiusWaitStartMs === null) p.viewRadiusWaitStartMs = nowMs;
+                    if (nowMs - p.viewRadiusWaitStartMs < ZOMBIE_VIEW_INPUT_WAIT_MAX_MS) waitingForViewRadius = true;
+                }
+                if (waitingForViewRadius) return;
+                this.spawnZombieGroup(nowMs);
+            }
+            return;
+        }
+
+        const obstacles = this.physicalColliderShapes();
+        for (const z of this.zombies) {
+            if (!z.inWorld) continue;
+            if (z.biteAtMs > 0) {
+                // Во время телеграфа замаха корпус закрепляется и доворачивается к цели укуса, чтобы щелчок читался честно.
+                let rotation = z.body.angle;
+                const target = z.biteTargetId !== null ? this.players.get(z.biteTargetId) : undefined;
+                if (target && target.connected && !target.isDead && target.inWorld) {
+                    const aim = Math.atan2(
+                        target.body.position.y - z.body.position.y,
+                        target.body.position.x - z.body.position.x
+                    );
+                    rotation = turnTowards(rotation, aim, ZOMBIE_TURN_RAD_PER_SEC * dtSeconds);
+                }
+                Matter.Body.setVelocity(z.body, {
+                    x: z.knockback.x / TICK_HZ,
+                    y: z.knockback.y / TICK_HZ
+                });
+                Matter.Body.setAngle(z.body, rotation);
+                continue;
+            }
+            const prevTargetId = z.ai.targetId;
+            const decision = stepZombieAi(z.ai, {
+                x: z.body.position.x,
+                y: z.body.position.y,
+                rotation: z.body.angle,
+                nowMs,
+                dtSeconds,
+                worldSize: this.worldSize,
+                obstacles,
+                targets,
+                gunshots: this.playerGunshots,
+                moveSpeed: ZOMBIE_MOVE_SPEED * z.speedMult,
+                hordeAggro: hordeInWindow
+            });
+            // Переход покоя/нет цели (targetId был null) в погоню (увидел игрока или услышал его выстрел) → аггро-крик.
+            if (
+                prevTargetId === null &&
+                z.ai.targetId !== null &&
+                nowMs - z.lastAggroEventAtMs >= ZOMBIE_AGGRO_EVENT_COOLDOWN_MS &&
+                this.events.length < MAX_EVENTS_PER_SNAPSHOT
+            ) {
+                z.lastAggroEventAtMs = nowMs;
+                this.events.push({
+                    type: 'zombieAggro',
+                    id: z.id,
+                    x: r1(z.body.position.x),
+                    y: r1(z.body.position.y)
+                });
+            }
+            Matter.Body.setVelocity(z.body, {
+                x: (decision.vx + z.knockback.x) / TICK_HZ,
+                y: (decision.vy + z.knockback.y) / TICK_HZ
+            });
+            Matter.Body.setAngle(z.body, decision.rotation);
+        }
+    }
+
+    private stepZombieMelee(nowMs: number): void {
+        if (this.zombies.length === 0) return;
+        let obstacles: ColliderShape[] | null = null;
+        for (const z of this.zombies) {
+            if (!z.inWorld || z.hp <= 0) continue;
+            const zx = z.body.position.x;
+            const zy = z.body.position.y;
+
+            if (z.biteAtMs > 0) {
+                if (nowMs + EPS_MS < z.biteAtMs) continue;
+                const targetId = z.biteTargetId;
+                z.biteAtMs = 0;
+                z.biteTargetId = null;
+                const target = targetId !== null ? this.players.get(targetId) : undefined;
+                if (target && target.connected && !target.isDead && target.inWorld) {
+                    const tx = target.body.position.x;
+                    const ty = target.body.position.y;
+                    if (Math.hypot(tx - zx, ty - zy) <= ZOMBIE_ATTACK_RANGE) {
+                        obstacles ??= this.physicalColliderShapes();
+                        if (!isSegmentBlocked(zx, zy, tx, ty, obstacles, 2)) {
+                            this.damagePlayer(target, ZOMBIE_DAMAGE, nowMs);
+                        }
+                    }
+                }
+                continue;
+            }
+
+            if (nowMs + EPS_MS < z.nextAttackAtMs) continue;
+            for (const p of this.players.values()) {
+                if (!p.connected || p.isDead || !p.inWorld) continue;
+                const px = p.body.position.x;
+                const py = p.body.position.y;
+                if (Math.hypot(px - zx, py - zy) > ZOMBIE_ATTACK_RANGE) continue;
+                obstacles ??= this.physicalColliderShapes();
+                if (isSegmentBlocked(zx, zy, px, py, obstacles, 2)) continue;
+                z.nextAttackAtMs = nowMs + ZOMBIE_ATTACK_INTERVAL_MS;
+                z.biteAtMs = nowMs + ZOMBIE_WINDUP_MS;
+                z.biteTargetId = p.id;
+                this.events.push({
+                    type: 'zombieAttack',
+                    id: z.id,
+                    x: r1(zx),
+                    y: r1(zy),
+                    angle: Math.round(Math.atan2(py - zy, px - zx) * 1000) / 1000
+                });
+                break;
+            }
+        }
+    }
+
+    private applyBlastToZombies(center: Point2D, blastRadius: number, pushRadius: number, nowMs: number): void {
+        for (const z of this.zombies) {
+            if (!z.inWorld || z.hp <= 0) continue;
+            const dx = z.body.position.x - center.x;
+            const dy = z.body.position.y - center.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist < pushRadius) {
+                const ux = dist > 1e-6 ? dx / dist : 1;
+                const uy = dist > 1e-6 ? dy / dist : 0;
+                const knock = BLAST_KNOCKBACK_SPEED * (1 - dist / pushRadius) * ZOMBIE_KNOCKBACK_FACTOR;
+                z.knockback.x += ux * knock;
+                z.knockback.y += uy * knock;
+            }
+            if (dist < blastRadius) {
+                const dmg = explosionDamageAt(dist, blastRadius);
+                if (dmg > 0) this.damageZombie(z, dmg, nowMs);
+            }
+        }
+    }
+
+    private buildZombieState(zombie: ServerZombie): PlayerState {
+        const alive = zombie.inWorld && zombie.hp > 0;
+        return {
+            id: zombie.id,
+            x: r1(zombie.body.position.x),
+            y: r1(zombie.body.position.y),
+            vx: alive ? Math.round(zombie.body.velocity.x * TICK_HZ) : 0,
+            vy: alive ? Math.round(zombie.body.velocity.y * TICK_HZ) : 0,
+            rotation: Math.round(zombie.body.angle * 1000) / 1000,
+            hp: alive ? Math.min(100, Math.max(1, Math.ceil((zombie.hp * 100) / this.currentZombieMaxHp()))) : 0,
+            isDead: !alive,
+            teleportSeq: zombie.teleportSeq
         };
     }
 
@@ -1128,13 +1721,18 @@ export class World {
                 hitIds: new Set<string>(),
                 ignoreIds: start.ignoreIds,
                 ...(isUpgraded ? { upgraded: true } : {}),
-                ...(isUpgraded && spec.ricochet ? { ricochetsLeft: 1 } : {})
+                ...(isUpgraded && spec.ricochet
+                    ? { ricochetsLeft: 1, pierceBodiesLeft: UPGRADED_RIFLE_PIERCE_BODIES }
+                    : {})
             });
         }
 
         player.ammoByWeapon[player.selectedWeapon] -= 1;
         player.nextFireAtMs = nowMs + spec.fireIntervalMs;
         this.shotsFired += 1;
+        if (player.inWorld) {
+            this.playerGunshots.push({ playerId: player.id, x: muzzle.x, y: muzzle.y });
+        }
         this.events.push({
             type: 'playerShot',
             playerId: player.id,
@@ -1193,7 +1791,10 @@ export class World {
     step(dtSeconds: number = STEP_SECONDS, nowMs?: number): void {
         this.tick += 1;
         this.lastNowMs = nowMs ?? (this.tick * 1000) / 60;
+        this.syncEnemyHpScale();
         const time = this.lastNowMs;
+        this.playerGunshots.length = 0;
+        this.impactEventsThisTick = 0;
 
         for (const player of this.players.values()) {
             if (!player.connected) continue;
@@ -1213,6 +1814,10 @@ export class World {
         this.stepBoss(dtSeconds, time);
         if (this.boss && this.boss.inWorld) {
             prevPositions.set(this.boss.body.id, { x: this.boss.body.position.x, y: this.boss.body.position.y });
+        }
+        this.stepZombies(dtSeconds, time);
+        for (const z of this.zombies) {
+            if (z.inWorld) prevPositions.set(z.body.id, { x: z.body.position.x, y: z.body.position.y });
         }
         for (const obj of this.worldObjects.values()) {
             if (obj.inWorld) {
@@ -1243,12 +1848,19 @@ export class World {
                 Matter.Body.setPosition(this.boss.body, resolved);
             }
         }
+        for (const z of this.zombies) {
+            if (!z.inWorld) continue;
+            const pos = z.body.position;
+            const resolved = resolveCircle(pos.x, pos.y, ZOMBIE_RADIUS, [], this.worldSize);
+            if (resolved.x !== pos.x || resolved.y !== pos.y) Matter.Body.setPosition(z.body, resolved);
+        }
         this.constrainObjectsToArena();
 
         this.stepGrenades(dtSeconds, time);
         this.stepBullets(dtSeconds, time, prevPositions);
         this.processExplosions(time);
         this.processGrenadeExplosions(time);
+        this.stepZombieMelee(time);
 
         for (const obj of Array.from(this.worldObjects.values())) {
             if (obj.type === 'oilTank' && obj.health <= 0) this.ruptureQueue.add(obj.id);
@@ -1292,6 +1904,15 @@ export class World {
             if (Math.hypot(this.boss.knockback.x, this.boss.knockback.y) < 5) {
                 this.boss.knockback.x = 0;
                 this.boss.knockback.y = 0;
+            }
+        }
+        for (const z of this.zombies) {
+            if (!z.inWorld) continue;
+            z.knockback.x *= decay;
+            z.knockback.y *= decay;
+            if (Math.hypot(z.knockback.x, z.knockback.y) < 5) {
+                z.knockback.x = 0;
+                z.knockback.y = 0;
             }
         }
 
@@ -1370,6 +1991,11 @@ export class World {
         const allShapes = [...activeShapes, ...playerShapes];
         if (this.boss && this.boss.inWorld) {
             allShapes.push(makeCircleShape(BOSS_ID, this.boss.body.position.x, this.boss.body.position.y, BOSS_RADIUS));
+        }
+        for (const z of this.zombies) {
+            if (z.inWorld) {
+                allShapes.push(makeCircleShape(z.id, z.body.position.x, z.body.position.y, ZOMBIE_RADIUS));
+            }
         }
 
         for (const [templateId, entry] of Array.from(this.respawning.entries())) {
@@ -1451,6 +2077,11 @@ export class World {
         if (this.boss && this.boss.inWorld) {
             shapes.push(makeCircleShape(BOSS_ID, this.boss.body.position.x, this.boss.body.position.y, BOSS_RADIUS));
         }
+        for (const z of this.zombies) {
+            if (z.inWorld) {
+                shapes.push(makeCircleShape(z.id, z.body.position.x, z.body.position.y, ZOMBIE_RADIUS));
+            }
+        }
         for (const g of Array.from(this.grenades.values())) {
             if (!this.grenades.has(g.id)) continue;
             if (nowMs + EPS_MS >= g.explodeAtMs) {
@@ -1527,21 +2158,38 @@ export class World {
                             break;
                         }
                     }
+                    // Точка удара на текущем swept-отрезке прохода (bullet.x,y → ex,ey уже обновлены после рикошета).
+                    const hitX = bullet.x + (ex - bullet.x) * hit.t;
+                    const hitY = bullet.y + (ey - bullet.y) * hit.t;
                     if (hit.kind === 'grenade') {
                         this.explodeGrenade(hit.targetId, nowMs);
                         stopped = true;
                         break;
                     }
-                    if (
-                        hit.kind === 'border' ||
-                        hit.kind === 'box' ||
-                        hit.kind === 'bunker' ||
-                        hit.kind === 'weaponBench'
-                    ) {
+                    if (hit.kind === 'box' && hit.object) {
+                        this.pushImpactEvent(hit.object.id, hitX, hitY, 'wood');
+                        stopped = true;
+                        break;
+                    }
+                    if (hit.kind === 'border') {
+                        this.pushImpactEvent(hit.targetId, hitX, hitY, 'concrete');
+                        stopped = true;
+                        break;
+                    }
+                    if (hit.kind === 'bunker') {
+                        // Укреплённый неподвижный ящик bunker — металлический звон при остановке пули (не рикошете); урон/рикошет прежние.
+                        this.pushImpactEvent(hit.targetId, hitX, hitY, 'metal');
+                        stopped = true;
+                        break;
+                    }
+                    if (hit.kind === 'weaponBench' && hit.object) {
+                        // Неуязвимость, остановка пули и отсутствие рикошета у станка не меняются — только металлический звук удара.
+                        this.pushImpactEvent(hit.object.id, hitX, hitY, 'metal');
                         stopped = true;
                         break;
                     }
                     if (hit.kind === 'barrel' && hit.object) {
+                        this.pushImpactEvent(hit.object.id, hitX, hitY, 'metal');
                         if (this.worldObjects.has(hit.object.id)) {
                             this.queueExplosion(hit.object.id, nowMs);
                         }
@@ -1549,6 +2197,7 @@ export class World {
                         break;
                     }
                     if (hit.kind === 'oilTank' && hit.object) {
+                        this.pushImpactEvent(hit.object.id, hitX, hitY, 'metal');
                         if (this.worldObjects.has(hit.object.id)) {
                             hit.object.health -= bullet.damage;
                             if (hit.object.health <= 0) this.ruptureQueue.add(hit.object.id);
@@ -1559,7 +2208,14 @@ export class World {
                     if (hit.kind === 'player' && hit.player) {
                         const target = hit.player;
                         if (target.isDead || !target.connected || target.id === bullet.ownerId) continue;
+                        if (bullet.hitIds.has(target.id)) continue;
                         this.damagePlayer(target, bullet.damage, nowMs);
+                        this.pushImpactEvent(target.id, hitX, hitY, 'flesh');
+                        if ((bullet.pierceBodiesLeft ?? 0) > 0) {
+                            bullet.hitIds.add(target.id);
+                            bullet.pierceBodiesLeft = (bullet.pierceBodiesLeft ?? 0) - 1;
+                            continue; // пробитие одного героя/зомби: пуля летит дальше вдоль того же отрезка
+                        }
                         stopped = true;
                         break;
                     }
@@ -1567,6 +2223,7 @@ export class World {
                         const target = hit.boss;
                         if (!target.inWorld || target.hp <= 0 || bullet.ownerId === BOSS_ID) continue;
                         this.damageBoss(bullet.damage, nowMs);
+                        this.pushImpactEvent(target.id, hitX, hitY, 'metal');
                         if (target.inWorld) {
                             retargetBossOnHit(
                                 target.ai,
@@ -1582,9 +2239,22 @@ export class World {
                         stopped = true;
                         break;
                     }
+                    if (hit.kind === 'zombie' && hit.zombie) {
+                        if (!hit.zombie.inWorld || hit.zombie.hp <= 0 || bullet.hitIds.has(hit.zombie.id)) continue;
+                        this.damageZombie(hit.zombie, bullet.damage, nowMs);
+                        this.pushImpactEvent(hit.zombie.id, hitX, hitY, 'flesh');
+                        if ((bullet.pierceBodiesLeft ?? 0) > 0) {
+                            bullet.hitIds.add(hit.zombie.id);
+                            bullet.pierceBodiesLeft = (bullet.pierceBodiesLeft ?? 0) - 1;
+                            continue;
+                        }
+                        stopped = true;
+                        break;
+                    }
                     if (hit.kind === 'thinWall' && hit.object) {
                         if (bullet.hitIds.has(hit.object.id) || !this.worldObjects.has(hit.object.id)) continue;
                         bullet.hitIds.add(hit.object.id);
+                        this.pushImpactEvent(hit.object.id, hitX, hitY, 'wood');
                         hit.object.health -= bullet.damage;
                         if (hit.object.health <= 0) {
                             this.destroyObjectWithRespawn(hit.object, nowMs);
@@ -1696,6 +2366,32 @@ export class World {
                 BOSS_RADIUS + BULLET_RADIUS
             );
             if (t !== null) hits.push({ targetId: boss.id, t, kind: 'boss', boss });
+        }
+
+        // Пули игроков и босса (любой владелец не из зомби) ранят живых зомби; пули самих зомби зомби не бьют.
+        if (!isZombieId(bullet.ownerId)) {
+            for (const z of this.zombies) {
+                if (!z.inWorld || z.hp <= 0 || z.id === bullet.ownerId) continue;
+                const basePrev = prevPositions.get(z.body.id) ?? z.body.position;
+                const next = z.body.position;
+                const prev =
+                    tStartFrac === 0
+                        ? basePrev
+                        : {
+                              x: basePrev.x + (next.x - basePrev.x) * tStartFrac,
+                              y: basePrev.y + (next.y - basePrev.y) * tStartFrac
+                          };
+                const t = segmentCircleT(
+                    bullet.x - prev.x,
+                    bullet.y - prev.y,
+                    nx - next.x,
+                    ny - next.y,
+                    0,
+                    0,
+                    ZOMBIE_RADIUS + BULLET_RADIUS
+                );
+                if (t !== null) hits.push({ targetId: z.id, t, kind: 'zombie', zombie: z });
+            }
         }
 
         for (const g of this.grenades.values()) {
@@ -1872,6 +2568,7 @@ export class World {
             }
         }
         this.applyBlastToBoss(center, GRENADE_BLAST_RADIUS, GRENADE_PUSH_RADIUS, nowMs);
+        this.applyBlastToZombies(center, GRENADE_BLAST_RADIUS, GRENADE_PUSH_RADIUS, nowMs);
     }
 
     private explodeBarrel(barrel: WorldObject, nowMs: number): void {
@@ -1953,6 +2650,7 @@ export class World {
             }
         }
         this.applyBlastToBoss(center, BLAST_DAMAGE_RADIUS, BLAST_PUSH_RADIUS, nowMs);
+        this.applyBlastToZombies(center, BLAST_DAMAGE_RADIUS, BLAST_PUSH_RADIUS, nowMs);
     }
 
     private ruptureOilTank(tank: WorldObject, nowMs: number): void {
@@ -2014,7 +2712,8 @@ export class World {
                 player.isDead && player.respawnAtMs > nowMs ? Math.round(player.respawnAtMs - nowMs) : 0,
             grenadeAmmo: player.grenadeAmmo,
             ...(upgradedIds.length > 0 ? { upgradedWeaponIds: upgradedIds } : {}),
-            ...(benchedIds.length > 0 ? { benchedWeaponIds: benchedIds } : {})
+            ...(benchedIds.length > 0 ? { benchedWeaponIds: benchedIds } : {}),
+            ...(this.hordeEndMs > nowMs ? { hordeRemainingMs: Math.max(0, Math.ceil(this.hordeEndMs - nowMs)) } : {})
         };
     }
 
@@ -2024,6 +2723,14 @@ export class World {
             if (player.connected) out.push(this.buildPlayerState(player));
         }
         if (this.boss && this.boss.inWorld && this.boss.hp > 0) out.push(this.buildBossState(this.boss));
+        // Сначала живые сущности (люди, босс, живые зомби), и только в конце трупы — чтобы бюджет RecipientDelta
+        // никогда не вытеснил живого трупом (условия alive/corpse взаимоисключающи: ровно 1 запись на слот зомби).
+        for (const z of this.zombies) {
+            if (z.inWorld && z.hp > 0) out.push(this.buildZombieState(z));
+        }
+        for (const z of this.zombies) {
+            if (!z.inWorld && z.corpseUntilMs > this.lastNowMs) out.push(this.buildZombieState(z));
+        }
         return out;
     }
 

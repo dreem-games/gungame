@@ -315,8 +315,8 @@ function blitWithExtrude(page, src, placed) {
  * @param {{ quality?: number }} [options]
  */
 export async function packLevel1(rootDir = defaultRootDir, options = {}) {
-    // q=88 выбран визуальным сравнением старых 4 кадров (barrel/box) после lossy-перекодирования общей страницы.
-    const quality = options.quality ?? 88;
+    // q=95 -sharp_yuv — высокое качество по явному выбору владельца (lossy при lossless-альфе -alpha_q 100).
+    const quality = options.quality ?? 95;
     const layout = computeAtlasLayout(FRAMES);
     const page = Buffer.alloc(ATLAS_WIDTH * ATLAS_HEIGHT * 4, 0);
     const decoded = [];

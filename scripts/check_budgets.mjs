@@ -1,30 +1,28 @@
 #!/usr/bin/env node
-// Проверка бюджетов ресурсов и JS-бандла по реальным файлам dist/ и public/assets/.
+// Проверка бюджетов ТОЛЬКО критического пути открытия игры (по решению владельца «бюджет только на критический путь»):
+// стартовый JS gzip и единый предаудио-визуальный предагруз (текстуры, иконки, шрифт и 17 SFX из sound/).
+// Размеры music/, общих public/assets и dist выводятся только информационно и никогда не валят бюджет.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 
-export const PUBLIC_ASSETS_MAX_BYTES = 3 * 1024 * 1024;
-export const DIST_MAX_BYTES = 5 * 1024 * 1024;
-export const SOUNDS_MAX_BYTES = 260 * 1024;
+export const INITIAL_JS_GZIP_MAX_BYTES = 1_048_576;
+export const CRITICAL_PRELOAD_MAX_BYTES = 4_194_304;
 export const GUNS_IMAGE_MAX_BYTES = 128 * 1024;
-export const INITIAL_JS_GZIP_MAX_BYTES = 1024 * 1024;
+
+export const CRITICAL_PRELOAD_SUBDIRS = ['texture', 'ui', 'font', 'sound'];
 
 export function evaluateAssetBudgets(metrics) {
     const failures = [];
     const checkMax = (label, value, limit) => {
-        if (!(value <= limit)) failures.push(`${label}: ${value} > ${limit}`);
+        if (!(Number.isFinite(value) && value <= limit)) {
+            failures.push(`${label}: ${value} exceeds limit ${limit} (or not a finite number)`);
+        }
     };
-    checkMax('public/assets bytes', metrics.publicAssetsBytes, PUBLIC_ASSETS_MAX_BYTES);
-    checkMax('dist bytes', metrics.distBytes, DIST_MAX_BYTES);
-    checkMax('sound directory bytes', metrics.soundDirBytes, SOUNDS_MAX_BYTES);
+    checkMax('critical preload bytes', metrics.criticalPreloadBytes, CRITICAL_PRELOAD_MAX_BYTES);
     checkMax('guns image bytes', metrics.gunsImageBytes, GUNS_IMAGE_MAX_BYTES);
-    checkMax(
-        'initial JS gzip bytes',
-        metrics.initialJsGzipBytes ?? metrics.jsGzipBytes ?? 0,
-        INITIAL_JS_GZIP_MAX_BYTES
-    );
+    checkMax('initial JS gzip bytes', metrics.initialJsGzipBytes ?? metrics.jsGzipBytes, INITIAL_JS_GZIP_MAX_BYTES);
     if ((metrics.wavInDistCount ?? 0) !== 0) failures.push(`dist contains .wav files: ${metrics.wavInDistCount}`);
     if ((metrics.atlasInDistCount ?? 0) !== 0) failures.push(`dist contains .atlas files: ${metrics.atlasInDistCount}`);
     if ((metrics.jsFileCount ?? 0) < 1) failures.push('dist contains no JS bundles');
@@ -44,6 +42,18 @@ function walkFiles(dir) {
     return out;
 }
 
+function sumFiles(files) {
+    return files.reduce((sum, f) => sum + statSync(f).size, 0);
+}
+
+export function measureCriticalPreloadBytes(rootDir = process.cwd()) {
+    let total = 0;
+    for (const sub of CRITICAL_PRELOAD_SUBDIRS) {
+        total += sumFiles(walkFiles(join(rootDir, 'public', 'assets', sub)));
+    }
+    return total;
+}
+
 export function measureBudgets(rootDir = process.cwd()) {
     const distDir = join(rootDir, 'dist');
     if (!existsSync(join(distDir, 'index.html'))) {
@@ -53,11 +63,11 @@ export function measureBudgets(rootDir = process.cwd()) {
     const distFiles = walkFiles(distDir);
     const jsFiles = distFiles.filter((f) => f.endsWith('.js'));
     return {
-        publicAssetsBytes: publicFiles.reduce((sum, f) => sum + statSync(f).size, 0),
-        distBytes: distFiles.reduce((sum, f) => sum + statSync(f).size, 0),
-        soundDirBytes: publicFiles
-            .filter((f) => f.includes(`${join('assets', 'sound')}`) || f.includes('/sound/'))
-            .reduce((sum, f) => sum + statSync(f).size, 0),
+        criticalPreloadBytes: measureCriticalPreloadBytes(rootDir),
+        publicAssetsBytes: sumFiles(publicFiles),
+        distBytes: sumFiles(distFiles),
+        soundDirBytes: sumFiles(publicFiles.filter((f) => f.startsWith(join(rootDir, 'public/assets', 'sound')))),
+        musicDirBytes: sumFiles(publicFiles.filter((f) => f.startsWith(join(rootDir, 'public/assets', 'music')))),
         gunsImageBytes: publicFiles
             .filter((f) => /ui[\\/]guns\.webp$/.test(f))
             .reduce((sum, f) => sum + statSync(f).size, 0),
@@ -77,7 +87,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
             console.error(`Budget failures:\n${result.failures.join('\n')}`);
             process.exitCode = 1;
         } else {
-            console.log('Asset and JS gzip budgets OK.');
+            console.log('Critical preload and JS gzip budgets OK.');
         }
     } catch (err) {
         console.error(err instanceof Error ? err.message : String(err));

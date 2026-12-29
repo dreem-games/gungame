@@ -28,6 +28,7 @@ import {
     BOSS_MUZZLE_LOCAL_Y,
     BOSS_RADIUS,
     BOSS_RETARGET_COOLDOWN_MS,
+    BOSS_ZOMBIE_AGGRO_RANGE,
     STEP_MS,
     STEP_SECONDS,
     WORLD_SIZE
@@ -192,6 +193,93 @@ test('bossAi: цель выбирается среди живых видимых
     });
     assert.equal(farOnly.targetId, 'distant');
     assert.ok(hunted.vy > 0, 'охота направлена на удалённого игрока');
+});
+
+test('bossAi: смерть/дисконнект цели между think-тиками сразу переключает на живого p2 и чистит targetId при пустом списке', () => {
+    const obstacles = borderWallShapes(WORLD_SIZE);
+    const ai = createBossAiState(0);
+    const p1: BossTargetState = { id: 'p1', x: 2700, y: 3000, vx: 0, vy: 0 }; // 300 px — ближайшая цель
+    const p2: BossTargetState = { id: 'p2', x: 3800, y: 3000, vx: 0, vy: 0 }; // 800 px — видимый следующий
+    const base = {
+        x: 3000,
+        y: 3000,
+        rotation: 0,
+        dtSeconds: STEP_SECONDS,
+        worldSize: WORLD_SIZE,
+        obstacles,
+        rng: mulberry32(4)
+    };
+
+    const first = stepBossAi(ai, { ...base, nowMs: 10, targets: [p1, p2] });
+    assert.equal(ai.targetId, 'p1');
+    assert.notEqual(first.mode, 'idle');
+    assert.ok(
+        ai.nextThinkAtMs > 26,
+        `nextThinkAtMs в будущем (${ai.nextThinkAtMs}), чтобы проверить пересмотр вне think-тика`
+    );
+
+    const second = stepBossAi(ai, { ...base, nowMs: 26, targets: [p2] });
+    assert.equal(ai.targetId, 'p2', 'босс в тот же тик переключился на живого p2, а не держит мёртвого p1');
+    assert.notEqual(second.mode, 'idle', 'босс не стоит в idle до следующего think-тика');
+
+    const empty = stepBossAi(ai, { ...base, nowMs: 42, targets: [] });
+    assert.equal(empty.mode, 'idle');
+    assert.equal(ai.targetId, null, 'при исчезновении последней цели ai.targetId очищается в этот же тик');
+});
+
+test('bossAi: пустые/невалидные цели до nextThinkAtMs не бросают TypeError, не дают NaN и согласованно ставят targetId=null + idle', () => {
+    const obstacles = borderWallShapes(WORLD_SIZE);
+    const base = {
+        x: 3000,
+        y: 3000,
+        rotation: 0.2,
+        dtSeconds: STEP_SECONDS,
+        worldSize: WORLD_SIZE,
+        obstacles,
+        rng: mulberry32(9)
+    };
+
+    const cases: Array<{
+        prevId: string | null;
+        targets: BossTargetState[];
+        zombies?: BossTargetState[];
+    }> = [
+        { prevId: 'p-gone', targets: [] },
+        {
+            prevId: 'p-gone',
+            targets: [],
+            zombies: [
+                { id: 'zombie-1', x: 3000 + BOSS_ZOMBIE_AGGRO_RANGE + 500, y: 3000, vx: 0, vy: 0 }, // за пределом агро-радиуса зомби
+                { id: 'zombie-2', x: 6000, y: 6000, vx: 0, vy: 0 }
+            ]
+        },
+        { prevId: 'zombie-7', targets: [], zombies: [] },
+        {
+            prevId: null,
+            targets: [{ id: 'zombie-9', x: 3050, y: 3000, vx: 0, vy: 0 }]
+        }
+    ];
+
+    for (const [i, c] of cases.entries()) {
+        const ai = createBossAiState(0);
+        ai.nextThinkAtMs = 10_000; // до think-тика
+        ai.targetId = c.prevId;
+        const d = stepBossAi(ai, {
+            ...base,
+            nowMs: 50,
+            targets: c.targets,
+            ...(c.zombies ? { zombies: c.zombies } : {})
+        });
+        assert.equal(d.mode, 'idle', `case ${i}: режим idle без цели`);
+        assert.equal(d.vx, 0);
+        assert.equal(d.vy, 0);
+        assert.equal(d.shot, null);
+        assert.ok(
+            Number.isFinite(d.rotation) && Number.isFinite(d.vx) && Number.isFinite(d.vy),
+            `case ${i}: конечные числа`
+        );
+        assert.equal(ai.targetId, null, `case ${i}: мёртвая/несуществующая цель очищена из ai.targetId в том же тике`);
+    }
 });
 
 test('bossAi: скрытый ближний игрок проигрывает видимому при первичном выборе', () => {

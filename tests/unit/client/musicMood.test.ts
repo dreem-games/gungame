@@ -148,6 +148,17 @@ test('computeMusicEventPeak: дробь и пачка повторов не су
     assert.equal(peakOf(mixed), 0.95);
 });
 
+test('computeMusicEventPeak: косметические impact и zombieAggro не дают пик адреналина (строго 0)', () => {
+    const cosmetic: GameEvent[] = [
+        { type: 'impact', id: 'zombie-1', x: 100, y: 0, surface: 'flesh' },
+        { type: 'impact', id: 'box-1', x: 50, y: 0, surface: 'wood' },
+        { type: 'impact', id: 'boss', x: 20, y: 0, surface: 'metal' },
+        { type: 'impact', id: 'bunker-1', x: 30, y: 0, surface: 'concrete' },
+        { type: 'zombieAggro', id: 'zombie-1', x: 200, y: 0 }
+    ];
+    assert.equal(peakOf(cosmetic), 0);
+});
+
 test('computeMusicEventPeak: смерть и офлайн дают строго 0', () => {
     const loud = [damaged('p1'), explosionAt(0)];
     assert.equal(peakOf(loud, { isDead: true }), 0);
