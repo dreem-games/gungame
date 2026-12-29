@@ -530,7 +530,7 @@ test('.github: Dependabot без Gradle и на web, workflow имена и фи
     for (const input of ['commit_sha:', 'ref_type:', 'ref_name:']) {
         assert.ok(build.includes(input), `build-release.yml должен принимать input ${input}`);
     }
-    assert.ok(build.includes('verify_release_manifest.mjs --check-ci'));
+    assert.ok(build.includes('verify_release_manifest.mjs" --check-ci "$COMMIT_SHA" --wait'));
 
     const publish = readRel('.github/workflows/publish-release.yml');
     assert.ok(publish.includes('name: Publish release artifact') && publish.includes('- Build release artifact'));
