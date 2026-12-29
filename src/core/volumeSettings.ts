@@ -1,5 +1,5 @@
 import { HORDE_MUSIC_VOLUME, HORDE_MUSIC_VOLUME_BOOST } from '../../shared/constants.ts';
-import { createMemoryStorage, type TokenStorage } from '../../shared/sessionEnv.ts';
+import { defaultLocalStorage, type TokenStorage } from '../../shared/sessionEnv.ts';
 
 export const VOLUME_STORAGE_KEY = 'gungame.volume';
 export const VOLUME_STEP_PERCENT = 10;
@@ -7,9 +7,6 @@ export const DEFAULT_VOLUME_PERCENT = 100;
 
 export type VolumeSettings = { sfx: number; music: number }; // целые проценты 0..100
 export type VolumeKind = 'sfx' | 'music';
-
-const memoryStorage = createMemoryStorage();
-let cachedDefaultStorage: TokenStorage | null = null;
 
 export function defaultVolumeSettings(): VolumeSettings {
     return { sfx: DEFAULT_VOLUME_PERCENT, music: DEFAULT_VOLUME_PERCENT };
@@ -32,25 +29,9 @@ export function computeHordeMusicVolume(musicPercent: unknown): number {
     return Math.min(1, HORDE_MUSIC_VOLUME * HORDE_MUSIC_VOLUME_BOOST * volumeScale(musicPercent));
 }
 
-function defaultStorage(): TokenStorage {
-    if (cachedDefaultStorage) return cachedDefaultStorage;
-    try {
-        if (typeof localStorage !== 'undefined') {
-            localStorage.setItem('__volume_probe__', '1');
-            localStorage.removeItem('__volume_probe__');
-            cachedDefaultStorage = localStorage;
-            return cachedDefaultStorage;
-        }
-    } catch {
-        // Приватный режим / песочница / Node без localStorage — используем общую память.
-    }
-    cachedDefaultStorage = memoryStorage;
-    return memoryStorage;
-}
-
 export function loadVolumeSettings(storage?: TokenStorage): VolumeSettings {
     try {
-        const raw = (storage ?? defaultStorage()).getItem(VOLUME_STORAGE_KEY);
+        const raw = (storage ?? defaultLocalStorage()).getItem(VOLUME_STORAGE_KEY);
         if (!raw) return defaultVolumeSettings();
         const parsed: unknown = JSON.parse(raw);
         if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return defaultVolumeSettings();
@@ -70,7 +51,7 @@ export function saveVolumeSettings(settings: VolumeSettings, storage?: TokenStor
             sfx: clampVolumePercent(settings.sfx),
             music: clampVolumePercent(settings.music)
         });
-        (storage ?? defaultStorage()).setItem(VOLUME_STORAGE_KEY, value);
+        (storage ?? defaultLocalStorage()).setItem(VOLUME_STORAGE_KEY, value);
     } catch {
         // Запрет записи / переполнение квоты не должны ломать игру или меню.
     }

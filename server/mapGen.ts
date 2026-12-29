@@ -900,7 +900,8 @@ function edgeClearAt(players: readonly ZombieSpawnPlayer[], x: number, y: number
 // 1) Ярус 1 — вне круга max(viewRadius, MIN_DIST)+1 для каждого игрока (пока глобальный пул яруса 1 непуст — только он, 0..n).
 // 2) Ярус 2 — вне всех экранов игроков (worldView прямоугольники через viewHalfWidth/viewHalfHeight либо консервативный круг)
 //    с запасом HORDE_VIEW_RECT_MARGIN_PX: 2a ещё и d >= MIN_DIST, 2b просто вне экранов (недобор 0..n, на экран не ставим).
-// 3) Ярус 3 — максимизация точного minPlayerDist без наложений, только когда пул вне всех экранов пуст (экраны накрыли карту).
+// 3) Ярус 3 — только при пустом пуле яруса 2: сначала кандидаты вне реального worldView (margin 0) по minPlayerDist,
+//    затем остаток из общего пула по minPlayerDist, без наложений.
 // rng: ровно 2*ZOMBIE_SPAWN_RANDOM_CANDIDATES + 2 вызова при любом count (до раннего выхода).
 export function chooseHordeClusterPoints(
     count: number,
@@ -1071,9 +1072,18 @@ export function chooseHordeClusterPoints(
         return result;
     }
 
-    // ── Ярус 3: и прямоугольники worldView физически покрывают карту (пул вне всех экранов пуст) ──
+    // ── Ярус 3: и прямоугольники worldView с margin 320 покрывают карту — сначала вне РЕАЛЬНОГО worldView (margin 0)
+    // в порядке minPlayerDist, и лишь когда реально вне-экранных позиций не хватает — добор из общего minPlayerDist пула.
     const fallbackPool = all.toSorted((a, b) => b.minPlayerDist - a.minPlayerDist);
-    for (const c of fallbackPool) {
+    const outsideRealView = (x: number, y: number): boolean => {
+        for (const p of players) if (!isOutsidePlayerScreen(p, x, y, 0, worldSize)) return false;
+        return true;
+    };
+    const orderedTier3 = [
+        ...fallbackPool.filter((c) => outsideRealView(c.x, c.y)),
+        ...fallbackPool.filter((c) => !outsideRealView(c.x, c.y))
+    ];
+    for (const c of orderedTier3) {
         if (result.length >= n) break;
         if (!fitsBodies(c.x, c.y)) continue;
         accept(c.x, c.y);

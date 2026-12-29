@@ -32,6 +32,7 @@ export interface BossRenderState {
 export interface BossViewDeps {
     flashManager: FlashManager;
     effects?: EffectsManager;
+    getEffects?: () => EffectsManager | undefined;
     getHeroPos: () => { x: number; y: number };
     getSelfId: () => string | null;
     getSfxVolumeScale?: () => number;
@@ -431,7 +432,7 @@ export class BossView {
             this.deps.getSelfId(),
             this.deps.flashManager,
             () => {},
-            this.deps.effects,
+            this.deps.getEffects?.() ?? this.deps.effects,
             this.deps.getSfxVolumeScale?.() ?? 1
         );
     }

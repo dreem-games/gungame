@@ -39,6 +39,12 @@ import {
 } from '../core/events.ts';
 import { FlashManager } from '../core/FlashManager.ts';
 import {
+    getActiveGraphicsQuality,
+    saveGraphicsQuality,
+    setActiveGraphicsQuality,
+    type GraphicsQuality
+} from '../core/graphicsQuality.ts';
+import {
     createHordeAudioPrefetch,
     HORDE_MUSIC_AUDIO_KEY,
     HORDE_ROAR_AUDIO_KEY,
@@ -48,7 +54,7 @@ import { InputManager } from '../core/InputManager.ts';
 import { NetworkManager, type RemotePlayerViewState } from '../core/NetworkManager.ts';
 import { computeOverlayState } from '../core/overlay.ts';
 import { computePauseMenuView, initialPauseMenuState, stepPauseMenu, type PauseMenuState } from '../core/pauseMenu.ts';
-import { computeGameCameraZoom, getBrowserDevicePixelRatio } from '../core/renderResolution.ts';
+import { applyScaleBufferDpr, computeGameCameraZoom, getBrowserDevicePixelRatio } from '../core/renderResolution.ts';
 import {
     DEFAULT_VOLUME_PERCENT,
     adjustVolumePercent,
@@ -109,7 +115,7 @@ export class GameScene extends Phaser.Scene {
     flashManager!: FlashManager;
     objectViewSync!: ObjectViewSync;
     inputManager!: InputManager;
-    effects!: EffectsManager;
+    effects: EffectsManager | null = null;
 
     readonly remoteSprites = new Map<string, Phaser.GameObjects.Sprite>();
     private readonly remoteRigLayers = new Map<string, RemoteRigLayers>();
@@ -148,6 +154,7 @@ export class GameScene extends Phaser.Scene {
     private lastActionKey = '';
     private pauseMenu: PauseMenuState = initialPauseMenuState();
     private volumes: VolumeSettings = defaultVolumeSettings();
+    private graphicsQuality: GraphicsQuality = 'normal';
     private readonly sfxBaseVolumes = new WeakMap<Phaser.Sound.BaseSound, number>();
     private lastMenuKey = '';
     private readonly onScaleResizeDpr = (): void => {
@@ -184,6 +191,7 @@ export class GameScene extends Phaser.Scene {
         this.lastActionKey = '';
         this.pauseMenu = initialPauseMenuState();
         this.volumes = loadVolumeSettings();
+        this.graphicsQuality = getActiveGraphicsQuality();
         this.lastMenuKey = '';
         this.zombieViews.clear();
         this.lastOverlay = { text: '', visible: false };
@@ -205,7 +213,7 @@ export class GameScene extends Phaser.Scene {
         this.benchOverlay = new WeaponBenchOverlay(this);
         this.bloodFx = new BloodFxManager(this);
         this.grenadeGraphics = this.add.graphics().setDepth(DEPTHS.laser);
-        this.effects = new EffectsManager(this);
+        this.effects = this.graphicsQuality === 'low' ? null : new EffectsManager(this);
         this.music = MusicSynth.create(this.sound);
         this.hordeAudioPrefetchLastKickMs = performance.now();
         this.hordeAudioPrefetch = createHordeAudioPrefetch({
@@ -233,7 +241,7 @@ export class GameScene extends Phaser.Scene {
         });
         this.hordeAudioPrefetch.start();
         this.inputManager = new InputManager(this);
-        this.flashManager = new FlashManager(this, () => this.colliders);
+        this.flashManager = new FlashManager(this, () => this.colliders, this.graphicsQuality === 'low');
         if (!this.network) this.network = new NetworkManager({ viewRadius: DEFAULT_VIEW_RADIUS });
 
         this.localHero = new LocalHeroController(this, WORLD_SIZE / 2, WORLD_SIZE / 2);
@@ -284,6 +292,10 @@ export class GameScene extends Phaser.Scene {
             back: menuBack,
             confirm: menuWasOpen ? confirmEdge : false
         });
+        if (step.graphicsToggle) {
+            this.setGraphicsQuality(this.graphicsQuality === 'low' ? 'normal' : 'low');
+            this.pushMenu();
+        }
         if (step.volumeStep) {
             const target = step.volumeStep.target;
             const next = adjustVolumePercent(this.volumes[target], step.volumeStep.deltaPercent);
@@ -468,7 +480,8 @@ export class GameScene extends Phaser.Scene {
         lp.x = sp.x;
         lp.y = sp.y;
         lp.teleportSeq = seq;
-        this.objectViewSync.sync(this.network.getVisibleObjects(), this.network.getSnapshotAgeMs());
+        const visibleObjects = this.network.getVisibleObjects();
+        this.objectViewSync.sync(visibleObjects, this.network.getSnapshotAgeMs());
         this.effects?.update(delta);
         const remotes = this.syncRemotePlayers(delta);
         const auraTargets: WeaponAuraTarget[] = [];
@@ -482,12 +495,7 @@ export class GameScene extends Phaser.Scene {
         }
         const fxNowMs = performance.now();
         this.electricFx?.update(fxNowMs, auraTargets, this.cameras.main.worldView);
-        this.benchOverlay?.update(
-            this.network.getVisibleObjects(),
-            this.getServerNowMs(),
-            fxNowMs,
-            this.cameras.main.worldView
-        );
+        this.benchOverlay?.update(visibleObjects, this.getServerNowMs(), fxNowMs, this.cameras.main.worldView);
         const bloodEntities: BloodEntityState[] = [];
         if (self) {
             bloodEntities.push({
@@ -499,18 +507,9 @@ export class GameScene extends Phaser.Scene {
                 teleportSeq: self.teleportSeq
             });
         }
-        for (const r of remotes) {
-            bloodEntities.push({
-                id: r.id,
-                x: r.x,
-                y: r.y,
-                isDead: r.isDead,
-                hp: r.hp,
-                teleportSeq: r.teleportSeq
-            });
-        }
+        for (const r of remotes) bloodEntities.push(r);
         this.bloodFx?.update(fxNowMs, bloodEntities);
-        this.pushBenchPrompt(this.pauseMenu.open);
+        this.pushBenchPrompt(this.pauseMenu.open, visibleObjects);
         // Пока музыка/рык не в общем cache.audio — повторный start() с троттлингом HORDE_AUDIO_RETRY_MS (общий реестр и кулдаун внутри).
         if (this.hordeAudioPrefetch && !this.hordeAudioPrefetch.isReady()) {
             if (fxNowMs - this.hordeAudioPrefetchLastKickMs >= HORDE_AUDIO_RETRY_MS) {
@@ -673,7 +672,7 @@ export class GameScene extends Phaser.Scene {
             this.network.playerId,
             this.flashManager,
             () => this.localHero.flashDamage(),
-            this.effects,
+            this.effects ?? undefined,
             this.sfxVolumeScale()
         );
         if (bossShots.length > 0) {
@@ -687,7 +686,7 @@ export class GameScene extends Phaser.Scene {
                     this.network.playerId,
                     this.flashManager,
                     () => this.localHero.flashDamage(),
-                    this.effects,
+                    this.effects ?? undefined,
                     this.sfxVolumeScale()
                 );
             }
@@ -714,7 +713,7 @@ export class GameScene extends Phaser.Scene {
             if (!this.bossView) {
                 this.bossView = new BossView(this, {
                     flashManager: this.flashManager,
-                    effects: this.effects,
+                    getEffects: () => this.effects ?? undefined,
                     getHeroPos: () => this.localHero.predictor.visual(),
                     getSelfId: () => this.network.playerId,
                     getSfxVolumeScale: () => this.sfxVolumeScale()
@@ -738,7 +737,7 @@ export class GameScene extends Phaser.Scene {
                 let view = this.zombieViews.get(r.id);
                 if (!view) {
                     view = new ZombieView(this, r.id, {
-                        effects: this.effects,
+                        getEffects: () => this.effects ?? undefined,
                         playSound: (key, volume, rate) => {
                             this.playSfx(key, rate !== undefined ? { volume, rate } : { volume });
                         },
@@ -880,7 +879,7 @@ export class GameScene extends Phaser.Scene {
         return typeof this.network.getEstimatedServerNowMs === 'function' ? this.network.getEstimatedServerNowMs() : 0;
     }
 
-    private pushBenchPrompt(forceHidden = false): void {
+    private pushBenchPrompt(forceHidden = false, objectsParam?: ObjectState[]): void {
         if (forceHidden) {
             if (this.lastActionKey !== 'hidden') {
                 this.lastActionKey = 'hidden';
@@ -889,7 +888,9 @@ export class GameScene extends Phaser.Scene {
             return;
         }
         const self = this.network.self;
-        const objects = typeof this.network.getVisibleObjects === 'function' ? this.network.getVisibleObjects() : [];
+        const objects =
+            objectsParam ??
+            (typeof this.network.getVisibleObjects === 'function' ? this.network.getVisibleObjects() : []);
         const playerX = self?.x ?? 0;
         const playerY = self?.y ?? 0;
         let nearest: ObjectState | null = null;
@@ -940,8 +941,31 @@ export class GameScene extends Phaser.Scene {
         this.pushBenchPrompt();
     }
 
+    setGraphicsQuality(mode: GraphicsQuality): void {
+        this.graphicsQuality = mode === 'low' ? 'low' : 'normal';
+        setActiveGraphicsQuality(this.graphicsQuality);
+        saveGraphicsQuality(this.graphicsQuality);
+        this.flashManager?.setLowQuality(this.graphicsQuality === 'low');
+        if (this.graphicsQuality === 'low') {
+            this.effects?.destroy();
+            this.effects = null;
+        } else if (!this.effects) {
+            this.effects = new EffectsManager(this);
+        }
+        if (
+            typeof window !== 'undefined' &&
+            this.scale &&
+            this.scale.displaySize &&
+            this.scale.canvas &&
+            this.scale.baseSize
+        ) {
+            applyScaleBufferDpr(this.scale, window.innerWidth, window.innerHeight, getBrowserDevicePixelRatio());
+        }
+        this.onScaleResizeDpr();
+    }
+
     private pushMenu(force = false): void {
-        const view = computePauseMenuView(this.pauseMenu, this.volumes);
+        const view = computePauseMenuView(this.pauseMenu, this.volumes, this.graphicsQuality);
         const key = JSON.stringify(view);
         if (force || key !== this.lastMenuKey) {
             this.lastMenuKey = key;
@@ -1055,6 +1079,7 @@ export class GameScene extends Phaser.Scene {
         this.remoteSprites.clear();
         this.prevMap.clear();
         this.effects?.destroy();
+        this.effects = null;
     }
 }
 

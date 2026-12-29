@@ -19,6 +19,12 @@ const { NetworkManager } =
     await loadSrcModule<typeof import('../../../src/core/NetworkManager.ts')>('src/core/NetworkManager.ts');
 const { onHudMenu, onHudAction, onUiOverlay } =
     await loadSrcModule<typeof import('../../../src/core/events.ts')>('src/core/events.ts');
+const { PAUSE_MENU_INDEX, PAUSE_MENU_ITEM_COUNT } =
+    await loadSrcModule<typeof import('../../../src/core/pauseMenu.ts')>('src/core/pauseMenu.ts');
+
+function selectedBodyIndex(body: string | undefined): number {
+    return (body ?? '').split('\n').findIndex((line) => line.startsWith('▸ '));
+}
 
 interface FakeKeys {
     scene: Phaser.Scene;
@@ -565,26 +571,27 @@ test('GameScene меню: отпускание гранаты в открыто�
     assert.equal(h.counts.grenadeEnd, 1, 'отпускание G в меню шлёт grenadeEnd на сервер');
 });
 
-test('GameScene меню: ни один шаг навигации и подтверждения в 4-пунктном меню не зовёт closeSocketForReload и не рвёт связь', () => {
+test('GameScene меню: навигация по всем пунктам модели не зовёт closeSocketForReload и не рвёт связь (индексы выделения)', () => {
     const h = makeGameHarness();
     h.tapKey('ESC');
     assert.equal(h.isMenuOpen(), true);
-    const root0 = '▸ Продолжить\n  Громкость эффектов: 100%\n  Громкость музыки: 100%\n  Управление';
-    const root3 = '  Продолжить\n  Громкость эффектов: 100%\n  Громкость музыки: 100%\n▸ Управление';
-    assert.equal(h.menus.at(-1)?.body, root0);
+    assert.equal(selectedBodyIndex(h.menus.at(-1)?.body), 0);
+    assert.equal(h.menus.at(-1)?.body.split('\n').length, PAUSE_MENU_ITEM_COUNT);
 
     h.tapKey('UP');
-    assert.equal(h.menus.at(-1)?.body, root3, 'up с индекса 0 циклически ведёт на 3 («Управление»)');
-    h.tapKey('DOWN');
-    assert.equal(h.menus.at(-1)?.body, root0, 'down с индекса 3 циклически возвращает на 0');
-    h.tapKey('DOWN');
-    h.tapKey('DOWN');
     assert.equal(
-        h.menus.at(-1)?.body,
-        '  Продолжить\n  Громкость эффектов: 100%\n▸ Громкость музыки: 100%\n  Управление'
+        selectedBodyIndex(h.menus.at(-1)?.body),
+        PAUSE_MENU_INDEX.controls,
+        'up с индекса 0 циклически ведёт на последний пункт («Управление»)'
     );
     h.tapKey('DOWN');
-    assert.equal(h.menus.at(-1)?.body, root3);
+    assert.equal(selectedBodyIndex(h.menus.at(-1)?.body), 0, 'down с последнего пункта циклически возвращает на 0');
+    h.tapKey('DOWN');
+    h.tapKey('DOWN');
+    assert.equal(selectedBodyIndex(h.menus.at(-1)?.body), 2);
+    h.tapKey('DOWN');
+    h.tapKey('DOWN');
+    assert.equal(selectedBodyIndex(h.menus.at(-1)?.body), PAUSE_MENU_INDEX.controls);
     assert.ok(!h.menus.some((m) => m.body.includes('Отключиться')), 'ни в одном кадре меню не было «Отключиться»');
 
     h.tapKey('ENTER');
@@ -593,13 +600,11 @@ test('GameScene меню: ни один шаг навигации и подтв�
 
     h.tapKey('ESC');
     assert.equal(h.menus.at(-1)?.page, 'menu', 'Esc из справки вернул в корень');
-    assert.equal(h.menus.at(-1)?.body, root3);
-    h.tapKey('UP');
-    h.tapKey('UP');
-    h.tapKey('UP');
-    assert.equal(h.menus.at(-1)?.body, root0);
+    assert.equal(selectedBodyIndex(h.menus.at(-1)?.body), PAUSE_MENU_INDEX.controls);
+    for (let i = 0; i < PAUSE_MENU_INDEX.controls; i++) h.tapKey('UP');
+    assert.equal(selectedBodyIndex(h.menus.at(-1)?.body), 0);
     h.tapKey('ENTER');
-    assert.equal(h.isMenuOpen(), false, 'Enter на «Продолжить» закрыл меню');
+    assert.equal(h.isMenuOpen(), false, 'Enter на первом пункте закрыл меню');
 
     assert.equal(h.counts.closeSocket, 0, 'closeSocketForReload не вызывался ни разу');
     assert.equal(h.counts.retryNow, 0);
@@ -730,23 +735,20 @@ test('GameScene меню + реальный NetworkManager: Продолжить
             assert.ok(!r.h.menus.at(-1)?.body.includes('Отключиться'), `${label}: в меню нет «Отключиться»`);
         };
 
-        // Клавиатура: Esc → цикл ↓/↑ по 4 пунктам → Enter в «Управление» → Esc назад → Enter на «Продолжить».
-        const root0 = '▸ Продолжить\n  Громкость эффектов: 100%\n  Громкость музыки: 100%\n  Управление';
-        const root1 = '  Продолжить\n▸ Громкость эффектов: 100%\n  Громкость музыки: 100%\n  Управление';
-        const root3 = '  Продолжить\n  Громкость эффектов: 100%\n  Громкость музыки: 100%\n▸ Управление';
+        // Клавиатура: Esc → цикл ↓/↑ → Enter на пункте «Управление» → Esc назад → Enter на «Продолжить».
         r.h.tapKey('ESC');
         assert.equal(r.h.isMenuOpen(), true);
-        assert.equal(r.h.menus.at(-1)?.body, root0);
+        assert.equal(selectedBodyIndex(r.h.menus.at(-1)?.body), 0);
         assertConnected('после Esc');
 
         r.h.tapKey('DOWN');
-        assert.equal(r.h.menus.at(-1)?.body, root1);
+        assert.equal(selectedBodyIndex(r.h.menus.at(-1)?.body), 1);
         assertConnected('после первого DOWN');
         r.h.tapKey('UP');
-        assert.equal(r.h.menus.at(-1)?.body, root0);
+        assert.equal(selectedBodyIndex(r.h.menus.at(-1)?.body), 0);
         assertConnected('после возврата UP');
         r.h.tapKey('UP');
-        assert.equal(r.h.menus.at(-1)?.body, root3);
+        assert.equal(selectedBodyIndex(r.h.menus.at(-1)?.body), PAUSE_MENU_INDEX.controls);
         assertConnected('после циклического UP');
 
         r.h.tapKey('ENTER');
@@ -754,12 +756,11 @@ test('GameScene меню + реальный NetworkManager: Продолжить
         assertConnected('после Enter на «Управление»');
         r.h.tapKey('ESC');
         assert.equal(r.h.menus.at(-1)?.page, 'menu');
-        assert.equal(r.h.menus.at(-1)?.body, root3);
+        assert.equal(selectedBodyIndex(r.h.menus.at(-1)?.body), PAUSE_MENU_INDEX.controls);
         assertConnected('после Esc из справки');
 
-        r.h.tapKey('UP');
-        r.h.tapKey('UP');
-        r.h.tapKey('UP');
+        for (let i = 0; i < PAUSE_MENU_INDEX.controls; i++) r.h.tapKey('UP');
+        assert.equal(selectedBodyIndex(r.h.menus.at(-1)?.body), 0);
         r.h.tapKey('ENTER');
         assert.equal(r.h.isMenuOpen(), false);
         assertConnected('после Enter на «Продолжить»');
@@ -768,7 +769,7 @@ test('GameScene меню + реальный NetworkManager: Продолжить
         r.h.tapPadButton(9);
         assert.equal(r.h.isMenuOpen(), true);
         r.h.tapPadButton(12);
-        assert.equal(r.h.menus.at(-1)?.body, root3);
+        assert.equal(selectedBodyIndex(r.h.menus.at(-1)?.body), PAUSE_MENU_INDEX.controls);
         r.h.tapPadButton(0);
         assert.equal(r.h.menus.at(-1)?.page, 'controls');
         assertConnected('после геймпад A на «Управление»');

@@ -145,12 +145,20 @@ function bakeBackdropTexture(
 
 export function drawArenaBackdrop(scene: Phaser.Scene, worldSize: number): void {
     const half = worldSize / 2;
+    const dG = DEPTHS.ground;
+    if (scene.textures.exists(GROUND_BAKE_KEY) && scene.textures.exists(PERIMETER_BAKE_KEY)) {
+        scene.add.image(half, half, GROUND_BAKE_KEY).setDisplaySize(worldSize, worldSize).setDepth(dG);
+        scene.add
+            .image(half, half, PERIMETER_BAKE_KEY)
+            .setDisplaySize(worldSize, worldSize)
+            .setDepth(DEPTHS.perimeterWall);
+        return;
+    }
     const k = worldSize / 6144;
     const rng = mulberry32(0x2e2026);
     const R = (lo: number, hi: number) => lo + rng() * (hi - lo);
     const P2 = Math.PI / 2;
     const P4 = Math.PI / 4;
-    const dG = DEPTHS.ground;
     const dD = DEPTHS.groundDetail;
     const walls = borderWallShapes(worldSize);
     const sizePx = Math.max(1, Math.round(worldSize * BACKDROP_BAKE_SCALE));

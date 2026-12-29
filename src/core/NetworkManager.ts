@@ -208,10 +208,10 @@ export class NetworkManager {
         for (const obj of msg.objects) this.objects.set(obj.id, obj);
         for (const id of msg.removedPlayers) this.interpolator.remove(id);
 
-        const visiblePlayers = new Set<string>();
+        const visiblePlayers = msg.baseline ? new Set<string>() : null;
         for (const p of msg.players) {
             if (p.id === this.playerId) continue;
-            visiblePlayers.add(p.id);
+            visiblePlayers?.add(p.id);
             this.interpolator.push(p.id, msg.serverTimeMs, {
                 x: p.x,
                 y: p.y,
@@ -223,7 +223,7 @@ export class NetworkManager {
                 teleportSeq: p.teleportSeq
             });
         }
-        if (msg.baseline) this.interpolator.prune(visiblePlayers);
+        if (visiblePlayers) this.interpolator.prune(visiblePlayers);
         this.onSnapshot?.(msg);
     }
 

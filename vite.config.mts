@@ -4,7 +4,7 @@ import type http from 'node:http';
 import { defineConfig } from 'vite';
 import type { Plugin } from 'vite';
 
-import { createGameServer, zombieCountFromEnv } from './server/GameServer.ts';
+import { createGameServer, zombieAutoScaleFromEnv, zombieCountFromEnv } from './server/GameServer.ts';
 import type { GameServer } from './server/GameServer.ts';
 
 export function gameWs(options: { allowedOrigins?: string[] } = {}): Plugin {
@@ -17,6 +17,7 @@ export function gameWs(options: { allowedOrigins?: string[] } = {}): Plugin {
             embedded: true,
             bossCount: process.env.GUNGAME_BOSSES === '0' ? 0 : 1,
             zombieCount: zombieCountFromEnv(),
+            autoScaleZombies: zombieAutoScaleFromEnv(),
             ...(options.allowedOrigins !== undefined ? { allowedOrigins: options.allowedOrigins } : {})
         });
         instances.set(httpServer, instance);

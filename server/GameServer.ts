@@ -47,6 +47,7 @@ export interface GameServerOptions {
     heartbeatIntervalMs?: number;
     bossCount?: 0 | 1;
     zombieCount?: number;
+    autoScaleZombies?: boolean;
     zombieCorpseMs?: number;
 }
 
@@ -57,6 +58,13 @@ export function zombieCountFromEnv(env: NodeJS.ProcessEnv = process.env): number
     const n = Number(raw);
     if (!Number.isFinite(n)) return fallback;
     return Math.max(0, Math.min(ZOMBIE_MAX_GROUP_SIZE, Math.floor(n)));
+}
+
+// Автомасштаб обычных пачек и пауз по числу игроков действует только когда GUNGAME_ZOMBIES не задан явно.
+export function zombieAutoScaleFromEnv(env: NodeJS.ProcessEnv = process.env): boolean {
+    const raw = env.GUNGAME_ZOMBIES;
+    if (raw === undefined || raw.trim() === '') return true;
+    return !Number.isFinite(Number(raw));
 }
 
 export interface SessionEntry {
@@ -227,6 +235,7 @@ export class GameServer {
             mapSeed: this.opts.mapSeed ?? 42,
             bossCount: this.opts.bossCount ?? 0,
             zombieCount: this.opts.zombieCount ?? 0,
+            autoScaleZombies: this.opts.autoScaleZombies ?? false,
             ...(this.opts.zombieCorpseMs !== undefined ? { zombieCorpseMs: this.opts.zombieCorpseMs } : {})
         });
     }

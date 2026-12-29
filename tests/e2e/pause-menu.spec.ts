@@ -14,16 +14,24 @@ import {
     readWsTrace,
     requireSelf,
     installSoundSpy,
+    projectBaseURL,
     readSoundCalls,
     tapKey,
     test,
-    waitBrowserMs
+    waitBrowserMs,
+    watchErrors
 } from './fixtures.ts';
 
 const MENU_TITLE = 'Меню (сервер не на паузе)';
 
-function rootBody(selectedIndex: number, sfx = 100, music = 100): string {
-    const labels = ['Продолжить', `Громкость эффектов: ${sfx}%`, `Громкость музыки: ${music}%`, 'Управление'];
+function rootBody(selectedIndex: number, sfx = 100, music = 100, graphics = 'Обычная'): string {
+    const labels = [
+        'Продолжить',
+        `Громкость эффектов: ${sfx}%`,
+        `Громкость музыки: ${music}%`,
+        `Графика: ${graphics}`,
+        'Управление'
+    ];
     return labels.map((label, i) => (i === selectedIndex ? '▸ ' : '  ') + label).join('\n');
 }
 const CONTROLS_LINES = [
@@ -91,7 +99,7 @@ async function isNetworkReady(page: Page): Promise<boolean> {
         const game = window.__GAME__;
         if (!game) return false;
         const gs = game.scene.getScene('GameScene') as GameScene | null;
-        return Boolean(gs?.network.isReady());
+        return Boolean(gs?.network?.isReady());
     });
 }
 
@@ -145,12 +153,14 @@ test('1. Esc открывает/закрывает меню, стрелки и E
     await expect.poll(async () => (await readMenuUi(page))?.body ?? '').toBe(rootBody(2));
     await tapKey(page, 'ArrowDown');
     await expect.poll(async () => (await readMenuUi(page))?.body ?? '').toBe(rootBody(3));
+    await tapKey(page, 'ArrowDown');
+    await expect.poll(async () => (await readMenuUi(page))?.body ?? '').toBe(rootBody(4));
 
-    // Проверяем цикличность перехода между ровно 4 пунктами и обратно вверх.
+    // Проверяем цикличность перехода по всем 5 пунктам и обратно вверх.
     await tapKey(page, 'ArrowDown');
     await expect.poll(async () => (await readMenuUi(page))?.body ?? '').toBe(rootBody(0));
     await tapKey(page, 'ArrowUp');
-    await expect.poll(async () => (await readMenuUi(page))?.body ?? '').toBe(rootBody(3));
+    await expect.poll(async () => (await readMenuUi(page))?.body ?? '').toBe(rootBody(4));
     expect((await readMenuUi(page))?.body ?? '').not.toContain('Отключиться');
 
     await tapKey(page, 'Enter');
@@ -175,7 +185,7 @@ test('1. Esc открывает/закрывает меню, стрелки и E
         .toEqual({
             bgVisible: true,
             title: MENU_TITLE,
-            body: rootBody(3)
+            body: rootBody(4)
         });
 
     // Повторный Esc из корня закрывает меню.
@@ -267,7 +277,7 @@ test('2. Открытое меню глушит движение, огонь, д
     expectNoErrors(errors);
 });
 
-test('3. В меню 4 пункта и ни одно действие меню не разрывает соединение', async ({ page, errors }) => {
+test('3. В меню 5 пунктов и ни одно действие меню не разрывает соединение', async ({ page, errors }) => {
     test.setTimeout(60_000);
     const before = await openAndWaitReady(page);
     const wsBefore = await readWsTrace(page);
@@ -289,20 +299,20 @@ test('3. В меню 4 пункта и ни одно действие меню �
     await tapKey(page, 'ArrowUp');
     await expect.poll(async () => (await readMenuUi(page))?.body ?? '').toBe(rootBody(0));
     await tapKey(page, 'ArrowUp');
-    await expect.poll(async () => (await readMenuUi(page))?.body ?? '').toBe(rootBody(3));
+    await expect.poll(async () => (await readMenuUi(page))?.body ?? '').toBe(rootBody(4));
     await tapKey(page, 'ArrowDown');
     await expect.poll(async () => (await readMenuUi(page))?.body ?? '').toBe(rootBody(0));
     expect((await readMenuUi(page))?.body ?? '').not.toContain('Отключиться');
-    await expectSameConnection('навигация ↑/↓ по 4 пунктам');
+    await expectSameConnection('навигация ↑/↓ по 5 пунктам');
 
     await tapKey(page, 'ArrowUp');
-    await expect.poll(async () => (await readMenuUi(page))?.body ?? '').toBe(rootBody(3));
+    await expect.poll(async () => (await readMenuUi(page))?.body ?? '').toBe(rootBody(4));
     await tapKey(page, 'Enter');
     await expect.poll(async () => (await readMenuUi(page))?.title ?? '').toBe('Управление');
     await expectSameConnection('Enter на «Управление»');
 
     await tapKey(page, 'Escape');
-    await expect.poll(async () => (await readMenuUi(page))?.body ?? '').toBe(rootBody(3));
+    await expect.poll(async () => (await readMenuUi(page))?.body ?? '').toBe(rootBody(4));
     await expectSameConnection('Esc из справки в корень');
 
     // Сначала закрываем по Esc, затем повторно открываем и закрываем Enter на «Продолжить».
@@ -313,7 +323,7 @@ test('3. В меню 4 пункта и ни одно действие меню �
     await tapKey(page, 'Escape');
     await expectMenuOpen(page);
     await tapKey(page, 'ArrowUp');
-    await expect.poll(async () => (await readMenuUi(page))?.body ?? '').toBe(rootBody(3));
+    await expect.poll(async () => (await readMenuUi(page))?.body ?? '').toBe(rootBody(4));
     await tapKey(page, 'ArrowDown');
     await expect.poll(async () => (await readMenuUi(page))?.body ?? '').toBe(rootBody(0));
     await tapKey(page, 'Enter');
@@ -380,7 +390,7 @@ test('4. Геймпад: Start (9) открывает/закрывает мен�
         await expect.poll(async () => (await readMenuUi(page))?.body ?? '').toBe(rootBody(0));
 
         await tapPadButton(page, 12);
-        await expect.poll(async () => (await readMenuUi(page))?.body ?? '').toBe(rootBody(3));
+        await expect.poll(async () => (await readMenuUi(page))?.body ?? '').toBe(rootBody(4));
 
         const welcomeCountBeforeA = (await readWsTrace(page)).welcomeTimes.length;
         await tapPadButton(page, 0);
@@ -400,7 +410,7 @@ test('4. Геймпад: Start (9) открывает/закрывает мен�
             .toEqual({
                 bgVisible: true,
                 title: MENU_TITLE,
-                body: rootBody(3)
+                body: rootBody(4)
             });
 
         await tapPadButton(page, 9);
@@ -617,7 +627,7 @@ test('6. Справка «Управление» чёткая (кегль ≥ 18
     await expectMenuOpen(page);
     await expect.poll(async () => (await readMenuUi(page))?.body ?? '').toBe(rootBody(0));
 
-    // Корень меню из 4 пунктов тоже укладывается на узком окне без перекрытий и с чётким кеглем.
+    // Корень меню из 5 пунктов тоже укладывается на узком окне без перекрытий и с чётким кеглем.
     await expect
         .poll(async () => {
             const m = await readMenuBounds(page);
@@ -806,4 +816,131 @@ test('7. Громкость эффектов и музыки регулируе�
     });
 
     expectNoErrors(errors);
+});
+
+interface GraphicsLiveSample {
+    canvasWidth: number;
+    cssWidth: number;
+    worldViewWidth: number;
+    hasEffects: boolean;
+    flashTexWidth: number;
+    stored: string | null;
+}
+
+async function readGraphicsSample(page: Page): Promise<GraphicsLiveSample | null> {
+    return page.evaluate(() => {
+        const game = window.__GAME__;
+        if (!game) return null;
+        const gs = game.scene.getScene('GameScene') as GameScene | null;
+        if (!gs) return null;
+        return {
+            canvasWidth: game.canvas.width,
+            cssWidth: Math.round(game.canvas.getBoundingClientRect().width),
+            worldViewWidth: gs.cameras.main.worldView.width,
+            hasEffects: gs.effects !== null,
+            flashTexWidth: (game.textures.get('flash_0').source[0] as { width?: number } | undefined)?.width ?? 0,
+            stored: localStorage.getItem('gungame.graphicsQuality')
+        };
+    });
+}
+
+test('8. «Графика: Обычная / Низкая» переключается вживую (DPR ≤ 1, пул эффектов, вспышки) с неизменным обзором и переживает F5', async ({
+    browser
+}, testInfo) => {
+    test.setTimeout(60_000);
+    const context = await browser.newContext({
+        baseURL: projectBaseURL(testInfo),
+        viewport: { width: 1280, height: 720 },
+        deviceScaleFactor: 2
+    });
+    try {
+        const page = await context.newPage();
+        const errors = watchErrors(page);
+        await openAndWaitReady(page);
+        await page.mouse.move(640, 360);
+
+        const initial = await readGraphicsSample(page);
+        expect(initial?.canvasWidth, 'на DPR 2 обычный режим рисует физический буфер 2560').toBe(2560);
+        expect(initial?.cssWidth).toBe(1280);
+        expect(initial?.worldViewWidth ?? 0).toBeCloseTo(2560, 1);
+        expect(initial?.hasEffects).toBe(true);
+        expect(initial?.flashTexWidth).toBe(512);
+        expect(initial?.stored).toBeNull();
+
+        await tapKey(page, 'Escape');
+        await expectMenuOpen(page);
+        await tapKey(page, 'ArrowDown');
+        await tapKey(page, 'ArrowDown');
+        await tapKey(page, 'ArrowDown');
+        await expect.poll(async () => (await readMenuUi(page))?.body ?? '').toBe(rootBody(3));
+
+        // Стрелка → сразу переводит в «Низкая» без перезагрузки страницы.
+        await tapKey(page, 'ArrowRight');
+        await expect.poll(async () => (await readMenuUi(page))?.body ?? '').toBe(rootBody(3, 100, 100, 'Низкая'));
+        await expect
+            .poll(async () => {
+                const s = await readGraphicsSample(page);
+                return {
+                    canvasWidth: s?.canvasWidth,
+                    cssWidth: s?.cssWidth,
+                    worldViewWidth: Math.round(s?.worldViewWidth ?? 0),
+                    hasEffects: s?.hasEffects,
+                    flashTexWidth: s?.flashTexWidth,
+                    stored: s?.stored
+                };
+            })
+            .toEqual({
+                canvasWidth: 1280,
+                cssWidth: 1280,
+                worldViewWidth: 2560,
+                hasEffects: false,
+                flashTexWidth: 256,
+                stored: 'low'
+            });
+
+        // Подсветка мира и управление после смены буфера продолжают работать: закрываем меню и идём влево по коридору спавна.
+        await tapKey(page, 'Escape');
+        await expect.poll(async () => (await readMenuUi(page))?.bgVisible ?? true).toBe(false);
+        const xBefore = (await requireSelf(page)).x;
+        await page.keyboard.down('KeyA');
+        try {
+            await expect.poll(async () => (await requireSelf(page)).x - xBefore, { timeout: 5000 }).toBeLessThan(-25);
+        } finally {
+            await page.keyboard.up('KeyA');
+        }
+
+        // Повторно открываем, выбираем «Графика» и переключаем обратно клавишей Enter — живьём восстанавливаются и пул, и DPR.
+        await tapKey(page, 'Escape');
+        await expectMenuOpen(page);
+        await tapKey(page, 'ArrowDown');
+        await tapKey(page, 'ArrowDown');
+        await tapKey(page, 'ArrowDown');
+        await tapKey(page, 'Enter');
+        await expect.poll(async () => (await readMenuUi(page))?.body ?? '').toBe(rootBody(3));
+        await expect
+            .poll(async () => {
+                const s = await readGraphicsSample(page);
+                return s ? [s.canvasWidth, s.hasEffects, s.flashTexWidth, s.stored] : null;
+            })
+            .toEqual([2560, true, 512, 'normal']);
+
+        // Переключаем обратно в «Низкая» и проверяем применение на свежей сцене после F5.
+        await tapKey(page, 'ArrowLeft');
+        await expect.poll(async () => (await readMenuUi(page))?.body ?? '').toBe(rootBody(3, 100, 100, 'Низкая'));
+        await tapKey(page, 'Escape');
+        await expect.poll(async () => (await readMenuUi(page))?.bgVisible ?? true).toBe(false);
+
+        await page.reload();
+        await expect
+            .poll(async () => {
+                const ready = await isNetworkReady(page);
+                const s = await readGraphicsSample(page);
+                return ready && s !== null ? [s.canvasWidth, s.hasEffects, s.flashTexWidth, s.stored] : null;
+            })
+            .toEqual([1280, false, 256, 'low']);
+
+        expectNoErrors(errors);
+    } finally {
+        await context.close();
+    }
 });

@@ -230,7 +230,8 @@ function runHordeScenario(opts: {
         world.step(STEP_SECONDS, now);
 
         const alive = world.zombies.filter((z) => z.inWorld && z.hp > 0);
-        if (alive.length > HORDE_MAX_ALIVE) stats.overCapTicks++;
+        const aliveCap = Math.round(HORDE_MAX_ALIVE * hordeSizeMultiplierForPlayers(players.length));
+        if (alive.length > aliveCap) stats.overCapTicks++;
         const fresh = alive.filter((z) => {
             const key = `${z.id}:${z.teleportSeq}`;
             if (seenLife.has(key)) return false;
@@ -461,7 +462,7 @@ function mkApplyInput(seq: number, viewRadius?: number, hw?: number, hh?: number
     };
 }
 
-test('обычная орда 1–5 игроков (ярус 1): выбросы по 9 при 1 игроке и по 10 при 2–5 игроках, компактные, фиксированный rng', () => {
+test('обычная орда 1–5 игроков (ярус 1): выбросы по множителю игроков (9/10/12/14/14), компактные, фиксированный rng', () => {
     {
         const probe = new World({ seed: 42, mapSeed: 42, bossCount: 0, zombieCount: 0 });
         let calls = 0;

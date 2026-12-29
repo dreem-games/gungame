@@ -225,8 +225,17 @@ export const HORDE_AUDIO_RETRY_MS = 3_000; // кулдаун повтора фо
 export const HORDE_SPAWN_INTERVAL_MS = 5000;
 export const HORDE_SPAWN_BATCH_SIZE = 10;
 export const HORDE_MAX_ALIVE = 40;
-// При одном подключённом игроке орда на 10% меньше (пачка 9, потолок живых 36); при 2+ игроках — базовые 10 и 40.
+// Множитель размера орды по числу подключённых игроков: ≤1 → 0.9 (36/9), 2 → 1 (40/10), 3 → 1.2 (48/12), ≥4 → 1.4 (56/14).
 export const HORDE_SOLO_SIZE_MULT = 0.9;
+export const HORDE_SIZE_MULT_3P = 1.2;
+export const HORDE_SIZE_MULT_4P = 1.4;
+// Множитель размера обычной пачки (при autoScaleZombies) и пауза между волнами: 1 → ×1/8 с, 2 → ×2/7 с, 3 → ×3/6 с, ≥4 → ×4/5 с.
+export const ZOMBIE_WAVE_SIZE_MULT_2P = 2;
+export const ZOMBIE_WAVE_SIZE_MULT_3P = 3;
+export const ZOMBIE_WAVE_SIZE_MULT_4P = 4;
+export const ZOMBIE_WAVE_DELAY_2P_MS = 7_000;
+export const ZOMBIE_WAVE_DELAY_3P_MS = 6_000;
+export const ZOMBIE_WAVE_DELAY_4P_MS = 5_000;
 // HP враждебных NPC (босса и зомби) по числу подключённых игроков: 1 → −20%, 2 → −10%, 3+ → базовое. HP героев не меняется.
 export const ENEMY_HP_MULT_1P = 0.8;
 export const ENEMY_HP_MULT_2P = 0.9;
@@ -255,8 +264,9 @@ export const OIL_TANK_RESPAWN_MS = 60_000;
 export const SWITCH_DELAY_MS = 250;
 
 export const MAX_PLAYERS = 100;
-// Потолок players в кадре: 99 чужих людей + босс + 32 зомби (живые или трупы в окне корпуса) = 132, +2 запаса; выше держит бюджет RecipientDelta.
-export const MAX_PLAYERS_PER_SNAPSHOT = MAX_PLAYERS + ZOMBIE_MAX_GROUP_SIZE + 2;
+// Потолок players в кадре: 99 чужих людей + босс + MAX_ZOMBIE_RECORDS зомби/трупов, +2 запаса; общий для валидатора и бюджета RecipientDelta.
+export const MAX_ZOMBIE_RECORDS = Math.max(ZOMBIE_MAX_GROUP_SIZE, Math.round(HORDE_MAX_ALIVE * HORDE_SIZE_MULT_4P));
+export const MAX_PLAYERS_PER_SNAPSHOT = MAX_PLAYERS + MAX_ZOMBIE_RECORDS + 2;
 export const MAX_IDLE_SESSIONS = 300;
 export const SESSION_GRACE_MS = 15_000;
 export const HELLO_TIMEOUT_MS = 5000;
@@ -319,7 +329,35 @@ export function enemyHpMultiplierForPlayers(connectedPlayers: number): number {
 }
 
 export function hordeSizeMultiplierForPlayers(connectedPlayers: number): number {
-    return connectedPlayers <= 1 ? HORDE_SOLO_SIZE_MULT : 1;
+    if (connectedPlayers <= 1) return HORDE_SOLO_SIZE_MULT;
+    if (connectedPlayers === 2) return 1;
+    if (connectedPlayers === 3) return HORDE_SIZE_MULT_3P;
+    return HORDE_SIZE_MULT_4P;
+}
+
+export function normalWaveSizeMultiplierForPlayers(connectedPlayers: number): number {
+    if (connectedPlayers <= 1) return 1;
+    if (connectedPlayers === 2) return ZOMBIE_WAVE_SIZE_MULT_2P;
+    if (connectedPlayers === 3) return ZOMBIE_WAVE_SIZE_MULT_3P;
+    return ZOMBIE_WAVE_SIZE_MULT_4P;
+}
+
+export function normalWaveSizeForPlayers(connectedPlayers: number, baseZombieCount: number): number {
+    if (!Number.isFinite(baseZombieCount) || baseZombieCount <= 0) return 0;
+    return Math.max(
+        1,
+        Math.min(
+            ZOMBIE_MAX_GROUP_SIZE,
+            Math.round(baseZombieCount * normalWaveSizeMultiplierForPlayers(connectedPlayers))
+        )
+    );
+}
+
+export function normalWaveDelayMsForPlayers(connectedPlayers: number): number {
+    if (connectedPlayers <= 1) return ZOMBIE_WAVE_DELAY_MS;
+    if (connectedPlayers === 2) return ZOMBIE_WAVE_DELAY_2P_MS;
+    if (connectedPlayers === 3) return ZOMBIE_WAVE_DELAY_3P_MS;
+    return ZOMBIE_WAVE_DELAY_4P_MS;
 }
 
 export function clampViewRadius(radius: number): number {

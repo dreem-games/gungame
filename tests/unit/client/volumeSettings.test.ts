@@ -288,10 +288,13 @@ test('GameScene громкость: слайдеры эффектов и муз�
         h.tapPad(14); // D-pad влево — музыка 80%
         h.tapPad(15); // D-pad вправо — музыка 90%
 
+        const bodyLines = (h.menus.at(-1)?.body ?? '').split('\n');
         assert.equal(
-            h.menus.at(-1)?.body,
-            '  Продолжить\n  Громкость эффектов: 80%\n▸ Громкость музыки: 90%\n  Управление'
+            bodyLines.findIndex((l) => l.startsWith('▸ ')),
+            2
         );
+        assert.ok(bodyLines.includes('  Громкость эффектов: 80%'));
+        assert.ok(bodyLines.includes('▸ Громкость музыки: 90%'));
         assert.equal(h.switchWeapons.length, 0, 'D-pad ←/→ в меню громкости не переключает оружие');
 
         // Музыка влияет на MusicSynth (volumeScale) и horde_music (с бустом +10% при волне), но не на SFX.
@@ -353,9 +356,9 @@ test('GameScene громкость: слайдеры эффектов и муз�
         };
         h.liveSounds.push(liveReload, liveMusic);
 
-        h.tapKey('ESC'); // открыть меню
-        h.tapPad(12); // с 0 на «Управление»? Нет: открытие ставит selectedIndex=0, 12 циклически ведёт на 3
-        h.tapPad(13); // 3 -> 0
+        h.tapKey('ESC'); // открыть меню (выделение сбрасывается на 0)
+        h.tapPad(12); // 12 циклически ведёт на последний индекс (COUNT-1)
+        h.tapPad(13); // последний -> 0
         h.tapPad(13); // 0 -> 1 (эффекты)
         // Заглушим звуки эффектов до 0: 8 шагов по 10% с 80% → 0% (8 шагов добирают до 0 клампом).
         for (let i = 0; i < 8; i++) h.tapPad(14);

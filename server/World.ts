@@ -1,6 +1,8 @@
 import Matter from 'matter-js';
 
 import {
+    normalWaveDelayMsForPlayers,
+    normalWaveSizeForPlayers,
     HORDE_DURATION_MS,
     HORDE_MAX_ALIVE,
     HORDE_SPAWN_BATCH_SIZE,
@@ -341,6 +343,7 @@ export interface WorldOptions {
     worldSize?: number;
     bossCount?: 0 | 1;
     zombieCount?: number;
+    autoScaleZombies?: boolean;
     zombieCorpseMs?: number;
 }
 
@@ -377,6 +380,7 @@ export class World {
     private zombiesRespawnAtMs = 0;
     private zombiesEverSpawned = false;
     private readonly baseZombieCount: number;
+    private readonly autoScaleZombies: boolean;
     private nextZombieSlot = 0;
     hordeStartMs = 0;
     hordeSpawnEndMs = 0;
@@ -404,6 +408,7 @@ export class World {
             ? Math.max(0, Math.min(ZOMBIE_MAX_GROUP_SIZE, Math.floor(requestedZombies)))
             : 0;
         this.baseZombieCount = zombieCount;
+        this.autoScaleZombies = options.autoScaleZombies === true;
         this.nextZombieSlot = zombieCount;
         for (let slot = 0; slot < zombieCount; slot++) this.zombies.push(this.createZombieRecord(slot));
     }
@@ -1140,7 +1145,7 @@ export class World {
         Matter.Body.setVelocity(zombie.body, { x: 0, y: 0 });
         Matter.Composite.remove(this.engine.world, zombie.body);
         if (this.zombies.every((z) => !z.inWorld)) {
-            this.zombiesRespawnAtMs = nowMs + ZOMBIE_WAVE_DELAY_MS;
+            this.zombiesRespawnAtMs = nowMs + this.normalWaveDelayMs();
         }
     }
 
@@ -1210,14 +1215,29 @@ export class World {
         z.ai = createZombieAiState(nowMs, z.slot * ZOMBIE_AI_STAGGER_MS);
     }
 
+    private normalWaveDelayMs(): number {
+        return this.autoScaleZombies ? normalWaveDelayMsForPlayers(this.connectedHumanCount()) : ZOMBIE_WAVE_DELAY_MS;
+    }
+
     private spawnZombieGroup(nowMs: number): void {
-        const baseSlots = this.zombies.filter((z) => z.slot < this.baseZombieCount);
-        if (baseSlots.length === 0) return;
+        const waveSize = this.autoScaleZombies
+            ? normalWaveSizeForPlayers(this.connectedHumanCount(), this.baseZombieCount)
+            : this.baseZombieCount;
+        if (waveSize === 0) return;
+        const ordered = this.zombies.toSorted((a, b) => a.slot - b.slot);
+        const slots: ServerZombie[] = ordered.slice(0, waveSize);
+        const maxPool = Math.max(this.baseZombieCount, waveSize);
+        for (let k = slots.length; k < waveSize && this.zombies.length < maxPool; k++) {
+            const rec = this.createZombieRecord(this.nextZombieSlot++);
+            this.zombies.push(rec);
+            slots.push(rec);
+        }
+        if (slots.length === 0) return;
         const obstacles = this.zombieSpawnObstacles();
         const players = this.collectZombieSpawnPlayers();
-        const spots = chooseZombieSpawns(baseSlots.length, players, obstacles, this.rng, this.worldSize);
-        for (let i = 0; i < baseSlots.length; i++) {
-            const z = baseSlots[i];
+        const spots = chooseZombieSpawns(slots.length, players, obstacles, this.rng, this.worldSize);
+        for (let i = 0; i < slots.length; i++) {
+            const z = slots[i];
             const spot = spots[i];
             // Точка уже проверена и неподвижна под resolveCircle в chooseZombieSpawns — ставим тело прямо в неё.
             this.placeZombieBody(z, { x: spot.x, y: spot.y }, players, nowMs);
@@ -1229,7 +1249,7 @@ export class World {
 
     // Выброс орды: кольца зомби внутри радиуса HORDE_SPAWN_CLUSTER_RADIUS с поворотом от rng. Позиции целиком
     // готовит и проверяет chooseHordeClusterPoints (ярус 1 вне круга max(viewRadius, MIN_DIST)+1; ярус 2 вне всех
-    // прямоугольников worldView через viewHalfWidth/viewHalfHeight; ярус 3 minPlayerDist — только если и экраны накрыли карту).
+    // прямоугольников worldView через viewHalfWidth/viewHalfHeight; ярус 3 — сначала вне реального worldView, затем по minPlayerDist).
     // Сколько валидных точек нашлось — столько тел и ставим (меньше batch лучше, чем на экране игрока). Таймер
     // следующей попытки в stepZombies сдвигается на HORDE_SPAWN_INTERVAL_MS в любом случае — штурма тиков нет.
     private spawnHordeCluster(nowMs: number, players: readonly ZombieSpawnPlayer[]): boolean {
@@ -1257,7 +1277,7 @@ export class World {
             );
         const targetCount = Math.min(points.length, batch);
         const slots: ServerZombie[] = reusable.slice(0, targetCount);
-        const maxSlots = Math.max(this.baseZombieCount, HORDE_MAX_ALIVE);
+        const maxSlots = Math.max(this.baseZombieCount, maxAlive);
         for (let k = slots.length; k < targetCount && this.zombies.length < maxSlots; k++) {
             const rec = this.createZombieRecord(this.nextZombieSlot++);
             this.zombies.push(rec);
@@ -1288,7 +1308,7 @@ export class World {
                     z.speedMult = 1;
                 }
             }
-            this.zombiesRespawnAtMs = nowMs + ZOMBIE_WAVE_DELAY_MS;
+            this.zombiesRespawnAtMs = nowMs + this.normalWaveDelayMs();
             this.zombiesEverSpawned = true;
         }
 
@@ -1304,7 +1324,7 @@ export class World {
 
         // Дополнительные слоты (индекс >= базового размера пачки) вычищаются из массива только после окончания орды,
         // смерти слота и истечения срока его трупа — до этого труп корректно живёт в снимках и уходит через removedPlayers.
-        if (this.hordeEndMs > 0 && nowMs >= this.hordeEndMs) {
+        if (!hordeInWindow) {
             for (let i = this.zombies.length - 1; i >= 0; i--) {
                 const z = this.zombies[i];
                 if (z.slot >= this.baseZombieCount && !z.inWorld && z.corpseUntilMs <= nowMs) {
