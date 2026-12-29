@@ -506,8 +506,10 @@ export const WEAPON_BENCH_INTERACT_RANGE = 200;
 export const CHEAT_IDS = ['infiniteAmmo', 'oneShot', 'infiniteStamina', 'invincible'] as const;
 export type CheatId = (typeof CHEAT_IDS)[number];
 export type CheatFlags = Record<CheatId, boolean>;
-// Дробина с читом: базовая 5 * 300 = 1500, дробина+ 6 * 300 = 1800 — обе выше макс. HP босса (BOSS_MAX_HP = 1200), поэтому даже одна дальняя дробина убивает с 1 попадания.
+// Дробина с читом: базовая 5*300 = 1500, дробина+ 6*300 = 1800; СМГ 10*300 = 3000, винтовка 55*300 = 16500 — пуля СМГ/винтовки и одна дробина+ убивают любого босса (робот 1200, зомби-босс до 1600) с 1 попадания, базовый дробовик — залпом дробин.
 export const CHEAT_ONE_SHOT_DAMAGE_MULT = 300;
+// Минимальный интервал выстрела при infiniteAmmo для стволов с fireIntervalMs <= 0: без релоада базовый дробовик иначе стреляет каждый тик 60 Гц и забивает снимок тысячами пуль; положительные fireIntervalMs других стволов не меняются.
+export const CHEAT_INFINITE_AMMO_MIN_FIRE_INTERVAL_MS = 250;
 
 export function createDefaultCheatFlags(): CheatFlags {
     return { infiniteAmmo: false, oneShot: false, infiniteStamina: false, invincible: false };

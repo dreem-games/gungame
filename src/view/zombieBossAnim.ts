@@ -133,8 +133,15 @@ export interface ZbActiveWindup {
     strikeStartMs: number;
 }
 
+export interface ZbFootAnchor {
+    x: number;
+    y: number;
+    active: boolean;
+}
+
 export interface ZombieBossAnimState {
     phaseCycles: number; // монотонный счётчик циклов (не оборачивается)
+    footAnchors: [ZbFootAnchor, ZbFootAnchor]; // мировые якоря стоп в стойке [legL, legR]
     lastX: number;
     lastY: number;
     hasLast: boolean;
@@ -331,6 +338,10 @@ export function computeZombieBossLegPose(
 export function createZombieBossAnimState(): ZombieBossAnimState {
     return {
         phaseCycles: ZB_GAIT_BASE.restPhaseU,
+        footAnchors: [
+            { x: 0, y: 0, active: false },
+            { x: 0, y: 0, active: false }
+        ],
         lastX: 0,
         lastY: 0,
         hasLast: false,
@@ -466,6 +477,8 @@ export function stepZombieBossAnim(
     if (teleportedThisFrame) {
         state.smoothVx = 0;
         state.smoothVy = 0;
+        state.footAnchors[0].active = false;
+        state.footAnchors[1].active = false;
     } else {
         state.smoothVx += (rawVx - state.smoothVx) * 0.35;
         state.smoothVy += (rawVy - state.smoothVy) * 0.35;
@@ -519,14 +532,47 @@ export function stepZombieBossAnim(
         );
     }
 
-    const legPart = (raw: ReturnType<typeof computeZombieBossLegPose>, side: -1 | 1): ZbLegPartPose => ({
-        lx: ZB_GAIT_BASE.hipX,
-        ly: side * ZB_GAIT_BASE.hipAbsY,
-        angle: raw.angleRad + side * ZB_DODGE_LEG_SPREAD_RAD * state.dodgeLegBlend,
-        scale: raw.scaleFactor,
-        alpha: 1,
-        inStance: raw.inStance
-    });
+    // В стойке стопа закреплена в мировой точке (anchor) только в обычном ходе/беге; боковой уворот и выпад идут
+    // по чистой Variant B с dodge-разлётом без якоря, иначе бедро проходит над якорем и схлопывает ногу.
+    const allowStanceAnchor = !(Math.abs(lateral) > ZB_DODGE_LEG_MIN_LATERAL || speed >= ZB_LUNGE_DETECT_SPEED);
+    const legPart = (
+        raw: ReturnType<typeof computeZombieBossLegPose>,
+        side: -1 | 1,
+        anchor: ZbFootAnchor
+    ): ZbLegPartPose => {
+        const lx = ZB_GAIT_BASE.hipX;
+        const ly = side * ZB_GAIT_BASE.hipAbsY;
+        if (!allowStanceAnchor || !raw.inStance) {
+            anchor.active = false;
+            return {
+                lx,
+                ly,
+                angle: raw.angleRad + side * ZB_DODGE_LEG_SPREAD_RAD * state.dodgeLegBlend,
+                scale: raw.scaleFactor,
+                alpha: 1,
+                inStance: raw.inStance
+            };
+        }
+        const hipWorld = placeLocalOnBody(input.x, input.y, rot, lx, ly);
+        if (!anchor.active) {
+            const footLocal = placeLocalOnBody(input.x, input.y, rot, lx + raw.fx, ly + raw.fy);
+            anchor.x = footLocal.x;
+            anchor.y = footLocal.y;
+            anchor.active = true;
+        }
+        const dx = anchor.x - hipWorld.x;
+        const dy = anchor.y - hipWorld.y;
+        const localX = dx * cosR + dy * sinR;
+        const localY = -dx * sinR + dy * cosR;
+        return {
+            lx,
+            ly,
+            angle: Math.atan2(localY, localX),
+            scale: Math.hypot(localX, localY) / (ZB_GAIT_BASE.footLength * ZB_GAIT_BASE.legScale),
+            alpha: 1,
+            inStance: true
+        };
+    };
 
     const { windup, started: windupStarted } = advanceWindup(state, nowMs, speed);
 
@@ -575,8 +621,8 @@ export function stepZombieBossAnim(
     const bullCharge = speed > ZB_BULL_POSE_MIN_SPEED && forward > ZB_BULL_POSE_FORWARD_RATIO * speed;
 
     return {
-        legL: legPart(rawLegL, -1),
-        legR: legPart(rawLegR, +1),
+        legL: legPart(rawLegL, -1, state.footAnchors[0]),
+        legR: legPart(rawLegR, +1, state.footAnchors[1]),
         torso: { lx: 0, ly: 0, angle: 0, scale: 1, alpha: 1 },
         head: { lx: ZB_HEAD_PIVOT_LOCAL.x, ly: ZB_HEAD_PIVOT_LOCAL.y, angle: headAngle, scale: 1, alpha: 1 },
         armL: {

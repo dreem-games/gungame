@@ -480,11 +480,12 @@ test('World босс: смерть от реальной пули — ровно
 
     // Возврат робота после смерти зомби-босса: через BOSS_RESPAWN_MS (12 с), без bossKind.
     const seqBeforeRobotReturn = bAfterShort.teleportSeq;
-    while (!bAfterShort.inWorld) {
+    for (let i = 0; i < 2000 && !bAfterShort.inWorld; i++) {
         keepBothAlive();
         respawnMs += STEP_MS;
         worldB.step(STEP_SECONDS, respawnMs);
     }
+    assert.ok(bAfterShort.inWorld, 'робот возродился в пределах 2000 тиков после смерти зомби-босса');
     assert.ok(respawnMs >= tDeathMs + HORDE_DURATION_MS + BOSS_RESPAWN_MS - STEP_MS - 1);
     assert.equal(bAfterShort.kind, 'robot');
     assert.equal(bAfterShort.hp, expectedEnemyMaxHp(BOSS_MAX_HP, worldB));

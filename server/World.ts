@@ -16,6 +16,7 @@ import {
     BARREL_MASS,
     BARREL_RADIUS,
     BARREL_RESPAWN_MIN_PLAYER_DIST,
+    CHEAT_INFINITE_AMMO_MIN_FIRE_INTERVAL_MS,
     CHEAT_ONE_SHOT_DAMAGE_MULT,
     BLAST_DAMAGE_RADIUS,
     BLAST_KNOCKBACK_SPEED,
@@ -1281,13 +1282,34 @@ export class World {
         const stage = zombieBossStage(boss.hp / this.currentBossMaxHp());
         if (stage >= 2) this.scatterZombieBossBoxes(pos.x, pos.y);
 
+        // Укрытия для проверки попаданий — те же, что у melee зомби-босса: в стадиях >= 2 разбрасываемые box не блокируют.
+        let hitObstacles: ColliderShape[] | null = null;
+        const coverBlocks = (tx: number, ty: number): boolean => {
+            if (!hitObstacles) {
+                const allShapes = this.physicalColliderShapes();
+                if (stage < 2) {
+                    hitObstacles = allShapes;
+                } else {
+                    const boxIds = new Set<string>();
+                    for (const obj of this.worldObjects.values()) {
+                        if (obj.type === 'box') boxIds.add(obj.id);
+                    }
+                    hitObstacles = allShapes.filter((s) => !boxIds.has(s.id));
+                }
+            }
+            return isSegmentBlocked(pos.x, pos.y, tx, ty, hitObstacles, 2);
+        };
+
         if (ai.mode === 'lunge') {
             for (const p of this.players.values()) {
                 if (!p.connected || p.isDead || !p.inWorld || ai.lungeHitIds.has(p.id)) continue;
-                const dx = p.body.position.x - pos.x;
-                const dy = p.body.position.y - pos.y;
+                const px = p.body.position.x;
+                const py = p.body.position.y;
+                const dx = px - pos.x;
+                const dy = py - pos.y;
                 const dist = Math.hypot(dx, dy);
                 if (dist > ZB_LUNGE_HIT_RANGE) continue;
+                if (coverBlocks(px, py)) continue;
                 const ux = dist > 1e-6 ? dx / dist : ai.lungeDirX;
                 const uy = dist > 1e-6 ? dy / dist : ai.lungeDirY;
                 const dot = ux * ai.lungeDirX + uy * ai.lungeDirY;
@@ -1303,8 +1325,11 @@ export class World {
         if (ai.mode !== 'bullCharge') return;
         for (const p of this.players.values()) {
             if (!p.connected || p.isDead || !p.inWorld || ai.bullHitIds.has(p.id)) continue;
-            const dist = Math.hypot(p.body.position.x - pos.x, p.body.position.y - pos.y);
+            const px = p.body.position.x;
+            const py = p.body.position.y;
+            const dist = Math.hypot(px - pos.x, py - pos.y);
             if (dist > ZB_BULL_HIT_RANGE) continue;
+            if (coverBlocks(px, py)) continue;
             this.damagePlayer(p, ZB_BULL_HIT_DAMAGE, nowMs);
             p.knockback.x += ai.bullDirX * ZB_BULL_KNOCKBACK_SPEED;
             p.knockback.y += ai.bullDirY * ZB_BULL_KNOCKBACK_SPEED;
@@ -2182,7 +2207,11 @@ export class World {
                 this.startReloadIfNeeded(player, nowMs, false);
             }
         }
-        player.nextFireAtMs = nowMs + spec.fireIntervalMs;
+        const fireIntervalMs =
+            player.cheats.infiniteAmmo && spec.fireIntervalMs <= 0
+                ? CHEAT_INFINITE_AMMO_MIN_FIRE_INTERVAL_MS
+                : spec.fireIntervalMs;
+        player.nextFireAtMs = nowMs + fireIntervalMs;
         this.shotsFired += 1;
         if (player.inWorld) {
             this.playerGunshots.push({ playerId: player.id, x: muzzle.x, y: muzzle.y });

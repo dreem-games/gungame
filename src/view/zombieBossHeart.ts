@@ -37,6 +37,7 @@ export interface HeartVoice {
     role: 'main' | 'out';
     startedAtMs: number;
     startVol: number;
+    startScale: number;
     lastVol: number;
 }
 
@@ -97,6 +98,7 @@ function startMainVoice(manager: HeartSoundManagerLike, state: ZombieBossHeartSt
         role: 'main',
         startedAtMs: state.elapsedMs,
         startVol: 0,
+        startScale: 1,
         lastVol: 0
     });
 }
@@ -135,6 +137,7 @@ export function stepZombieBossHeart(
             if (v.role !== 'out') {
                 v.role = 'out';
                 v.startVol = v.lastVol;
+                v.startScale = sfxScale;
                 v.startedAtMs = state.elapsedMs;
             }
         }
@@ -152,6 +155,7 @@ export function stepZombieBossHeart(
             removeOutgoingNow(state);
             main.role = 'out';
             main.startVol = main.lastVol;
+            main.startScale = sfxScale;
             main.startedAtMs = state.elapsedMs;
             startMainVoice(manager, state, track);
         } else if (!main) {
@@ -170,7 +174,9 @@ export function stepZombieBossHeart(
         } else if (v.role === 'main') {
             applyVolume(v, targetVol * p);
         } else {
-            applyVolume(v, v.startVol * (1 - p));
+            // Хвост следует текущему SFX-слайдеру; при 0% или заблокированном аудио громкость сразу 0 (без слышимого хвоста).
+            const scaleRatio = params.audioUnlocked && sfxScale > 0 && v.startScale > 0 ? sfxScale / v.startScale : 0;
+            applyVolume(v, v.startVol * (1 - p) * scaleRatio);
         }
     }
 }

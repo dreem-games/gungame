@@ -26,6 +26,7 @@ import {
     ZB_BULL_WINDUP_MS,
     ZB_BURST_COOLDOWN_MS,
     ZB_BURST_MS,
+    ZB_CHASE_STOP_DIST,
     ZB_DODGE_COOLDOWN_MS,
     ZB_DODGE_MS,
     ZB_DODGE_SPEED,
@@ -240,6 +241,69 @@ test('Стадия 1: средняя скорость ходьбы между ш
     );
     assert.equal(dBlocked.windupAngle, null, 'без LOS melee-замах не стартует');
     assert.equal(blockedAi.mode, 'chase');
+});
+
+test('chase стоп в ZB_CHASE_STOP_DIST только при чистом melee LOS; при закрытом LOS босс идёт в обход по navDirection', () => {
+    // (а) LOS открыт, melee на кулдауне (изолируем остановку погони от замаха): внутри ZB_CHASE_STOP_DIST стоим.
+    const stopAi = createZombieBossAiState(0);
+    stopAi.nextMeleeAtMs = 1_000_000;
+    const dStop = stepZombieBossAi(
+        stopAi,
+        inputAt(0, {
+            x: 2000,
+            y: 2000,
+            obstacles: [],
+            targets: [{ id: 'p1', x: 2000 + ZB_CHASE_STOP_DIST - 2, y: 2000 }]
+        })
+    );
+    assert.equal(dStop.mode, 'chase');
+    assert.equal(dStop.vx, 0, 'при чистом LOS внутри ZB_CHASE_STOP_DIST босс не двигается по X');
+    assert.equal(dStop.vy, 0, 'при чистом LOS внутри ZB_CHASE_STOP_DIST босс не двигается по Y');
+    assert.equal(dStop.windupAngle, null);
+
+    // Чуть дальше стоп-дистанции при чистом LOS — обычная погоня с ненулевой скоростью.
+    const dOutside = stepZombieBossAi(
+        stopAi,
+        inputAt(STEP_MS, {
+            x: 2000,
+            y: 2000,
+            obstacles: [],
+            targets: [{ id: 'p1', x: 2000 + ZB_CHASE_STOP_DIST + 1, y: 2000 }]
+        })
+    );
+    assert.ok(Math.hypot(dOutside.vx, dOutside.vy) > 0, 'за пределами ZB_CHASE_STOP_DIST погоня двигается');
+
+    // (б) Тонкая стена 32×256 между боссом (в 54 px от грани стены — физически без перекрытия корпуса) и целью (dist 119 <= 122):
+    // остановки по chaseStop НЕТ, melee не стартует сквозь стену, скорость ненулевая и идёт по A* пути navDirection.
+    const wall: ColliderShape = makeBoxShape('thinWall-test', 2070, 2000, 16, 128, 0);
+    const navAi = createZombieBossAiState(0);
+    const pose: Pose = { x: 2000, y: 2000, rotation: 0 };
+    const target: ZombieBossTarget = { id: 'p1', x: 2119, y: 2000 };
+    assert.ok(Math.hypot(target.x - pose.x, target.y - pose.y) <= ZB_CHASE_STOP_DIST);
+
+    const first = simStep(navAi, pose, 0, 0, { stage: 1, obstacles: [wall], targets: [target] });
+    assert.equal(first.d.mode, 'chase', 'сквозь стену melee не стартует — режим остаётся chase');
+    assert.equal(first.d.windupAngle, null);
+    assert.equal(first.d.meleeStrikeTargetId, null);
+    assert.ok(
+        Math.hypot(first.d.vx, first.d.vy) > 100,
+        `при закрытом LOS внутри ZB_CHASE_STOP_DIST скорость ненулевая: ${Math.hypot(first.d.vx, first.d.vy).toFixed(1)}`
+    );
+    assert.ok(navAi.path.length > 0, 'navDirection построил A* путь в обход стены, а не остался в chaseStop');
+
+    let nowMs = STEP_MS;
+    let moved = first.movedPx;
+    let windups = 0;
+    let strikes = 0;
+    for (let t = 1; t < 600; t++) {
+        const r = simStep(navAi, pose, nowMs, moved, { stage: 1, obstacles: [wall], targets: [target] });
+        moved = r.movedPx;
+        if (r.d.windupAngle !== null) windups += 1;
+        if (r.d.meleeStrikeTargetId === target.id) strikes += 1;
+        nowMs += STEP_MS;
+    }
+    assert.ok(windups >= 1, `босс обошёл стену и получил прострел для melee-замаха (замахов: ${windups})`);
+    assert.ok(strikes >= 1, `босс нанёс melee-удар после обхода стены (ударов: ${strikes})`);
 });
 
 test('Run lockout: после бега ни выпад, ни уворот не стартуют до runLockUntilMs; во время бега уворот не прерывает рывок', () => {

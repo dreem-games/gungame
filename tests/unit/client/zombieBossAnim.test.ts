@@ -440,6 +440,460 @@ test('Стадии по hp и точное совпадение с ratio (ceil-�
     assert.ok(fires[3] > 0);
 });
 
+// Точный рендер-путь ZombieBossView.applyPart (placeLocalOnBody для позиции, rotation = r.rotation + angle,
+// scale = part.scale * ZB_LEG_LAYER.scale) и точки стопы footLength вдоль локальной +X спрайта от его origin.
+function renderedBootFromLegPose(
+    leg: { lx: number; ly: number; angle: number; scale: number },
+    bodyX: number,
+    bodyY: number,
+    heading: number
+): { x: number; y: number } {
+    const pos = anim.placeLocalOnBody(bodyX, bodyY, heading, leg.lx, leg.ly);
+    const lenPx = art.ZB_LEG_LAYER.footLength * art.ZB_LEG_LAYER.scale * leg.scale;
+    const worldAngle = heading + leg.angle;
+    return { x: pos.x + lenPx * Math.cos(worldAngle), y: pos.y + lenPx * Math.sin(worldAngle) };
+}
+
+// 4 с walk 350 → 1 с разгон до 820 → 6 с burst с суржами → 1 с торможение до 350 → 4 с walk → 2 с стоп-фриз с поворотом.
+function unforcedWalkBurstSpeedAt(t: number): number {
+    if (t < 4) return 350;
+    if (t < 5) return 350 + 470 * (t - 4);
+    if (t < 11) return 820 * (1 + 0.2 * Math.sin(2 * Math.PI * 1.3 * t));
+    if (t < 12) return 820 - 470 * (t - 11);
+    if (t < 16) return 350;
+    return 0;
+}
+
+function gaitParamsForBlend(rb: number): ZbGaitParams {
+    return {
+        strideHalf: art.ZB_WALK_GAIT.strideHalf + (art.ZB_RUN_GAIT.strideHalf - art.ZB_WALK_GAIT.strideHalf) * rb,
+        fxOffset: art.ZB_WALK_GAIT.fxOffset + (art.ZB_RUN_GAIT.fxOffset - art.ZB_WALK_GAIT.fxOffset) * rb,
+        fyStance: art.ZB_WALK_GAIT.fyStance + (art.ZB_RUN_GAIT.fyStance - art.ZB_WALK_GAIT.fyStance) * rb,
+        splayBoost: art.ZB_WALK_GAIT.splayBoost + (art.ZB_RUN_GAIT.splayBoost - art.ZB_WALK_GAIT.splayBoost) * rb,
+        liftScaleAmp:
+            art.ZB_WALK_GAIT.liftScaleAmp + (art.ZB_RUN_GAIT.liftScaleAmp - art.ZB_WALK_GAIT.liftScaleAmp) * rb
+    };
+}
+
+test('Unforced walk→burst→walk (без tune.runBlend, 1080 кадров): 2D non-slip < 1e-7 в стойке на курсах 0, 1.1 и вращающемся курсе', () => {
+    const dtSec = 1 / 60;
+    const cases: Array<{ label: string; headingAt: (t: number) => number }> = [
+        { label: 'straight-θ=0', headingAt: () => 0 },
+        { label: 'straight-θ=1.1', headingAt: () => 1.1 },
+        { label: 'turning-heading-moving-and-still', headingAt: (t) => 0.8 * Math.sin(1.1 * t) }
+    ];
+
+    for (const c of cases) {
+        const state = anim.createZombieBossAnimState();
+        let x = 0;
+        let y = 0;
+        let maxRunBlend = 0;
+        let runBlendAfterWalk = 1;
+        let sawRunMode = false;
+        let sawRunExit = false;
+        let maxSlipL = 0;
+        let maxSlipR = 0;
+        let prevBootL: { x: number; y: number } | null = null;
+        let prevBootR: { x: number; y: number } | null = null;
+        let prevInStanceL = false;
+        let prevInStanceR = false;
+        let stancePairsL = 0;
+        let stancePairsR = 0;
+        let minMoveScale = Infinity;
+        let maxMoveScale = 0;
+        let minAnyScale = Infinity;
+        let maxAnyScale = 0;
+
+        for (let f = 0; f < 1080; f++) {
+            const t = f * dtSec;
+            const heading = c.headingAt(t);
+            const spd = unforcedWalkBurstSpeedAt(t);
+            if (f > 0) {
+                x += Math.cos(heading) * spd * dtSec;
+                y += Math.sin(heading) * spd * dtSec;
+            }
+            const pose = anim.stepZombieBossAnim(state, {
+                x,
+                y,
+                rotation: heading,
+                hp: 60,
+                teleportSeq: 0,
+                dtSec,
+                nowMs: t * 1000
+            });
+            assert.equal(pose.teleportedThisFrame, f === 0, 'без сетевых скачков телепорт только на 1 кадре');
+            maxRunBlend = Math.max(maxRunBlend, pose.runBlend);
+            if (t >= 13.5) runBlendAfterWalk = Math.min(runBlendAfterWalk, pose.runBlend);
+            if (pose.runModeActive) sawRunMode = true;
+            if (sawRunMode && !pose.runModeActive && t > 10) sawRunExit = true;
+
+            for (const leg of [pose.legL, pose.legR]) {
+                assert.ok(
+                    Number.isFinite(leg.angle) &&
+                        Number.isFinite(leg.scale) &&
+                        Number.isFinite(leg.lx) &&
+                        Number.isFinite(leg.ly) &&
+                        leg.scale > 0,
+                    `конечные angle/scale>0 на кадре ${f}`
+                );
+                minAnyScale = Math.min(minAnyScale, leg.scale);
+                maxAnyScale = Math.max(maxAnyScale, leg.scale);
+                if (spd >= 100) {
+                    minMoveScale = Math.min(minMoveScale, leg.scale);
+                    maxMoveScale = Math.max(maxMoveScale, leg.scale);
+                }
+            }
+
+            const bootL = renderedBootFromLegPose(pose.legL, x, y, heading);
+            const bootR = renderedBootFromLegPose(pose.legR, x, y, heading);
+            if (prevInStanceL && pose.legL.inStance && prevBootL) {
+                maxSlipL = Math.max(maxSlipL, Math.hypot(bootL.x - prevBootL.x, bootL.y - prevBootL.y));
+                stancePairsL += 1;
+            }
+            if (prevInStanceR && pose.legR.inStance && prevBootR) {
+                maxSlipR = Math.max(maxSlipR, Math.hypot(bootR.x - prevBootR.x, bootR.y - prevBootR.y));
+                stancePairsR += 1;
+            }
+            prevBootL = bootL;
+            prevBootR = bootR;
+            prevInStanceL = pose.legL.inStance;
+            prevInStanceR = pose.legR.inStance;
+        }
+
+        assert.ok(maxRunBlend > 0.8, `${c.label}: runBlend поднялся > 0.8 (факт ${maxRunBlend})`);
+        assert.ok(
+            runBlendAfterWalk < 0.2 && sawRunMode && sawRunExit,
+            `${c.label}: runMode и runBlend вернулись к walk (minAfterWalk=${runBlendAfterWalk})`
+        );
+        assert.ok(
+            stancePairsL > 200 && stancePairsR > 200,
+            `${c.label}: достаточно stance-пар L=${stancePairsL}, R=${stancePairsR}`
+        );
+        const maxStanceSlipPx = Math.max(maxSlipL, maxSlipR);
+        assert.ok(
+            maxStanceSlipPx < 1e-7,
+            `${c.label}: maxStanceSlipPx=${maxStanceSlipPx} (L=${maxSlipL}, R=${maxSlipR}) должен быть < 1e-7`
+        );
+        assert.ok(
+            minMoveScale >= 0.3 && maxMoveScale <= 2.5,
+            `${c.label}: scaleFactor в движении в пределах 0.3..2.5 (факт ${minMoveScale}..${maxMoveScale})`
+        );
+        assert.ok(
+            minAnyScale > 0.05 && maxAnyScale < 3,
+            `${c.label}: scaleFactor конечен и без коллапса даже при повороте на месте (${minAnyScale}..${maxAnyScale})`
+        );
+    }
+});
+
+test('Steady-state stepZombieBossAnim с фиксированным runBlend воспроизводит чистую формулу Variant B', () => {
+    const dtSec = 1 / 60;
+    for (const runBlend of [0, 0.5, 1]) {
+        const heading = 0.7;
+        const gaitParams: ZbGaitParams = {
+            strideHalf:
+                art.ZB_WALK_GAIT.strideHalf + (art.ZB_RUN_GAIT.strideHalf - art.ZB_WALK_GAIT.strideHalf) * runBlend,
+            fxOffset: art.ZB_WALK_GAIT.fxOffset + (art.ZB_RUN_GAIT.fxOffset - art.ZB_WALK_GAIT.fxOffset) * runBlend,
+            fyStance: art.ZB_WALK_GAIT.fyStance + (art.ZB_RUN_GAIT.fyStance - art.ZB_WALK_GAIT.fyStance) * runBlend,
+            splayBoost:
+                art.ZB_WALK_GAIT.splayBoost + (art.ZB_RUN_GAIT.splayBoost - art.ZB_WALK_GAIT.splayBoost) * runBlend,
+            liftScaleAmp:
+                art.ZB_WALK_GAIT.liftScaleAmp +
+                (art.ZB_RUN_GAIT.liftScaleAmp - art.ZB_WALK_GAIT.liftScaleAmp) * runBlend
+        };
+        const state = anim.createZombieBossAnimState();
+        let x = 0;
+        let y = 0;
+        let maxDevL = 0;
+        let maxDevR = 0;
+        for (let f = 0; f < 300; f++) {
+            if (f > 0) {
+                x += Math.cos(heading) * 600 * dtSec;
+                y += Math.sin(heading) * 600 * dtSec;
+            }
+            const pose = anim.stepZombieBossAnim(
+                state,
+                { x, y, rotation: heading, hp: 60, teleportSeq: 0, dtSec, nowMs: f * dtSec * 1000 },
+                { runBlend }
+            );
+            if (f < 30) continue;
+            for (const [leg, side, u, key] of [
+                [pose.legL, -1, pose.phaseCycles % 1, 'L'],
+                [pose.legR, 1, (pose.phaseCycles + 0.5) % 1, 'R']
+            ] as const) {
+                if (!leg.inStance) continue;
+                const pure = anim.computeZombieBossLegPose(u, side, gaitParams);
+                const hipWorld = anim.placeLocalOnBody(x, y, heading, leg.lx, leg.ly);
+                const boot = renderedBootFromLegPose(leg, x, y, heading);
+                const localFoot = anim.placeLocalOnBody(0, 0, -heading, boot.x - hipWorld.x, boot.y - hipWorld.y);
+                const dev = Math.hypot(localFoot.x - pure.fx, localFoot.y - pure.fy);
+                if (key === 'L') maxDevL = Math.max(maxDevL, dev);
+                else maxDevR = Math.max(maxDevR, dev);
+            }
+        }
+        assert.ok(
+            Math.max(maxDevL, maxDevR) < 1e-9,
+            `runBlend=${runBlend}: steady-state стопа повторяет Variant B (maxDev=${Math.max(maxDevL, maxDevR)})`
+        );
+    }
+});
+
+test('Реалистичный replay стадии 2 (chase/burst/lunge/паузы/повороты/увороты + teleportSeq): non-slip и безопасные scale', () => {
+    const dtSec = 1 / 60;
+    const state = anim.createZombieBossAnimState();
+    const waypoints = [
+        { x: 1200, y: -400 },
+        { x: -600, y: 900 },
+        { x: 1500, y: 1400 },
+        { x: -800, y: -1100 },
+        { x: 400, y: 300 }
+    ];
+    let x = 0;
+    let y = 0;
+    let heading = 0;
+    let teleportSeq = 3;
+    let maxSlip = 0;
+    let stancePairs = 0;
+    let minAllScale = Infinity;
+    let maxAllScale = 0;
+    let minForwardScale = Infinity;
+    let maxForwardScale = 0;
+    let prevBootL: { x: number; y: number } | null = null;
+    let prevBootR: { x: number; y: number } | null = null;
+    let prevInStanceL = false;
+    let prevInStanceR = false;
+    let prevCanAnchor = false;
+
+    for (let f = 0; f < 2400; f++) {
+        const t = f * dtSec;
+        const phase = Math.floor(t / 2.5) % 5;
+        let vx = 0;
+        let vy = 0;
+        if (phase === 0) {
+            // Chase к очередному вейпоинту с суржами 368..552 и плавным доворотом корпуса.
+            const wp = waypoints[Math.floor(t / 2.5) % waypoints.length];
+            const want = Math.atan2(wp.y - y, wp.x - x);
+            const diff = Math.atan2(Math.sin(want - heading), Math.cos(want - heading));
+            heading += Math.max(-1.4 * dtSec, Math.min(1.4 * dtSec, diff));
+            const spd = 460 * (1 + 0.2 * Math.sin(2 * Math.PI * 2.1 * t));
+            vx = Math.cos(heading) * spd;
+            vy = Math.sin(heading) * spd;
+        } else if (phase === 1) {
+            // Burst 656..984 с волнами по курсу.
+            const spd = 820 * (1 + 0.2 * Math.sin(4 * Math.PI * t));
+            heading += 0.5 * dtSec * Math.sin(t);
+            vx = Math.cos(heading) * spd;
+            vy = Math.sin(heading) * spd;
+        } else if (phase === 2) {
+            // Короткие выпады 1750 px/s по ~0.23 с с паузами между ними + пауза на месте в конце окна.
+            const sub = (t % 2.5) % 0.7;
+            const spd = sub < 0.23 && t % 2.5 < 1.8 ? 1750 : t % 2.5 > 2 ? 0 : 420;
+            vx = Math.cos(heading) * spd;
+            vy = Math.sin(heading) * spd;
+        } else if (phase === 3) {
+            // Боковой рывок-уворот 1400 px/s поперёк корпуса (включает dodgeLegBlend) и возврат к ходу вдоль курса.
+            const dodging = t % 2.5 < 0.45;
+            const forwardSpeed = dodging ? 120 : 350;
+            const lateralSpeed = dodging ? 1400 : 0;
+            heading += (dodging ? 0.2 : -0.35) * dtSec;
+            vx = -Math.sin(heading) * lateralSpeed + Math.cos(heading) * forwardSpeed;
+            vy = Math.cos(heading) * lateralSpeed + Math.sin(heading) * forwardSpeed;
+        } else {
+            // Обычный бег/шаг с замедлением до стоп-фриза и поворотом на месте.
+            const spd = t % 2.5 < 1.5 ? 520 : 0;
+            heading += 0.9 * dtSec;
+            vx = Math.cos(heading) * spd;
+            vy = Math.sin(heading) * spd;
+        }
+
+        x += vx * dtSec;
+        y += vy * dtSec;
+        if (f === 700 || f === 1600) {
+            teleportSeq += 1;
+            x += 1300;
+            y -= 950;
+        }
+
+        const pose = anim.stepZombieBossAnim(state, {
+            x,
+            y,
+            rotation: heading,
+            hp: 60,
+            teleportSeq,
+            dtSec,
+            nowMs: t * 1000
+        });
+
+        const bootL = renderedBootFromLegPose(pose.legL, x, y, heading);
+        const bootR = renderedBootFromLegPose(pose.legR, x, y, heading);
+
+        const canAnchor =
+            Math.abs(pose.lateral) <= anim.ZB_DODGE_MIN_LATERAL_SPEED && pose.speed < anim.ZB_LUNGE_DETECT_SPEED;
+        for (const leg of [pose.legL, pose.legR]) {
+            assert.ok(
+                Number.isFinite(leg.lx) &&
+                    Number.isFinite(leg.ly) &&
+                    Number.isFinite(leg.angle) &&
+                    Number.isFinite(leg.scale) &&
+                    leg.scale > 0,
+                `кадр ${f}: все поля ног конечны и scale > 0 (scale=${leg.scale})`
+            );
+            minAllScale = Math.min(minAllScale, leg.scale);
+            maxAllScale = Math.max(maxAllScale, leg.scale);
+        }
+        if (pose.teleportedThisFrame && f > 0) {
+            // На телепорте якоря сброшены: обе стопы стоят возле нового корпуса, а не у старого мирового якоря.
+            assert.ok(Math.hypot(bootL.x - x, bootL.y - y) < 300, 'legL после телепорта у нового тела');
+            assert.ok(Math.hypot(bootR.x - x, bootR.y - y) < 300, 'legR после телепорта у нового тела');
+        } else {
+            if (canAnchor && prevCanAnchor && prevInStanceL && pose.legL.inStance && prevBootL) {
+                maxSlip = Math.max(maxSlip, Math.hypot(bootL.x - prevBootL.x, bootL.y - prevBootL.y));
+                stancePairs += 1;
+            }
+            if (canAnchor && prevCanAnchor && prevInStanceR && pose.legR.inStance && prevBootR) {
+                maxSlip = Math.max(maxSlip, Math.hypot(bootR.x - prevBootR.x, bootR.y - prevBootR.y));
+                stancePairs += 1;
+            }
+            // Нормальный ход/бег (фазы chase и burst, идущие после продольного движения без бокового сноса).
+            if (phase === 0 || phase === 1) {
+                minForwardScale = Math.min(minForwardScale, pose.legL.scale, pose.legR.scale);
+                maxForwardScale = Math.max(maxForwardScale, pose.legL.scale, pose.legR.scale);
+            }
+        }
+
+        prevBootL = bootL;
+        prevBootR = bootR;
+        prevInStanceL = pose.legL.inStance;
+        prevInStanceR = pose.legR.inStance;
+        prevCanAnchor = canAnchor;
+    }
+
+    assert.ok(stancePairs > 300, `проверено stance-пар в replay: ${stancePairs}`);
+    assert.ok(maxSlip < 1e-7, `replay maxStanceSlipPx=${maxSlip} должен быть < 1e-7`);
+    assert.ok(
+        minAllScale >= 0.5 && maxAllScale <= 1.8,
+        `ВСЕ 2400 кадров replay (включая увороты и выпады): scaleFactor в 0.5..1.8 (факт ${minAllScale}..${maxAllScale})`
+    );
+    assert.ok(
+        minForwardScale >= 0.5 && maxForwardScale <= 1.8,
+        `scaleFactor в нормальном ходе/беге в 0.5..1.8 (факт ${minForwardScale}..${maxForwardScale})`
+    );
+});
+
+test('Боковой уворот ~2100 px/s (фаза заморожена/идёт) и выпад ≥ ZB_LUNGE_DETECT_SPEED без якоря: scale ≥ 0.5, dodge-разлёт, non-slip до/после', () => {
+    const dtSec = 1 / 60;
+    const heading = 0.6;
+    const cosH = Math.cos(heading);
+    const sinH = Math.sin(heading);
+
+    for (const forwardDuringDash of [0, 300]) {
+        const state = anim.createZombieBossAnimState();
+        let x = 0;
+        let y = 0;
+        let fGlobal = 0;
+        const step = (vx: number, vy: number) => {
+            x += vx * dtSec;
+            y += vy * dtSec;
+            const nowMs = fGlobal * dtSec * 1000;
+            fGlobal += 1;
+            return anim.stepZombieBossAnim(state, {
+                x,
+                y,
+                rotation: heading,
+                hp: 60,
+                teleportSeq: 1,
+                dtSec,
+                nowMs
+            });
+        };
+
+        const checkNormalWindow = (frames: number): number => {
+            let maxSlip = 0;
+            let pairs = 0;
+            let pbL: { x: number; y: number } | null = null;
+            let pbR: { x: number; y: number } | null = null;
+            let psL = false;
+            let psR = false;
+            for (let i = 0; i < frames; i++) {
+                const pose = step(cosH * 350, sinH * 350);
+                const bL = renderedBootFromLegPose(pose.legL, x, y, heading);
+                const bR = renderedBootFromLegPose(pose.legR, x, y, heading);
+                if (i >= 60) {
+                    if (psL && pose.legL.inStance && pbL) {
+                        maxSlip = Math.max(maxSlip, Math.hypot(bL.x - pbL.x, bL.y - pbL.y));
+                        pairs += 1;
+                    }
+                    if (psR && pose.legR.inStance && pbR) {
+                        maxSlip = Math.max(maxSlip, Math.hypot(bR.x - pbR.x, bR.y - pbR.y));
+                        pairs += 1;
+                    }
+                }
+                pbL = bL;
+                pbR = bR;
+                psL = pose.legL.inStance;
+                psR = pose.legR.inStance;
+            }
+            assert.ok(pairs > 10, `проверено нормальных stance-пар: ${pairs}`);
+            assert.ok(maxSlip < 1e-7, `normal non-slip maxSlip=${maxSlip} < 1e-7`);
+            return maxSlip;
+        };
+
+        // 1. Нормальный шаг ДО уворота.
+        checkNormalWindow(120);
+
+        // 2. Боковой уворот ~0.2 с (13 кадров) на ~2100 px/s поперёк корпуса — якоря выключены.
+        let minDashScale = Infinity;
+        for (let i = 0; i < 13; i++) {
+            const vx = -sinH * 2100 + cosH * forwardDuringDash;
+            const vy = cosH * 2100 + sinH * forwardDuringDash;
+            const pose = step(vx, vy);
+            assert.ok(!pose.teleportedThisFrame, `кадр уворота ${i}: не телепорт`);
+            assert.ok(Math.abs(pose.lateral) > anim.ZB_DODGE_MIN_LATERAL_SPEED, 'lateral > 900 во время уворота');
+            const params = gaitParamsForBlend(pose.runBlend);
+            const uA = ((pose.phaseCycles % 1) + 1) % 1;
+            const uB = (uA + 0.5) % 1;
+            const pureL = anim.computeZombieBossLegPose(uA, -1, params);
+            const pureR = anim.computeZombieBossLegPose(uB, +1, params);
+            assert.ok(Math.abs(pose.legL.scale - pureL.scaleFactor) < 1e-12, 'в увороте legL scale = чистая Variant B');
+            assert.ok(Math.abs(pose.legR.scale - pureR.scaleFactor) < 1e-12, 'в увороте legR scale = чистая Variant B');
+            // Dodge-разлёт ног сохранён (side=-1 даёт отрицательную добавку к углу, side=+1 — положительную).
+            assert.ok(
+                Math.abs(pose.legL.angle - pureL.angleRad + (pose.legR.angle - pureR.angleRad)) < 1e-12,
+                'dodgeSpread симметричен на обе ноги'
+            );
+            if (i >= 4) {
+                assert.ok(
+                    pose.legL.angle - pureL.angleRad < -0.01,
+                    `dodgeSpread не потерян: ${pose.legL.angle - pureL.angleRad}`
+                );
+            }
+            for (const leg of [pose.legL, pose.legR]) {
+                assert.ok(
+                    Number.isFinite(leg.scale) && leg.scale >= 0.5,
+                    `уворот кадр ${i}: scale=${leg.scale} >= 0.5`
+                );
+                minDashScale = Math.min(minDashScale, leg.scale);
+            }
+        }
+
+        // 3. Возврат к обычному шагу — после перехвата свежего якоря снова точный non-slip.
+        checkNormalWindow(120);
+
+        // 4. Выпад вперёд на 1750 px/s (≥ ZB_LUNGE_DETECT_SPEED, |lateral| ≈ 0): тоже без якоря и scale ≥ 0.5.
+        for (let i = 0; i < 14; i++) {
+            const pose = step(cosH * 1750, sinH * 1750);
+            assert.ok(!pose.teleportedThisFrame, 'кадр выпада: не телепорт');
+            assert.ok(pose.speed >= anim.ZB_LUNGE_DETECT_SPEED, `speed=${pose.speed} >= ZB_LUNGE_DETECT_SPEED`);
+            for (const leg of [pose.legL, pose.legR]) {
+                assert.ok(Number.isFinite(leg.scale) && leg.scale >= 0.5, `выпад кадр ${i}: scale=${leg.scale} >= 0.5`);
+                minDashScale = Math.min(minDashScale, leg.scale);
+            }
+        }
+        checkNormalWindow(120);
+
+        assert.ok(minDashScale >= 0.75, `min scaleFactor на уворотах/выпадах ${minDashScale} ≥ 0.75 (не 0.045)`);
+    }
+});
+
 test('Variant B bounds и диапазоны: walk стопы близко к корпусу, run maxX <= 30 и fore-aft span >= 180, углы манифеста точно', () => {
     const legCenterBounds = (params: ZbGaitParams) => {
         let minX = Infinity;

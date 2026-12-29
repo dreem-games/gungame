@@ -1,4 +1,5 @@
 import {
+    BOSS_NAV_CELL,
     BOSS_PATH_GOAL_SHIFT,
     BOSS_RADIUS,
     BOSS_REPATH_MS,
@@ -55,7 +56,8 @@ import {
     ZOMBIE_BOSS_STAGE4_RATIO,
     ZOMBIE_BOSS_WALK_SPEED,
     ZOMBIE_BOSS_WALK_STRIDE_PERIOD_PX,
-    ZOMBIE_BOSS_WALK_SURGE_AMP
+    ZOMBIE_BOSS_WALK_SURGE_AMP,
+    WALL_THICKNESS
 } from '../shared/constants.ts';
 import type { ColliderShape, Point } from '../shared/geometry.ts';
 import { canonicalAngle, turnTowards } from '../shared/movement.ts';
@@ -285,13 +287,51 @@ function steerVelocity(
     return { x: 0, y: 0 };
 }
 
+// Центр свободной клетки A* в радиусе melee от цели с прямым прострелом melee до неё.
+// nearestFreeIndex в findBossPath ищет ближайшую по индексам сетки клетку и у тонкой стены может выбрать клетку
+// с ТОЙ ЖЕ стороны, где стоит босс — тогда A* ведёт вдоль своей стороны стены вместо обхода.
+function findMeleeNavSpot(input: ZombieBossAiInput, targetX: number, targetY: number, clearR: number): Point | null {
+    const { x, y, obstacles, worldSize } = input;
+    const cell = BOSS_NAV_CELL;
+    const minB = WALL_THICKNESS + clearR;
+    const maxB = worldSize - WALL_THICKNESS - clearR;
+    const ix0 = Math.floor((targetX - ZB_MELEE_RANGE) / cell);
+    const ix1 = Math.floor((targetX + ZB_MELEE_RANGE) / cell);
+    const iy0 = Math.floor((targetY - ZB_MELEE_RANGE) / cell);
+    const iy1 = Math.floor((targetY + ZB_MELEE_RANGE) / cell);
+    let best: Point | null = null;
+    let bestScore = Infinity;
+    for (let iy = iy0; iy <= iy1; iy++) {
+        for (let ix = ix0; ix <= ix1; ix++) {
+            const cx = (ix + 0.5) * cell;
+            const cy = (iy + 0.5) * cell;
+            if (cx < minB || cx > maxB || cy < minB || cy > maxB) continue;
+            const dTarget = Math.hypot(cx - targetX, cy - targetY);
+            if (dTarget > ZB_MELEE_RANGE) continue;
+            if (isSegmentBlocked(cx, cy, cx, cy, obstacles, clearR)) continue;
+            if (isSegmentBlocked(cx, cy, targetX, targetY, obstacles, LOS_PAD)) continue;
+            const score = Math.hypot(cx - x, cy - y) + dTarget * 0.25;
+            if (
+                best === null ||
+                score < bestScore - 1e-6 ||
+                (Math.abs(score - bestScore) <= 1e-6 && (cx < best.x || (cx === best.x && cy < best.y)))
+            ) {
+                bestScore = score;
+                best = { x: cx, y: cy };
+            }
+        }
+    }
+    return best;
+}
+
 // Возвращает единичное направление движения к цели: напрямую при чистом коридоре, иначе по кэшированному A* пути.
 function navDirection(
     ai: ZombieBossAiState,
     input: ZombieBossAiInput,
     tx: number,
     ty: number,
-    lookahead: number
+    lookahead: number,
+    meleeGoal = false
 ): Point {
     const { x, y, nowMs, obstacles, worldSize } = input;
     const clearR = BOSS_RADIUS + ZB_NAV_CLEARANCE;
@@ -300,24 +340,34 @@ function navDirection(
         return steerVelocityUnit(x, y, tx - x, ty - y, obstacles, lookahead);
     }
 
+    let goalTx = tx;
+    let goalTy = ty;
+    if (meleeGoal) {
+        const spot = findMeleeNavSpot(input, tx, ty, clearR);
+        if (spot) {
+            goalTx = spot.x;
+            goalTy = spot.y;
+        }
+    }
+
     while (ai.path.length > 1 && Math.hypot(ai.path[0].x - x, ai.path[0].y - y) <= BOSS_WAYPOINT_RADIUS) {
         ai.path.shift();
     }
 
-    const goalShift = Math.hypot(tx - ai.pathGoalX, ty - ai.pathGoalY) > BOSS_PATH_GOAL_SHIFT;
+    const goalShift = Math.hypot(goalTx - ai.pathGoalX, goalTy - ai.pathGoalY) > BOSS_PATH_GOAL_SHIFT;
     const pathDue = nowMs + EPS_MS >= ai.repathAtMs;
 
     if (goalShift || pathDue) {
-        ai.path = findBossPath(x, y, tx, ty, obstacles, worldSize, false, clearR);
+        ai.path = findBossPath(x, y, goalTx, goalTy, obstacles, worldSize, false, clearR);
         ai.repathAtMs = nowMs + BOSS_REPATH_MS;
-        ai.pathGoalX = tx;
-        ai.pathGoalY = ty;
+        ai.pathGoalX = goalTx;
+        ai.pathGoalY = goalTy;
         while (ai.path.length > 1 && Math.hypot(ai.path[0].x - x, ai.path[0].y - y) <= BOSS_WAYPOINT_RADIUS) {
             ai.path.shift();
         }
     }
 
-    const goal: Point = ai.path.length > 0 ? ai.path[0] : { x: tx, y: ty };
+    const goal: Point = ai.path.length > 0 ? ai.path[0] : { x: goalTx, y: goalTy };
     const v = steerVelocity(x, y, goal.x - x, goal.y - y, 1, obstacles, lookahead);
     const len = Math.hypot(v.x, v.y);
     if (len > 1e-6) return { x: v.x / len, y: v.y / len };
@@ -369,8 +419,11 @@ function chaseDecision(
     const dy = target.y - y;
     const dist = Math.hypot(dx, dy);
     const rotation = turnTowards(input.rotation, Math.atan2(dy, dx), ZB_TURN_RAD_PER_SEC * dtSeconds);
-    if (dist <= ZB_CHASE_STOP_DIST) return makeDecision(ai, 0, 0, rotation);
-    const dir = navDirection(ai, input, target.x, target.y, BOSS_RADIUS * ZB_STEER_LOOKAHEAD_CHASE_MULT);
+    // Останавливаемся у цели только при простреле melee: сквозь укрытие (даже внутри ZB_CHASE_STOP_DIST) идём по навигации в обход.
+    if (dist <= ZB_CHASE_STOP_DIST && !isSegmentBlocked(x, y, target.x, target.y, obstacles, LOS_PAD)) {
+        return makeDecision(ai, 0, 0, rotation);
+    }
+    const dir = navDirection(ai, input, target.x, target.y, BOSS_RADIUS * ZB_STEER_LOOKAHEAD_CHASE_MULT, true);
     const speed = baseSpeed * strideSurgeMultiplier(ai.stridePhaseCycles, ZOMBIE_BOSS_WALK_SURGE_AMP);
     if (dir.x === 0 && dir.y === 0) {
         // Путь к цели закрыт у самого корпуса — не встаём намертво, пробуем короткий локальный обход с тем же суржем.

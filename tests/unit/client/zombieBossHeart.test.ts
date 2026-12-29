@@ -293,6 +293,113 @@ test('Heart: быстрые переключения стадий 1→4→2 за
     assert.equal(aliveFinal[0].playCalls, 1);
 });
 
+test('Heart: mute sfx=0 и audioUnlocked=false во время кроссфейда/fade-out — ни одного setVolume>0 после mute, stop+destroy ровно 1 раз', () => {
+    // A. Кроссфейд 1→4, слайдер 0.5 в середине, затем 0 во время активного хвоста.
+    const mgrA = makeFakeManager();
+    const stA = heart.createZombieBossHeartState();
+    heart.stepZombieBossHeart(mgrA, stA, params({ stage: 1, sfxVolumeScale: 1, dtSec: 0 }));
+    for (let t = 0; t < 450; t += 50) heart.stepZombieBossHeart(mgrA, stA, params({ stage: 1, dtSec: 0.05 }));
+    heart.stepZombieBossHeart(mgrA, stA, params({ stage: 4, sfxVolumeScale: 1, dtSec: 0 }));
+    heart.stepZombieBossHeart(mgrA, stA, params({ stage: 4, sfxVolumeScale: 1, dtSec: 0.15 }));
+    heart.stepZombieBossHeart(mgrA, stA, params({ stage: 4, sfxVolumeScale: 0.5, dtSec: 0.05 }));
+    assert.equal(stA.voices.length, 2, 'до mute оба голоса живы (main + out)');
+
+    const muteFromA = mgrA.handles.map((h) => h.volumes.length);
+    for (let i = 0; i < 12; i++) {
+        heart.stepZombieBossHeart(mgrA, stA, params({ stage: 4, sfxVolumeScale: 0, dtSec: 0.05 }));
+    }
+    for (let k = 0; k < mgrA.handles.length; k++) {
+        const h = mgrA.handles[k];
+        const afterMute = h.volumes.slice(muteFromA[k]);
+        assert.ok(
+            afterMute.every((v) => v === 0),
+            `${h.key}: после mute ни одного setVolume>0 (вызовы: ${afterMute.join(', ')})`
+        );
+        assert.equal(h.stopCalls, 1, `${h.key}: stop ровно 1 раз`);
+        assert.equal(h.destroyCalls, 1, `${h.key}: destroy ровно 1 раз`);
+    }
+    assert.equal(stA.voices.length, 0);
+    assertCleanLifecycle(mgrA.handles);
+
+    // B. Тишина по дальности (уже идёт silence fade-out хвоста), затем sfxVolumeScale=0 посреди хвоста.
+    const mgrB = makeFakeManager();
+    const stB = heart.createZombieBossHeartState();
+    heart.stepZombieBossHeart(mgrB, stB, params({ stage: 1, distPx: 0, dtSec: 0 }));
+    heart.stepZombieBossHeart(mgrB, stB, params({ stage: 1, distPx: 0, dtSec: 0.45 }));
+    heart.stepZombieBossHeart(mgrB, stB, params({ stage: 1, distPx: 2500, dtSec: 0.1 })); // fade-out от дальности 100 мс
+    const hB = mgrB.handles[0];
+    assert.ok(hB.volume > 0.5, 'хвост по дальности ещё звучит до mute');
+    const muteFromB = hB.volumes.length;
+    for (let i = 0; i < 10; i++) {
+        heart.stepZombieBossHeart(mgrB, stB, params({ stage: 1, distPx: 2500, sfxVolumeScale: 0, dtSec: 0.05 }));
+    }
+    assert.ok(
+        hB.volumes.slice(muteFromB).every((v) => v === 0),
+        'при переходе sfx→0 в середине silence fade-out ни одного положительного setVolume'
+    );
+    assert.equal(hB.stopCalls, 1);
+    assert.equal(hB.destroyCalls, 1);
+    assert.equal(stB.voices.length, 0);
+
+    // C. Потеря audioUnlocked посреди кроссфейда: тоже мгновенный 0 без положительного хвоста и полная остановка.
+    const mgrC = makeFakeManager();
+    const stC = heart.createZombieBossHeartState();
+    heart.stepZombieBossHeart(mgrC, stC, params({ stage: 1, dtSec: 0 }));
+    heart.stepZombieBossHeart(mgrC, stC, params({ stage: 1, dtSec: 0.45 }));
+    heart.stepZombieBossHeart(mgrC, stC, params({ stage: 4, dtSec: 0.1 }));
+    const muteFromC = mgrC.handles.map((h) => h.volumes.length);
+    for (let i = 0; i < 10; i++) {
+        heart.stepZombieBossHeart(mgrC, stC, params({ stage: 4, audioUnlocked: false, dtSec: 0.05 }));
+    }
+    for (let k = 0; k < mgrC.handles.length; k++) {
+        const h = mgrC.handles[k];
+        assert.ok(
+            h.volumes.slice(muteFromC[k]).every((v) => v === 0),
+            'audioUnlocked=false → ни одного setVolume>0'
+        );
+        assert.equal(h.stopCalls, 1);
+        assert.equal(h.destroyCalls, 1);
+    }
+    assertCleanLifecycle(mgrC.handles);
+});
+
+test('Heart: слайдер 1 → 0.5 во время fade-out масштабирует остаток хвоста пропорционально и никогда не превышает линейный предел', () => {
+    const mgr = makeFakeManager();
+    const st = heart.createZombieBossHeartState();
+    heart.stepZombieBossHeart(mgr, st, params({ stage: 1, sfxVolumeScale: 1, dtSec: 0 }));
+    for (let t = 0; t < 450; t += 50) heart.stepZombieBossHeart(mgr, st, params({ stage: 1, dtSec: 0.05 }));
+    const full0 = heart.ZB_HEART_VOLUME;
+
+    heart.stepZombieBossHeart(mgr, st, params({ stage: 4, sfxVolumeScale: 1, dtSec: 0 }));
+    const hOut = mgr.handles[0];
+    heart.stepZombieBossHeart(mgr, st, params({ stage: 4, sfxVolumeScale: 1, dtSec: 0.15 }));
+    const expectedBeforeScale = full0 * (1 - 150 / 450);
+    assert.ok(Math.abs(hOut.volume - expectedBeforeScale) < 1e-9, 'хвост на 150 мс идёт по линейному графику');
+
+    // Перевод слайдера 1 → 0.5 без сдвига времени: громкость хвоста ровно вдвое ниже.
+    heart.stepZombieBossHeart(mgr, st, params({ stage: 4, sfxVolumeScale: 0.5, dtSec: 0 }));
+    assert.ok(
+        Math.abs(hOut.volume - expectedBeforeScale * 0.5) < 1e-9,
+        `после 1→0.5 громкость хвоста ${hOut.volume} = ${expectedBeforeScale} * 0.5`
+    );
+
+    // Дальнейшее затухание монотонно уменьшается и всегда ≤ startVol*(1-p)*0.5.
+    let prevVol = hOut.volume;
+    for (let i = 1; i <= 6; i++) {
+        heart.stepZombieBossHeart(mgr, st, params({ stage: 4, sfxVolumeScale: 0.5, dtSec: 0.05 }));
+        const p = (150 + i * 50) / 450;
+        if (p < 1) {
+            assert.ok(hOut.volume <= prevVol + 1e-12, 'громкость хвоста не растёт при уменьшающемся пределе');
+            assert.ok(hOut.volume <= full0 * (1 - p) * 0.5 + 1e-12, 'не выше предела startVol*(1-p)*sfxScale');
+            assert.ok(Math.abs(hOut.volume - full0 * (1 - p) * 0.5) < 1e-9, 'совпадает с пределом в пределах EPS');
+            prevVol = hOut.volume;
+        }
+    }
+    assert.equal(hOut.stopCalls, 1);
+    assert.equal(hOut.destroyCalls, 1);
+    assertCleanLifecycle(mgr.handles);
+});
+
 test('Heart: stopZombieBossHeart останавливает и уничтожает все голоса ровно один раз (идемпотентно)', () => {
     const mgr = makeFakeManager();
     const st = heart.createZombieBossHeartState();
