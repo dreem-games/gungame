@@ -34,8 +34,8 @@ function objAt(id: string, x: number, y: number): ObjectState {
 
 type ControllerLike = {
     predictor: LocalHeroPredictor;
-    applyServerState(self: SelfState, ageMs: number): void;
-    applyPendingReconcile(): void;
+    applyServerState(self: SelfState, ageMs: number, ackInputSeq?: number): void;
+    applyPendingReconcile(ageMs?: number): void;
 };
 
 test('LocalHeroController: живой герой плавно сходится к серверу, смерть и teleport — точный snap без offset', async () => {
@@ -53,7 +53,14 @@ test('LocalHeroController: живой герой плавно сходится �
     c.applyServerState(selfAt(540, 510, { vx: 100 }), 30);
     c.applyPendingReconcile();
     const visualAfter = c.predictor.visual();
-    assert.ok(visualAfter.x > 500 && visualAfter.x < 543, `visual x мягко движется к серверу: ${visualAfter.x}`);
+    assert.ok(
+        Math.abs(visualAfter.x - 500) < 1e-9 && Math.abs(visualAfter.y - 500) < 1e-9,
+        `visual в кадре коррекции не прыгает (ADR 001): ${visualAfter.x}, ${visualAfter.y}`
+    );
+    assert.ok(
+        c.predictor.simPos.x > 520 && c.predictor.simPos.x < 543,
+        `simPos плавно приближен к серверу: ${c.predictor.simPos.x}`
+    );
     for (let i = 0; i < 40; i++) {
         c.predictor.advance(0.016, { x: 0, y: 0 }, false, 0, [], 6144, true);
         c.applyServerState(selfAt(540, 510), 16);
@@ -74,6 +81,29 @@ test('LocalHeroController: живой герой плавно сходится �
     c.applyPendingReconcile();
     assert.deepEqual(c.predictor.visual(), { x: 612, y: 488 });
     assert.deepEqual(c.predictor.renderOffset, { x: 0, y: 0 });
+});
+
+test('LocalHeroController: applyServerState/applyPendingReconcile передают ackInputSeq в предиктор и не делают второй сдвиг simPos', async () => {
+    const mod = await loadSrcModule<typeof import('../../../src/player/LocalHeroController.ts')>(
+        'src/player/LocalHeroController.ts'
+    );
+    const c = Object.create(mod.LocalHeroController.prototype) as ControllerLike;
+    c.predictor = new LocalHeroPredictor();
+    c.predictor.snapTo(500, 500);
+
+    const reconcileCalls: Array<{ ageMs: number; ack?: number }> = [];
+    const origReconcile = c.predictor.reconcile.bind(c.predictor);
+    c.predictor.reconcile = (state, ageMs, ackInputSeq) => {
+        reconcileCalls.push({ ageMs, ack: ackInputSeq });
+        origReconcile(state, ageMs, ackInputSeq);
+    };
+
+    c.applyServerState(selfAt(530, 500), 20, 77);
+    c.applyPendingReconcile(45);
+    assert.equal(reconcileCalls.length, 1);
+    assert.equal(reconcileCalls[0]?.ack, 77, 'ackInputSeq из снимка доходит до predictor.reconcile');
+    assert.equal(reconcileCalls[0]?.ageMs, 45, 'при переданном возрасте на момент применения используется он');
+    assert.ok(Math.abs(c.predictor.visual().y - 500) < 1e-6);
 });
 
 test('GameScene.handleSnapshot: colliders берутся из объединённой карты network.objects, а не из дельта-массива', async () => {

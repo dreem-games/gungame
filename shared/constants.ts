@@ -324,6 +324,10 @@ export const INTERPOLATION_HISTORY_MS = 1000;
 export const MAX_INTERP_SAMPLES = 40;
 export const MAX_EXTRAPOLATION_MS = 50;
 export const SNAPSHOT_EXTRAPOLATION_MAX_MS = 100;
+// В сетевой коррекции вне активного рывка жёсткий снап только при катастрофическом расхождении (меньшие ошибки гасятся renderOffset).
+export const RECONCILE_DASH_HARD_SNAP_PX = 1000;
+// Порог ошибки для watchdog зацикливания на коллайдере: 60 px меньше разности сторон даже самого тонкого укрытия thinWall (92 px).
+export const RECONCILE_STUCK_ERR_PX = 2 * PLAYER_RADIUS;
 export const MAX_TURN_RAD_PER_SEC = 18;
 export const MAX_OBJECTS_PER_SNAPSHOT = 2000;
 

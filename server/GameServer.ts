@@ -716,6 +716,7 @@ export class GameServer {
         session.player.input.trigger = false;
         session.player.consumedTriggerPressSeq = session.player.triggerPressSeq;
         session.player.input.dash = false;
+        session.player.dashQueued = null;
 
         this.enforceIdleSessionCap();
         this.stats.welcomesSent += 1;
@@ -890,7 +891,7 @@ export class GameServer {
                 events: eventEntries,
                 tick,
                 serverTimeMs,
-                ackInputSeq: player.lastInputSeq,
+                ackInputSeq: player.tickAckInputSeq,
                 serverStatsJson: this.serverStatsJson
             };
             const built = session.delta.buildJson(input);

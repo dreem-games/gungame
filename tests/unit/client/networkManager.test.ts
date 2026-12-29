@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { DEFAULT_VIEW_RADIUS, INTERP_DELAY_MS, MAX_VIEW_RADIUS, MIN_VIEW_RADIUS } from '../../../shared/constants.ts';
+import {
+    DEFAULT_VIEW_RADIUS,
+    INTERP_DELAY_MS,
+    MAX_FRAME_MS,
+    MAX_VIEW_RADIUS,
+    MIN_VIEW_RADIUS
+} from '../../../shared/constants.ts';
 import type { ObjectState, PlayerState, SelfState, SnapshotMessage } from '../../../shared/protocol.ts';
 import { createMemoryStorage, TOKEN_STORAGE_KEY } from '../../../shared/sessionEnv.ts';
 import type { TokenStorage } from '../../../shared/sessionEnv.ts';
@@ -803,5 +809,86 @@ test('NetworkManager.getMenuDiagnostics: RTT по новому ackInputSeq с EM
     timers.advance(30);
     s2.receive(makeSnapshot({ ackInputSeq: 1 }));
     assert.equal(nm.getMenuDiagnostics().pingMs, 30, 'RTT на новом сокете считается свежо от первого input');
+    nm.destroy();
+});
+
+test('NetworkManager: getLastInputSeq отслеживает seq отправок, getSnapshotServerAgeMs учитывает one-way транзит (pingMs/2) и кламп MAX_FRAME_MS', () => {
+    const { nm, timers, sockets } = setupNetwork();
+    type NetExtra = { getLastInputSeq?: () => number; getPingMs?: () => number | null };
+    const netExtra = nm as unknown as NetExtra;
+    assert.equal(typeof netExtra.getLastInputSeq, 'function', 'NetworkManager имеет getLastInputSeq()');
+    assert.equal(typeof netExtra.getPingMs, 'function', 'NetworkManager имеет getPingMs()');
+    const getLastInputSeq = netExtra.getLastInputSeq!.bind(nm);
+    assert.equal(getLastInputSeq(), 0);
+
+    const s = welcomeAndReady(sockets, 0);
+    timers.nowMs = 1000;
+    nm.sendInput({ moveX: 0, moveY: 0, aimAngle: 0, running: false, trigger: false, dash: false });
+    assert.equal(getLastInputSeq(), 1);
+    nm.sendInput({ moveX: 0, moveY: 0, aimAngle: 0, running: false, trigger: false, dash: true });
+    assert.equal(getLastInputSeq(), 2);
+
+    timers.advance(60);
+    // pingMs станет 60 мс -> one-way оценка pingMs/2 = 30 мс; serverTimeMs = now - 30 (сдвиг часов 0 в терминах снимка).
+    s.receive(makeSnapshot({ serverTimeMs: 1060 - 30, ackInputSeq: 2 }));
+    const ageAtReceipt = nm.getSnapshotServerAgeMs();
+    assert.ok(
+        Math.abs(ageAtReceipt - 30) < 1.5,
+        `возраст снимка сразу после получения включает pingMs/2 (~30 мс), фактически ${ageAtReceipt}`
+    );
+
+    timers.advance(40);
+    const ageLater = nm.getSnapshotServerAgeMs();
+    assert.ok(Math.abs(ageLater - (ageAtReceipt + 40)) < 1e-6, 'возраст снимка растёт со временем ожидания применения');
+
+    timers.advance(5000);
+    assert.equal(
+        nm.getSnapshotServerAgeMs(),
+        MAX_FRAME_MS,
+        'потолок возраста снимка MAX_FRAME_MS (250 мс), а не 100 мс'
+    );
+
+    // Новый сокет сбрасывает seq отправок в 0:
+    s.serverClose(1006);
+    timers.advance(500);
+    welcomeAndReady(sockets, 1);
+    assert.equal(getLastInputSeq(), 0, 'после переподключения lastInputSeq сброшен в 0');
+    nm.destroy();
+});
+
+test('NetworkManager.canServerDrainStamina: true, пока сервер может исполнять running&&moving (в т.ч. в полёте), false после tick-ack остановки бега', () => {
+    const { nm, timers, sockets } = setupNetwork();
+    type NetDrain = { canServerDrainStamina?: () => boolean };
+    const netDrain = nm as unknown as NetDrain;
+    assert.equal(typeof netDrain.canServerDrainStamina, 'function', 'NetworkManager имеет canServerDrainStamina()');
+    const check = netDrain.canServerDrainStamina!.bind(nm);
+
+    const s = welcomeAndReady(sockets, 0);
+    timers.nowMs = 1000;
+    // 1) Отправили бег с движением (seq=1): до ack tick сервер неизвестен — консервативно true.
+    nm.sendInput({ moveX: 1, moveY: 0, aimAngle: 0, running: true, trigger: false, dash: false });
+    assert.equal(check(), true, 'до первого tick-ack бег в пути/на сервере — drain возможен');
+
+    // 2) Серверный тик обработал seq=1 (бег): ack=1 → drain true.
+    s.receive(makeSnapshot({ ackInputSeq: 1 }));
+    assert.equal(check(), true, 'tick-ack ввода с running&&moving → сервер бежит');
+
+    // 3) Отправили отпускание Shift (seq=2, running=false, moveX=1 — ходьба не тратит стамину): пока ack=1 сервер ещё может бежать (seq=1) → true.
+    nm.sendInput({ moveX: 1, moveY: 0, aimAngle: 0, running: false, trigger: false, dash: false });
+    assert.equal(check(), true, 'до ack seq=2 серверный тик ещё мог исполнять бег из seq=1');
+
+    // 4) Серверный тик обработал seq=2 (running:false): диапазон [ack=2 .. lastSeq=2] без бега → drain false.
+    s.receive(makeSnapshot({ ackInputSeq: 2 }));
+    assert.equal(check(), false, 'после tick-ack пакета running=false сервер стамину на бег больше не тратит');
+
+    // 5) Shift на месте без движения (running=true, move=0) НЕ тратит стамину (stepStamina требует running && moving):
+    nm.sendInput({ moveX: 0, moveY: 0, aimAngle: 0, running: true, trigger: false, dash: false });
+    assert.equal(
+        check(),
+        false,
+        'running=true без moving не создаёт расход стамины (и seq=2 уже не бег, seq=3 не в полёте бега)'
+    );
+    s.receive(makeSnapshot({ ackInputSeq: 3 }));
+    assert.equal(check(), false, 'даже после применения Shift на месте стамина не тратится');
     nm.destroy();
 });

@@ -9,6 +9,7 @@ import {
     openAndWaitReady,
     projectBaseURL,
     requireSelf,
+    tapKey,
     test,
     waitBrowserMs
 } from './fixtures.ts';
@@ -121,6 +122,75 @@ test('4. Ноль тел Matter на клиенте и отсутствие др
         serverDrift,
         'Серверная позиция не сдрейфовала от локальных скачков предсказания (дрейф ≤ 150 px)'
     ).toBeLessThanOrEqual(150);
+
+    expectNoErrors(errors);
+});
+
+test('Дэш по Space в браузере: сервер выполняет рывок, предиктор не возвращает героя назад и сходится с self', async ({
+    page,
+    errors
+}) => {
+    await openAndWaitReady(page);
+    await waitBrowserMs(page, 400);
+
+    const before = await requireSelf(page);
+    await page.evaluate(() => {
+        const game = window.__GAME__;
+        if (!game) throw new Error('no __GAME__');
+        const gs = game.scene.getScene('GameScene') as GameScene;
+        const samples: Array<{ t: number; vx: number; vy: number; sx: number; sy: number }> = [];
+        (window as unknown as { dashSamples: typeof samples }).dashSamples = samples;
+        const t0 = performance.now();
+        const step = (): void => {
+            const v = gs.localHero.predictor.visual();
+            const s = gs.network.self;
+            samples.push({ t: performance.now() - t0, vx: v.x, vy: v.y, sx: s ? s.x : NaN, sy: s ? s.y : NaN });
+            if (performance.now() - t0 < 900) requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+    });
+
+    // Чистый коридор влево от любой стартовой точки спавна гарантирован до x = 215 (сдвиг ~800 px остаётся внутри него).
+    await page.keyboard.down('KeyA');
+    await tapKey(page, 'Space');
+    await waitBrowserMs(page, 280);
+    await page.keyboard.up('KeyA');
+    await waitBrowserMs(page, 600);
+
+    const samples = await page.evaluate(
+        () =>
+            (
+                window as unknown as {
+                    dashSamples: Array<{ t: number; vx: number; vy: number; sx: number; sy: number }>;
+                }
+            ).dashSamples
+    );
+    expect(samples.length).toBeGreaterThan(10);
+
+    const startX = before.x;
+    const minServerX = Math.min(...samples.map((s) => s.sx).filter(Number.isFinite), startX);
+    const serverLeftTravel = startX - minServerX;
+
+    let maxRightBackstepPx = 0;
+    for (let i = 1; i < samples.length; i++) {
+        const stepRight = samples[i]!.vx - samples[i - 1]!.vx;
+        if (stepRight > maxRightBackstepPx) maxRightBackstepPx = stepRight;
+    }
+    const last = samples[samples.length - 1]!;
+    const settledErr = Math.hypot(last.vx - last.sx, last.vy - last.sy);
+
+    expect(
+        serverLeftTravel,
+        `сервер реально выполнил рывок влево (~750 px), сдвиг=${serverLeftTravel.toFixed(1)}`
+    ).toBeGreaterThan(700);
+    expect(
+        maxRightBackstepPx,
+        `предиктор не делает шаг назад (вправо) во время/после рывка, макс. шаг назад=${maxRightBackstepPx.toFixed(1)} px`
+    ).toBeLessThan(60);
+    expect(
+        settledErr,
+        `после рывка visual сходится к серверному self, ошибка=${settledErr.toFixed(1)} px`
+    ).toBeLessThan(25);
 
     expectNoErrors(errors);
 });

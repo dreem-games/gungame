@@ -79,6 +79,8 @@ export class FlashManager {
             this.scene.tweens.killTweensOf(slot.sprite);
             slot.sprite.setVisible(false).setActive(false);
             slot.texture.setSize(nextSize, nextSize);
+            // setSize не пересчитывает width и кэшированный displayOrigin спрайта — без setFrame вспышка смещается от дула.
+            slot.sprite.setFrame('__BASE');
             slot.ctx = slot.texture.context;
             slot.dirty = false;
         }

@@ -991,7 +991,7 @@ export function placePlayerAt(_world: World, player: ServerPlayer, x: number, y:
     player.input.dash = false;
     player.knockback = { x: 0, y: 0 };
     player.dashUntilMs = 0;
-    player.dashQueued = false;
+    player.dashQueued = null;
 }
 
 /**

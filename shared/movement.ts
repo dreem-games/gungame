@@ -16,6 +16,26 @@ export function normalizeMove(moveX: number, moveY: number): Point {
     return { x: moveX, y: moveY };
 }
 
+export function computeDashDirection(moveX: number, moveY: number, aimAngle: number): Point {
+    const move = normalizeMove(moveX, moveY);
+    return Math.hypot(move.x, move.y) > 1e-6
+        ? { x: move.x, y: move.y }
+        : { x: Math.cos(aimAngle), y: Math.sin(aimAngle) };
+}
+
+// Консервативная серверная стамина к моменту обработки рывка на сервере: пока сервер может исполнять расход бега
+// (running && moving — по неподтверждённым/текущим вводам), вычитаем расход за время жизни серверного снимка и транзита дэш-input.
+export function computeDashStaminaGate(opts: {
+    serverStamina: number;
+    serverMayDrain: boolean;
+    stateAgeMs: number;
+    transitMs: number;
+}): number {
+    if (!opts.serverMayDrain) return opts.serverStamina;
+    const seconds = (Math.max(0, opts.stateAgeMs) + Math.max(0, opts.transitMs)) / 1000;
+    return Math.max(0, opts.serverStamina - RUN_STAMINA_PER_SEC * seconds);
+}
+
 export function canonicalAngle(a: number): number {
     let r = Math.atan2(Math.sin(a), Math.cos(a));
     if (r <= -Math.PI) r += Math.PI * 2;

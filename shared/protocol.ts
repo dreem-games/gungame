@@ -14,6 +14,15 @@ export interface PlayerState {
     teleportSeq: number;
 }
 
+export interface SelfDashState {
+    /** seq input, с которого сервер реально начал последний принятый рывок (совпадает с input.seq клиента). */
+    seq: number;
+    /** Остаток движения рывка от позиции снимка в мс (0 на последнем тике рывка, чтобы не экстраполировать за конец дэша). */
+    remainingMs: number;
+    /** Остаток серверного кулдауна рывка в мс (> 0 — ключ dash присутствует, вне кулдауна ключ опущен). */
+    cooldownMs: number;
+}
+
 export interface SelfState extends PlayerState {
     stamina: number;
     weaponId: WeaponId;
@@ -26,6 +35,8 @@ export interface SelfState extends PlayerState {
     benchedWeaponIds?: WeaponId[];
     /** Остаток фазы саундтрека орды/блока респавна босса в мс; ключ присутствует только пока фаза активна. */
     hordeRemainingMs?: number;
+    /** Принятый сервером рывок и его кулдаун; присутствует только пока серверный кулдаун активен (вне его self = 16 ключей). */
+    dash?: SelfDashState;
 }
 
 export type ObjectType =

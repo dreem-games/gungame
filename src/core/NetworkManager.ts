@@ -1,6 +1,7 @@
 import {
     DEFAULT_VIEW_RADIUS,
     INTERP_DELAY_MS,
+    MAX_FRAME_MS,
     MENU_DIAGNOSTICS_STALE_MS,
     clampViewRadius
 } from '../../shared/constants.ts';
@@ -88,6 +89,8 @@ export class NetworkManager {
     private pingMeasuredAtMs = -1;
     private serverStats: ServerTickStats | null = null;
     private readonly sentInputAtMs = new Float64Array(256).fill(-1);
+    // По одному байту на seq ввода: 1, если input мог тратить стамину на сервере (running && moving).
+    private readonly sentInputDrains = new Uint8Array(256);
     private lastAckedInputSeq = -1;
     private destroyed = false;
 
@@ -112,10 +115,16 @@ export class NetworkManager {
 
     isReady = (): boolean => this.ws !== null && this.ws.readyState === WS_OPEN && this.welcomedSocket === this.ws;
     getNowMs = (): number => this.now();
+    getLastInputSeq = (): number => this.seq;
+    getPingMs = (): number | null => this.pingMs;
+    // Возраст серверного состояния снимка к текущему моменту: время с локального получения + оценка one-way транзита (pingMs/2).
     getSnapshotServerAgeMs = (): number =>
         this.clockOffsetMs === null
             ? 0
-            : Math.min(100, Math.max(0, this.now() + this.clockOffsetMs - this.lastServerTimeMs));
+            : Math.min(
+                  MAX_FRAME_MS,
+                  Math.max(0, this.now() + this.clockOffsetMs - this.lastServerTimeMs + (this.pingMs ?? 0) / 2)
+              );
     getVisibleObjects = (): ObjectState[] => [...this.objects.values()];
     getSnapshotAgeMs = (): number =>
         this.lastSnapshotLocalMs > 0 ? Math.max(0, this.now() - this.lastSnapshotLocalMs) : 0;
@@ -139,6 +148,7 @@ export class NetworkManager {
         this.serverStats = null;
         this.lastAckedInputSeq = -1;
         this.sentInputAtMs.fill(-1);
+        this.sentInputDrains.fill(0);
 
         socket.onopen = () => {
             if (this.destroyed || socket !== this.ws) return;
@@ -282,9 +292,25 @@ export class NetworkManager {
         const viewRadius = clampViewRadius(payload.viewRadius ?? this.viewRadius ?? DEFAULT_VIEW_RADIUS);
         const seq = ++this.seq;
         const ok = this.sendJson({ v: PROTOCOL_VERSION, type: 'input', seq, ...payload, viewRadius });
-        if (ok) this.sentInputAtMs[seq & (this.sentInputAtMs.length - 1)] = this.now();
+        if (ok) {
+            this.sentInputAtMs[seq & (this.sentInputAtMs.length - 1)] = this.now();
+            this.sentInputDrains[seq & (this.sentInputDrains.length - 1)] =
+                payload.running && Math.hypot(payload.moveX, payload.moveY) > 1e-6 ? 1 : 0;
+        }
         return ok;
     }
+
+    // Может ли сервер на тиках между последним tick-ack вводом и тиком нашего дэша исполнять расход стамины на бег:
+    // если в окне seq ∈ [lastAckedInputSeq .. последний отправленный seq] есть пакет с running&&moving (или ack ещё не было/окно старое) — true.
+    canServerDrainStamina = (): boolean => {
+        const ack = this.lastAckedInputSeq;
+        if (ack < 0 || this.seq - ack >= this.sentInputDrains.length) return true;
+        const mask = this.sentInputDrains.length - 1;
+        for (let seq = ack; seq <= this.seq; seq++) {
+            if (this.sentInputDrains[seq & mask] === 1) return true;
+        }
+        return false;
+    };
 
     getMenuDiagnostics = (): MenuDiagnostics => {
         if (!this.isReady()) return { pingMs: null, serverP95Ms: null, serverP99Ms: null };

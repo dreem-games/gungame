@@ -64,24 +64,32 @@ export class LocalHeroController {
         scene.events.once(Phaser.Scenes.Events.SHUTDOWN, this.destroy, this);
     }
 
-    private pendingServer: { self: SelfState; ageMs: number } | null = null;
+    private pendingServer: { self: SelfState; ageMs: number; ackInputSeq?: number } | null = null;
 
-    applyServerState(self: SelfState, ageMs: number): void {
-        this.pendingServer = { self, ageMs };
+    applyServerState(self: SelfState, ageMs: number, ackInputSeq?: number): void {
+        this.pendingServer = {
+            self,
+            ageMs,
+            ...(ackInputSeq !== undefined ? { ackInputSeq } : {})
+        };
     }
-    applyPendingReconcile(): void {
+
+    applyPendingReconcile(ageMs?: number): void {
         if (!this.pendingServer) return;
         const p = this.pendingServer;
         this.pendingServer = null;
         if (p.self.isDead) {
             this.predictor.snapTo(p.self.x, p.self.y);
+            this.predictor.localStamina = p.self.stamina;
             return;
         }
-        this.predictor.reconcile(p.self, p.ageMs);
-        if (this.predictor.renderOffset.x === 0 && this.predictor.renderOffset.y === 0) return;
-        const lead = Math.min(100, p.ageMs + 20) / 1000;
-        this.predictor.simPos.x += (p.self.x + p.self.vx * lead - this.predictor.simPos.x) * 0.4;
-        this.predictor.simPos.y += (p.self.y + p.self.vy * lead - this.predictor.simPos.y) * 0.4;
+        // Единая плавная коррекция в predictor.reconcile: visual() в момент снимка не прыгает (ADR 001).
+        this.predictor.reconcile(p.self, ageMs ?? p.ageMs, p.ackInputSeq);
+    }
+
+    resetPrediction(): void {
+        this.pendingServer = null;
+        this.predictor.resetForSession();
     }
 
     snapTo(x: number, y: number): void {
