@@ -3,7 +3,9 @@ import {
     INTERP_DELAY_MS,
     MAX_FRAME_MS,
     MENU_DIAGNOSTICS_STALE_MS,
-    clampViewRadius
+    clampViewRadius,
+    isCheatId,
+    type CheatId
 } from '../../shared/constants.ts';
 import { PROTOCOL_VERSION } from '../../shared/protocol.ts';
 import type { InputPayload, ObjectState, SelfState, ServerTickStats, SnapshotMessage } from '../../shared/protocol.ts';
@@ -327,6 +329,11 @@ export class NetworkManager {
 
     sendReload = (): boolean => this.isReady() && this.sendJson({ v: PROTOCOL_VERSION, type: 'reload' });
     sendInteract = (): boolean => this.isReady() && this.sendJson({ v: PROTOCOL_VERSION, type: 'interact' });
+    sendCheat = (cheat: CheatId, enabled: boolean): boolean =>
+        this.isReady() &&
+        isCheatId(cheat) &&
+        typeof enabled === 'boolean' &&
+        this.sendJson({ v: PROTOCOL_VERSION, type: 'cheat', cheat, enabled });
     getEstimatedServerNowMs = (): number => this.lastServerTimeMs + this.getSnapshotAgeMs();
     sendGrenadeStart = (): boolean => this.isReady() && this.sendJson({ v: PROTOCOL_VERSION, type: 'grenadeStart' });
     sendGrenadeEnd = (): boolean => this.isReady() && this.sendJson({ v: PROTOCOL_VERSION, type: 'grenadeEnd' });

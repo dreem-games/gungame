@@ -7,7 +7,8 @@ import {
     MAX_OBJECTS_PER_SNAPSHOT,
     MAX_PLAYERS_PER_SNAPSHOT,
     MAX_VIEW_RADIUS,
-    WORLD_SIZE
+    WORLD_SIZE,
+    isCheatId
 } from './constants.ts';
 import { canonicalAngle, normalizeMove } from './movement.ts';
 import {
@@ -77,7 +78,8 @@ const KNOWN_CLIENT_TYPES = new Set([
     'respawn',
     'grenadeStart',
     'grenadeEnd',
-    'interact'
+    'interact',
+    'cheat'
 ]);
 
 export function parseClientCommand(raw: unknown): ClientParseResult {
@@ -155,6 +157,11 @@ export function parseClientCommand(raw: unknown): ClientParseResult {
             return { ok: true, command: { type: 'grenadeStart' } };
         case 'grenadeEnd':
             return { ok: true, command: { type: 'grenadeEnd' } };
+        case 'cheat':
+            // Никаких target/playerId из кадра: команда действует только на сессию отправителя (чужие ключи срезаются).
+            return isCheatId(raw.cheat) && typeof raw.enabled === 'boolean'
+                ? { ok: true, command: { type: 'cheat', cheat: raw.cheat, enabled: raw.enabled } }
+                : { ok: false, reason: 'invalid' };
         default:
             return { ok: false, reason: 'invalid' };
     }

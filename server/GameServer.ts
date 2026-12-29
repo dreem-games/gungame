@@ -657,6 +657,9 @@ export class GameServer {
                 case 'grenadeEnd':
                     this.world.queueGrenadeEnd(player);
                     break;
+                case 'cheat':
+                    this.world.queueCheat(player, cmd.cheat, cmd.enabled);
+                    break;
             }
         } catch {
             this.stats.invalidMessages += 1;

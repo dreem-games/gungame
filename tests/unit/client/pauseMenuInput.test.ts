@@ -4,6 +4,7 @@ import test from 'node:test';
 
 import type Phaser from 'phaser';
 
+import type { CheatId } from '../../../shared/constants.ts';
 import type { InputPayload, ObjectState, SelfState } from '../../../shared/protocol.ts';
 import { createMemoryStorage } from '../../../shared/sessionEnv.ts';
 import type { HudActionPayload, HudMenuPayload, UiOverlayPayload } from '../../../src/core/events.ts';
@@ -330,6 +331,8 @@ function makeGameHarness() {
     onUiOverlay(scene.game, (p: UiOverlayPayload) => overlays.push(p));
 
     const inputs: InputPayload[] = [];
+    const sentCheats: Array<{ cheat: CheatId; enabled: boolean }> = [];
+    let sendCheatOk = true;
     const counts = {
         reload: 0,
         interact: 0,
@@ -368,6 +371,11 @@ function makeGameHarness() {
         },
         sendInteract(): boolean {
             counts.interact++;
+            return true;
+        },
+        sendCheat(cheat: CheatId, enabled: boolean): boolean {
+            if (!readyFlag || !sendCheatOk) return false;
+            sentCheats.push({ cheat, enabled });
             return true;
         },
         sendGrenadeStart(): boolean {
@@ -424,9 +432,11 @@ function makeGameHarness() {
                 }
             },
             applyPendingReconcile: noop,
-            updateVisual: noop
+            updateVisual: noop,
+            resetPrediction: noop,
+            destroy: noop
         },
-        objectViewSync: { sync: noop },
+        objectViewSync: { sync: noop, destroyAll: noop },
         computeAimTarget: () => 0,
         syncRemotePlayers: () => [],
         sound: {
@@ -446,6 +456,10 @@ function makeGameHarness() {
         network,
         counts,
         inputs,
+        sentCheats,
+        setSendCheatOk(v: boolean) {
+            sendCheatOk = v;
+        },
         menus,
         actions,
         overlays,
@@ -792,6 +806,167 @@ test('GameScene меню + реальный NetworkManager: Продолжить
         r.h.tapPadButton(9);
         assert.equal(r.h.isMenuOpen(), false);
         assertConnected('после повторного Start');
+    } finally {
+        r.nm.destroy();
+    }
+});
+
+test('GameScene меню читов: O при закрытом меню — no-op, при открытом (inputEnabled=false) открывает/закрывает страницу читов', () => {
+    const h = makeGameHarness();
+
+    // При закрытом меню O ничего не открывает и не ломает игровой ввод.
+    h.tapKey('O');
+    assert.equal(h.isMenuOpen(), false, 'O при закрытом меню не открывает меню');
+    assert.ok(!h.menus.some((m) => m.page === 'cheats'), 'страница читов при закрытом меню не показывалась');
+    assert.equal(h.sentCheats.length, 0);
+    h.keys.D.isDown = true;
+    h.frame();
+    assert.equal(h.advances.at(-1)?.moveX, 1, 'O не мешает игровому движению');
+    assert.equal(h.advances.at(-1)?.enabled, true);
+    h.keys.D.isDown = false;
+    h.frame();
+
+    h.tapKey('ESC');
+    assert.equal(h.isMenuOpen(), true);
+    h.frame();
+    assert.equal(h.advances.at(-1)?.enabled, false, 'под открытым меню игровой ввод/предиктор выключены');
+
+    // O читается безусловно несмотря на inputEnabled=false и переключает страницу через hudMenu.
+    // При этом удержание O 6 кадров подряд не даёт повторного фронта без отпускания.
+    h.keys.O.isDown = true;
+    h.frame();
+    assert.equal(h.isMenuOpen(), true, 'O открыл страницу читов внутри открытого меню');
+    const cheatsMenu = h.menus.at(-1);
+    assert.equal(cheatsMenu?.page, 'cheats');
+    assert.equal(cheatsMenu?.title, 'Читы');
+    assert.equal(
+        cheatsMenu?.body,
+        [
+            '▸ Бесконечный магазин: ВЫКЛ',
+            '  Один выстрел - один труп: ВЫКЛ',
+            '  Бесконечная выносливость: ВЫКЛ',
+            '  Бессмертие: ВЫКЛ'
+        ].join('\n')
+    );
+    for (let i = 0; i < 5; i++) h.frame();
+    assert.equal(h.menus.at(-1)?.page, 'cheats', 'удержание O 6 кадров не дало повторного фронта');
+    h.keys.O.isDown = false;
+    h.frame();
+
+    // Повторная O возвращает в корень, меню остаётся открытым.
+    h.tapKey('O');
+    assert.equal(h.isMenuOpen(), true);
+    assert.equal(h.menus.at(-1)?.page, 'menu');
+    assert.equal(h.menus.at(-1)?.title, 'Меню (сервер не на паузе)');
+
+    // Esc полностью закрывает меню из корня.
+    h.tapKey('ESC');
+    assert.equal(h.isMenuOpen(), false);
+    assert.equal(h.menus.at(-1)?.visible, false);
+});
+
+test('GameScene меню читов: toggle шлёт network.sendCheat и меняет подпись только при true, Esc из читов → корень', () => {
+    const h = makeGameHarness();
+    h.tapKey('ESC');
+    h.tapKey('O');
+    assert.equal(h.menus.at(-1)?.page, 'cheats');
+
+    // Enter на 1-м пункте: sendCheat(infiniteAmmo, true) → подпись сразу ВКЛ.
+    h.tapKey('ENTER');
+    assert.deepEqual(h.sentCheats, [{ cheat: 'infiniteAmmo', enabled: true }]);
+    assert.ok(h.menus.at(-1)?.body.startsWith('▸ Бесконечный магазин: ВКЛ'), 'ВКЛ отображается сразу');
+    assert.equal(h.menus.at(-1)?.page, 'cheats', 'переключение не закрывает страницу читов');
+
+    // Стрелка → на том же пункте: sendCheat(infiniteAmmo, false) → снова ВЫКЛ.
+    h.tapKey('RIGHT');
+    assert.deepEqual(h.sentCheats.at(-1), { cheat: 'infiniteAmmo', enabled: false });
+    assert.ok(h.menus.at(-1)?.body.startsWith('▸ Бесконечный магазин: ВЫКЛ'));
+
+    // При sendCheat === false локальный флаг и подпись НЕ меняются.
+    h.setSendCheatOk(false);
+    h.tapKey('DOWN');
+    assert.ok(h.menus.at(-1)?.body.includes('▸ Один выстрел - один труп: ВЫКЛ'));
+    h.tapKey('ENTER');
+    assert.equal(
+        h.menus.at(-1)?.body.split('\n')[1],
+        '▸ Один выстрел - один труп: ВЫКЛ',
+        'при false от sendCheat подпись осталась ВЫКЛ'
+    );
+    assert.equal(h.menus.at(-1)?.body.split('\n')[0], '  Бесконечный магазин: ВЫКЛ');
+
+    // Геймпад: D-pad вниз/вверх навигация, A (0) переключение, B (1) назад в корень; оружие не переключается.
+    h.setSendCheatOk(true);
+    h.tapPadButton(13);
+    assert.ok(h.menus.at(-1)?.body.split('\n')[2].startsWith('▸ '), 'D-pad ↓ выбрал 3-й чит');
+    h.tapPadButton(12);
+    assert.ok(h.menus.at(-1)?.body.split('\n')[1].startsWith('▸ '), 'D-pad ↑ вернул на 2-й чит');
+    h.tapPadButton(0);
+    assert.deepEqual(h.sentCheats.at(-1), { cheat: 'oneShot', enabled: true });
+    assert.ok(h.menus.at(-1)?.body.includes('▸ Один выстрел - один труп: ВКЛ'));
+    h.tapPadButton(15); // D-pad → (кнопка 15) в читах переключает чит, а не оружие!
+    assert.deepEqual(h.sentCheats.at(-1), { cheat: 'oneShot', enabled: false });
+    assert.equal(h.counts.switchWeapon, 0, 'D-pad ←/→ на странице читов не переключает оружие');
+
+    h.tapPadButton(1); // B — назад в корень
+    assert.equal(h.isMenuOpen(), true);
+    assert.equal(h.menus.at(-1)?.page, 'menu');
+
+    // Снова в читы и Esc — тоже назад в корень (а не закрытие меню целиком).
+    h.tapKey('O');
+    assert.equal(h.menus.at(-1)?.page, 'cheats');
+    h.tapKey('ESC');
+    assert.equal(h.isMenuOpen(), true);
+    assert.equal(h.menus.at(-1)?.page, 'menu');
+});
+
+test('GameScene меню читов: onWelcome сбрасывает локальные флаги (UI совпадает с серверным сбросом), SHUTDOWN очищает состояние и onWelcome', () => {
+    const h = makeGameHarness();
+    h.tapKey('ESC');
+    h.tapKey('O');
+    h.tapKey('ENTER'); // infiniteAmmo → ВКЛ
+    assert.ok(h.menus.at(-1)?.body.includes('Бесконечный магазин: ВКЛ'));
+
+    (h.scene as unknown as { onNetworkWelcome(): void }).onNetworkWelcome();
+    assert.ok(
+        h.menus.at(-1)?.body.includes('Бесконечный магазин: ВЫКЛ'),
+        'после welcome флаги UI сброшены и hudMenu обновлён, хотя lastMenuKey уже был заполнен'
+    );
+    assert.equal(h.menus.at(-1)?.page, 'cheats');
+
+    // Выключение флага при повторном toggling после сброса снова шлёт enabled=true (сервер тоже сброшен).
+    h.tapKey('ENTER');
+    assert.deepEqual(h.sentCheats.at(-1), { cheat: 'infiniteAmmo', enabled: true });
+
+    // cleanupScene (SHUTDOWN) сбрасывает меню/читы и снимает onWelcome — отложенный welcome после shutdown UI не трогает.
+    (h.scene as unknown as { cleanupScene(): void }).cleanupScene();
+    assert.equal(h.menus.at(-1)?.visible, false);
+    assert.equal((h.scene as unknown as { pauseMenu: { open: boolean } }).pauseMenu.open, false);
+    assert.equal((h.scene as unknown as { network: { onWelcome?: unknown } }).network.onWelcome, undefined);
+    assert.equal(h.scene.inputManager.consumeCheatMenuToggle(), false);
+});
+
+test('GameScene меню читов + реальный NetworkManager: повторный welcome (переподключение/openSocket) сбрасывает флаги меню', () => {
+    const r = makeRealNetworkMenuHarness();
+    try {
+        r.nm.onWelcome = () => (r.h.scene as unknown as { onNetworkWelcome(): void }).onNetworkWelcome();
+        r.handshake();
+        assert.equal(r.nm.isReady(), true);
+
+        r.h.tapKey('ESC');
+        r.h.tapKey('O');
+        r.h.tapKey('ENTER'); // infiniteAmmo → ВКЛ
+        assert.ok(r.h.menus.at(-1)?.body.includes('Бесконечный магазин: ВКЛ'));
+        assert.ok(r.sockets[0]?.sent.some((s) => JSON.parse(s).type === 'cheat'));
+
+        // Новый сокет (openSocket/retryNow → hello → welcome): onWelcome срабатывает и сбрасывает чекбоксы.
+        r.nm.retryNow();
+        r.handshake();
+        assert.ok(r.sockets.length >= 2);
+        assert.ok(
+            r.h.menus.at(-1)?.body.includes('Бесконечный магазин: ВЫКЛ'),
+            'после повторного welcome UI читов сброшен в ВЫКЛ'
+        );
+        assert.equal(r.nm.isReady(), true);
     } finally {
         r.nm.destroy();
     }

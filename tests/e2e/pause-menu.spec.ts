@@ -42,7 +42,8 @@ const CONTROLS_LINES = [
     'Геймпад: стики — движение/прицел, R2 — огонь',
     'A — бег (удерж.) / подтверждение, B — дэш, Y — перезарядка',
     'LB — граната, X — станок, D-pad ←/→ — оружие',
-    'Esc / Start (9) — меню'
+    'Esc / Start (9) — меню',
+    'O (в меню) — меню читов'
 ];
 
 interface MenuUiState {
@@ -173,7 +174,7 @@ test('1. Esc открывает/закрывает меню, стрелки и E
                 missing: CONTROLS_LINES.filter((line) => !body.includes(line))
             };
         })
-        .toEqual({ lineCount: 8, missing: [] });
+        .toEqual({ lineCount: 9, missing: [] });
 
     // Esc на справке возвращает в корень меню с выделением «Управление», меню не закрывается.
     await tapKey(page, 'Escape');

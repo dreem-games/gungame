@@ -1,3 +1,5 @@
+import { CHEAT_IDS, type CheatFlags, type CheatId } from '../../shared/constants.ts';
+
 import type { HudMenuPayload } from './events.ts';
 import type { GraphicsQuality } from './graphicsQuality.ts';
 import {
@@ -29,7 +31,7 @@ export const PAUSE_MENU_INDEX = {
     controls: indexOfItem('controls')
 } as const;
 
-export type PauseMenuPage = 'menu' | 'controls';
+export type PauseMenuPage = 'menu' | 'controls' | 'cheats';
 export type PauseMenuState = { open: boolean; page: PauseMenuPage; selectedIndex: number };
 export type PauseMenuEvent = {
     toggle?: boolean;
@@ -39,6 +41,8 @@ export type PauseMenuEvent = {
     right?: boolean;
     back?: boolean;
     confirm?: boolean;
+    /** Фронт клавиши O: открыть страницу читов из открытого меню (menu/controls) или вернуться в корень с читов (закрытое меню не открывает). */
+    cheatMenu?: boolean;
 };
 export type PauseMenuAction = 'none' | 'opened' | 'closed';
 export type PauseMenuStep = {
@@ -46,18 +50,21 @@ export type PauseMenuStep = {
     action: PauseMenuAction;
     volumeStep?: { target: VolumeKind; deltaPercent: number };
     graphicsToggle?: boolean;
+    /** Запрос переключения чита: GameScene применяет enabled к локальным флагам только после успешного sendCheat. */
+    cheatToggle?: { cheat: CheatId; enabled: boolean };
 };
 
 export function initialPauseMenuState(): PauseMenuState {
     return { open: false, page: 'menu', selectedIndex: 0 };
 }
 
-export function stepPauseMenu(state: PauseMenuState, ev: PauseMenuEvent): PauseMenuStep {
+export function stepPauseMenu(state: PauseMenuState, ev: PauseMenuEvent, cheats?: CheatFlags): PauseMenuStep {
     if (!state.open) {
         if (ev.toggle === true) return { state: { open: true, page: 'menu', selectedIndex: 0 }, action: 'opened' };
         return { state, action: 'none' };
     }
     if (state.page === 'controls') {
+        if (ev.cheatMenu) return { state: { open: true, page: 'cheats', selectedIndex: 0 }, action: 'none' };
         if (ev.toggle || ev.back || ev.confirm) {
             return {
                 state: { open: true, page: 'menu', selectedIndex: PAUSE_MENU_INDEX.controls },
@@ -66,7 +73,33 @@ export function stepPauseMenu(state: PauseMenuState, ev: PauseMenuEvent): PauseM
         }
         return { state, action: 'none' };
     }
+    if (state.page === 'cheats') {
+        // Как на странице controls: Esc / Start (toggle) и B (back) возвращают в корень; O тоже возвращает в корень.
+        if (ev.cheatMenu || ev.toggle || ev.back) {
+            return { state: { open: true, page: 'menu', selectedIndex: 0 }, action: 'none' };
+        }
+        const count = CHEAT_IDS.length;
+        const idx = Math.max(0, Math.min(count - 1, state.selectedIndex));
+        const clampedState = idx === state.selectedIndex ? state : { ...state, selectedIndex: idx };
+        const dir = (ev.down ? 1 : 0) - (ev.up ? 1 : 0);
+        if (dir !== 0) {
+            return {
+                state: { ...state, selectedIndex: (((idx + dir) % count) + count) % count },
+                action: 'none'
+            };
+        }
+        if (ev.confirm || ev.left || ev.right) {
+            const cheat = CHEAT_IDS[idx];
+            return {
+                state: clampedState,
+                action: 'none',
+                cheatToggle: { cheat, enabled: !(cheats?.[cheat] ?? false) }
+            };
+        }
+        return { state: clampedState, action: 'none' };
+    }
     if (ev.toggle || ev.back) return { state: initialPauseMenuState(), action: 'closed' };
+    if (ev.cheatMenu) return { state: { open: true, page: 'cheats', selectedIndex: 0 }, action: 'none' };
 
     const count = PAUSE_MENU_ITEM_COUNT;
     const idx = Math.max(0, Math.min(count - 1, state.selectedIndex));
@@ -115,8 +148,16 @@ const CONTROLS_TEXT = [
     'Геймпад: стики — движение/прицел, R2 — огонь',
     'A — бег (удерж.) / подтверждение, B — дэш, Y — перезарядка',
     'LB — граната, X — станок, D-pad ←/→ — оружие',
-    'Esc / Start (9) — меню'
+    'Esc / Start (9) — меню',
+    'O (в меню) — меню читов'
 ].join('\n');
+
+export const CHEAT_MENU_LABELS: Record<CheatId, string> = {
+    infiniteAmmo: 'Бесконечный магазин',
+    oneShot: 'Один выстрел - один труп',
+    infiniteStamina: 'Бесконечная выносливость',
+    invincible: 'Бессмертие'
+};
 
 export function menuItemLabel(itemId: PauseMenuItemId, volumes: VolumeSettings, graphics: GraphicsQuality): string {
     const base = PAUSE_MENU_ITEMS.find((item) => item.id === itemId)?.label ?? itemId;
@@ -149,9 +190,11 @@ export function computePauseMenuView(
     volumes: VolumeSettings = defaultVolumeSettings(),
     graphics: GraphicsQuality = 'normal',
     commitHash: string = import.meta.env.VITE_COMMIT_HASH,
-    diagnostics?: MenuDiagnostics | null
+    diagnostics?: MenuDiagnostics | null,
+    cheats?: CheatFlags
 ): HudMenuPayload {
     if (!state.open) return { visible: false, page: 'menu', title: '', body: '', footer: '' };
+    const hashText = typeof commitHash === 'string' && commitHash.length > 0 ? commitHash : 'dev';
     if (state.page === 'controls') {
         return {
             visible: true,
@@ -161,9 +204,21 @@ export function computePauseMenuView(
             footer: 'Esc / B / Start — назад'
         };
     }
+    if (state.page === 'cheats') {
+        const baseFooter = `↑/↓ — выбор · Enter / ←/→ — вкл/выкл · O / Esc — назад\nСборка: ${hashText}`;
+        return {
+            visible: true,
+            page: 'cheats',
+            title: 'Читы',
+            body: CHEAT_IDS.map(
+                (id, i) =>
+                    `${i === state.selectedIndex ? '▸ ' : '  '}${CHEAT_MENU_LABELS[id]}: ${cheats?.[id] ? 'ВКЛ' : 'ВЫКЛ'}`
+            ).join('\n'),
+            footer: diagnostics ? `${baseFooter}\n${formatMenuDiagnosticsLine(diagnostics)}` : baseFooter
+        };
+    }
     const baseFooter =
-        '↑/↓ — выбор · ←/→ — настройка · Enter / A — действие · Esc / Start — закрыть\nСборка: ' +
-        (typeof commitHash === 'string' && commitHash.length > 0 ? commitHash : 'dev');
+        '↑/↓ — выбор · ←/→ — настройка · Enter / A — действие · Esc / Start — закрыть\nСборка: ' + hashText;
     return {
         visible: true,
         page: 'menu',
