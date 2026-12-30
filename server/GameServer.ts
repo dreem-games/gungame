@@ -701,6 +701,7 @@ export class GameServer {
             if (coopGroup) {
                 session.coopGroup = coopGroup;
                 session.coopGroupSinceMs = this.simulationTimeMs;
+                player.coopGroup = coopGroup;
             }
             this.sessionsByToken.set(token, session);
         } else {

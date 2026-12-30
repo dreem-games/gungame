@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { isSpawnAreaFree } from '../../server/mapGen.ts';
+import { PLAYER_RADIUS } from '../../shared/constants.ts';
+
 import { SocketBag, connectWelcomed, openTestSocket, startTestServer, waitFor } from './helpers.ts';
 
 test(
@@ -187,6 +190,67 @@ test(
             assert.ok(
                 d > 1000,
                 `через 11 с от первой сессии группы близкий спавн уже закрыт (дистанция ${d.toFixed(0)} px)`
+            );
+        } finally {
+            await bag.cleanup();
+        }
+    }
+);
+
+test(
+    'coopGroup респавн по реальному WS: погибший напарник возрождается рядом с живым членом группы в том же playerId; соло — без coopGroup',
+    { timeout: 20_000 },
+    async () => {
+        const bag = new SocketBag();
+        try {
+            const { server, url } = await startTestServer(
+                { bossCount: 0, zombieCount: 0, mapSeed: 42, seed: 12345 },
+                bag
+            );
+            const grp = 'grp-respawn-00000000001';
+            const a = await connectWelcomed(url, { helloOverrides: { coopGroup: grp } }, bag);
+            const b = await connectWelcomed(url, { helloOverrides: { coopGroup: grp } }, bag);
+            const solo = await connectWelcomed(url, {}, bag);
+            await waitFor(
+                () => a.lastSnapshot !== null && b.lastSnapshot !== null && solo.lastSnapshot !== null,
+                5000,
+                10
+            );
+
+            const spA = server.world.players.get(a.id!)!;
+            const spB = server.world.players.get(b.id!)!;
+            const spSolo = server.world.players.get(solo.id!)!;
+            assert.equal(spA.coopGroup, grp, 'сервер записал coopGroup на ServerPlayer из hello');
+            assert.equal(spB.coopGroup, grp, 'у второго напарника та же coopGroup');
+            assert.equal(spSolo.coopGroup, undefined, 'у соло без coopGroup поле группы не появляется');
+
+            server.world.damagePlayer(spB, 999, server.simulationTimeMs);
+            await waitFor(
+                () => b.lastSnapshot?.self.isDead === true && b.lastSnapshot.self.respawnRemainingMs === 0,
+                6000,
+                20
+            );
+            const bIdBefore = b.lastSnapshot!.self.id;
+            b.sendJson({ v: 3, type: 'respawn' });
+            await waitFor(() => b.lastSnapshot?.self.isDead === false, 5000, 20);
+            const bSelf = b.lastSnapshot!.self;
+            const aPos = spA.body.position;
+            assert.equal(bSelf.id, bIdBefore, 'респавн в ту же серверную сессию/персонажа (тот же playerId)');
+            const distAB = Math.hypot(bSelf.x - aPos.x, bSelf.y - aPos.y);
+            assert.ok(
+                distAB <= 1100,
+                `по WS напарник возродился рядом с живым членом группы (dist=${distAB.toFixed(1)} <= 1100 px)`
+            );
+            assert.equal(
+                isSpawnAreaFree(
+                    bSelf.x,
+                    bSelf.y,
+                    PLAYER_RADIUS,
+                    server.world.nonPlayerObstacleShapes(),
+                    server.world.worldSize
+                ),
+                true,
+                'точка респавна напарника не пересекает укрытия'
             );
         } finally {
             await bag.cleanup();

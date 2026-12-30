@@ -493,6 +493,7 @@ class CoopHub {
             const n = ++this.seq;
             const id = `p${n}`;
             const player = this.world.addPlayer(id, { x: 3000 + (n - 1) * 120, y: 3000 });
+            if (cmd.coopGroup) player.coopGroup = cmd.coopGroup;
             this.world.setConnected(player, true);
             const token = `tok-${id}`;
             const sess = { player, token, delta: new RecipientDelta() };
@@ -1522,6 +1523,303 @@ test('Кооп P2-полировка: метки строго над голов�
             Math.hypot(hvDead.x - priv.coopCam!.x, hvDead.y - priv.coopCam!.y) < 1e-6,
             'при мёртвом P1 слушатель общих звуков — центр общей камеры (где живой P2), а не труп P1'
         );
+    } finally {
+        e.cleanup();
+    }
+});
+
+test('chooseCoopRespawnSafeNear: рядом с напарником (не другая часть поля), не в толпе зомби, не на линии огня босса/стрелков, null при тотальной толпе', async () => {
+    const { chooseCoopRespawnSafeNear } = await import('../../../server/mapGen.ts');
+    const { isSegmentBlocked } = await import('../../../server/bossAi.ts');
+    const { isSpawnAreaFree } = await import('../../../server/mapGen.ts');
+    const {
+        BOSS_FIRE_RANGE,
+        BULLET_RADIUS,
+        COOP_RESPAWN_MIN_ZOMBIE_DIST,
+        COOP_RESPAWN_MAX_NEARBY_ZOMBIES,
+        COOP_RESPAWN_SHOOTER_RANGE,
+        COOP_RESPAWN_ZOMBIE_CROWD_RADIUS,
+        PLAYER_RADIUS
+    } = await import('../../../shared/constants.ts');
+    const { mulberry32 } = await import('../../../shared/rng.ts');
+    const { makeBoxShape } = await import('../../../shared/geometry.ts');
+
+    const center = { x: 3000, y: 3000 };
+
+    // 1) Чистое поле: точка в пределах 1000 px от напарника, не внутри укрытия, 1 вызов rng, детерминизм.
+    const wall = makeBoxShape('wall-test', 3000, 3120, 80, 20);
+    let rngCalls = 0;
+    const rng = mulberry32(42);
+    const spotClean = chooseCoopRespawnSafeNear(
+        [center],
+        [center],
+        [wall],
+        { zombies: [], boss: null, shooters: [] },
+        WORLD_SIZE,
+        () => {
+            rngCalls += 1;
+            return rng();
+        }
+    );
+    assert.ok(spotClean !== null, 'в чистом месте точка рядом с напарником найдена');
+    assert.equal(rngCalls, 1, 'chooseCoopRespawnSafeNear делает ровно 1 вызов rng');
+    assert.ok(
+        Math.hypot(spotClean!.x - center.x, spotClean!.y - center.y) <= 1010,
+        'не другая часть карты (<= ~1000 px от напарника)'
+    );
+    assert.equal(
+        isSpawnAreaFree(spotClean!.x, spotClean!.y, PLAYER_RADIUS + 6, [wall], WORLD_SIZE),
+        true,
+        'не внутри укрытия'
+    );
+
+    // 2) Не в толпе зомби: компактная толпа на востоке — выбранная точка не в толпе и ближе 1100 px к напарнику.
+    const zombiesEast = Array.from({ length: 12 }, (_, i) => ({
+        x: 4150 + (i % 4) * 40,
+        y: 3000 + (Math.floor(i / 4) - 1) * 45
+    }));
+    const spotAwayFromZombies = chooseCoopRespawnSafeNear(
+        [center],
+        [center],
+        [],
+        { zombies: zombiesEast, boss: null, shooters: [] },
+        WORLD_SIZE,
+        mulberry32(7)
+    );
+    assert.ok(spotAwayFromZombies !== null, 'безопасная точка подальше от зомби найдена');
+    const minZD = Math.min(
+        ...zombiesEast.map((z) => Math.hypot(z.x - spotAwayFromZombies!.x, z.y - spotAwayFromZombies!.y))
+    );
+    const crowd = zombiesEast.filter(
+        (z) => Math.hypot(z.x - spotAwayFromZombies!.x, z.y - spotAwayFromZombies!.y) < COOP_RESPAWN_ZOMBIE_CROWD_RADIUS
+    ).length;
+    assert.ok(
+        minZD >= COOP_RESPAWN_MIN_ZOMBIE_DIST,
+        `не у зомби (minDist=${minZD.toFixed(1)} >= ${COOP_RESPAWN_MIN_ZOMBIE_DIST})`
+    );
+    assert.ok(crowd <= COOP_RESPAWN_MAX_NEARBY_ZOMBIES, `не в толпе зомби (crowd=${crowd})`);
+    assert.ok(
+        Math.hypot(spotAwayFromZombies!.x - center.x, spotAwayFromZombies!.y - center.y) <= 1100,
+        'остаётся рядом с напарником'
+    );
+
+    // 3) Не на линии огня босса: босс на востоке в 600 px, укрытий нет — точка обязана быть вне дальности огня босса.
+    const bossPos = { x: 3600, y: 3000 };
+    const spotVsBoss = chooseCoopRespawnSafeNear(
+        [center],
+        [center],
+        [],
+        { zombies: [], boss: bossPos, shooters: [] },
+        WORLD_SIZE,
+        mulberry32(3)
+    );
+    assert.ok(spotVsBoss !== null, 'точка вне линии огня босса найдена');
+    const dBoss = Math.hypot(spotVsBoss!.x - bossPos.x, spotVsBoss!.y - bossPos.y);
+    assert.ok(dBoss > BOSS_FIRE_RANGE, `не на линии огня босса (dist=${dBoss.toFixed(1)} > ${BOSS_FIRE_RANGE})`);
+    // Контроль не вакуумности: самая близкая к напарнику восточная точка кольца была бы на линии огня босса.
+    assert.ok(
+        Math.hypot(center.x + 180 - bossPos.x, center.y - bossPos.y) < BOSS_FIRE_RANGE,
+        'без проверки близкий восток попадал бы под огонь босса'
+    );
+
+    // 3б) Босс близко, но часть точек закрыта от него бункером — точка либо за укрытием от босса, либо вне дальности огня.
+    const cover = makeBoxShape('bunker-cover', 3350, 3000, 120, 1600);
+    const spotBehindCover = chooseCoopRespawnSafeNear(
+        [center],
+        [center],
+        [cover],
+        { zombies: [], boss: bossPos, shooters: [] },
+        WORLD_SIZE,
+        mulberry32(5)
+    );
+    assert.ok(spotBehindCover !== null, 'точка с учётом укрытия от босса найдена');
+    const dBoss2 = Math.hypot(spotBehindCover!.x - bossPos.x, spotBehindCover!.y - bossPos.y);
+    assert.ok(
+        dBoss2 > BOSS_FIRE_RANGE ||
+            isSegmentBlocked(bossPos.x, bossPos.y, spotBehindCover!.x, spotBehindCover!.y, [cover], BULLET_RADIUS),
+        'точка не простреливается боссом (укрытие или вне дальности)'
+    );
+
+    // 4) Не на линии огня чужого стрелка: стрелок на западе в 900 px целится строго на восток на напарника (angle = 0).
+    const shooter = { x: 2100, y: 3000, angle: 0 };
+    const spotVsShooter = chooseCoopRespawnSafeNear(
+        [center],
+        [center],
+        [],
+        { zombies: [], boss: null, shooters: [shooter] },
+        WORLD_SIZE,
+        mulberry32(9)
+    );
+    assert.ok(spotVsShooter !== null, 'точка вне линии огня стрелка найдена');
+    const angToSpot = Math.atan2(spotVsShooter!.y - shooter.y, spotVsShooter!.x - shooter.x);
+    let diff = Math.abs(angToSpot - shooter.angle);
+    if (diff > Math.PI) diff = Math.PI * 2 - diff;
+    const distToShooter = Math.hypot(spotVsShooter!.x - shooter.x, spotVsShooter!.y - shooter.y);
+    assert.ok(
+        !(diff <= 0.35 && distToShooter <= COOP_RESPAWN_SHOOTER_RANGE),
+        `не на линии огня чужого стрелка (angle diff=${diff.toFixed(3)} рад, точка ${JSON.stringify(spotVsShooter)})`
+    );
+    assert.ok(
+        Math.hypot(center.x - 180 - shooter.x, center.y - shooter.y) < COOP_RESPAWN_SHOOTER_RANGE,
+        'без фильтра ближняя точка перед стволом попадала бы в линию огня'
+    );
+
+    // 5) Полное окружение плотной толпой — возвращает null (не ставит в зомби; вызывающий использует обычный chooseSpawn).
+    const denseZombies: { x: number; y: number }[] = [];
+    for (let x = center.x - 1300; x <= center.x + 1300; x += 120) {
+        for (let y = center.y - 1300; y <= center.y + 1300; y += 120) denseZombies.push({ x, y });
+    }
+    const none = chooseCoopRespawnSafeNear(
+        [center],
+        [center],
+        [],
+        { zombies: denseZombies, boss: null, shooters: [] },
+        WORLD_SIZE,
+        mulberry32(11)
+    );
+    assert.equal(none, null, 'при тотальном окружении зомби возвращает null вместо спавна в толпе');
+});
+
+test('World.respawnPlayer в кооп-группе: рядом с живым напарником и вне толпы зомби; без живого напарника/сверх лимита 4 — обычный chooseSpawn', async () => {
+    const { COOP_GROUP_MAX_MEMBERS, PLAYER_RADIUS } = await import('../../../shared/constants.ts');
+    const { isSpawnAreaFree } = await import('../../../server/mapGen.ts');
+    const { default: Matter } = await import('matter-js');
+    const group = 'coop-respawn-test-grp-0001';
+
+    const world = new World({ seed: 11, mapSeed: 42, bossCount: 0, zombieCount: 12 });
+    const a = world.addPlayer('buddy-a', { x: 3000, y: 3000 });
+    const b = world.addPlayer('dead-b', { x: 3100, y: 3000 });
+    a.coopGroup = group;
+    b.coopGroup = group;
+    // Прогоняем время, чтобы стартовая группа зомби появилась (гейт ожидания viewRadius), затем расставляем вручную.
+    let now = world.lastNowMs;
+    for (let i = 0; i < 110; i++) {
+        now += STEP_MS;
+        world.step(STEP_SECONDS, now);
+    }
+    const liveZombies = world.zombies.filter((z) => z.inWorld);
+    assert.equal(liveZombies.length, 12, '12 живых зомби в мире для проверки безопасного респавна');
+
+    // Напарник a стоит в (3000, 3000), толпа зомби с востока от него (x ≈ 3600..3750).
+    Matter.Body.setPosition(a.body, { x: 3000, y: 3000 });
+    liveZombies.forEach((z, i) => {
+        Matter.Body.setPosition(z.body, { x: 3650 + (i % 4) * 30, y: 2940 + Math.floor(i / 4) * 45 });
+    });
+    b.isDead = true;
+    const privWorld = world as unknown as { respawnPlayer(p: typeof b, t: number): void };
+    privWorld.respawnPlayer(b, now);
+
+    assert.equal(b.isDead, false, 'b возродился');
+    assert.equal(b.hp, 100, 'полное HP после возрождения');
+    assert.equal(b.inWorld, true, 'тело вернулось в физический мир');
+    const dAB = Math.hypot(b.body.position.x - 3000, b.body.position.y - 3000);
+    assert.ok(
+        dAB >= 100 && dAB <= 1100,
+        `b возродился рядом с напарником, а не на другой части поля (dist=${dAB.toFixed(1)})`
+    );
+    const minZ = Math.min(
+        ...liveZombies.map((z) =>
+            Math.hypot(z.body.position.x - b.body.position.x, z.body.position.y - b.body.position.y)
+        )
+    );
+    assert.ok(minZ >= 650, `b НЕ возродился в толпе зомби (minZombieDist=${minZ.toFixed(1)} >= 650)`);
+    assert.equal(
+        isSpawnAreaFree(
+            b.body.position.x,
+            b.body.position.y,
+            PLAYER_RADIUS,
+            world.nonPlayerObstacleShapes(),
+            world.worldSize
+        ),
+        true,
+        'место респавна свободно от укрытий'
+    );
+
+    // Без живого подключённого напарника (напарник тоже погиб) — обычный спавн без ошибок, isDead сброшен.
+    a.isDead = true;
+    world.setConnected(a, true);
+    const seqBefore = b.teleportSeq;
+    privWorld.respawnPlayer(b, now + 100);
+    assert.equal(b.isDead, false, 'респавн без живого напарника работает (fallback на штатный chooseSpawn)');
+    assert.ok(b.teleportSeq > seqBefore, 'teleportSeq растёт');
+
+    // Лимит группы: 5 участников с одним coopGroup — 5-й не получает близкого респавна (защита от раздувания группы).
+    const world2 = new World({ seed: 12, mapSeed: 42, bossCount: 0, zombieCount: 0 });
+    const members = Array.from({ length: COOP_GROUP_MAX_MEMBERS + 1 }, (_, i) => {
+        const p = world2.addPlayer(`m${i}`, { x: 3000 + i * 40, y: 3000 });
+        p.coopGroup = group;
+        return p;
+    });
+    const victim = members[1]!;
+    victim.isDead = true;
+    (world2 as unknown as { respawnPlayer(p: typeof victim, t: number): void }).respawnPlayer(victim, 1000);
+    const nearestBuddy = Math.min(
+        ...members
+            .filter((m) => m !== victim)
+            .map((m) =>
+                Math.hypot(m.body.position.x - victim.body.position.x, m.body.position.y - victim.body.position.y)
+            )
+    );
+    assert.ok(
+        nearestBuddy > 1200,
+        `при переполнении группы (> ${COOP_GROUP_MAX_MEMBERS}) близкий респавн не применяется (minBuddyDist=${nearestBuddy.toFixed(0)})`
+    );
+
+    // Чужой coopGroup не считается напарником: живой чужой игрок в той же точке не притягивает респавн.
+    const world3 = new World({ seed: 13, mapSeed: 42, bossCount: 0, zombieCount: 0 });
+    const g1 = world3.addPlayer('g1', { x: 3000, y: 3000 });
+    g1.coopGroup = 'group-one-000000000001';
+    const g2 = world3.addPlayer('g2', { x: 3050, y: 3000 });
+    g2.coopGroup = 'group-two-000000000002';
+    g2.isDead = true;
+    (world3 as unknown as { respawnPlayer(p: typeof g2, t: number): void }).respawnPlayer(g2, 1000);
+    assert.ok(
+        Math.hypot(g2.body.position.x - g1.body.position.x, g2.body.position.y - g1.body.position.y) > 1200,
+        'член другой группы не используется как точка возрождения'
+    );
+});
+
+test('Клиент коопа: на месте гибели P2 не остаётся ни тела, ни метки; после респавна P2 встаёт рядом с живым P1 с видимой меткой', () => {
+    const hub = new CoopHub();
+    const world = hub.world;
+    const e = makeCoopScene(hub);
+    const { scene, stepFrames, tapKeyFrame, tapPadButton } = e;
+    const labels = () => (scene as unknown as { localLabels: Array<{ visible: boolean }> }).localLabels;
+
+    try {
+        (scene as unknown as { lobbyMenu: LobbyMenuTrackerType | null }).lobbyMenu = new LobbyMenuTracker();
+        scene.localHero.setVisible(false);
+        stepFrames(6);
+        tapKeyFrame('ENTER');
+        tapPadButton(0);
+        tapPadButton(0);
+        stepFrames(30);
+
+        const net0 = scene.network;
+        const net1 = e.extraSlots()[0].network;
+        const hero2 = e.extraSlots()[0].hero as unknown as { sprite: { visible: boolean } };
+        assert.ok(
+            net0.self && net1.self && labels()[0].visible && labels()[1].visible,
+            'до смерти оба живы, тела и метки видны'
+        );
+
+        const srvP2 = world.players.get(net1.self.id)!;
+        world.damagePlayer(srvP2, 999, e.nowMs());
+        stepFrames(12);
+        assert.equal(net1.self?.isDead, true, 'P2 подтверждённо мёртв');
+        assert.equal(hero2.sprite.visible, false, 'на месте гибели не рисуется тело мёртвого P2');
+        assert.equal(labels()[1]?.visible, false, 'над местом гибели не висит метка P2');
+        assert.equal(labels()[0]?.visible, true, 'метка живого P1 остаётся видна');
+
+        stepFrames(130);
+        tapPadButton(0); // A — возрождение P2
+        stepFrames(25);
+        assert.equal(net1.self?.isDead, false, 'P2 возродился по A');
+        assert.ok(net0.self && net1.self);
+        const respawnDist = Math.hypot(net1.self!.x - net0.self!.x, net1.self!.y - net0.self!.y);
+        assert.ok(respawnDist < 1100, `P2 возродился рядом с напарником P1 (dist=${respawnDist.toFixed(1)} < 1100 px)`);
+        assert.equal(hero2.sprite.visible, true, 'после возрождения модель P2 снова видна');
+        assert.equal(labels()[1]?.visible, true, 'метка живого P2 снова видна');
     } finally {
         e.cleanup();
     }

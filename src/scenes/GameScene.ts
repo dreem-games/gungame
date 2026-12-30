@@ -634,8 +634,8 @@ export class GameScene extends Phaser.Scene {
             weaponUpgraded: selfUpgraded,
             rigPose
         });
-        // В коопе при обрыве сокета P1 не рисуем «призрак» старой позиции поверх живого мира P2.
-        if ((this.extraLocalSlots?.length ?? 0) > 0 && !ready) this.localHero.setVisible(false);
+        // В коопе не рисуем «призрак» при обрыве и не оставляем тело мёртвого на месте гибели (респавн рядом с напарником).
+        if ((this.extraLocalSlots?.length ?? 0) > 0 && (!ready || isDead)) this.localHero.setVisible(false);
         const sp = this.localHero.sprite;
         if (speed > RUN_SPEED + 100) {
             for (let k = 2; k >= 0; k--) {
@@ -1703,7 +1703,7 @@ export class GameScene extends Phaser.Scene {
             weaponUpgraded: selfUpgraded,
             rigPose
         });
-        if (!ready) hero.setVisible(false);
+        if (!ready || isDead) hero.setVisible(false);
         this.drawGrenadeIndicator(
             slot.grenadeGraphics,
             inputEnabled && Boolean(self && self.grenadeAmmo > 0 && slot.input.grenadeHeld),
@@ -1810,7 +1810,7 @@ export class GameScene extends Phaser.Scene {
             const s = isFirst ? undefined : extras[i - 1];
             const net = isFirst ? this.network : s?.network;
             const sprite = isFirst ? this.localHero.sprite : s?.hero?.sprite;
-            const show = Boolean(net?.isReady() && net.self !== null && sprite);
+            const show = Boolean(net?.isReady() && net.self !== null && !net.self.isDead && sprite);
             if (show && net && sprite) {
                 // Низ метки — над верхом спрайта + 6 CSS px (при базовом зуме совпадает с прежним sprite.y - 88).
                 label.setPosition(sprite.x, sprite.y - sprite.displayHeight * sprite.originY - (6 * effDpr) / zoomX);

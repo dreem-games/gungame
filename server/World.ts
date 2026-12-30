@@ -37,6 +37,7 @@ import {
     BOX_HP,
     BOX_MASS,
     BOX_SIZE,
+    COOP_GROUP_MAX_MEMBERS,
     DASH_COOLDOWN_MS,
     DASH_DURATION_MS,
     DASH_STAMINA_COST,
@@ -198,6 +199,7 @@ import {
 } from './bossAi.ts';
 import {
     chooseBossSpawn,
+    chooseCoopRespawnSafeNear,
     chooseSpawn,
     chooseHordeClusterPoints,
     chooseZombieSpawns,
@@ -297,6 +299,8 @@ export interface ServerPlayer {
     // Только сервер (не сериализуется в self/PlayerState): читы этой сессии и очередь команд cheat до ближайшего тика.
     cheats: CheatFlags;
     pendingCheats: Array<{ cheat: CheatId; enabled: boolean }>;
+    // Только сервер (не сериализуется): группа локального коопа из валидного hello — для безопасного респавна рядом с напарниками.
+    coopGroup?: string;
 }
 
 export interface ServerGrenade {
@@ -745,6 +749,41 @@ export class World {
             this.worldSize,
             this.rng,
             this.collectSpawnViewers(self ?? undefined)
+        );
+    }
+
+    // Для члена кооп-группы (<= COOP_GROUP_MAX_MEMBERS сессий, есть живой напарник группы) — безопасное место рядом с напарниками
+    // (не в толпе зомби и не на линии огня). Если живых напарников нет, группа переполнена или безопасного места рядом нет — null (обычный спавн).
+    private pickCoopRespawnPoint(player: ServerPlayer): Point2D | null {
+        const group = player.coopGroup;
+        if (!group) return null;
+        const centers: Point2D[] = [];
+        const avoidPoints: Point2D[] = [];
+        const shooters: { x: number; y: number; angle: number }[] = [];
+        let groupMembers = 0;
+        for (const p of this.players.values()) {
+            if (p.coopGroup === group) groupMembers += 1;
+            if (!p.connected || p.isDead || !p.inWorld) continue;
+            const pos = { x: p.body.position.x, y: p.body.position.y };
+            avoidPoints.push(pos);
+            if (p === player) continue;
+            if (p.coopGroup === group) centers.push(pos);
+            else shooters.push({ x: pos.x, y: pos.y, angle: p.input.aimAngle });
+        }
+        if (centers.length === 0 || groupMembers > COOP_GROUP_MAX_MEMBERS) return null;
+        const zombies: Point2D[] = [];
+        for (const z of this.zombies) {
+            if (z.inWorld) zombies.push({ x: z.body.position.x, y: z.body.position.y });
+        }
+        const boss =
+            this.boss && this.boss.inWorld ? { x: this.boss.body.position.x, y: this.boss.body.position.y } : null;
+        return chooseCoopRespawnSafeNear(
+            centers,
+            avoidPoints,
+            this.physicalColliderShapes(),
+            { zombies, boss, shooters },
+            this.worldSize,
+            this.rng
         );
     }
 
@@ -2253,7 +2292,7 @@ export class World {
     }
 
     private respawnPlayer(player: ServerPlayer, nowMs: number): void {
-        const point = this.pickSpawnPoint(player);
+        const point = this.pickCoopRespawnPoint(player) ?? this.pickSpawnPoint(player);
         Matter.Body.setPosition(player.body, { x: point.x, y: point.y });
         Matter.Body.setAngle(player.body, player.input.aimAngle);
         Body_setZeroVelocity(player.body);
