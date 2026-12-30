@@ -147,7 +147,7 @@ export type GameEvent =
     | ZombieAggroEvent;
 
 export type ClientCommand =
-    | { type: 'hello'; sessionToken?: string }
+    | { type: 'hello'; sessionToken?: string; coopGroup?: string }
     | {
           type: 'input';
           seq: number;

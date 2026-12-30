@@ -445,6 +445,46 @@ export function chooseSpawn(
     return best ? { x: best.x, y: best.y } : { x: worldSize / 2, y: worldSize / 2 };
 }
 
+// Спавн напарника по явному coopGroup рядом с уже вошедшим игроком группы (общий экран локального коопа):
+// кольца вокруг точки напарника, свободно от укрытий (isSpawnAreaFree с запасом +6) и без наложения на тела игроков.
+// Ровно 1 вызов rng (поворот колец); null — если рядом физически нет свободного места (тогда прежний chooseSpawn).
+export function chooseCoopSpawnNear(
+    center: Point2D,
+    avoidPoints: readonly Point2D[],
+    obstacles: readonly ColliderShape[],
+    worldSize: number = WORLD_SIZE,
+    rng?: () => number
+): Point2D | null {
+    const baseAngle = rng ? rng() * Math.PI * 2 : 0;
+    const radii = [160, 200, 240, 300, 380, 480, 600];
+    const minBodyGapSq = (2 * PLAYER_RADIUS + 12) ** 2;
+    let best: Point2D | null = null;
+    let bestScore = Infinity;
+    for (const r of radii) {
+        for (let i = 0; i < 16; i++) {
+            const angle = baseAngle + (i * Math.PI * 2) / 16;
+            const x = Math.round(center.x + Math.cos(angle) * r);
+            const y = Math.round(center.y + Math.sin(angle) * r);
+            if (!isSpawnAreaFree(x, y, PLAYER_RADIUS + 6, obstacles, worldSize)) continue;
+            let overlaps = false;
+            for (const a of avoidPoints) {
+                if ((x - a.x) ** 2 + (y - a.y) ** 2 < minBodyGapSq) {
+                    overlaps = true;
+                    break;
+                }
+            }
+            if (overlaps) continue;
+            const distToBuddy = Math.hypot(x - center.x, y - center.y);
+            const score = Math.abs(distToBuddy - 180);
+            if (score < bestScore) {
+                bestScore = score;
+                best = { x, y };
+            }
+        }
+    }
+    return best;
+}
+
 // Точка появления босса: свободная от укрытий и срезов, внутри ярусов дистанции предпочитает невидимую точку (viewers);
 // если невидимых в ярусе нет — ярус берётся как прежде (правило для противников best-effort, босс не задерживается).
 export function chooseBossSpawn(

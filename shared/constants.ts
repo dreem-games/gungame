@@ -402,6 +402,12 @@ export const INPUT_BUCKET_BURST = 120;
 export const MIN_VIEW_RADIUS = 1400;
 // Потолок клампа viewRadius: углы worldView в углу карты на 4K (3840×2160 при зуме 0.5, ~8596.7 px) + запас 256 → 8896.
 export const MAX_VIEW_RADIUS = 8896;
+// Локальный кооп-вход по coopGroup: токен ≥20 символов, не больше 4 сессий в группе и окно близкого спавна 10 с от первой.
+export const COOP_GROUP_MIN_LENGTH = 20;
+export const COOP_GROUP_MAX_MEMBERS = 4;
+export const COOP_GROUP_JOIN_WINDOW_MS = 10_000;
+// Клиентский кооп: если снимки от слота 0 не приходили дольше этого порога, источник мира переключается на свежий сокет напарника.
+export const COOP_WORLD_SOURCE_STALE_MS = 1_000;
 export const DEFAULT_VIEW_RADIUS = 2715;
 export const RENDER_MAX_DPR = 2; // потолок плотности буфера рендерера (DPR > 2 не раздувает буфер в 9 раз)
 export const CAMERA_BASE_ZOOM = 0.5; // базовый мировой зум камеры героя; эффективный zoom = CAMERA_BASE_ZOOM * effDpr

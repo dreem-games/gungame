@@ -1,4 +1,4 @@
-import { expect, projectBaseURL, test } from './fixtures.ts';
+import { expect, projectBaseURL, readSelf, readWsTrace, tapKey, test } from './fixtures.ts';
 import {
     scenario12ProtocolGarbageResilience,
     scenario17AssetsAndViews,
@@ -49,4 +49,36 @@ test('17 (prod). Сетевые загрузки ассетов prod: 25 ogg (23
     test.setTimeout(60_000);
     await scenario17AssetsAndViews(page, errors, traffic);
     expect(await page.evaluate(() => window.__GAME__ === undefined)).toBe(true);
+});
+
+test('18 (prod). При открытии открывается лобби без hello/спавна; первый Enter добавляет, второй входит игроком', async ({
+    page,
+    errors
+}) => {
+    test.setTimeout(45_000);
+    await page.goto('/');
+    // Prod-бандл не выставляет __GAME__: ждём фактическое прохождение лобби через Enter, по одному нажатию на опрос,
+    // и проверяем, что после кадров с добавлением игрока hello всё ещё 0 (лобби реально открылось без спавна).
+    let sawTapWithoutHello = false;
+    await expect
+        .poll(
+            async () => {
+                const self = await readSelf(page);
+                const helloCount = (await readWsTrace(page)).sent.filter((m) => m.type === 'hello').length;
+                if (self !== null) return helloCount === 1;
+                await tapKey(page, 'Enter');
+                const after = (await readWsTrace(page)).sent.filter((m) => m.type === 'hello').length;
+                if (after === 0) sawTapWithoutHello = true;
+                return false;
+            },
+            { intervals: [100, 180, 260], timeout: 15_000 }
+        )
+        .toBe(true);
+    expect(
+        sawTapWithoutHello,
+        'после нажатия Enter в уже открытом лобби hello ещё не отправлялся (только добавление)'
+    ).toBe(true);
+    expect((await readWsTrace(page)).sent.filter((m) => m.type === 'hello').length).toBe(1);
+    expect(await page.evaluate(() => window.__GAME__ === undefined)).toBe(true);
+    expect(errors).toEqual([]);
 });

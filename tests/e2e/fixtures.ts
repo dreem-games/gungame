@@ -313,8 +313,52 @@ export async function requireSelf(page: Page): Promise<SelfState> {
     return self;
 }
 
+/**
+ * Проходит стартовое лобби одним игроком на клавиатуре: Enter (добавить) + Enter (выйти в игру).
+ * Работает и на dev (есть __GAME__), и на prod-бандле (где __GAME__ undefined, но есть WS-трейс по addInitScript),
+ * и на ручных browser.newContext без трейса (для них достаточно флага сокета в GameScene).
+ * Нажатие Enter строго одно за итерацию — на медленных кадрах (DPR 2–3) гарантирован отдельный enterEdge с отпусканием.
+ */
+export async function leaveLobbySolo(page: Page, timeoutMs = 10_000): Promise<void> {
+    await expect
+        .poll(
+            async () => {
+                const st = await readSelfAndReady(page);
+                if (st.ready && st.self !== null) return true;
+                const hasHello = (await readWsTrace(page)).sent.some((m) => m.type === 'hello');
+                if (hasHello) return true;
+                const gsState = await page.evaluate(() => {
+                    const game = window.__GAME__;
+                    if (!game) return { sceneKnown: false, left: false };
+                    const gs = game.scene.getScene('GameScene') as unknown as {
+                        lobbyMenu?: unknown;
+                        network?: { ws?: unknown; isReady?: () => boolean };
+                    } | null;
+                    if (!gs || !gs.network || typeof gs.network.isReady !== 'function') {
+                        return { sceneKnown: false, left: false };
+                    }
+                    return {
+                        sceneKnown: true,
+                        left: !gs.lobbyMenu && gs.network.ws !== null && gs.network.ws !== undefined
+                    };
+                });
+                if (gsState.left) return true;
+                // На prod (без __GAME__) жмём вслепую — первая серия тапов попадёт в открытое пустое лобби и пришлёт hello.
+                await tapKey(page, 'Enter');
+                return false;
+            },
+            {
+                intervals: [90, 150, 220],
+                timeout: timeoutMs,
+                message: 'Выход из лобби (отправлен hello / открыт сокет)'
+            }
+        )
+        .toBe(true);
+}
+
 export async function openAndWaitReady(page: Page, timeoutMs = 15_000): Promise<SelfState> {
     await page.goto('/');
+    await leaveLobbySolo(page, timeoutMs);
     await expect
         .poll(
             async () => {
