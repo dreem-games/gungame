@@ -44,8 +44,40 @@ export interface DeltaBuildInput {
 }
 
 // Все пули (игроков и босса) имеют type 'projectile' в JSON ObjectState; ObjectEntry не дублирует поле type.
+// Подстрока с кавычками не встречается в серверных id (без кавычек), поэтому совпадает строго с type: 'projectile'.
 function isProjectileObject(entry: ObjectEntry): boolean {
     return entry.json.includes('"type":"projectile"');
+}
+
+interface ObjectClassification {
+    /** 1 — projectile, 0 — остальные; индексы совпадают с input.objects. */
+    flags: Uint8Array;
+    hasDuplicates: boolean;
+}
+
+const objectClassifications = new WeakMap<readonly ObjectEntry[], ObjectClassification>();
+const scratchObjectIds = new Set<string>();
+
+// input.objects общий для всех получателей одного broadcast(): скан JSON и проверка дублей id идут 1 раз на массив,
+// а не на каждого получателя в каждом из двух проходов. WeakMap отпускает массив после завершения кадра.
+function classifyObjects(objects: readonly ObjectEntry[]): ObjectClassification {
+    const cached = objectClassifications.get(objects);
+    if (cached) return cached;
+    const flags = new Uint8Array(objects.length);
+    scratchObjectIds.clear();
+    let hasDuplicates = false;
+    for (let i = 0; i < objects.length; i++) {
+        const entry = objects[i];
+        flags[i] = isProjectileObject(entry) ? 1 : 0;
+        if (!hasDuplicates) {
+            scratchObjectIds.add(entry.id);
+            if (scratchObjectIds.size !== i + 1) hasDuplicates = true;
+        }
+    }
+    scratchObjectIds.clear();
+    const next = { flags, hasDuplicates };
+    objectClassifications.set(objects, next);
+    return next;
 }
 
 /**
@@ -63,6 +95,8 @@ export class RecipientDelta {
     private readonly budgetObjectEntries: ObjectEntry[] = [];
     private readonly budgetPlayerIds = new Set<string>();
     private readonly budgetPlayerEntries: PlayerEntry[] = [];
+    // Заполняется в buildJson и переиспользуется в commitAfterSend только при том же объекте input.
+    private lastSelectedInput: DeltaBuildInput | null = null;
 
     canSend(bufferedAmount: number): boolean {
         return bufferedAmount <= MAX_BUFFERED_BYTES;
@@ -70,6 +104,7 @@ export class RecipientDelta {
 
     /** При превышении буфера пропускаем кадр, требуем baseline, старые события сбрасываем, previous НЕ трогаем. */
     markBackpressureSkipped(): void {
+        this.lastSelectedInput = null;
         this.needsBaseline = true;
         this.pendingEvents = [];
         this.pendingEventJsons = [];
@@ -140,20 +175,38 @@ export class RecipientDelta {
         const budgetIds = this.budgetObjectIds;
         selected.length = 0;
         budgetIds.clear();
+        const objects = input.objects;
+        const { flags, hasDuplicates } = classifyObjects(objects);
         const r2 = input.radius * input.radius;
         const cx = input.centerX;
         const cy = input.centerY;
+        const limit = MAX_OBJECTS_PER_SNAPSHOT;
+        if (!hasDuplicates) {
+            for (let pass = 0; pass < 2; pass++) {
+                for (let i = 0, len = objects.length; i < len; i++) {
+                    if (flags[i] !== pass) continue;
+                    const entry = objects[i];
+                    const dx = entry.x - cx;
+                    const dy = entry.y - cy;
+                    if (dx * dx + dy * dy > r2) continue;
+                    selected.push(entry);
+                    budgetIds.add(entry.id);
+                    if (selected.length >= limit) return selected;
+                }
+            }
+            return selected;
+        }
         for (let pass = 0; pass < 2; pass++) {
-            const wantProjectile = pass === 1;
-            for (const entry of input.objects) {
-                if (selected.length >= MAX_OBJECTS_PER_SNAPSHOT) return selected;
-                if (isProjectileObject(entry) !== wantProjectile) continue;
+            for (let i = 0, len = objects.length; i < len; i++) {
+                if (flags[i] !== pass) continue;
+                const entry = objects[i];
                 if (budgetIds.has(entry.id)) continue;
                 const dx = entry.x - cx;
                 const dy = entry.y - cy;
                 if (dx * dx + dy * dy > r2) continue;
                 selected.push(entry);
                 budgetIds.add(entry.id);
+                if (selected.length >= limit) return selected;
             }
         }
         return selected;
@@ -177,6 +230,7 @@ export class RecipientDelta {
         }
 
         const selectedObjects = this.selectBudgetObjects(input);
+        this.lastSelectedInput = input;
         const budgetIds = this.budgetObjectIds;
         let objectsJson = '';
         let firstObject = true;
@@ -225,21 +279,31 @@ export class RecipientDelta {
 
     /** Вызывается ТОЛЬКО после успешного синхронного вызова ws.send(text). */
     commitAfterSend(input: DeltaBuildInput): void {
-        const selectedPlayers = this.selectBudgetPlayers(input);
+        // В штатном цикле GameServer buildJson(input) уже заполнил выборку и множества id для этого же input.
+        if (this.lastSelectedInput !== input) {
+            this.selectBudgetPlayers(input);
+            this.selectBudgetObjects(input);
+        }
+        this.lastSelectedInput = null;
+        const selectedPlayers = this.budgetPlayerEntries;
+        const selectedObjects = this.budgetObjectEntries;
         const budgetPlayerIds = this.budgetPlayerIds;
-        for (const id of this.prevPlayers.keys()) {
-            if (!budgetPlayerIds.has(id)) this.prevPlayers.delete(id);
+        const prevPlayers = this.prevPlayers;
+        for (const id of prevPlayers.keys()) {
+            if (!budgetPlayerIds.has(id)) prevPlayers.delete(id);
         }
-        for (const entry of selectedPlayers) {
-            this.prevPlayers.set(entry.id, entry.json);
+        for (let i = 0, n = selectedPlayers.length; i < n; i++) {
+            const entry = selectedPlayers[i];
+            prevPlayers.set(entry.id, entry.json);
         }
-        const selectedObjects = this.selectBudgetObjects(input);
         const budgetIds = this.budgetObjectIds;
-        for (const id of this.prevObjects.keys()) {
-            if (!budgetIds.has(id)) this.prevObjects.delete(id);
+        const prevObjects = this.prevObjects;
+        for (const id of prevObjects.keys()) {
+            if (!budgetIds.has(id)) prevObjects.delete(id);
         }
-        for (const entry of selectedObjects) {
-            this.prevObjects.set(entry.id, entry.json);
+        for (let i = 0, n = selectedObjects.length; i < n; i++) {
+            const entry = selectedObjects[i];
+            prevObjects.set(entry.id, entry.json);
         }
         this.needsBaseline = false;
         this.clearPendingEvents();
