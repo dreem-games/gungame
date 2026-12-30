@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import type Phaser from 'phaser';
 
+import { ZB_DEATH_BURN_MS } from '../../../shared/constants.ts';
 import type { EffectsManager } from '../../../src/view/effectsManager.ts';
 
 import { loadSrcModule } from './srcModuleLoader.ts';
@@ -15,8 +16,14 @@ const art = await loadSrcModule<ArtModule>('src/view/zombieBossArt.ts');
 const depthsMod = await loadSrcModule<typeof import('../../../src/view/depths.ts')>('src/view/depths.ts');
 const animMod = await loadSrcModule<typeof import('../../../src/view/zombieBossAnim.ts')>('src/view/zombieBossAnim.ts');
 
+const fxTexturesMod = await loadSrcModule<typeof import('../../../src/view/zombieBossFxTextures.ts')>(
+    'src/view/zombieBossFxTextures.ts'
+);
+const effectsMod = await loadSrcModule<typeof import('../../../src/view/effects.ts')>('src/view/effects.ts');
+
 const { DEPTHS } = depthsMod;
 const { ZombieBossView } = viewMod;
+const { FLAME_ORIGIN_X, FLAME_ORIGIN_Y } = fxTexturesMod;
 
 interface MockImage {
     texture: string;
@@ -303,13 +310,25 @@ test('ZombieBossView: 6 слоёв тела с origin/depth из manifest, но�
         art.ZB_GAIT_BASE.hipX,
         -art.ZB_GAIT_BASE.hipAbsY
     );
-    assert.ok(Math.hypot(legs[0].x - hipL.x, legs[0].y - hipL.y) < 1e-9, 'legL стоит на повёрнутом бедре (-44, -28)');
+    assert.ok(Math.hypot(legs[0].x - hipL.x, legs[0].y - hipL.y) < 1e-9, 'legL стоит на повёрнутом бедре (-35, -26)');
     assert.ok(
         Math.abs(legs[0].rotation - (rInit.rotation + expectedLegL.angleRad)) < 1e-12,
         'угол спрайта = bodyRot + angleRad'
     );
     assert.ok(Math.abs(torso.x - 500) < 1e-9 && Math.abs(torso.y - 600) < 1e-9, 'торс ровно на серверной позиции');
     assert.ok(Math.abs(torso.rotation - 0.4) < 1e-12, 'торс ровно на серверном угле');
+    const expectedHeadPos = animMod.placeLocalOnBody(
+        rInit.x,
+        rInit.y,
+        rInit.rotation,
+        art.ZB_HEAD_PIVOT_LOCAL.x,
+        art.ZB_HEAD_PIVOT_LOCAL.y
+    );
+    assert.ok(
+        Math.hypot(head.x - expectedHeadPos.x, head.y - expectedHeadPos.y) < 1e-9,
+        'голова стоит на шейном pivot (2, -0.4)'
+    );
+    assert.ok(art.ZB_HEAD_PIVOT_LOCAL.x < 10, 'шейный pivot в зоне гнезда (< 10), не 60');
     assert.ok(images.every((i) => i.setTintCalls === 0));
     view.destroy();
 });
@@ -441,7 +460,7 @@ test('ZombieBossView: дым только со стадии 2, точно из �
     );
 });
 
-test('ZombieBossView: огонь двигателя только в стадии 4, свечение глаз на красном глазе, без EffectsManager', () => {
+test('ZombieBossView: огонь двигателя только в стадии 4 и строго СЗАДИ (на спине/выхлопах, смотрит назад по корпусу), свечение глаз на красном глазе, без EffectsManager', () => {
     const { scene } = makeMockScene();
     const view = new ZombieBossView(scene, {
         playSound: () => {},
@@ -458,42 +477,114 @@ test('ZombieBossView: огонь двигателя только в стадии
         flames.every((f) => !f.visible && !f.active),
         'в стадии 3 пламя двигателя выключено'
     );
+    assert.ok(
+        view.bodyFlames.every((b) => !(b as unknown as MockImage).visible),
+        'у живого босса bodyFlames скрыты'
+    );
 
-    const r4 = { ...r, hp: 20 };
+    const r4 = { ...r, hp: 15 };
     for (let f = 0; f < 10; f++) view.update(r4, 1 / 60, 2200 + f * 16.7);
     assert.ok(
         flames.every((f) => f.visible && f.active),
         'в стадии 4 горят все 3 языка'
     );
     const engineCenter = animMod.placeLocalOnBody(r4.x, r4.y, rot, art.ZB_ENGINE_LOCAL.x, art.ZB_ENGINE_LOCAL.y);
-    for (const f of flames) {
-        assert.ok(Math.hypot(f.x - engineCenter.x, f.y - engineCenter.y) < 30, 'языки пламени у порта двигателя');
+    const pipeL = animMod.placeLocalOnBody(r4.x, r4.y, rot, art.ZB_EXHAUST_LEFT_LOCAL.x, art.ZB_EXHAUST_LEFT_LOCAL.y);
+    const pipeR = animMod.placeLocalOnBody(r4.x, r4.y, rot, art.ZB_EXHAUST_RIGHT_LOCAL.x, art.ZB_EXHAUST_RIGHT_LOCAL.y);
+    // Основания языков (origin у основания) стоят точно по правилу патрубков: выхлопы pipe.x + 12, центр engineLocal.x + 14 (± джиттер 2.5 px).
+    assert.ok(
+        Math.hypot(flames[0].x - pipeL.x, flames[0].y - pipeL.y) < 15,
+        'язык 0 у левого выхлопа (без отрыва от среза)'
+    );
+    assert.ok(
+        Math.hypot(flames[1].x - pipeR.x, flames[1].y - pipeR.y) < 15,
+        'язык 1 у правого выхлопа (без отрыва от среза)'
+    );
+    assert.ok(Math.hypot(flames[2].x - engineCenter.x, flames[2].y - engineCenter.y) < 18, 'язык 2 у центра спины');
+
+    const dirX = Math.cos(rot);
+    const dirY = Math.sin(rot);
+    const expectedBaseLocal = [
+        { x: art.ZB_EXHAUST_LEFT_LOCAL.x + 12, y: art.ZB_EXHAUST_LEFT_LOCAL.y },
+        { x: art.ZB_EXHAUST_RIGHT_LOCAL.x + 12, y: art.ZB_EXHAUST_RIGHT_LOCAL.y },
+        { x: art.ZB_ENGINE_LOCAL.x + 14, y: art.ZB_ENGINE_LOCAL.y }
+    ];
+    for (let i = 0; i < flames.length; i++) {
+        const f = flames[i];
+        const dx = f.x - r4.x;
+        const dy = f.y - r4.y;
+        const localX = dx * dirX + dy * dirY;
+        const localY = -dx * dirY + dy * dirX;
+        assert.ok(localX < -70, `язык ${i} строго на спине сзади (dot=${localX} < -70, а не у головы)`);
+        assert.ok(
+            Math.abs(localX - expectedBaseLocal[i].x) <= 2.6 && Math.abs(localY - expectedBaseLocal[i].y) <= 2.6,
+            `язык ${i} основание в точке ${JSON.stringify(expectedBaseLocal[i])} (±2.5 джиттер), факт local=(${localX.toFixed(2)}, ${localY.toFixed(2)})`
+        );
+        assert.ok(f.visible && f.active);
         assert.ok(f.scaleY > 0.2 && f.scaleY < 1.5);
+        assert.equal(f.originX, FLAME_ORIGIN_X);
+        assert.equal(f.originY, FLAME_ORIGIN_Y);
+        // Направление острия языка = R(flame.rotation)*(0, -1) = (sin(rot), -cos(rot)) смотрит назад (-dirX, -dirY).
+        const tipX = Math.sin(f.rotation);
+        const tipY = -Math.cos(f.rotation);
+        const backDot = tipX * -dirX + tipY * -dirY;
+        assert.ok(backDot > 0.9, `остриё языка направлено назад корпуса (dot=${backDot} > 0.9)`);
     }
     const engineGlowImg = view.engineGlow as unknown as MockImage;
     assert.ok(engineGlowImg.visible && engineGlowImg.active, 'в стадии 4 видно свечение двигателя');
     assert.ok(
         Math.hypot(engineGlowImg.x - engineCenter.x, engineGlowImg.y - engineCenter.y) < 6,
-        'свечение двигателя ровно над портом'
+        'свечение двигателя ровно над спиной engineLocal'
     );
+    assert.ok(
+        (engineGlowImg.x - r4.x) * dirX + (engineGlowImg.y - r4.y) * dirY < -70,
+        'свечение двигателя тоже на спине сзади'
+    );
+
     const glowImg = view.eyeGlow as unknown as MockImage;
     assert.equal(glowImg.blendMode, 'ADD');
     const headImg = view.head as unknown as MockImage;
-    const headAngle = headImg.rotation - rot;
-    const eyeLocalX =
-        art.ZB_HEAD_PIVOT_LOCAL.x +
-        Math.cos(headAngle) * art.ZB_HEAD_EYE_LOCAL.x -
-        Math.sin(headAngle) * art.ZB_HEAD_EYE_LOCAL.y;
-    const eyeLocalY =
-        art.ZB_HEAD_PIVOT_LOCAL.y +
-        Math.sin(headAngle) * art.ZB_HEAD_EYE_LOCAL.x +
-        Math.cos(headAngle) * art.ZB_HEAD_EYE_LOCAL.y;
-    const expectedEye = animMod.placeLocalOnBody(r4.x, r4.y, rot, eyeLocalX, eyeLocalY);
-    assert.ok(Math.hypot(glowImg.x - expectedEye.x, glowImg.y - expectedEye.y) < 0.5, 'свечение глаз точно на глазу');
+    // Позиция красного глаза прямо от трансформа спрайта головы (origin + rotate(headEyeLocal, headWorldAngle)):
+    const expectedEyeX =
+        headImg.x +
+        Math.cos(headImg.rotation) * art.ZB_HEAD_EYE_LOCAL.x -
+        Math.sin(headImg.rotation) * art.ZB_HEAD_EYE_LOCAL.y;
+    const expectedEyeY =
+        headImg.y +
+        Math.sin(headImg.rotation) * art.ZB_HEAD_EYE_LOCAL.x +
+        Math.cos(headImg.rotation) * art.ZB_HEAD_EYE_LOCAL.y;
+    assert.ok(Math.hypot(glowImg.x - expectedEyeX, glowImg.y - expectedEyeY) < 0.5, 'свечение глаз точно на глазу');
     assert.ok(Math.abs(glowImg.rotation - rot) < 1e-9);
     assert.ok(glowImg.alpha > 0.3 && glowImg.alpha <= 1);
 
     view.destroy();
+});
+
+test('ZombieBossView: огонь спины повёрнут на произвольный r.rotation (π/2, π и т.д.) — позиции и углы языков вращаются с корпусом', () => {
+    for (const rot of [Math.PI / 2, Math.PI, 2.35, -1.4]) {
+        const { scene, images } = makeMockScene();
+        const view = new ZombieBossView(scene, {
+            playSound: () => {},
+            getHeroPos: () => ({ x: 99999, y: 99999 })
+        });
+        const r = { x: 1000, y: -700, rotation: rot, hp: 15, teleportSeq: 4 };
+        view.update(r, 1 / 60, 3000);
+        const dirX = Math.cos(rot);
+        const dirY = Math.sin(rot);
+        for (const fRaw of view.engineFlames) {
+            const f = fRaw as unknown as MockImage;
+            assert.ok(f.visible && f.active);
+            const dot = (f.x - r.x) * dirX + (f.y - r.y) * dirY;
+            assert.ok(dot < -70, `rotation=${rot}: язык на спине сзади (dot=${dot})`);
+            const backDot = Math.sin(f.rotation) * -dirX + -Math.cos(f.rotation) * -dirY;
+            assert.ok(backDot > 0.9, `rotation=${rot}: остриё языка смотрит назад по корпусу (dot=${backDot})`);
+        }
+        assert.ok(
+            images.every((i) => i.setTintCalls === 0),
+            'без setTint на огне спины'
+        );
+        view.destroy();
+    }
 });
 
 test('ZombieBossView: queueWindup играет zombie_growl 1 раз и даёт широкий взмах→свод когтей (>0.5 рад)', () => {
@@ -525,7 +616,7 @@ test('ZombieBossView: queueWindup играет zombie_growl 1 раз и даёт
     view.destroy();
 });
 
-test('ZombieBossView: бег стадии 2 даёт boss_step, не больше 4 звуков за кадр; HP-drop брызги в normal и пропуск в low', () => {
+test('ZombieBossView: бег стадии 2 даёт boss_step, не больше 4 звуков за кадр; HP-drop больше НЕ спавнит фальшивый playerDamaged в EffectsManager', () => {
     const { scene } = makeMockScene();
     const calls: Array<{ key: string; frame: number }> = [];
     const bloodEvents: unknown[] = [];
@@ -551,11 +642,15 @@ test('ZombieBossView: бег стадии 2 даёт boss_step, не больш�
         'не больше 4 звуков за кадр'
     );
 
-    // HP-drop: первая инициализация без брызг, затем падение HP в той же жизни даёт брызги.
+    // HP-drop: кровь по урону теперь делает BloodFxManager по серверному impact.damage — view не вызывает getEffects.
     assert.equal(bloodEvents.length, 0);
     r.hp = 55;
     view.update(r, 1 / 60, 4200);
-    assert.equal(bloodEvents.length, 1, 'падение HP дало брызги через getEffects().handleEvents');
+    assert.equal(
+        bloodEvents.length,
+        0,
+        'падение HP в ZombieBossView не вызывает фальшивый playerDamaged через getEffects'
+    );
 
     // В low графике (getEffects → undefined) тот же сценарий не падает.
     const low = makeMockScene();
@@ -570,7 +665,7 @@ test('ZombieBossView: бег стадии 2 даёт boss_step, не больш�
     view.destroy();
 });
 
-test('ZombieBossView: roar через deps.playSound 1 раз на спавн hp=100, без повторов и без рыка на дальнем подходе; isDead без рыка и с fade-out сердца', () => {
+test('ZombieBossView: roar через deps.playSound 1 раз на спавн hp=100, без повторов и без рыка на дальнем подходе; isDead без стадийного рыка, с 1 звуком агонии (rate 0.8) и остановкой сердца', () => {
     // Близкий свежий спавн hp=100 → ровно 1 boss_roar, ни одного вызова removeByKey со стороны view.
     const a = makeMockScene();
     const sounds: Array<{ key: string; volume: number; rate?: number }> = [];
@@ -589,11 +684,20 @@ test('ZombieBossView: roar через deps.playSound 1 раз на спавн hp
     assert.ok(roars[0].volume > 0 && roars[0].volume <= 1);
     assert.ok(!a.removedKeys.includes('boss_roar'), 'view во время жизни сам не вызывает removeByKey(boss_roar)');
 
-    // Защитный isDead: рыков нет, сердце гаснет и останавливается.
+    // Защитный isDead: стадийных рыков (rate 1) и эскалаций нет, звук агонии (rate 0.8) ровно 1 раз, сердце остановлено.
     for (let f = 0; f < 40; f++) {
-        viewA.update({ x: 0, y: 0, rotation: 0, hp: 100, teleportSeq: 1, isDead: true }, 1 / 60, 6000 + f * 16.7);
+        viewA.update({ x: 0, y: 0, rotation: 0, hp: 0, teleportSeq: 1, isDead: true }, 1 / 60, 6000 + f * 16.7);
     }
-    assert.equal(sounds.filter((s) => s.key === 'boss_roar').length, 1, 'на isDead новых boss_roar нет');
+    assert.equal(
+        sounds.filter((s) => s.key === 'boss_roar' && s.rate === 1).length,
+        1,
+        'на isDead новых стадийных/спавн boss_roar (rate 1) нет'
+    );
+    assert.equal(
+        sounds.filter((s) => s.key === 'boss_roar' && s.rate === 0.8).length,
+        1,
+        'звук агонии boss_roar rate 0.8 сыгран ровно 1 раз на переход в isDead'
+    );
     assert.ok(a.loops.length >= 1 && a.loops.every((l) => l.destroyCalls === 1), 'на isDead сердце остановлено');
     viewA.destroy();
     viewA.destroy();
@@ -646,4 +750,281 @@ test('ZombieBossView: heart-циклы через deps.getSfxVolumeScale и deps
         'при isAudioUnlocked=false циклы сердца остановлены и уничтожены'
     );
     view.destroy();
+});
+
+test('ZombieBossView.queueWindup с attackKind проигрывает разные одноручные клипы и 1 zombie_growl, легаси без kind тоже работает', () => {
+    const { scene } = makeMockScene();
+    const sounds: Array<{ key: string; volume: number; rate?: number }> = [];
+    const view = new ZombieBossView(scene, {
+        playSound: (key, volume, rate) => sounds.push({ key, volume, rate }),
+        getHeroPos: () => ({ x: 0, y: 0 })
+    });
+    const r = { x: 0, y: 0, rotation: 0, hp: 80, teleportSeq: 1 };
+    view.update(r, 1 / 60, 1000);
+
+    view.queueWindup(0, 1016, 'jabR');
+    let nowMs = 1000;
+    const rAngles: number[] = [];
+    const lAngles: number[] = [];
+    for (let f = 0; f < 60; f++) {
+        nowMs += 16;
+        view.update(r, 16 / 1000, nowMs);
+        rAngles.push((view.armR as unknown as MockImage).rotation);
+        lAngles.push((view.armL as unknown as MockImage).rotation);
+    }
+    assert.equal(
+        sounds.filter((s) => s.key === 'zombie_growl').length,
+        1,
+        'один zombie_growl на старт типизированного клипа'
+    );
+    assert.ok(Math.max(...rAngles) - Math.min(...rAngles) > 0.4, 'правая рука делает выразительный взмах jabR');
+
+    // Легаси вызов без attackKind продолжает работать и добавляет ещё один рык.
+    view.queueWindup(0.2, nowMs + 10);
+    const baseNow = nowMs;
+    for (let f = 1; f <= 50; f++) view.update(r, 1 / 60, baseNow + f * 16.7);
+    assert.equal(
+        sounds.filter((s) => s.key === 'zombie_growl').length,
+        2,
+        'легаси queueWindup без kind тоже работает и рычит'
+    );
+    view.destroy();
+});
+
+test('ZombieBossView: горение при isDead — 1 агония (без SFX-множителя), дрожание частей, 5 bodyFlames растут, ноги замерты, глаза мерцают, возврат в живой и destroy', () => {
+    assert.equal(viewMod.ZB_BURN_RAMP_MS, ZB_DEATH_BURN_MS);
+    assert.equal(viewMod.ZB_BURN_RAMP_MS, 1600);
+    const { scene, images, loops } = makeMockScene();
+    const sounds: Array<{ key: string; volume: number; rate?: number }> = [];
+    const sfxScale = 0.25; // не должен влиять на volume агонии (SFX-множитель применяется в playSfx снаружи)
+    const view = new ZombieBossView(scene, {
+        playSound: (key, volume, rate) => sounds.push({ key, volume, rate }),
+        getHeroPos: () => ({ x: 50, y: 0 }),
+        getSfxVolumeScale: () => sfxScale,
+        isAudioUnlocked: () => true
+    });
+    const bodyFlames = view.bodyFlames.map((f) => f as unknown as MockImage);
+    assert.equal(bodyFlames.length, 5, 'пул из 5 bodyFlames создан');
+    for (const bf of bodyFlames) {
+        assert.equal(bf.texture, 'zb-flame');
+        assert.equal(bf.blendMode, 'ADD');
+        assert.equal(bf.depth, DEPTHS.fireFlame);
+        assert.ok(Math.abs(bf.originX - FLAME_ORIGIN_X) < 1e-12 && Math.abs(bf.originY - FLAME_ORIGIN_Y) < 1e-12);
+        assert.equal(bf.visible, false);
+    }
+
+    const rot = 0.35;
+    const aliveBase = { x: 100, y: 200, rotation: rot, hp: 20, teleportSeq: 7 };
+    // Разогреваем сердце и запускаем длинный bull-замах, чтобы на смерти он прервался.
+    view.update({ ...aliveBase, isDead: false }, 1 / 60, 1000);
+    view.queueWindup(0, 1016, 'bull');
+    for (let f = 0; f < 20; f++) view.update({ ...aliveBase, isDead: false }, 1 / 60, 1020 + f * 16.7);
+    const soundsBeforeDeath = sounds.length;
+    const stepsBeforeDeath = sounds.filter((s) => s.key === 'boss_step').length;
+    const growlsBeforeDeath = sounds.filter((s) => s.key === 'zombie_growl').length;
+    const hero = { x: 50, y: 0 };
+    const expectedAgonyVol = effectsMod.computeAdaptiveVolume(
+        Math.hypot(aliveBase.x - hero.x, aliveBase.y - hero.y),
+        animMod.ZB_GROWL_MAX_DIST,
+        animMod.ZB_GROWL_FAR_RATIO
+    );
+
+    // Переход в смерть при nowMs = 2000 (у босса ещё идёт замах — должен обнулиться).
+    view.update({ ...aliveBase, hp: 0, isDead: true }, 1 / 60, 2000);
+    const deathNewSounds = sounds.slice(soundsBeforeDeath);
+    const agonies = deathNewSounds.filter((s) => s.key === 'boss_roar' && s.rate === 0.8);
+    assert.equal(agonies.length, 1, 'ровно 1 звук агонии на переход в смерть');
+    assert.ok(
+        Math.abs(agonies[0].volume - expectedAgonyVol) < 1e-12,
+        'громкость агонии без умножения на getSfxVolumeScale'
+    );
+    assert.equal(deathNewSounds.filter((s) => s.key === 'zombie_growl').length, 0, 'замах на трупе не стартует');
+    assert.equal(deathNewSounds.filter((s) => s.key === 'boss_step').length, 0, 'шагов на трупе нет');
+    assert.ok(
+        bodyFlames.every((b) => b.visible && b.active),
+        'все 5 bodyFlames видны на горящем теле'
+    );
+
+    const legRelRot0L = (view.legL as unknown as MockImage).rotation - rot;
+    const legRelRot0R = (view.legR as unknown as MockImage).rotation - rot;
+    const earlyMeanScale = bodyFlames.reduce((a, b) => a + b.scaleX, 0) / bodyFlames.length;
+    const earlyTorso = { x: (view.torso as unknown as MockImage).x, y: (view.torso as unknown as MockImage).y };
+    const earlyHeartPlayCalls = loops.reduce((a, l) => a + l.playCalls, 0);
+
+    // Прогон горения 1.6 с (ramp burnProgress до 1): ноги не переступают, части дрожат, сердце молчит, повторной агонии нет.
+    const torsoPositions: Array<{ x: number; y: number }> = [];
+    let nowMs = 2000;
+    let minEyeAlpha = Infinity;
+    let maxEyeAlpha = -Infinity;
+    for (let f = 1; f <= 96; f++) {
+        nowMs = 2000 + f * (1600 / 96);
+        view.update({ ...aliveBase, hp: 0, isDead: true }, 1 / 60, nowMs);
+        torsoPositions.push({ x: (view.torso as unknown as MockImage).x, y: (view.torso as unknown as MockImage).y });
+        const eyeAlpha = (view.eyeGlow as unknown as MockImage).alpha;
+        minEyeAlpha = Math.min(minEyeAlpha, eyeAlpha);
+        maxEyeAlpha = Math.max(maxEyeAlpha, eyeAlpha);
+        assert.ok(
+            eyeAlpha >= 0.15 - 1e-9 && eyeAlpha <= 0.45 + 1e-9,
+            `alpha глаз при горении в [0.15, 0.45] (${eyeAlpha})`
+        );
+    }
+    assert.ok(
+        Math.abs((view.legL as unknown as MockImage).rotation - rot - legRelRot0L) < 1e-12,
+        'legL не переступает при горении'
+    );
+    assert.ok(
+        Math.abs((view.legR as unknown as MockImage).rotation - rot - legRelRot0R) < 1e-12,
+        'legR не переступает при горении'
+    );
+    assert.ok(
+        Math.abs((view.legL as unknown as MockImage).rotation - rot - legRelRot0L) < 1e-12,
+        'углы ног заморожены'
+    );
+
+    // Дрожание: соседние кадры сдвигают торс, но в малом диапазоне около серверной позиции.
+    let movedFrames = 0;
+    for (let i = 1; i < torsoPositions.length; i++) {
+        const d = Math.hypot(
+            torsoPositions[i].x - torsoPositions[i - 1].x,
+            torsoPositions[i].y - torsoPositions[i - 1].y
+        );
+        if (d > 0.2) movedFrames += 1;
+        const restT = animMod.placeLocalOnBody(aliveBase.x, aliveBase.y, rot, 0, 0);
+        assert.ok(
+            Math.hypot(torsoPositions[i].x - restT.x, torsoPositions[i].y - restT.y) < 12,
+            'дрожание корпуса в пределах ~6-12 px'
+        );
+    }
+    assert.ok(
+        movedFrames > torsoPositions.length * 0.9,
+        `торс дрожит на кадрах горения (${movedFrames}/${torsoPositions.length})`
+    );
+    assert.ok(Math.hypot(earlyTorso.x - aliveBase.x, earlyTorso.y - aliveBase.y) < 15, 'позиция торса около корпуса');
+
+    const lateMeanScale = bodyFlames.reduce((a, b) => a + b.scaleX, 0) / bodyFlames.length;
+    assert.ok(
+        lateMeanScale > earlyMeanScale * 1.35,
+        `пламя разгорается: mean scale ${earlyMeanScale.toFixed(3)} → ${lateMeanScale.toFixed(3)}`
+    );
+    assert.ok(maxEyeAlpha - minEyeAlpha > 0.1, 'глаза мерцают при горении');
+
+    const engGlow = view.engineGlow as unknown as MockImage;
+    assert.ok(
+        engGlow.visible && Math.hypot(engGlow.x - aliveBase.x, engGlow.y - aliveBase.y) < 15 && engGlow.scaleX > 2,
+        'общее свечение огня в центре корпуса'
+    );
+    assert.ok(
+        engGlow.alpha >= 0.5 - 1e-9 && engGlow.alpha <= 0.8 + 1e-9,
+        `engineGlow alpha в [0.5, 0.8] (${engGlow.alpha})`
+    );
+    for (const bf of bodyFlames) {
+        assert.ok(
+            Math.abs(bf.rotation) <= 0.2 + 1e-12,
+            `язык bodyFlames смотрит вверх мира с покачиванием ±0.2 (${bf.rotation})`
+        );
+    }
+    // eyeGlow дрожит ровно вместе с головой (тот же сдвиг jitter, что у спрайта головы).
+    const refPose = animMod.stepZombieBossAnim(animMod.createZombieBossAnimState(), {
+        x: aliveBase.x,
+        y: aliveBase.y,
+        rotation: rot,
+        hp: 0,
+        teleportSeq: aliveBase.teleportSeq,
+        dtSec: 1 / 60,
+        nowMs
+    });
+    const headRest = animMod.placeLocalOnBody(aliveBase.x, aliveBase.y, rot, refPose.head.lx, refPose.head.ly);
+    const headImgNow = view.head as unknown as MockImage;
+    const headJx = headImgNow.x - headRest.x;
+    const headJy = headImgNow.y - headRest.y;
+    const eyeRestPos = animMod.placeLocalOnBody(aliveBase.x, aliveBase.y, rot, refPose.eyeLocal.x, refPose.eyeLocal.y);
+    const eyeGlowNow = view.eyeGlow as unknown as MockImage;
+    assert.ok(
+        Math.abs(eyeGlowNow.x - (eyeRestPos.x + headJx)) < 1e-9 &&
+            Math.abs(eyeGlowNow.y - (eyeRestPos.y + headJy)) < 1e-9,
+        'eyeGlow дрожит синхронно с головой'
+    );
+    assert.ok(view.activeSmokeCount > 0, 'при горении активно идёт дым');
+    assert.equal(
+        loops.reduce((a, l) => a + l.playCalls, 0),
+        earlyHeartPlayCalls,
+        'сердцебиение не активно при горении'
+    );
+    assert.equal(
+        sounds.filter((s) => s.key === 'boss_roar' && s.rate === 0.8).length,
+        1,
+        'агония не повторяется на повторных update isDead'
+    );
+    assert.equal(
+        sounds.filter((s) => s.key === 'boss_step').length,
+        stepsBeforeDeath,
+        'шагов во время горения не звучит'
+    );
+    assert.equal(
+        sounds.filter((s) => s.key === 'zombie_growl').length,
+        growlsBeforeDeath,
+        'рыков замаха во время горения не звучит'
+    );
+
+    // Возврат в живой режим: bodyFlames прячутся, дрожание выключается, нормальная поза восстанавливается.
+    view.update({ ...aliveBase, isDead: false }, 1 / 60, nowMs + 16);
+    assert.ok(
+        bodyFlames.every((b) => !b.visible && !b.active),
+        'после возврата к жизни bodyFlames скрыты'
+    );
+    const torsoAlive = view.torso as unknown as MockImage;
+    const expectedAliveTorso = animMod.placeLocalOnBody(aliveBase.x, aliveBase.y, rot, 0, 0);
+    assert.ok(
+        Math.hypot(torsoAlive.x - expectedAliveTorso.x, torsoAlive.y - expectedAliveTorso.y) < 1e-9,
+        'поза торса вернулась без дрожания'
+    );
+
+    // Повторная смерть в той же жизни — снова ровно 1 новая агония.
+    view.update({ ...aliveBase, hp: 0, isDead: true }, 1 / 60, nowMs + 100);
+    view.update({ ...aliveBase, hp: 0, isDead: true }, 1 / 60, nowMs + 116);
+    assert.equal(
+        sounds.filter((s) => s.key === 'boss_roar' && s.rate === 0.8).length,
+        2,
+        'новый переход в смерть даёт ровно ещё 1 агонию'
+    );
+
+    view.destroy();
+    view.destroy();
+    assert.ok(
+        images.every((i) => i.destroyCount === 1),
+        'destroy уничтожает все Image (включая 5 bodyFlames) ровно 1 раз'
+    );
+    assert.ok(
+        images.every((i) => i.setTintCalls === 0),
+        'ни один Image не тинтовался при горении'
+    );
+});
+
+test('ZombieBossView: старт сразу с isDead=true тоже горит без повторов агонии, очередь windup очищается', () => {
+    const { scene, images } = makeMockScene();
+    const sounds: Array<{ key: string; volume: number; rate?: number }> = [];
+    const view = new ZombieBossView(scene, {
+        playSound: (key, volume, rate) => sounds.push({ key, volume, rate }),
+        getHeroPos: () => ({ x: 0, y: 0 })
+    });
+    view.queueWindup(0.5, 990, 'bull'); // в очереди до первого кадра смерти — не должен сыграть
+    const deadR = { x: 10, y: 20, rotation: 1.1, hp: 0, teleportSeq: 2, isDead: true };
+    view.update(deadR, 1 / 60, 1000);
+    for (let f = 1; f < 30; f++) view.update(deadR, 1 / 60, 1000 + f * 16.7);
+    assert.equal(
+        sounds.filter((s) => s.key === 'boss_roar' && s.rate === 0.8).length,
+        1,
+        'одна агония и для начального isDead'
+    );
+    assert.equal(
+        sounds.filter((s) => s.key === 'zombie_growl').length,
+        0,
+        'очередь windup очищена на смерти — рыка замаха нет'
+    );
+    assert.ok(
+        view.bodyFlames.every((b) => (b as unknown as MockImage).visible),
+        'bodyFlames горят с первого кадра'
+    );
+    view.destroy();
+    assert.ok(images.every((i) => i.destroyCount === 1));
 });

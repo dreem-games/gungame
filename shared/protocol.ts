@@ -13,7 +13,7 @@ export interface PlayerState {
     hp: number;
     isDead: boolean;
     teleportSeq: number;
-    /** Только у живой записи босса в players: вид зомби-босса; у робота и у self ключ отсутствует. */
+    /** У записи зомби-босса в players (живой или горящий мёртвый до взрыва): вид зомби-босса; у робота и у self ключа нет. */
     bossKind?: 'zombie';
 }
 
@@ -93,6 +93,8 @@ export interface PlayerDamagedEvent {
     y: number;
 }
 
+export type BossAttackKind = 'jabL' | 'jabR' | 'hookL' | 'hookR' | 'lunge' | 'bull';
+
 export interface ExplosionEvent {
     type: 'explosion';
     id: string;
@@ -100,6 +102,8 @@ export interface ExplosionEvent {
     x: number;
     y: number;
     radius: number;
+    /** Только у kind 'blood' взрыва зомби-босса: угол корпуса в момент взрыва (для оторванных частей на клиенте). */
+    angle?: number;
 }
 
 export interface ZombieAttackEvent {
@@ -108,6 +112,8 @@ export interface ZombieAttackEvent {
     x: number;
     y: number;
     angle: number;
+    /** Только у зомби-босса (id BOSS_ID): вид удара; обычный зомби шлёт zombieAttack без этого поля. */
+    attackKind?: BossAttackKind;
 }
 
 export type ImpactSurface = 'flesh' | 'metal' | 'wood' | 'concrete';
@@ -121,6 +127,8 @@ export interface ImpactEvent {
     // Опционально только для пробития тела насквозь винтовкой+ (surface 'flesh'): угол полёта пули для струи крови.
     pierce?: true;
     angle?: number;
+    /** Только у попадания пули в живого зомби-босса (id BOSS_ID, surface 'flesh'): реальный урон пули. */
+    damage?: number;
 }
 
 export interface ZombieAggroEvent {

@@ -1,7 +1,6 @@
 import type Phaser from 'phaser';
 
-import { BOSS_ID } from '../../shared/constants.ts';
-import type { GameEvent } from '../../shared/protocol.ts';
+import { ZB_DEATH_BURN_MS } from '../../shared/constants.ts';
 
 import { DEPTHS } from './depths.ts';
 import { MIN_PLAY_VOLUME, computeAdaptiveVolume } from './effects.ts';
@@ -17,6 +16,7 @@ import {
     stepZombieBossRoar,
     stepZombieBossSounds,
     type ZombieBossAnimState,
+    type ZombieBossAttackKind,
     type ZombieBossPose,
     type ZombieBossRenderState,
     type ZbPartPose
@@ -91,16 +91,40 @@ const SMOKE_STYLE_BY_STAGE: Record<
     4: { lifeMs: 1350, startSize: 40, endSize: 115, peakAlpha: 0.58 }
 };
 
-const ENGINE_FLAME_OFFSETS: ReadonlyArray<{ dx: number; dy: number }> = [
-    { dx: -10, dy: -6 },
-    { dx: 9, dy: 3 },
-    { dx: -1, dy: 9 }
+// Индексы 0/1 — у выхлопов (pose.exhaustLocal), индекс 2 — у центра спины (pose.engineLocal).
+const ENGINE_FLAME_SOURCES: readonly ['exhaust0', 'exhaust1', 'engine'] = ['exhaust0', 'exhaust1', 'engine'];
+// Основание языка стоит чуть внутри среза патрубка (+X к центру корпуса), чтобы струя выходила ИЗ трубы без зазора.
+const ENGINE_FLAME_MOUTH_INSET_PX: readonly [number, number, number] = [12, 12, 14];
+
+export const ZB_BURN_RAMP_MS = ZB_DEATH_BURN_MS;
+const ZB_BURN_JITTER_BASE_PX = 2;
+const ZB_BURN_JITTER_RAMP_PX = 4;
+const ZB_DEATH_SMOKE_INTERVAL_SEC = 0.04;
+const BODY_FLAMES_COUNT = 5;
+const ZB_BODY_FLAME_LOCAL: ReadonlyArray<{ x: number; y: number }> = [
+    { x: 30, y: -35 },
+    { x: 25, y: 35 },
+    { x: -20, y: -50 },
+    { x: -20, y: 50 },
+    { x: 55, y: 0 }
 ];
 
 const ZB_GROWL_RATES = [0.8, 0.85, 0.9] as const;
 
 function clamp01(v: number): number {
     return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+function burnJitterX(nowMs: number, seed: number, amp: number): number {
+    if (amp <= 0) return 0;
+    const phase = seed * 1.7;
+    return amp * (0.65 * Math.sin(nowMs * 0.061 + phase) + 0.35 * Math.sin(nowMs * 0.149 + phase * 2.3));
+}
+
+function burnJitterY(nowMs: number, seed: number, amp: number): number {
+    if (amp <= 0) return 0;
+    const phase = seed * 1.7;
+    return amp * (0.65 * Math.cos(nowMs * 0.057 + phase * 1.3) + 0.35 * Math.sin(nowMs * 0.163 + phase));
 }
 
 // Кибер-зомби босс: 6 плоских Image-слоёв + ADD-свечения пламени/глаз + пул дыма на запечённых CanvasTexture.
@@ -115,6 +139,7 @@ export class ZombieBossView {
     readonly eyeGlow: Phaser.GameObjects.Image;
     readonly engineGlow: Phaser.GameObjects.Image;
     readonly engineFlames: readonly Phaser.GameObjects.Image[];
+    readonly bodyFlames: readonly Phaser.GameObjects.Image[];
 
     private readonly deps: ZombieBossDeps;
     private readonly animState: ZombieBossAnimState = createZombieBossAnimState();
@@ -124,8 +149,7 @@ export class ZombieBossView {
     private smokeCursor = 0;
     private smokeSpreadSign = 1;
     private smokeSpawnSerial = 0;
-    private lastHp: number | null = null;
-    private lastTeleportSeq: number | null = null;
+    private burnStartMs: number | null = null;
     private destroyed = false;
 
     constructor(scene: Phaser.Scene, deps: ZombieBossDeps) {
@@ -180,19 +204,34 @@ export class ZombieBossView {
             .setName('zombieBossEngineGlow');
 
         const flames: Phaser.GameObjects.Image[] = [];
-        for (let i = 0; i < ENGINE_FLAME_OFFSETS.length; i++) {
+        for (let i = 0; i < ENGINE_FLAME_SOURCES.length; i++) {
             flames.push(
                 scene.add
                     .image(0, 0, ZB_FLAME_TEXTURE)
                     .setOrigin(FLAME_ORIGIN_X, FLAME_ORIGIN_Y)
                     .setBlendMode('ADD')
-                    .setDepth(DEPTHS.fxDebris)
+                    .setDepth(DEPTHS.fireFlame)
                     .setVisible(false)
                     .setActive(false)
                     .setName(`zombieBossEngineFlame${i}`)
             );
         }
         this.engineFlames = flames;
+
+        const bodyFlames: Phaser.GameObjects.Image[] = [];
+        for (let i = 0; i < BODY_FLAMES_COUNT; i++) {
+            bodyFlames.push(
+                scene.add
+                    .image(0, 0, ZB_FLAME_TEXTURE)
+                    .setOrigin(FLAME_ORIGIN_X, FLAME_ORIGIN_Y)
+                    .setBlendMode('ADD')
+                    .setDepth(DEPTHS.fireFlame)
+                    .setVisible(false)
+                    .setActive(false)
+                    .setName(`zombieBossBodyFlame${i}`)
+            );
+        }
+        this.bodyFlames = bodyFlames;
 
         this.eyeGlow = scene.add
             .image(0, 0, ZB_EYE_GLOW_TEXTURE)
@@ -233,14 +272,27 @@ export class ZombieBossView {
         return n;
     }
 
-    queueWindup(angle: number, nowMs: number): void {
+    queueWindup(angle: number, nowMs: number, attackKind?: ZombieBossAttackKind): void {
         if (this.destroyed) return;
-        queueZombieBossWindup(this.animState, angle, nowMs);
+        queueZombieBossWindup(this.animState, angle, nowMs, attackKind);
     }
 
     update(r: ZombieBossRenderState, dtSec: number, nowMs: number): void {
         if (this.destroyed) return;
 
+        const isDead = Boolean(r.isDead);
+        const hero = this.deps.getHeroPos();
+        let enteringDeath = false;
+        if (isDead) {
+            enteringDeath = this.burnStartMs === null;
+            if (enteringDeath) this.burnStartMs = nowMs;
+            this.animState.windupQueue.length = 0;
+            this.animState.activeWindup = null;
+        } else {
+            this.burnStartMs = null;
+        }
+
+        const phaseBefore = this.animState.phaseCycles;
         const pose = stepZombieBossAnim(this.animState, {
             x: r.x,
             y: r.y,
@@ -250,27 +302,42 @@ export class ZombieBossView {
             dtSec,
             nowMs
         });
-        const hero = this.deps.getHeroPos();
+        if (isDead) {
+            // На горящем трупе ноги не переступают, фаза не идёт даже при дрожании позиции.
+            this.animState.phaseCycles = phaseBefore;
+            pose.phaseCycles = phaseBefore;
+            pose.smokeIntervalSec = ZB_DEATH_SMOKE_INTERVAL_SEC;
+        }
 
         const cues = stepZombieBossSounds(this.animState, {
             x: r.x,
             y: r.y,
             rotation: r.rotation,
             hp: r.hp,
-            speed: pose.speed,
-            forward: pose.forward,
-            lateral: pose.lateral,
+            speed: isDead ? 0 : pose.speed,
+            forward: isDead ? 0 : pose.forward,
+            lateral: isDead ? 0 : pose.lateral,
             phaseCycles: pose.phaseCycles,
-            runModeActive: pose.runModeActive,
+            runModeActive: isDead ? false : pose.runModeActive,
             dtSec,
             nowMs,
             heroX: hero.x,
             heroY: hero.y,
-            teleportedThisFrame: pose.teleportedThisFrame
+            teleportedThisFrame: pose.teleportedThisFrame || isDead
         });
-        for (const cue of cues) this.deps.playSound(cue.key, cue.volume, cue.rate);
+        if (!isDead) {
+            for (const cue of cues) this.deps.playSound(cue.key, cue.volume, cue.rate);
+        }
 
-        const isDead = Boolean(r.isDead);
+        if (enteringDeath) {
+            const dist = Math.hypot(r.x - hero.x, r.y - hero.y);
+            const agonyVol = computeAdaptiveVolume(dist, ZB_GROWL_MAX_DIST, ZB_GROWL_FAR_RATIO);
+            // Агония идёт через playSfx — SFX-множитель применяется снаружи ровно один раз.
+            if (agonyVol >= MIN_PLAY_VOLUME && agonyVol > 0) {
+                this.deps.playSound('boss_roar', agonyVol, 0.8);
+            }
+        }
+
         const roarCues = stepZombieBossRoar(this.animState, {
             hp: r.hp,
             teleportSeq: r.teleportSeq,
@@ -294,7 +361,7 @@ export class ZombieBossView {
             audioUnlocked: this.deps.isAudioUnlocked ? this.deps.isAudioUnlocked() : true
         });
 
-        if (pose.windupStarted) {
+        if (pose.windupStarted && !isDead) {
             const dist = Math.hypot(r.x - hero.x, r.y - hero.y);
             const vol = computeAdaptiveVolume(dist, ZB_GROWL_MAX_DIST, ZB_GROWL_FAR_RATIO) * ZB_GROWL_BASE_VOLUME;
             if (vol >= MIN_PLAY_VOLUME && vol > 0) {
@@ -303,31 +370,55 @@ export class ZombieBossView {
             }
         }
 
-        this.applyPart(this.legL, r, pose.legL, ZB_LEG_LAYER.scale);
-        this.applyPart(this.legR, r, pose.legR, ZB_LEG_LAYER.scale);
-        this.applyPart(this.torso, r, pose.torso, ZB_TORSO_LAYER.scale);
-        this.applyPart(this.head, r, pose.head, ZB_HEAD_LAYER.scale);
-        this.applyPart(this.armL, r, pose.armL, ZB_ARM_UPPER_LAYER.scale);
-        this.applyPart(this.armR, r, pose.armR, ZB_ARM_LOWER_LAYER.scale);
+        const burnProgress =
+            isDead && this.burnStartMs !== null ? clamp01((nowMs - this.burnStartMs) / ZB_BURN_RAMP_MS) : 0;
+        const jitterAmp = isDead ? ZB_BURN_JITTER_BASE_PX + ZB_BURN_JITTER_RAMP_PX * burnProgress : 0;
 
-        const windupBoost = pose.windupActive ? 0.25 : 0;
+        this.applyPart(this.legL, r, pose.legL, ZB_LEG_LAYER.scale, jitterAmp, 0, nowMs);
+        this.applyPart(this.legR, r, pose.legR, ZB_LEG_LAYER.scale, jitterAmp, 1, nowMs);
+        this.applyPart(this.torso, r, pose.torso, ZB_TORSO_LAYER.scale, jitterAmp, 2, nowMs);
+        this.applyPart(this.head, r, pose.head, ZB_HEAD_LAYER.scale, jitterAmp, 3, nowMs);
+        this.applyPart(this.armL, r, pose.armL, ZB_ARM_UPPER_LAYER.scale, jitterAmp, 4, nowMs);
+        this.applyPart(this.armR, r, pose.armR, ZB_ARM_LOWER_LAYER.scale, jitterAmp, 5, nowMs);
+
         const eyePos = placeLocalOnBody(r.x, r.y, r.rotation, pose.eyeLocal.x, pose.eyeLocal.y);
-        this.eyeGlow
-            .setPosition(eyePos.x, eyePos.y)
-            .setRotation(r.rotation)
-            .setScale(0.85 + 0.12 * Math.sin(nowMs * 0.005) + windupBoost * 0.4)
-            .setAlpha(clamp01(0.62 + 0.22 * Math.sin(nowMs * 0.007) + windupBoost))
-            .setVisible(true)
-            .setActive(true);
-
-        this.updateEngineFire(r, pose, nowMs);
-        this.updateSmoke(r, pose, nowMs, dtSec);
-
-        if (this.lastHp !== null && r.hp < this.lastHp && r.teleportSeq === this.lastTeleportSeq) {
-            this.emitBlood([{ type: 'playerDamaged', id: BOSS_ID, damage: this.lastHp - r.hp, x: r.x, y: r.y }]);
+        if (isDead) {
+            const eyeJx = burnJitterX(nowMs, 3, jitterAmp);
+            const eyeJy = burnJitterY(nowMs, 3, jitterAmp);
+            this.eyeGlow
+                .setPosition(eyePos.x + eyeJx, eyePos.y + eyeJy)
+                .setRotation(r.rotation)
+                .setScale((0.85 - 0.35 * burnProgress) * (0.92 + 0.12 * Math.sin(nowMs * 0.047)))
+                .setAlpha(
+                    clamp01(
+                        0.15 +
+                            (0.3 - 0.15 * burnProgress) *
+                                (0.5 + 0.5 * Math.sin(nowMs * 0.041) * Math.cos(nowMs * 0.023 + 1.1))
+                    )
+                )
+                .setVisible(true)
+                .setActive(true);
+        } else {
+            const windupBoost = pose.windupActive ? 0.25 : 0;
+            this.eyeGlow
+                .setPosition(eyePos.x, eyePos.y)
+                .setRotation(r.rotation)
+                .setScale(0.85 + 0.12 * Math.sin(nowMs * 0.005) + windupBoost * 0.4)
+                .setAlpha(clamp01(0.62 + 0.22 * Math.sin(nowMs * 0.007) + windupBoost))
+                .setVisible(true)
+                .setActive(true);
         }
-        this.lastHp = r.hp;
-        this.lastTeleportSeq = r.teleportSeq;
+
+        this.updateEngineFire(
+            r,
+            pose,
+            nowMs,
+            isDead,
+            burnProgress,
+            burnJitterX(nowMs, 2, jitterAmp),
+            burnJitterY(nowMs, 2, jitterAmp)
+        );
+        this.updateSmoke(r, pose, nowMs, dtSec);
     }
 
     destroy(): void {
@@ -343,20 +434,28 @@ export class ZombieBossView {
         this.eyeGlow.destroy();
         this.engineGlow.destroy();
         for (const flame of this.engineFlames) flame.destroy();
+        for (const flame of this.bodyFlames) flame.destroy();
         for (const slot of this.smokePool) slot.img.destroy();
         this.smokePool.length = 0;
         this.animState.windupQueue.length = 0;
         this.animState.activeWindup = null;
+        this.burnStartMs = null;
     }
 
     private applyPart(
         img: Phaser.GameObjects.Image,
         r: ZombieBossRenderState,
         part: ZbPartPose,
-        baseScale: number
+        baseScale: number,
+        jitterAmp: number,
+        jitterSeed: number,
+        nowMs: number
     ): void {
         const pos = placeLocalOnBody(r.x, r.y, r.rotation, part.lx, part.ly);
-        img.setPosition(pos.x, pos.y)
+        img.setPosition(
+            pos.x + burnJitterX(nowMs, jitterSeed, jitterAmp),
+            pos.y + burnJitterY(nowMs, jitterSeed, jitterAmp)
+        )
             .setRotation(r.rotation + part.angle)
             .setScale(part.scale * baseScale)
             .setAlpha(part.alpha)
@@ -364,7 +463,40 @@ export class ZombieBossView {
             .setActive(true);
     }
 
-    private updateEngineFire(r: ZombieBossRenderState, pose: ZombieBossPose, nowMs: number): void {
+    private updateEngineFire(
+        r: ZombieBossRenderState,
+        pose: ZombieBossPose,
+        nowMs: number,
+        isDead: boolean,
+        burnProgress: number,
+        centerJx: number,
+        centerJy: number
+    ): void {
+        if (isDead) {
+            for (const flame of this.engineFlames) flame.setVisible(false).setActive(false).setAlpha(0);
+            this.engineGlow
+                .setPosition(r.x + centerJx, r.y + centerJy)
+                .setRotation(r.rotation)
+                .setScale((1.8 + 1.4 * burnProgress) * (0.95 + 0.08 * Math.sin(nowMs * 0.03)))
+                .setAlpha(clamp01(0.6 + 0.1 * burnProgress + 0.08 * Math.sin(nowMs * 0.023)))
+                .setVisible(true)
+                .setActive(true);
+            for (let i = 0; i < this.bodyFlames.length; i++) {
+                const local = ZB_BODY_FLAME_LOCAL[i];
+                const base = placeLocalOnBody(r.x, r.y, r.rotation, local.x, local.y);
+                const baseScale = (0.45 + 0.4 * burnProgress) * (0.88 + 0.12 * Math.sin(nowMs * 0.033 + i * 1.9));
+                this.bodyFlames[i]
+                    .setPosition(base.x + centerJx, base.y + centerJy)
+                    .setRotation(0.2 * Math.sin(nowMs * 0.017 + i * 2.3))
+                    .setScale(baseScale)
+                    .setAlpha(clamp01(0.65 + 0.3 * burnProgress + 0.05 * Math.sin(nowMs * 0.041 + i)))
+                    .setVisible(true)
+                    .setActive(true);
+            }
+            return;
+        }
+
+        for (const flame of this.bodyFlames) flame.setVisible(false).setActive(false).setAlpha(0);
         if (pose.engineFire <= 0) {
             this.engineGlow.setVisible(false).setActive(false).setAlpha(0);
             for (const flame of this.engineFlames) flame.setVisible(false).setActive(false).setAlpha(0);
@@ -380,22 +512,23 @@ export class ZombieBossView {
             .setActive(true);
 
         for (let i = 0; i < this.engineFlames.length; i++) {
-            const off = ENGINE_FLAME_OFFSETS[i];
-            const jx = 2.5 * Math.sin(nowMs * 0.031 + i * 2.1);
+            const src = ENGINE_FLAME_SOURCES[i];
+            const baseLocal =
+                src === 'exhaust0'
+                    ? pose.exhaustLocal[0]
+                    : src === 'exhaust1'
+                      ? pose.exhaustLocal[1]
+                      : pose.engineLocal;
+            const jx = ENGINE_FLAME_MOUTH_INSET_PX[i] + 2.5 * Math.sin(nowMs * 0.031 + i * 2.1);
             const jy = 2.5 * Math.cos(nowMs * 0.027 + i * 1.7);
-            const p = placeLocalOnBody(
-                r.x,
-                r.y,
-                r.rotation,
-                pose.engineLocal.x + off.dx + jx,
-                pose.engineLocal.y + off.dy + jy
-            );
-            const baseScale = 0.5 * pose.engineFire;
+            const p = placeLocalOnBody(r.x, r.y, r.rotation, baseLocal.x + jx, baseLocal.y + jy);
+            const baseScale = (i === 2 ? 0.42 : 0.5) * pose.engineFire;
             const flickerY = 0.85 + 0.22 * Math.sin(nowMs * 0.037 + i * 2.4);
             const flickerX = 0.9 + 0.14 * Math.sin(nowMs * 0.023 + i * 1.3);
+            const flicker = 0.24 * Math.sin(nowMs * 0.025 + i * 2.4);
             this.engineFlames[i]
                 .setPosition(p.x, p.y)
-                .setRotation(0.24 * Math.sin(nowMs * 0.025 + i * 2.4))
+                .setRotation(r.rotation - Math.PI / 2 + flicker)
                 .setScale(baseScale * flickerX, baseScale * flickerY)
                 .setAlpha(0.88 + 0.12 * Math.sin(nowMs * 0.043 + i))
                 .setVisible(true)
@@ -479,13 +612,5 @@ export class ZombieBossView {
             .setRotation(slot.rot)
             .setVisible(true)
             .setActive(true);
-    }
-
-    private emitBlood(events: GameEvent[]): void {
-        (this.deps.getEffects?.() ?? this.deps.effects)?.handleEvents(
-            events,
-            this.deps.getHeroPos(),
-            this.deps.getSelfId?.() ?? null
-        );
     }
 }

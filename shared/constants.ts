@@ -62,6 +62,8 @@ export const BLAST_MAX_DAMAGE = 100;
 export const BLAST_PUSH_RADIUS = 700;
 export const BLAST_KNOCKBACK_SPEED = 1800;
 export const KNOCKBACK_DECAY_PER_SEC = 8;
+// Короткое серверное окно защиты от продавливания корпусом NPC через thinWall сразу после отброса/клампа (не сериализуется).
+export const THIN_WALL_KNOCKBACK_GUARD_MS = 500;
 export const KNOCKBACK_MIN_SPEED = 5;
 export const BARREL_CHAIN_DELAY_MS = 60;
 export const EXPLOSION_VISUAL_RADIUS = 500;
@@ -174,11 +176,12 @@ export const ZOMBIE_BOSS_STAGE4_RATIO = 0.25;
 export const ZOMBIE_BOSS_WALK_SPEED = 350; // стадия 1: между шагом героя (300) и бегом (540) — герой убегает бегом
 export const ZOMBIE_BOSS_CHASE_SPEED = 460; // погоня стадий 2–4 между рывками
 export const ZOMBIE_BOSS_RUN_SPEED = 820; // беговой рывок стадий 2–3 (быстрее бега героя 540)
+export const ZB_DEATH_BURN_MS = 1600; // мс горения тела зомби-босса (isDead: true) до кровавого взрыва; робот возрождается через BOSS_RESPAWN_MS после этого взрыва
 
 export const ZB_NAV_CLEARANCE = 6;
 export const ZB_TURN_RAD_PER_SEC = 6.5;
-export const ZOMBIE_BOSS_WALK_STRIDE_PERIOD_PX = 208; // walk/chase stridePeriodPx = 4 * strideHalf(52); полуцикл = 104 px земли на шаг
-export const ZOMBIE_BOSS_RUN_STRIDE_PERIOD_PX = 380; // burst/bullCharge stridePeriodPx = 4 * strideHalf(95); полуцикл = 190 px земли на шаг
+export const ZOMBIE_BOSS_WALK_STRIDE_PERIOD_PX = 152; // walk/chase stridePeriodPx = 4 * strideHalf(38); полуцикл = 76 px земли на шаг
+export const ZOMBIE_BOSS_RUN_STRIDE_PERIOD_PX = 176; // burst/bullCharge stridePeriodPx = 4 * strideHalf(44); полуцикл = 88 px земли на шаг
 export const ZOMBIE_BOSS_REST_PHASE_U = 0.25; // начальная фаза походки (restPhaseU клиента)
 export const ZOMBIE_BOSS_WALK_SURGE_AMP = 0.2; // walk 350*[0.8..1.2] = 280..420, chase 460*[0.8..1.2] = 368..552 px/s
 export const ZOMBIE_BOSS_RUN_SURGE_AMP = 0.2; // burst 820*[0.8..1.2] = 656..984 px/s
@@ -193,8 +196,10 @@ export const ZB_MELEE_RANGE = 175;
 export const ZB_MELEE_HIT_RANGE = 205;
 export const ZB_MELEE_WINDUP_MS = 380;
 export const ZB_MELEE_DAMAGE = 22;
-export const ZB_MELEE_KNOCKBACK_SPEED = 450;
+export const ZB_MELEE_KNOCKBACK_SPEED = 2000;
 export const ZB_MELEE_INTERVAL_MS = 1100;
+export const ZB_MELEE_STEP_SPEED = 720; // px/s вперёд на шаге удара melee после щелчка
+export const ZB_MELEE_STEP_MS = 130; // мс шага корпуса после щелчка melee (~94 px, останавливается об укрытия)
 
 // Беговые рывки стадий 2–3 и запрет выпада/уворота после бега (от конца рывка).
 export const ZB_BURST_MIN_DIST = 300;
@@ -219,7 +224,7 @@ export const ZB_LUNGE_MS = 230;
 export const ZB_LUNGE_SPEED = 1750;
 export const ZB_LUNGE_HIT_RANGE = 175;
 export const ZB_LUNGE_DAMAGE = 30;
-export const ZB_LUNGE_KNOCKBACK_SPEED = 750;
+export const ZB_LUNGE_KNOCKBACK_SPEED = 2400;
 export const ZB_LUNGE_COOLDOWN_MS = 1500;
 export const ZB_POST_LUNGE_RECOVER_MS = 350;
 export const ZB_LUNGE_FRONT_DOT = 0.2;
@@ -247,7 +252,7 @@ export const ZB_BULL_CHARGE_MS = 1250;
 export const ZB_BULL_SPEED = 1500;
 export const ZB_BULL_HIT_RANGE = 130;
 export const ZB_BULL_HIT_DAMAGE = 38;
-export const ZB_BULL_KNOCKBACK_SPEED = 1100;
+export const ZB_BULL_KNOCKBACK_SPEED = 2600;
 export const ZB_BULL_RECOVER_MS = 500;
 export const ZB_BULL_COOLDOWN_MS = 2200; // от конца рывка быка
 export const ZB_BULL_STAGGER_MS = 750;
@@ -403,6 +408,8 @@ export const IMPACT_SOUND_MAX_DIST = DEFAULT_VIEW_RADIUS;
 export const IMPACT_SOUND_FAR_RATIO = 0.18;
 export const ADAPTIVE_VOLUME_KNEE_RATIO = 0.85;
 export const IMPACT_FLESH_INTERVAL_MS = 60;
+// Независимый троттлинг мясного звука удара босса по игроку: защищает только от мгновенного дубля, не троттлится пулями.
+export const IMPACT_BOSS_STRIKE_INTERVAL_MS = 100;
 export const IMPACT_METAL_INTERVAL_MS = 90;
 export const IMPACT_WOOD_INTERVAL_MS = 70;
 export const IMPACT_FLESH_VOLUME = 0.85;

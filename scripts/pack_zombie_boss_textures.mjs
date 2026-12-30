@@ -375,12 +375,18 @@ function validateManifest(manifest, dimsByKey, errors) {
     }
     if (
         !isFiniteNum(g.restExposedFractionVsTorsoAlpha) ||
-        g.restExposedFractionVsTorsoAlpha < 0.1 ||
-        g.restExposedFractionVsTorsoAlpha > 0.3
+        g.restExposedFractionVsTorsoAlpha < 0 ||
+        g.restExposedFractionVsTorsoAlpha > 1
     ) {
         fail(
-            `gait.restExposedFractionVsTorsoAlpha должен быть в [0.10, 0.30], факт ${g.restExposedFractionVsTorsoAlpha}`
+            `gait.restExposedFractionVsTorsoAlpha должен быть конечным числом в [0, 1], факт ${g.restExposedFractionVsTorsoAlpha}`
         );
+    }
+    if (manifest.engineLocal && manifest.engineLocal.x >= 0) {
+        fail('engineLocal должен быть на спине сзади (x < 0)');
+    }
+    if (manifest.layers.head && manifest.layers.head.pivotX >= 10) {
+        fail('layers.head.pivotX должен быть в шейной зоне у центра торса (pivotX < 10)');
     }
 
     for (const name of ['walk', 'run']) {
@@ -409,11 +415,15 @@ function validateManifest(manifest, dimsByKey, errors) {
         }
         if (
             !isFiniteNum(G.meanExposedFraction) ||
+            G.meanExposedFraction < 0 ||
+            G.meanExposedFraction > 1 ||
             !isFiniteNum(G.maxMeanExposedFraction) ||
+            G.maxMeanExposedFraction < 0 ||
+            G.maxMeanExposedFraction > 1 ||
             !isFiniteNum(G.minBootYSeparationPx) ||
             !isFiniteNum(G.stanceNonSlipMax2DErrorPx)
         ) {
-            fail(`gait.${name} отсутствуют метрики покрытия/скольжения`);
+            fail(`gait.${name} некорректные метрики покрытия (ожидалось [0, 1]) или скольжения`);
             continue;
         }
 
@@ -449,58 +459,51 @@ function validateManifest(manifest, dimsByKey, errors) {
             fail(`gait.${name}.minBootYSeparationPx не совпадает с пересчётом по рендеренным центрам (200 фаз)`);
         }
 
-        if (name === 'walk') {
-            if (
-                G.stridePeriodPx !== 208 ||
-                G.strideHalf < 45 ||
-                G.strideHalf > 60 ||
-                !(G.meanExposedFraction > 0.05 && G.meanExposedFraction < 0.6) ||
-                G.minBootYSeparationPx < 200 ||
-                computed.minSep < 200
-            ) {
-                fail(
-                    `gait.walk Variant B вне рамок (stridePeriod 208, strideHalf [45,60], meanExposed (0.05,0.6), minSep >= 200), факт ${G.stridePeriodPx}/${G.strideHalf}/${G.meanExposedFraction}/${G.minBootYSeparationPx}`
-                );
-            }
-            if (
-                scRange[0] < 0.78 ||
-                scRange[1] > 1.14 ||
-                G.stanceScaleFactorRange[0] < 0.78 ||
-                G.stanceScaleFactorRange[1] > 1.14
-            ) {
-                fail(`gait.walk stance scaleFactor вне [0.78, 1.14]: ${JSON.stringify(scRange)}`);
-            }
-        } else {
-            if (G.stridePeriodPx !== 380 || G.strideHalf < 85 || G.strideHalf > 110 || !(G.meanExposedFraction > 0.5)) {
-                fail(
-                    `gait.run Variant B вне рамок (stridePeriod 380, strideHalf [85,110], meanExposed > 0.5), факт ${G.stridePeriodPx}/${G.strideHalf}/${G.meanExposedFraction}`
-                );
-            }
-            if (
-                scRange[0] < 0.8 ||
-                scRange[1] > 1.21 ||
-                G.stanceScaleFactorRange[0] < 0.8 ||
-                G.stanceScaleFactorRange[1] > 1.21
-            ) {
-                fail(`gait.run stance scaleFactor вне [0.80, 1.21]: ${JSON.stringify(scRange)}`);
-            }
-            if (computed.maxX > 30 || (mb && mb.maxX > 30)) {
-                fail(`gait.run нарушен инвариант «лапы не заходят в зону рук» (maxX <= 30): ${computed.maxX}`);
-            }
-            if (computed.maxX - computed.minX < 180 || (mb && mb.maxX - mb.minX < 180)) {
-                fail(`gait.run fore-aft размах центров лап < 180 px: ${computed.maxX - computed.minX}`);
-            }
-            if (G.minBootYSeparationPx < 200 || computed.minSep < 200) {
-                fail(`gait.run разнос центров L/R лап < 200 px: ${G.minBootYSeparationPx}`);
-            }
-            if (
-                computed.minAng < -2.5 ||
-                computed.maxAng > -0.95 ||
-                G.legMinusYAngleRangeRad[0] < -2.5 ||
-                G.legMinusYAngleRangeRad[1] > -0.95
-            ) {
-                fail(`gait.run диапазон угла вне [-2.5, -0.95]: ${JSON.stringify(G.legMinusYAngleRangeRad)}`);
-            }
+        // Анатомическая прямая походка (не «черепаший» разлёт): стопы впереди бёдер, углы вперёд, разумный разнос L/R.
+        const shMin = name === 'walk' ? 34 : 40;
+        const shMax = name === 'walk' ? 44 : 52;
+        const scMin = 0.68;
+        const scMax = name === 'walk' ? 1.28 : 1.35;
+        const spanMin = name === 'walk' ? 60 : 80;
+        if (
+            G.strideHalf < shMin ||
+            G.strideHalf > shMax ||
+            G.minBootYSeparationPx < 130 ||
+            G.minBootYSeparationPx > 190 ||
+            computed.minSep < 130 ||
+            computed.minSep > 190
+        ) {
+            fail(
+                `gait.${name} анатомические рамки нарушены (strideHalf [${shMin},${shMax}], minBootYSeparation [130,190]), факт ${G.strideHalf}/${G.minBootYSeparationPx}`
+            );
+        }
+        if (
+            scRange[0] < scMin ||
+            scRange[1] > scMax ||
+            G.stanceScaleFactorRange[0] < scMin ||
+            G.stanceScaleFactorRange[1] > scMax
+        ) {
+            fail(`gait.${name} stance scaleFactor вне [${scMin}, ${scMax}]: ${JSON.stringify(scRange)}`);
+        }
+        if (
+            computed.minAng < -0.65 ||
+            computed.maxAng > -0.15 ||
+            G.legMinusYAngleRangeRad[0] < -0.65 ||
+            G.legMinusYAngleRangeRad[1] > -0.15
+        ) {
+            fail(
+                `gait.${name} угол ног уходит вбок/назад или сходится внутрь (вне [-0.65, -0.15]): ${JSON.stringify(G.legMinusYAngleRangeRad)}`
+            );
+        }
+        if (
+            computed.minX < 40 ||
+            (mb && mb.minX < 40) ||
+            computed.maxX - computed.minX < spanMin ||
+            (mb && mb.maxX - mb.minX < spanMin)
+        ) {
+            fail(
+                `gait.${name} стопы должны быть впереди тела (minX >= 40) с размахом X >= ${spanMin}: ${JSON.stringify({ computedMinX: computed.minX, computedSpan: computed.maxX - computed.minX })}`
+            );
         }
 
         // Станс-инварианты по чистой формуле: fy постоянна (d(fy)=0), liftPop=1, наклон fx = -stridePeriodPx,
@@ -643,8 +646,8 @@ function validateManifest(manifest, dimsByKey, errors) {
         }
         if (name === 'stride') {
             const dxSep = Math.abs(legL.bootCenterLocal[0] - legR.bootCenterLocal[0]);
-            if (dxSep < 100) {
-                fail(`previewPoses.stride лапы недостаточно противопоставлены по X (|dx|=${dxSep} < 100)`);
+            if (dxSep < 80) {
+                fail(`previewPoses.stride лапы недостаточно противопоставлены по X (|dx|=${dxSep} < 80)`);
             }
         }
     }

@@ -185,6 +185,8 @@ test('World зомби: укус имеет серверный телеграф 
     assert.equal(windupEvents.length, 1, 'старт замаха породил ровно одно событие zombieAttack');
     const ev = windupEvents[0];
     assert.ok(ev.type === 'zombieAttack' && ev.id === z0.id);
+    assert.equal('attackKind' in ev, false, 'обычный зомби шлёт zombieAttack без attackKind (5 ключей)');
+    assert.equal(Object.keys(ev).length, 5);
     assert.ok(Math.cos(ev.angle) < -0.99, 'угол события направлен от зомби (3060) влево на игрока (3000)');
 
     // До истечения замаха урона нет, затем укус попадает в неподвижную цель.

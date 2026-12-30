@@ -750,23 +750,23 @@ export class GameScene extends Phaser.Scene {
         const nowPerfMs = performance.now();
         this.bloodFx?.handleEvents(msg.events, nowPerfMs, this.colliders);
         const heroVisual = this.localHero.predictor.visual();
-        // Взрыв смерти зомби-босса kind:'blood': брызги/лужи и глухой мясной хлопок без огненного шара и barrel_explosion.
+        // Взрыв смерти зомби-босса kind:'blood': брызги/части/лужи и звук взрыва с мясным разрывом без огненного шара.
         let bloodBursts = 0;
         for (const ev of msg.events) {
             if (ev.type !== 'explosion' || ev.kind !== 'blood' || bloodBursts >= 2) continue;
             bloodBursts += 1;
-            this.bloodFx?.spawnBossBurst(ev.x, ev.y, nowPerfMs);
+            this.bloodFx?.spawnBossBurst(ev.x, ev.y, nowPerfMs, ev.angle, this.colliders);
             const dist = Math.hypot(ev.x - heroVisual.x, ev.y - heroVisual.y);
             const fb = computeExplosionFeedback(dist, isInPaddedWorldView(this, ev.x, ev.y, ev.radius));
             if (fb.play && fb.volume >= MIN_PLAY_VOLUME) {
+                this.playSfx('barrel_explosion', { volume: fb.volume });
                 this.playSfx('impact_flesh', { volume: fb.volume, rate: 0.72 });
-                this.playSfx('boss_step', { volume: fb.volume * 0.9, rate: 0.68 });
             }
             if (fb.shakeIntensity > 0) this.cameras.main.shake(fb.shakeMs, fb.shakeIntensity);
         }
         for (const ev of msg.events) {
             if (ev.type !== 'zombieAttack') continue;
-            if (ev.id === BOSS_ID) this.zombieBossView?.queueWindup(ev.angle, nowPerfMs);
+            if (ev.id === BOSS_ID) this.zombieBossView?.queueWindup(ev.angle, nowPerfMs, ev.attackKind);
             else this.zombieViews.get(ev.id)?.queueBite(nowPerfMs);
         }
         this.electricFx?.handleShotEvents(msg.events, performance.now(), heroVisual, this.network.playerId);
@@ -816,7 +816,7 @@ export class GameScene extends Phaser.Scene {
         const dtSec = delta > 0 && delta <= 250 ? delta / 1000 : 0;
         const nowMs = performance.now();
         const bossState = remotes.find((r) => r.id === BOSS_ID);
-        if (bossState && !bossState.isDead && bossState.bossKind === 'zombie') {
+        if (bossState && bossState.bossKind === 'zombie') {
             if (this.bossView) {
                 this.bossView.destroy();
                 this.bossView = null;

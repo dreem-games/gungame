@@ -1,4 +1,11 @@
-import { IMPACT_SOUND_FAR_RATIO, ZOMBIE_MELEE_SOUND_FAR_RATIO } from '../../shared/constants.ts';
+import {
+    IMPACT_SOUND_FAR_RATIO,
+    ZB_BULL_WINDUP_MS,
+    ZB_LUNGE_MS,
+    ZB_LUNGE_WINDUP_MS,
+    ZB_MELEE_WINDUP_MS,
+    ZOMBIE_MELEE_SOUND_FAR_RATIO
+} from '../../shared/constants.ts';
 
 import { MIN_PLAY_VOLUME, computeAdaptiveVolume } from './effects.ts';
 import {
@@ -78,6 +85,11 @@ export const ZB_LUNGE_RELEASE_SPEED = 1000;
 export const ZB_BULL_POSE_MIN_SPEED = 1050;
 export const ZB_BULL_POSE_FORWARD_RATIO = 0.7;
 export const ZB_ENGINE_FIRE_CHARGE_BOOST = 1.35;
+// Фазы нового типизированного клипа атаки (attackKind): windup (таймеры сервера) → strike → recover.
+export const ZB_ATTACK_STRIKE_MS = 170;
+export const ZB_ATTACK_RECOVER_MS = 200;
+
+export type ZombieBossAttackKind = 'jabL' | 'jabR' | 'hookL' | 'hookR' | 'lunge' | 'bull';
 
 const ZB_ARM_RAISE_UPPER_RAD = -0.48;
 const ZB_ARM_RAISE_LOWER_RAD = 0.48;
@@ -127,13 +139,17 @@ const ZB_SOUND_CLOCK_MAX_DT_SEC = 0.25;
 export interface ZbWindupItem {
     angle: number;
     atMs: number;
+    attackKind?: ZombieBossAttackKind;
 }
 
 export interface ZbActiveWindup {
     angle: number;
     startMs: number;
-    phase: 'raise' | 'hold' | 'strike';
+    phase: 'raise' | 'hold' | 'strike' | 'windup' | 'recover';
     strikeStartMs: number;
+    attackKind?: ZombieBossAttackKind;
+    recoverStartMs: number;
+    fromOffsets?: ZbAttackOffsets;
 }
 
 export interface ZbFootAnchor {
@@ -379,10 +395,247 @@ export function createZombieBossAnimState(): ZombieBossAnimState {
     };
 }
 
-export function queueZombieBossWindup(state: ZombieBossAnimState, angle: number, nowMs: number): void {
+export function queueZombieBossWindup(
+    state: ZombieBossAnimState,
+    angle: number,
+    nowMs: number,
+    attackKind?: ZombieBossAttackKind
+): void {
     if (!Number.isFinite(angle) || !Number.isFinite(nowMs)) return;
     while (state.windupQueue.length >= ZB_MAX_PENDING_WINDUPS) state.windupQueue.shift();
-    state.windupQueue.push({ angle, atMs: nowMs });
+    const item: ZbWindupItem = { angle, atMs: nowMs };
+    if (attackKind !== undefined) item.attackKind = attackKind;
+    state.windupQueue.push(item);
+}
+
+export interface ZbAttackOffsets {
+    twist: number;
+    shiftX: number;
+    armLOffsetAngle: number;
+    armLOffsetX: number;
+    armLOffsetY: number;
+    armROffsetAngle: number;
+    armROffsetX: number;
+    armROffsetY: number;
+    headAngle: number;
+}
+
+const ZERO_ATTACK_OFFSETS: ZbAttackOffsets = {
+    twist: 0,
+    shiftX: 0,
+    armLOffsetAngle: 0,
+    armLOffsetX: 0,
+    armLOffsetY: 0,
+    armROffsetAngle: 0,
+    armROffsetX: 0,
+    armROffsetY: 0,
+    headAngle: 0
+};
+
+// Ключевые позы верхней части тела: twist — поворот туловища в boss local, armLOffset/armROffset — относительно базовых углов когтей.
+const ZB_ATTACK_KEYFRAMES: Readonly<
+    Record<ZombieBossAttackKind, { windup: ZbAttackOffsets; strike: ZbAttackOffsets }>
+> = {
+    jabR: {
+        windup: {
+            twist: 0.16,
+            shiftX: -6,
+            armLOffsetAngle: -0.15,
+            armLOffsetX: 10,
+            armLOffsetY: 0,
+            armROffsetAngle: 0.42,
+            armROffsetX: -20,
+            armROffsetY: 6,
+            headAngle: 0.03
+        },
+        strike: {
+            twist: -0.22,
+            shiftX: 26,
+            armLOffsetAngle: -0.35,
+            armLOffsetX: -15,
+            armLOffsetY: -4,
+            armROffsetAngle: 0.14,
+            armROffsetX: 55,
+            armROffsetY: -20,
+            headAngle: 0.05
+        }
+    },
+    jabL: {
+        windup: {
+            twist: -0.16,
+            shiftX: -6,
+            armLOffsetAngle: -0.42,
+            armLOffsetX: -20,
+            armLOffsetY: -6,
+            armROffsetAngle: 0.15,
+            armROffsetX: 10,
+            armROffsetY: 0,
+            headAngle: -0.03
+        },
+        strike: {
+            twist: 0.22,
+            shiftX: 26,
+            armLOffsetAngle: -0.14,
+            armLOffsetX: 55,
+            armLOffsetY: 20,
+            armROffsetAngle: 0.35,
+            armROffsetX: -15,
+            armROffsetY: 4,
+            headAngle: -0.05
+        }
+    },
+    hookR: {
+        windup: {
+            twist: 0.28,
+            shiftX: -4,
+            armLOffsetAngle: -0.12,
+            armLOffsetX: 0,
+            armLOffsetY: 0,
+            armROffsetAngle: 0.71,
+            armROffsetX: -10,
+            armROffsetY: 35,
+            headAngle: 0.04
+        },
+        strike: {
+            twist: -0.26,
+            shiftX: 22,
+            armLOffsetAngle: -0.12,
+            armLOffsetX: 0,
+            armLOffsetY: 0,
+            armROffsetAngle: -0.05,
+            armROffsetX: 35,
+            armROffsetY: -10,
+            headAngle: 0.05
+        }
+    },
+    hookL: {
+        windup: {
+            twist: -0.28,
+            shiftX: -4,
+            armLOffsetAngle: -0.71,
+            armLOffsetX: -10,
+            armLOffsetY: -35,
+            armROffsetAngle: 0.12,
+            armROffsetX: 0,
+            armROffsetY: 0,
+            headAngle: -0.04
+        },
+        strike: {
+            twist: 0.26,
+            shiftX: 22,
+            armLOffsetAngle: 0.05,
+            armLOffsetX: 35,
+            armLOffsetY: 10,
+            armROffsetAngle: 0.12,
+            armROffsetX: 0,
+            armROffsetY: 0,
+            headAngle: -0.05
+        }
+    },
+    lunge: {
+        windup: {
+            twist: 0.2,
+            shiftX: -14,
+            armLOffsetAngle: -0.5,
+            armLOffsetX: -20,
+            armLOffsetY: 0,
+            armROffsetAngle: 0.35,
+            armROffsetX: -25,
+            armROffsetY: 0,
+            headAngle: 0
+        },
+        strike: {
+            twist: -0.15,
+            shiftX: 30,
+            armLOffsetAngle: -0.54,
+            armLOffsetX: -20,
+            armLOffsetY: 0,
+            armROffsetAngle: -0.06,
+            armROffsetX: 65,
+            armROffsetY: -22,
+            headAngle: 0.05
+        }
+    },
+    bull: {
+        windup: {
+            twist: 0.12,
+            shiftX: -10,
+            armLOffsetAngle: -0.5,
+            armLOffsetX: 0,
+            armLOffsetY: -18,
+            armROffsetAngle: 0.5,
+            armROffsetX: 0,
+            armROffsetY: 18,
+            headAngle: -0.06
+        },
+        strike: {
+            twist: 0,
+            shiftX: 12,
+            armLOffsetAngle: -0.06,
+            armLOffsetX: 15,
+            armLOffsetY: 0,
+            armROffsetAngle: -0.06,
+            armROffsetX: 15,
+            armROffsetY: 0,
+            headAngle: -0.06
+        }
+    }
+};
+
+function attackWindupMs(kind: ZombieBossAttackKind): number {
+    if (kind === 'lunge') return ZB_LUNGE_WINDUP_MS;
+    if (kind === 'bull') return ZB_BULL_WINDUP_MS;
+    return ZB_MELEE_WINDUP_MS;
+}
+
+function attackStrikeMs(kind: ZombieBossAttackKind): number {
+    return kind === 'lunge' ? ZB_LUNGE_MS : ZB_ATTACK_STRIKE_MS;
+}
+
+function smoothstep(t: number): number {
+    const c = clamp01(t);
+    return c * c * (3 - 2 * c);
+}
+
+function easeOutCubic(t: number): number {
+    const inv = 1 - clamp01(t);
+    return 1 - inv * inv * inv;
+}
+
+function lerpAttackOffsets(a: ZbAttackOffsets, b: ZbAttackOffsets, t: number): ZbAttackOffsets {
+    return {
+        twist: lerp(a.twist, b.twist, t),
+        shiftX: lerp(a.shiftX, b.shiftX, t),
+        armLOffsetAngle: lerp(a.armLOffsetAngle, b.armLOffsetAngle, t),
+        armLOffsetX: lerp(a.armLOffsetX, b.armLOffsetX, t),
+        armLOffsetY: lerp(a.armLOffsetY, b.armLOffsetY, t),
+        armROffsetAngle: lerp(a.armROffsetAngle, b.armROffsetAngle, t),
+        armROffsetX: lerp(a.armROffsetX, b.armROffsetX, t),
+        armROffsetY: lerp(a.armROffsetY, b.armROffsetY, t),
+        headAngle: lerp(a.headAngle, b.headAngle, t)
+    };
+}
+
+function computeAttackClipOffsets(w: ZbActiveWindup, nowMs: number): ZbAttackOffsets {
+    const kind = w.attackKind;
+    if (!kind) return ZERO_ATTACK_OFFSETS;
+    const kf = ZB_ATTACK_KEYFRAMES[kind];
+    if (w.phase === 'windup') {
+        return lerpAttackOffsets(
+            ZERO_ATTACK_OFFSETS,
+            kf.windup,
+            smoothstep((nowMs - w.startMs) / attackWindupMs(kind))
+        );
+    }
+    if (w.phase === 'strike') {
+        return lerpAttackOffsets(
+            w.fromOffsets ?? kf.windup,
+            kf.strike,
+            easeOutCubic((nowMs - w.strikeStartMs) / attackStrikeMs(kind))
+        );
+    }
+    const t = easeOut((nowMs - w.recoverStartMs) / ZB_ATTACK_RECOVER_MS);
+    return lerpAttackOffsets(kf.strike, ZERO_ATTACK_OFFSETS, t);
 }
 
 function compactWindupQueue(state: ZombieBossAnimState, nowMs: number): void {
@@ -405,7 +658,7 @@ function advanceWindup(
         if (nowMs - w.startMs > ZB_WINDUP_HARD_TIMEOUT_MS) {
             state.activeWindup = null;
             w = null;
-        } else {
+        } else if (w.attackKind === undefined) {
             const elapsed = Math.max(0, nowMs - w.startMs);
             if (w.phase === 'raise' && elapsed >= ZB_WINDUP_RAISE_MS) w.phase = 'hold';
             if (
@@ -420,13 +673,48 @@ function advanceWindup(
                 state.activeWindup = null;
                 w = null;
             }
+        } else {
+            // Новый клип: ровно один переход фазы за кадр, чтобы при скачке nowMs не перепрыгивать ключевые позы.
+            const kind = w.attackKind;
+            const elapsed = Math.max(0, nowMs - w.startMs);
+            if (w.phase === 'windup') {
+                const lungeEarly = kind === 'lunge' && speed >= ZB_LUNGE_RELEASE_SPEED;
+                if (elapsed >= attackWindupMs(kind) || lungeEarly) {
+                    // При раннем срыве lunge по скорости стартуем удар из фактической позы замаха этого кадра, без отката к полному kf.windup.
+                    w.fromOffsets = lerpAttackOffsets(
+                        ZERO_ATTACK_OFFSETS,
+                        ZB_ATTACK_KEYFRAMES[kind].windup,
+                        smoothstep(elapsed / attackWindupMs(kind))
+                    );
+                    w.phase = 'strike';
+                    w.strikeStartMs = nowMs;
+                }
+            } else if (w.phase === 'strike') {
+                if (Math.max(0, nowMs - w.strikeStartMs) >= attackStrikeMs(kind)) {
+                    w.phase = 'recover';
+                    w.recoverStartMs = nowMs;
+                }
+            } else if (w.phase === 'recover' && Math.max(0, nowMs - w.recoverStartMs) >= ZB_ATTACK_RECOVER_MS) {
+                state.activeWindup = null;
+                w = null;
+            }
         }
     }
     let started = false;
     if (!state.activeWindup && state.windupQueue.length > 0) {
         const next = state.windupQueue.shift();
         if (next) {
-            const created: ZbActiveWindup = { angle: next.angle, startMs: nowMs, phase: 'raise', strikeStartMs: 0 };
+            const created: ZbActiveWindup =
+                next.attackKind !== undefined
+                    ? {
+                          angle: next.angle,
+                          startMs: nowMs,
+                          phase: 'windup',
+                          strikeStartMs: 0,
+                          attackKind: next.attackKind,
+                          recoverStartMs: 0
+                      }
+                    : { angle: next.angle, startMs: nowMs, phase: 'raise', strikeStartMs: 0, recoverStartMs: 0 };
             state.activeWindup = created;
             state.windupSerial += 1;
             w = created;
@@ -590,65 +878,99 @@ export function stepZombieBossAnim(
 
     const { windup, started: windupStarted } = advanceWindup(state, nowMs, speed);
 
-    let upperOffset = 0;
-    let lowerOffset = 0;
-    let armSpreadY = 0;
-    let armReachX = 0;
-    let headNod = 0;
-    if (windup) {
-        if (windup.phase === 'raise') {
-            const t = easeOut((nowMs - windup.startMs) / ZB_WINDUP_RAISE_MS);
-            upperOffset = ZB_ARM_RAISE_UPPER_RAD * t;
-            lowerOffset = ZB_ARM_RAISE_LOWER_RAD * t;
-            armSpreadY = ZB_ARM_RAISE_SPREAD_PX * t;
-            headNod = -0.06 * t;
-        } else if (windup.phase === 'hold') {
-            upperOffset = ZB_ARM_RAISE_UPPER_RAD;
-            lowerOffset = ZB_ARM_RAISE_LOWER_RAD;
-            armSpreadY = ZB_ARM_RAISE_SPREAD_PX;
-            headNod = -0.06;
-        } else {
-            const t = easeOut((nowMs - windup.strikeStartMs) / ZB_WINDUP_STRIKE_MS);
-            upperOffset = lerp(ZB_ARM_RAISE_UPPER_RAD, ZB_ARM_STRIKE_UPPER_RAD, t);
-            lowerOffset = lerp(ZB_ARM_RAISE_LOWER_RAD, ZB_ARM_STRIKE_LOWER_RAD, t);
-            armSpreadY = lerp(ZB_ARM_RAISE_SPREAD_PX, -4, t);
-            armReachX = 18 * Math.sin(Math.PI * clamp01(t));
-            headNod = lerp(-0.06, 0.08, t);
+    const isAttackClip = windup !== null && windup.attackKind !== undefined;
+    let off: ZbAttackOffsets = ZERO_ATTACK_OFFSETS;
+    let headBaseAngle: number;
+    let swayScale = 1;
+
+    if (isAttackClip) {
+        off = computeAttackClipOffsets(windup, nowMs);
+        headBaseAngle = off.headAngle;
+        // В windup/strike поза детерминирована ключевыми кадрами (sway=0), в recover плавно возвращаем покачивание к 1.
+        swayScale = windup.phase === 'recover' ? easeOut((nowMs - windup.recoverStartMs) / ZB_ATTACK_RECOVER_MS) : 0;
+    } else {
+        let upperOffset = 0;
+        let lowerOffset = 0;
+        let armSpreadY = 0;
+        let armReachX = 0;
+        let headNod = 0;
+        if (windup) {
+            if (windup.phase === 'raise') {
+                const t = easeOut((nowMs - windup.startMs) / ZB_WINDUP_RAISE_MS);
+                upperOffset = ZB_ARM_RAISE_UPPER_RAD * t;
+                lowerOffset = ZB_ARM_RAISE_LOWER_RAD * t;
+                armSpreadY = ZB_ARM_RAISE_SPREAD_PX * t;
+                headNod = -0.06 * t;
+            } else if (windup.phase === 'hold') {
+                upperOffset = ZB_ARM_RAISE_UPPER_RAD;
+                lowerOffset = ZB_ARM_RAISE_LOWER_RAD;
+                armSpreadY = ZB_ARM_RAISE_SPREAD_PX;
+                headNod = -0.06;
+            } else {
+                const t = easeOut((nowMs - windup.strikeStartMs) / ZB_WINDUP_STRIKE_MS);
+                upperOffset = lerp(ZB_ARM_RAISE_UPPER_RAD, ZB_ARM_STRIKE_UPPER_RAD, t);
+                lowerOffset = lerp(ZB_ARM_RAISE_LOWER_RAD, ZB_ARM_STRIKE_LOWER_RAD, t);
+                armSpreadY = lerp(ZB_ARM_RAISE_SPREAD_PX, -4, t);
+                armReachX = 18 * Math.sin(Math.PI * clamp01(t));
+                headNod = lerp(-0.06, 0.08, t);
+            }
+        } else if (stage === 4 && speed > ZB_BULL_POSE_MIN_SPEED && forward > ZB_BULL_POSE_FORWARD_RATIO * speed) {
+            upperOffset = ZB_ARM_BULL_UPPER_RAD;
+            lowerOffset = ZB_ARM_BULL_LOWER_RAD;
         }
-    } else if (stage === 4 && speed > ZB_BULL_POSE_MIN_SPEED && forward > ZB_BULL_POSE_FORWARD_RATIO * speed) {
-        upperOffset = ZB_ARM_BULL_UPPER_RAD;
-        lowerOffset = ZB_ARM_BULL_LOWER_RAD;
+        off = {
+            ...ZERO_ATTACK_OFFSETS,
+            armLOffsetAngle: upperOffset,
+            armLOffsetX: armReachX,
+            armLOffsetY: ZB_ARM_UPPER_LAYER.side * armSpreadY,
+            armROffsetAngle: lowerOffset,
+            armROffsetX: armReachX,
+            armROffsetY: ZB_ARM_LOWER_LAYER.side * armSpreadY
+        };
+        headBaseAngle = 0.04 * Math.sin(nowMs * 0.0025) + headNod;
     }
 
-    const armSwing = rb * 0.26 * Math.sin(TAU * state.phaseCycles);
-    const walkSway = (1 - rb) * 0.05 * Math.sin(TAU * state.phaseCycles + 0.7);
-    const breath = 0.025 * Math.sin(nowMs * 0.003);
-    const armUAngle = -ZB_ARM_UPPER_LAYER.tipAngleRad + armSwing + walkSway + breath + upperOffset;
-    const armLAngle = -ZB_ARM_LOWER_LAYER.tipAngleRad - armSwing - walkSway + breath + lowerOffset;
-    const headAngle = 0.04 * Math.sin(nowMs * 0.0025) + headNod;
+    const twist = off.twist;
+    const shiftX = off.shiftX;
+    const cosT = Math.cos(twist);
+    const sinT = Math.sin(twist);
+    const placeUpper = (x: number, y: number): { x: number; y: number } => ({
+        x: x * cosT - y * sinT + shiftX,
+        y: x * sinT + y * cosT
+    });
 
-    const ex =
-        ZB_HEAD_PIVOT_LOCAL.x + Math.cos(headAngle) * ZB_HEAD_EYE_LOCAL.x - Math.sin(headAngle) * ZB_HEAD_EYE_LOCAL.y;
-    const ey =
-        ZB_HEAD_PIVOT_LOCAL.y + Math.sin(headAngle) * ZB_HEAD_EYE_LOCAL.x + Math.cos(headAngle) * ZB_HEAD_EYE_LOCAL.y;
+    const armSwing = swayScale * rb * 0.26 * Math.sin(TAU * state.phaseCycles);
+    const walkSway = swayScale * (1 - rb) * 0.05 * Math.sin(TAU * state.phaseCycles + 0.7);
+    const breath = swayScale * 0.025 * Math.sin(nowMs * 0.003);
+    const armUAngle = -ZB_ARM_UPPER_LAYER.tipAngleRad + armSwing + walkSway + breath + twist + off.armLOffsetAngle;
+    const armLAngle = -ZB_ARM_LOWER_LAYER.tipAngleRad - armSwing - walkSway + breath + twist + off.armROffsetAngle;
+    const headAngle = twist + headBaseAngle;
+
+    const torsoPos = placeUpper(0, 0);
+    const headPos = placeUpper(ZB_HEAD_PIVOT_LOCAL.x, ZB_HEAD_PIVOT_LOCAL.y);
+    const armLBase = placeUpper(ZB_ARM_UPPER_LAYER.pivotX, ZB_ARM_UPPER_LAYER.pivotY);
+    const armRBase = placeUpper(ZB_ARM_LOWER_LAYER.pivotX, ZB_ARM_LOWER_LAYER.pivotY);
+
+    const ex = headPos.x + Math.cos(headAngle) * ZB_HEAD_EYE_LOCAL.x - Math.sin(headAngle) * ZB_HEAD_EYE_LOCAL.y;
+    const ey = headPos.y + Math.sin(headAngle) * ZB_HEAD_EYE_LOCAL.x + Math.cos(headAngle) * ZB_HEAD_EYE_LOCAL.y;
 
     const bullCharge = speed > ZB_BULL_POSE_MIN_SPEED && forward > ZB_BULL_POSE_FORWARD_RATIO * speed;
 
     return {
         legL: legPart(rawLegL, -1, state.footAnchors[0]),
         legR: legPart(rawLegR, +1, state.footAnchors[1]),
-        torso: { lx: 0, ly: 0, angle: 0, scale: 1, alpha: 1 },
-        head: { lx: ZB_HEAD_PIVOT_LOCAL.x, ly: ZB_HEAD_PIVOT_LOCAL.y, angle: headAngle, scale: 1, alpha: 1 },
+        torso: { lx: torsoPos.x, ly: torsoPos.y, angle: twist, scale: 1, alpha: 1 },
+        head: { lx: headPos.x, ly: headPos.y, angle: headAngle, scale: 1, alpha: 1 },
         armL: {
-            lx: ZB_ARM_UPPER_LAYER.pivotX + armReachX,
-            ly: ZB_ARM_UPPER_LAYER.pivotY + ZB_ARM_UPPER_LAYER.side * armSpreadY,
+            lx: armLBase.x + off.armLOffsetX,
+            ly: armLBase.y + off.armLOffsetY,
             angle: armUAngle,
             scale: 1,
             alpha: 1
         },
         armR: {
-            lx: ZB_ARM_LOWER_LAYER.pivotX + armReachX,
-            ly: ZB_ARM_LOWER_LAYER.pivotY + ZB_ARM_LOWER_LAYER.side * armSpreadY,
+            lx: armRBase.x + off.armROffsetX,
+            ly: armRBase.y + off.armROffsetY,
             angle: armLAngle,
             scale: 1,
             alpha: 1

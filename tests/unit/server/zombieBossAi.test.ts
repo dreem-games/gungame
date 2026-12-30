@@ -644,8 +644,8 @@ test('Бык (стадия 4): жёсткий лок bullDir в последни
 });
 
 test('strideSurgeMultiplier: период 0.5 (1 сурж на шаг обеих ног), liftoff 0/0.5 = 1 с ростом, пики/впадины, среднее ровно 1', () => {
-    assert.equal(ZOMBIE_BOSS_WALK_STRIDE_PERIOD_PX, 208);
-    assert.equal(ZOMBIE_BOSS_RUN_STRIDE_PERIOD_PX, 380);
+    assert.equal(ZOMBIE_BOSS_WALK_STRIDE_PERIOD_PX, 152);
+    assert.equal(ZOMBIE_BOSS_RUN_STRIDE_PERIOD_PX, 176);
     assert.equal(ZOMBIE_BOSS_REST_PHASE_U, 0.25);
     assert.equal(ZOMBIE_BOSS_WALK_SURGE_AMP, 0.2);
     assert.equal(ZOMBIE_BOSS_RUN_SURGE_AMP, 0.2);
@@ -706,18 +706,18 @@ test('stridePhaseCycles: init из REST_PHASE_U, продвигается тол
         assert.equal(ai.stridePhaseCycles, before, `режим ${m} не двигает фазу шага`);
     }
 
-    // 104 px земли в chase (период 208) = ровно +0.5 цикла фазы (один шаг / одна нога).
+    // 76 px земли в chase (период 152) = ровно +0.5 цикла фазы (один шаг / одна нога).
     advanceZombieBossStridePhase(ai, 'chase', ZOMBIE_BOSS_WALK_STRIDE_PERIOD_PX / 2);
     assert.ok(Math.abs(ai.stridePhaseCycles - (ZOMBIE_BOSS_REST_PHASE_U + 0.5)) < 1e-12);
-    // Смена периода walk(208) -> run(380): фаза не сбрасывается, следующие 190 px (полуцикл run) дают ещё +0.5.
+    // Смена периода walk(152) -> run(176): фаза не сбрасывается, следующие 88 px (полуцикл run) дают ещё +0.5.
     advanceZombieBossStridePhase(ai, 'burst', ZOMBIE_BOSS_RUN_STRIDE_PERIOD_PX / 2);
     assert.ok(Math.abs(ai.stridePhaseCycles - (ZOMBIE_BOSS_REST_PHASE_U + 1.0)) < 1e-12);
-    advanceZombieBossStridePhase(ai, 'bullCharge', 380);
+    advanceZombieBossStridePhase(ai, 'bullCharge', ZOMBIE_BOSS_RUN_STRIDE_PERIOD_PX);
     assert.ok(Math.abs(ai.stridePhaseCycles - (ZOMBIE_BOSS_REST_PHASE_U + 2.0)) < 1e-12);
 });
 
 test('Чистая скорость/сурж walk, chase, burst, bullCharge: диапазоны скалярной скорости и средняя скорость по земле V*sqrt(1-a²)', () => {
-    // Walk stage 1 (350) и chase stages 2–4 (460) — оба на шаге 208 с амплитудой 0.2.
+    // Walk stage 1 (350) и chase stages 2–4 (460) — оба на шаге 152 с амплитудой 0.2.
     for (const [stage, base] of [
         [1, ZOMBIE_BOSS_WALK_SPEED],
         [2, ZOMBIE_BOSS_CHASE_SPEED]

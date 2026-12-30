@@ -19,8 +19,8 @@ export const ZB_HEAD_LAYER = {
     scale: 1,
     originX: 0.241379,
     originY: 0.5,
-    pivotX: 60,
-    pivotY: 0
+    pivotX: 2,
+    pivotY: -0.4
 } as const;
 
 export const ZB_ARM_UPPER_LAYER = {
@@ -61,9 +61,9 @@ export const ZB_LEG_LAYER = {
     scale: 1,
     originX: 0.135417,
     originY: 0.5,
-    hipPivotX: -44,
-    hipPivotY: -28,
-    hipPivotForPlusYLeg: { x: -44, y: 28 },
+    hipPivotX: -35,
+    hipPivotY: -26,
+    hipPivotForPlusYLeg: { x: -35, y: 26 },
     footLength: 138,
     footLengthTip: 158,
     legLengthWorld: 158,
@@ -81,40 +81,40 @@ export interface ZbGaitParams {
 }
 
 export const ZB_GAIT_BASE = {
-    hipX: -44,
-    hipAbsY: 28,
+    hipX: -35,
+    hipAbsY: 26,
     footLength: 138,
     footLengthTip: 158,
     bootHalfW: 20,
     bootHalfH: 12,
     legScale: 1,
     restPhaseU: 0.25,
-    legBaseAngleAbsRad: 1.1441688336680205,
-    restScaleFactor: 0.875583041564824
+    legBaseAngleAbsRad: 0.3805063771123649,
+    restScaleFactor: 0.9755733346258161
 } as const;
 
 export const ZB_WALK_GAIT: ZbGaitParams & { stridePeriodPx: number } = {
-    strideHalf: 52,
-    fxOffset: 50,
-    fyStance: 110,
-    splayBoost: 12,
-    liftScaleAmp: 0.03,
-    stridePeriodPx: 208
+    strideHalf: 38,
+    fxOffset: 125,
+    fyStance: 50,
+    splayBoost: 8,
+    liftScaleAmp: 0.05,
+    stridePeriodPx: 152
 };
 
 export const ZB_RUN_GAIT: ZbGaitParams & { stridePeriodPx: number } = {
-    strideHalf: 95,
-    fxOffset: -25,
-    fyStance: 112,
-    splayBoost: 60,
-    liftScaleAmp: 0.09,
-    stridePeriodPx: 380
+    strideHalf: 44,
+    fxOffset: 128,
+    fyStance: 50,
+    splayBoost: 10,
+    liftScaleAmp: 0.06,
+    stridePeriodPx: 176
 };
 
-export const ZB_HEAD_PIVOT_LOCAL = { x: 60, y: 0 } as const;
+export const ZB_HEAD_PIVOT_LOCAL = { x: 2, y: -0.4 } as const;
 export const ZB_HEAD_EYE_LOCAL = { x: 99.1, y: -16.8 } as const;
-export const ZB_EYE_REST_LOCAL = { x: 159.1, y: -16.8 } as const;
-export const ZB_ENGINE_LOCAL = { x: -1.86, y: -1.94 } as const;
+export const ZB_EYE_REST_LOCAL = { x: 101.1, y: -17.2 } as const;
+export const ZB_ENGINE_LOCAL = { x: -88, y: 0 } as const;
 export const ZB_EXHAUST_LEFT_LOCAL = { x: -94.4, y: -49 } as const;
 export const ZB_EXHAUST_RIGHT_LOCAL = { x: -95.4, y: 49.6 } as const;
 export const ZB_TORSO_RECT = { minX: -98, maxX: 85, minY: -157.8, maxY: 159.2 } as const;

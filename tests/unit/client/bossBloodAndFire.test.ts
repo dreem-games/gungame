@@ -204,7 +204,8 @@ const ALLOWED_BURST_FRAMES = new Set([
     'blood_pool_2',
     'blood_drop_1',
     'blood_drop_2',
-    'blood_pierce_zombie'
+    'blood_pierce_zombie',
+    'blood_pierce_player'
 ]);
 
 test('computeBossBloodBurst: детерминизм по (x, y) и различие на разных точках, чистые данные без Phaser', () => {
@@ -236,8 +237,9 @@ test('spawnBossBurst: только кровавые кадры level1 без set
     const pools = images.filter((i) => i.name === 'bossBloodPool');
     const sprays = images.filter((i) => i.name === 'bossBloodSpray');
     const drops = images.filter((i) => i.name === 'bossBloodDrop');
-    assert.equal(pools.length, 18);
-    assert.equal(sprays.length, 14);
+    assert.equal(pools.length, 19, '18 луж разброса + 1 центральная большая лужа');
+    assert.equal(sprays.length, bloodMod.BOSS_BLOOD_SPRAY_COUNT);
+    assert.equal(bloodMod.BOSS_BLOOD_SPRAY_COUNT, 24);
     assert.equal(drops.length, 48);
 
     for (const p of pools) {
@@ -245,17 +247,36 @@ test('spawnBossBurst: только кровавые кадры level1 без set
         assert.equal(p.depth, DEPTHS.bloodPool);
         assert.ok(p.depth < DEPTHS.zombieCorpse, 'лужи ниже трупа');
         assert.ok(Math.abs(p.scaleX - p.scaleY) < 1e-12, 'пропорция кадра лужи сохранена');
-        assert.ok(Math.hypot(p.x - x, p.y - y) <= bloodMod.BOSS_BLOOD_SCATTER_RADIUS + 1e-6);
         assert.ok(p.visible);
     }
-
-    assert.ok(sprays.every((s) => s.frame.name === 'blood_pierce_zombie'));
+    const centerPools = pools.filter((p) => Math.hypot(p.x - x, p.y - y) < 1e-6);
+    assert.equal(centerPools.length, 1, 'ровно одна центральная лужа в (x, y)');
     assert.ok(
-        sprays.every((s) => s.x === x && s.y === y && Math.abs(s.originX - bloodMod.BLOOD_PIERCE_ORIGIN_X) < 1e-12)
+        Math.abs(centerPools[0].displayWidth - bloodMod.BOSS_BLOOD_CENTER_POOL_WIDTH) < 1e-6,
+        'центральная лужа ширины BOSS_BLOOD_CENTER_POOL_WIDTH'
+    );
+    assert.ok(
+        pools
+            .filter((p) => p !== centerPools[0])
+            .every((p) => Math.hypot(p.x - x, p.y - y) <= bloodMod.BOSS_BLOOD_SCATTER_RADIUS + 1e-6),
+        '18 луж разброса остаются в радиусе разброса'
+    );
+
+    assert.ok(sprays.some((s) => s.frame.name === 'blood_pierce_zombie'));
+    assert.ok(sprays.every((s) => ALLOWED_BURST_FRAMES.has(s.frame.name) && s.frame.name.startsWith('blood_pierce_')));
+    assert.ok(
+        sprays.every((s) => s.x === x && s.y === y && Math.abs(s.originX - bloodMod.BLOOD_PIERCE_ORIGIN_X) < 1e-12),
+        'в момент взрыва струи стартуют из центра узким кончиком'
     );
     const rots = sprays.map((s) => s.rotation);
     assert.ok(Math.max(...rots) - Math.min(...rots) > 5.5, 'струи покрывают полный круг 360°');
     assert.ok(sprays.every((s) => s.depth === DEPTHS.bloodPierce));
+    fx.update(t0 + 250, []);
+    assert.ok(
+        sprays.every((s) => Math.hypot(s.x - x, s.y - y) > 20),
+        'струи реально разлетаются наружу из центра, а не сидят на месте'
+    );
+    fx.update(t0, []);
 
     assert.ok(drops.every((d) => ALLOWED_BURST_FRAMES.has(d.frame.name) && d.depth === DEPTHS.bloodDrip));
     assert.ok(
@@ -327,7 +348,12 @@ test('spawnBossBurst: 10 быстрых взрывов подряд не соз�
         fx.update(base + k * 30 + 5, []);
     }
     assert.ok(images.length > 0);
-    assert.ok(images.length <= 36 + 32 + 64, `создано ${images.length} Image ≤ ёмкости колец ${36 + 32 + 64}`);
+    const maxRingImages =
+        bloodMod.BOSS_BLOOD_POOL_RING_SIZE +
+        bloodMod.BOSS_BLOOD_SPRAY_RING_SIZE +
+        64 +
+        bloodMod.BOSS_GORE_LIMB_RING_SIZE * 2;
+    assert.ok(images.length <= maxRingImages, `создано ${images.length} Image ≤ ёмкости колец ${maxRingImages}`);
     fx.destroy();
     assert.ok(images.every((i) => i.destroyCount === 1));
 });

@@ -83,6 +83,7 @@ import {
     STAMINA_MAX,
     SWITCH_DELAY_MS,
     THIN_WALL_HP,
+    THIN_WALL_KNOCKBACK_GUARD_MS,
     THIN_WALL_SEGMENT_SIZE,
     TICK_HZ,
     WEAPON_BENCH_HEIGHT,
@@ -116,6 +117,7 @@ import {
     ZB_BULL_HIT_DAMAGE,
     ZB_BULL_HIT_RANGE,
     ZB_BULL_KNOCKBACK_SPEED,
+    ZB_DEATH_BURN_MS,
     ZB_BOX_DEEP_PUSH_MULT,
     ZB_BOX_SCATTER_MOVE_WEIGHT,
     ZB_BOX_SCATTER_RADIAL_WEIGHT,
@@ -252,6 +254,8 @@ export interface ServerPlayer {
     dashReadyAtMs: number;
     dashDir: { x: number; y: number };
     knockback: { x: number; y: number };
+    // Серверное окно (nowMs) после отброса/клампа у thinWall: корпус босса не должен продавить игрока в паузе между импульсами.
+    thinWallGuardUntilMs: number;
     selectedWeapon: WeaponId;
     ammoByWeapon: Record<WeaponId, number>;
     reloadUntilMs: number;
@@ -354,8 +358,10 @@ export interface ServerBoss {
     lifeSeq: number;
     teleportSeq: number;
     respawnAtMs: number;
+    /** > 0 только пока горит мёртвое тело зомби-босса до взрыва; иначе 0. */
+    zbDeathExplodeAtMs: number;
     knockback: Point2D;
-    kind: 'robot' | 'zombie'; // пока inWorld — активный вид; пока мёртв — вид следующего спавна
+    kind: 'robot' | 'zombie'; // активный вид при inWorld и у горящего зомби-босса ('zombie' до взрыва); после взрыва — вид следующего спавна
     ai: BossAiState;
     zbAi: ZombieBossAiState;
 }
@@ -669,6 +675,7 @@ export class World {
             dashReadyAtMs: 0,
             dashDir: { x: 1, y: 0 },
             knockback: { x: 0, y: 0 },
+            thinWallGuardUntilMs: 0,
             selectedWeapon: START_WEAPON,
             ammoByWeapon: {
                 rifle: WEAPONS.rifle.maxAmmo,
@@ -796,6 +803,7 @@ export class World {
             player.input.trigger = false;
             player.consumedTriggerPressSeq = player.triggerPressSeq;
             player.knockback = { x: 0, y: 0 };
+            player.thinWallGuardUntilMs = 0;
             player.dashUntilMs = 0;
             Body_setZeroVelocity(player.body);
             if (player.inWorld) {
@@ -925,6 +933,7 @@ export class World {
         player.nextRegenAtMs = Number.POSITIVE_INFINITY;
         player.corpseRotation = player.body.angle;
         player.knockback = { x: 0, y: 0 };
+        player.thinWallGuardUntilMs = 0;
         player.dashUntilMs = 0;
         player.dashQueued = null;
         player.reloadUntilMs = 0;
@@ -1010,6 +1019,7 @@ export class World {
             lifeSeq: 0,
             teleportSeq: 0,
             respawnAtMs: 0,
+            zbDeathExplodeAtMs: 0,
             knockback: { x: 0, y: 0 },
             kind: 'robot',
             ai: createBossAiState(0),
@@ -1077,6 +1087,7 @@ export class World {
         boss.knockback = { x: 0, y: 0 };
         boss.teleportSeq += 1;
         boss.respawnAtMs = 0;
+        boss.zbDeathExplodeAtMs = 0;
         boss.ai = createBossAiState(nowMs);
         boss.zbAi = createZombieBossAiState(nowMs, safe.x, safe.y);
     }
@@ -1084,6 +1095,9 @@ export class World {
     private stepBoss(dtSeconds: number, nowMs: number): void {
         const boss = this.boss;
         if (!boss) return;
+        if (boss.zbDeathExplodeAtMs > 0 && nowMs + EPS_MS >= boss.zbDeathExplodeAtMs) {
+            this.explodeZombieBossCorpse();
+        }
         if (!boss.inWorld) {
             // Жёсткий предохранитель: до окончания саундтрека орды босс не возрождается ни при каких boss.respawnAtMs.
             if (this.hordeEndMs > 0 && nowMs < this.hordeEndMs) return;
@@ -1155,16 +1169,10 @@ export class World {
         Matter.Composite.remove(this.engine.world, boss.body);
 
         if (boss.kind === 'zombie') {
-            // Смерть зомби-босса: без копоти, AoE-взрыва и орды — только кровавый взрыв, робот вернётся через 12 с.
-            this.events.push({
-                type: 'explosion',
-                id: BOSS_ID,
-                kind: 'blood',
-                x: r1(center.x),
-                y: r1(center.y),
-                radius: EXPLOSION_VISUAL_RADIUS
-            });
-            boss.kind = 'robot';
+            // Смерть зомби-босса: тело горит ZB_DEATH_BURN_MS (isDead: true в снимках), затем 1 кровавый взрыв без AoE/копоти/орды;
+            // робот возрождается через BOSS_RESPAWN_MS после этого взрыва.
+            boss.zbDeathExplodeAtMs = nowMs + ZB_DEATH_BURN_MS;
+            boss.respawnAtMs = boss.zbDeathExplodeAtMs + BOSS_RESPAWN_MS;
             boss.zbAi = createZombieBossAiState(nowMs, center.x, center.y);
             return;
         }
@@ -1196,6 +1204,26 @@ export class World {
         boss.respawnAtMs = this.hordeEndMs;
         boss.kind = 'zombie'; // следующий босс после орды — зомби-босс
         boss.zbAi = createZombieBossAiState(nowMs, center.x, center.y);
+    }
+
+    // Завершение разгорания мёртвого зомби-босса: ровно 1 кровавый взрыв с углом корпуса, без AoE и смены respawnAtMs.
+    // Не усекаем this.events (как и у робота): проводной потолок 256 держит RecipientDelta (slice(-256) оставляет свежие в конце).
+    private explodeZombieBossCorpse(): void {
+        const boss = this.boss;
+        if (!boss || boss.zbDeathExplodeAtMs <= 0) return;
+        boss.zbDeathExplodeAtMs = 0;
+        boss.kind = 'robot';
+        const pos = boss.body.position;
+        const a = Math.atan2(Math.sin(boss.body.angle), Math.cos(boss.body.angle));
+        this.events.push({
+            type: 'explosion',
+            id: BOSS_ID,
+            kind: 'blood',
+            x: r1(pos.x),
+            y: r1(pos.y),
+            radius: EXPLOSION_VISUAL_RADIUS,
+            angle: Math.round(a * 1000) / 1000
+        });
     }
 
     private stepZombieBoss(dtSeconds: number, nowMs: number): void {
@@ -1247,7 +1275,8 @@ export class World {
                 id: BOSS_ID,
                 x: r1(pos.x),
                 y: r1(pos.y),
-                angle: Math.round(decision.windupAngle * 1000) / 1000
+                angle: Math.round(decision.windupAngle * 1000) / 1000,
+                ...(decision.windupAttackKind !== null ? { attackKind: decision.windupAttackKind } : {})
             });
         }
 
@@ -1265,6 +1294,7 @@ export class World {
                     const uy = dist > 1e-6 ? dy / dist : 0;
                     target.knockback.x += ux * ZB_MELEE_KNOCKBACK_SPEED;
                     target.knockback.y += uy * ZB_MELEE_KNOCKBACK_SPEED;
+                    this.pushBossStrikeImpact(tx, ty);
                 }
             }
         }
@@ -1325,6 +1355,7 @@ export class World {
                     this.damagePlayer(p, ZB_LUNGE_DAMAGE, nowMs);
                     p.knockback.x += ai.lungeDirX * ZB_LUNGE_KNOCKBACK_SPEED;
                     p.knockback.y += ai.lungeDirY * ZB_LUNGE_KNOCKBACK_SPEED;
+                    this.pushBossStrikeImpact(px, py);
                     ai.lungeHitIds.add(p.id);
                 }
             }
@@ -1341,6 +1372,7 @@ export class World {
             this.damagePlayer(p, ZB_BULL_HIT_DAMAGE, nowMs);
             p.knockback.x += ai.bullDirX * ZB_BULL_KNOCKBACK_SPEED;
             p.knockback.y += ai.bullDirY * ZB_BULL_KNOCKBACK_SPEED;
+            this.pushBossStrikeImpact(px, py);
             ai.bullHitIds.add(p.id);
         }
 
@@ -1482,17 +1514,18 @@ export class World {
     }
 
     private buildBossState(boss: ServerBoss): PlayerState {
+        const dying = boss.zbDeathExplodeAtMs > 0;
         return {
             id: BOSS_ID,
             x: r1(boss.body.position.x),
             y: r1(boss.body.position.y),
-            vx: Math.round(boss.body.velocity.x * TICK_HZ),
-            vy: Math.round(boss.body.velocity.y * TICK_HZ),
+            vx: dying ? 0 : Math.round(boss.body.velocity.x * TICK_HZ),
+            vy: dying ? 0 : Math.round(boss.body.velocity.y * TICK_HZ),
             rotation: Math.round(boss.body.angle * 1000) / 1000,
-            hp: Math.min(100, Math.max(1, Math.ceil((boss.hp * 100) / this.currentBossMaxHp()))),
-            isDead: false,
+            hp: dying ? 0 : Math.min(100, Math.max(1, Math.ceil((boss.hp * 100) / this.currentBossMaxHp()))),
+            isDead: dying,
             teleportSeq: boss.teleportSeq,
-            ...(boss.inWorld && boss.kind === 'zombie' ? { bossKind: 'zombie' as const } : {})
+            ...(boss.kind === 'zombie' ? { bossKind: 'zombie' as const } : {})
         };
     }
 
@@ -1526,8 +1559,16 @@ export class World {
     }
 
     // Косметический impact пуль не вытесняет важные события: ограничен за тик и не пишется в резерв слотов под урон/выстрелы.
-    // pierceAngle задаётся только при пробитии тела насквозь винтовкой+; без него JSON события бит-в-бит прежний.
-    private pushImpactEvent(id: string, x: number, y: number, surface: ImpactSurface, pierceAngle?: number): void {
+    // pierceAngle задаётся только при пробитии тела насквозь винтовкой+; без него и damage JSON события бит-в-бит прежний.
+    // damage передаётся только при попадании пули игрока в живого зомби-босса (id BOSS_ID, surface 'flesh').
+    private pushImpactEvent(
+        id: string,
+        x: number,
+        y: number,
+        surface: ImpactSurface,
+        pierceAngle?: number,
+        damage?: number
+    ): void {
         if (this.impactEventsThisTick >= IMPACT_EVENTS_MAX_PER_TICK) return;
         if (this.events.length >= MAX_EVENTS_PER_SNAPSHOT - IMPACT_EVENT_IMPORTANT_RESERVE) return;
         this.impactEventsThisTick += 1;
@@ -1541,9 +1582,24 @@ export class World {
                 pierce: true,
                 angle: Math.round(pierceAngle * 1000) / 1000
             });
+        } else if (
+            typeof damage === 'number' &&
+            Number.isFinite(damage) &&
+            damage > 0 &&
+            surface === 'flesh' &&
+            id === BOSS_ID
+        ) {
+            this.events.push({ type: 'impact', id, x: r1(x), y: r1(y), surface, damage: r1(damage) });
         } else {
             this.events.push({ type: 'impact', id, x: r1(x), y: r1(y), surface });
         }
+    }
+
+    // Мясной звук попадания удара босса по игроку: id BOSS_ID и без damage (отличается от пули в босса),
+    // вне счётчика косметических impact пуль (не тонет в шквале пуль), но в жёстком потолке событий снимка.
+    private pushBossStrikeImpact(x: number, y: number): void {
+        if (this.events.length >= MAX_EVENTS_PER_SNAPSHOT) return;
+        this.events.push({ type: 'impact', id: BOSS_ID, x: r1(x), y: r1(y), surface: 'flesh' });
     }
 
     damageZombie(zombie: ServerZombie, damage: number, nowMs: number = this.lastNowMs): void {
@@ -1757,8 +1813,11 @@ export class World {
 
         // Штатный волновой таймер приостановлен на всё время фазы орды (включая хвост саундтрека 156–181.2 с).
         if (!hordeInWindow && !this.zombies.some((z) => z.inWorld)) {
-            // Пока жив зомби-босс, новые обычные волны зомби не спавнятся (орда и выжившие из орды — по прежним правилам).
-            const zombieBossAlive = this.boss !== null && this.boss.kind === 'zombie' && this.boss.inWorld;
+            // Пока зомби-босс на арене (включая горящее тело до взрыва), новые обычные волны не спавнятся.
+            const zombieBossAlive =
+                this.boss !== null &&
+                this.boss.kind === 'zombie' &&
+                (this.boss.inWorld || this.boss.zbDeathExplodeAtMs > 0);
             if (this.baseZombieCount === 0 || targets.length === 0 || zombieBossAlive) return;
             if (!this.zombiesEverSpawned || nowMs + EPS_MS >= this.zombiesRespawnAtMs) {
                 // Гейт первого конечного viewRadius от каждого живого inWorld игрока (до ZOMBIE_VIEW_INPUT_WAIT_MAX_MS):
@@ -2116,6 +2175,7 @@ export class World {
         player.stamina = STAMINA_MAX;
         player.isDead = false;
         player.knockback = { x: 0, y: 0 };
+        player.thinWallGuardUntilMs = 0;
         player.teleportSeq += 1;
         for (const key of Object.keys(WEAPONS) as WeaponId[]) {
             player.ammoByWeapon[key] = WEAPONS[key].maxAmmo;
@@ -2258,6 +2318,7 @@ export class World {
                     player.stamina = Math.max(0, player.stamina - DASH_STAMINA_COST);
                 }
                 player.dashUntilMs = nowMs + DASH_DURATION_MS;
+                player.thinWallGuardUntilMs = 0;
                 player.dashReadyAtMs = nowMs + DASH_COOLDOWN_MS;
                 player.dashDir = computeDashDirection(dashInput.moveX, dashInput.moveY, dashInput.aimAngle);
                 player.lastDashSeq = dashInput.seq;
@@ -2329,6 +2390,97 @@ export class World {
 
         for (const player of this.players.values()) {
             if (!player.connected || player.isDead || !player.inWorld) continue;
+            // Сильный отброс вне дэша против thinWall: вне раздутого бокса — swept prev→pos (t >= 0 + фильтр кромки ниже),
+            // из прижатия внутри раздутого бокса — кламп нормали на ближнюю грань с сохранением касательного pos
+            // (стена не перелетает, а вдоль стены и от стены скольжение свободно). Дэш и нулевой knockback не трогаются.
+            const kbSpeed = Math.hypot(player.knockback.x, player.knockback.y);
+            if (time + EPS_MS >= player.dashUntilMs && (kbSpeed > 0 || time < player.thinWallGuardUntilMs)) {
+                if (kbSpeed > 0) player.thinWallGuardUntilMs = time + THIN_WALL_KNOCKBACK_GUARD_MS;
+                const pos = player.body.position;
+                const posX = pos.x;
+                const posY = pos.y;
+                const prev = prevPositions.get(player.body.id);
+                if (prev && (prev.x !== posX || prev.y !== posY)) {
+                    const minX = Math.min(prev.x, posX) - THIN_WALL_KNOCKBACK_REACH;
+                    const maxX = Math.max(prev.x, posX) + THIN_WALL_KNOCKBACK_REACH;
+                    const minY = Math.min(prev.y, posY) - THIN_WALL_KNOCKBACK_REACH;
+                    const maxY = Math.max(prev.y, posY) + THIN_WALL_KNOCKBACK_REACH;
+                    let hitT = Number.POSITIVE_INFINITY;
+                    let handledInside = false;
+                    for (const obj of this.worldObjects.values()) {
+                        if (obj.type !== 'thinWall' || !obj.inWorld) continue;
+                        const ox = obj.body.position.x;
+                        const oy = obj.body.position.y;
+                        if (ox < minX || ox > maxX || oy < minY || oy > maxY) continue;
+                        const shape = colliderFromRecord({
+                            id: obj.id,
+                            type: obj.type,
+                            x: ox,
+                            y: oy,
+                            angle: obj.body.angle
+                        });
+                        if (!shape) continue;
+                        const cosA = Math.cos(shape.angle);
+                        const sinA = Math.sin(shape.angle);
+                        const dx0 = prev.x - ox;
+                        const dy0 = prev.y - oy;
+                        const lx0 = dx0 * cosA + dy0 * sinA;
+                        const ly0 = -dx0 * sinA + dy0 * cosA;
+                        const hw = shape.halfW + PLAYER_RADIUS;
+                        const hh = shape.halfH + PLAYER_RADIUS;
+                        if (Math.abs(lx0) <= hw && Math.abs(ly0) <= hh) {
+                            const useX = hw - Math.abs(lx0) <= hh - Math.abs(ly0);
+                            const dx1 = posX - ox;
+                            const dy1 = posY - oy;
+                            const lx1 = dx1 * cosA + dy1 * sinA;
+                            const ly1 = -dx1 * sinA + dy1 * cosA;
+                            const n0 = useX ? lx0 : ly0;
+                            const n1 = useX ? lx1 : ly1;
+                            const sgn = n0 === 0 ? (n1 < n0 ? 1 : -1) : n0 >= 0 ? 1 : -1;
+                            const p0 = n0 * sgn;
+                            const p1 = n1 * sgn;
+                            if (p1 < p0 - 1e-3 || p1 < 0) {
+                                const lim = useX ? hw : hh;
+                                const clampedN = Math.max(p0, lim) * sgn;
+                                const localX = useX ? clampedN : lx1;
+                                const localY = useX ? ly1 : clampedN;
+                                Matter.Body.setPosition(player.body, {
+                                    x: ox + localX * cosA - localY * sinA,
+                                    y: oy + localX * sinA + localY * cosA
+                                });
+                                Body_setZeroVelocity(player.body);
+                                player.knockback.x = 0;
+                                player.knockback.y = 0;
+                                player.thinWallGuardUntilMs = time + THIN_WALL_KNOCKBACK_GUARD_MS;
+                                handledInside = true;
+                                break;
+                            }
+                            continue;
+                        }
+                        const t = segmentShapeT(shape, prev.x, prev.y, posX, posY, PLAYER_RADIUS);
+                        if (t !== null && t >= 0 && t < hitT) {
+                            // Отсекаем касание кромки раздутого бокса при беге параллельно стене (скольжение не гасится).
+                            const probeT = t + (1 - t) * 0.02;
+                            const ppx = prev.x + (posX - prev.x) * probeT - ox;
+                            const ppy = prev.y + (posY - prev.y) * probeT - oy;
+                            const hlx = ppx * cosA + ppy * sinA;
+                            const hly = -ppx * sinA + ppy * cosA;
+                            if (Math.abs(hlx) < hw - 1e-3 && Math.abs(hly) < hh - 1e-3) hitT = t;
+                        }
+                    }
+                    if (!handledInside && hitT < Number.POSITIVE_INFINITY) {
+                        const clampedT = Math.max(0, hitT - 1e-3);
+                        Matter.Body.setPosition(player.body, {
+                            x: prev.x + (posX - prev.x) * clampedT,
+                            y: prev.y + (posY - prev.y) * clampedT
+                        });
+                        Body_setZeroVelocity(player.body);
+                        player.knockback.x = 0;
+                        player.knockback.y = 0;
+                        player.thinWallGuardUntilMs = time + THIN_WALL_KNOCKBACK_GUARD_MS;
+                    }
+                }
+            }
             // Удерживаем тело игрока в допустимых границах на случай туннеля при столкновениях.
             const resolved = resolveCircle(
                 player.body.position.x,
@@ -2750,7 +2902,14 @@ export class World {
                         if (!target.inWorld || target.hp <= 0 || bullet.ownerId === BOSS_ID) continue;
                         const isZombieBoss = target.kind === 'zombie';
                         this.damageBoss(bullet.damage, nowMs, { x: bullet.dirX, y: bullet.dirY });
-                        this.pushImpactEvent(target.id, hitX, hitY, isZombieBoss ? 'flesh' : 'metal');
+                        this.pushImpactEvent(
+                            target.id,
+                            hitX,
+                            hitY,
+                            isZombieBoss ? 'flesh' : 'metal',
+                            undefined,
+                            isZombieBoss ? bullet.damage : undefined
+                        );
                         if (target.inWorld && !isZombieBoss) {
                             retargetBossOnHit(
                                 target.ai,
@@ -3267,9 +3426,11 @@ export class World {
         for (const player of this.players.values()) {
             if (player.connected) out.push(this.buildPlayerState(player));
         }
-        if (this.boss && this.boss.inWorld && this.boss.hp > 0) out.push(this.buildBossState(this.boss));
-        // Сначала живые сущности (люди, босс, живые зомби), и только в конце трупы — чтобы бюджет RecipientDelta
-        // никогда не вытеснил живого трупом (условия alive/corpse взаимоисключающи: ровно 1 запись на слот зомби).
+        if (this.boss && ((this.boss.inWorld && this.boss.hp > 0) || this.boss.zbDeathExplodeAtMs > 0)) {
+            out.push(this.buildBossState(this.boss));
+        }
+        // Люди и босс (живой или горящий до взрыва — одна запись на BOSS_ID), затем живые зомби, а трупы зомби — в конце
+        // (условия alive/corpse взаимоисключающи: ровно 1 запись на слот зомби, бюджет не вытесняет труп вместо живого).
         for (const z of this.zombies) {
             if (z.inWorld && z.hp > 0) out.push(this.buildZombieState(z));
         }
@@ -3433,6 +3594,9 @@ const OBJECT_BULLET_BROADPHASE_R: Record<PhysicalObjectType, number> = {
     barrel: BARREL_RADIUS + BULLET_RADIUS,
     oilTank: OIL_TANK_RADIUS + BULLET_RADIUS
 };
+
+// Консервативный радиус широкой фазы от центра thinWall с запасом PLAYER_RADIUS (охватывает повёрнутый квадрат и дугу круга).
+const THIN_WALL_KNOCKBACK_REACH = PLAYER_RADIUS + Math.hypot(THIN_WALL_SEGMENT_SIZE / 2, THIN_WALL_SEGMENT_SIZE / 2);
 
 function Body_setZeroVelocity(body: Matter.Body): void {
     Matter.Body.setVelocity(body, { x: 0, y: 0 });

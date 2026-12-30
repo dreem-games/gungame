@@ -15,6 +15,7 @@ import { canonicalAngle, normalizeMove } from './movement.ts';
 import {
     PROTOCOL_VERSION,
     type BenchUpgradeState,
+    type BossAttackKind,
     type ClientCommand,
     type GameEvent,
     type ObjectState,
@@ -307,6 +308,12 @@ const OBJECT_TYPES = new Set<string>([
     'fire'
 ]);
 
+const BOSS_ATTACK_KINDS = new Set<string>(['jabL', 'jabR', 'hookL', 'hookR', 'lunge', 'bull']);
+
+function isBossAttackKind(v: unknown): v is BossAttackKind {
+    return typeof v === 'string' && BOSS_ATTACK_KINDS.has(v);
+}
+
 export function parseObjectState(v: unknown): ObjectState | null {
     if (
         !isRecord(v) ||
@@ -385,6 +392,12 @@ export function parseGameEvent(v: unknown): GameEvent | null {
     }
     if (v.type === 'zombieAttack') {
         if (!isIdString(v.id) || !isCoord(v.x) || !isCoord(v.y) || !isRotation(v.angle)) return null;
+        if (v.attackKind !== undefined) {
+            if (!isBossAttackKind(v.attackKind)) return null;
+            if (v.id === BOSS_ID) {
+                return { type: 'zombieAttack', id: v.id, x: v.x, y: v.y, angle: v.angle, attackKind: v.attackKind };
+            }
+        }
         return { type: 'zombieAttack', id: v.id, x: v.x, y: v.y, angle: v.angle };
     }
     if (v.type === 'zombieAggro') {
@@ -397,15 +410,32 @@ export function parseGameEvent(v: unknown): GameEvent | null {
             !isCoord(v.x) ||
             !isCoord(v.y) ||
             (v.surface !== 'flesh' && v.surface !== 'metal' && v.surface !== 'wood' && v.surface !== 'concrete') ||
-            (v.pierce !== undefined && typeof v.pierce !== 'boolean')
+            (v.pierce !== undefined && typeof v.pierce !== 'boolean') ||
+            (v.damage !== undefined && (!isFiniteNumber(v.damage) || v.damage <= 0 || v.damage > 100_000))
         ) {
             return null;
         }
         if (v.pierce === true) {
             if (v.surface !== 'flesh' || !isRotation(v.angle)) return null;
-            return { type: 'impact', id: v.id, x: v.x, y: v.y, surface: v.surface, pierce: true, angle: v.angle };
+            return {
+                type: 'impact',
+                id: v.id,
+                x: v.x,
+                y: v.y,
+                surface: v.surface,
+                pierce: true,
+                angle: v.angle,
+                ...(v.damage !== undefined && v.surface === 'flesh' && v.id === BOSS_ID ? { damage: v.damage } : {})
+            };
         }
-        return { type: 'impact', id: v.id, x: v.x, y: v.y, surface: v.surface };
+        return {
+            type: 'impact',
+            id: v.id,
+            x: v.x,
+            y: v.y,
+            surface: v.surface,
+            ...(v.damage !== undefined && v.surface === 'flesh' && v.id === BOSS_ID ? { damage: v.damage } : {})
+        };
     }
     if (v.type === 'explosion') {
         if (
@@ -415,11 +445,20 @@ export function parseGameEvent(v: unknown): GameEvent | null {
             !isCoord(v.y) ||
             !isFiniteNumber(v.radius) ||
             v.radius <= 0 ||
-            v.radius > MAX_RADIUS
+            v.radius > MAX_RADIUS ||
+            (v.angle !== undefined && !isRotation(v.angle))
         ) {
             return null;
         }
-        return { type: 'explosion', id: v.id, kind: v.kind, x: v.x, y: v.y, radius: v.radius };
+        return {
+            type: 'explosion',
+            id: v.id,
+            kind: v.kind,
+            x: v.x,
+            y: v.y,
+            radius: v.radius,
+            ...(v.kind === 'blood' && v.angle !== undefined ? { angle: v.angle } : {})
+        };
     }
     return null;
 }

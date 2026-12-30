@@ -464,7 +464,98 @@ test('GameScene.syncRemotePlayers: робот и зомби-босс делят 
     );
 });
 
-test('GameScene.handleSnapshot: explosion kind:blood → bloodFx.spawnBossBurst + мясные SFX без fireball; zombieAttack BOSS_ID → queueWindup', () => {
+test('GameScene.syncRemotePlayers: горящий зомби-босс (isDead: true, bossKind: zombie) держит ZombieBossView до взрыва и не создаёт BossView', async () => {
+    const remotesRef: { current: RemotePlayerViewState[] } = {
+        current: [
+            {
+                id: BOSS_ID,
+                x: 3100,
+                y: 3000,
+                rotation: 0.2,
+                hp: 5,
+                isDead: false,
+                teleportSeq: 4,
+                bossKind: 'zombie' as const
+            }
+        ]
+    };
+    const { scene, images, removedKeys, soundPlayed, loops } = makeGameSceneViewMock(remotesRef);
+    const gs = Object.assign(Object.create(GameScene.prototype), scene) as unknown as BossInternals;
+
+    const callSync = (): void => {
+        (GameScene.prototype as unknown as BossInternals).syncRemotePlayers.call(gs, 16.7);
+    };
+
+    callSync();
+    const zbView = gs.zombieBossView;
+    assert.ok(zbView !== null, 'живой зомби-босс создал ZombieBossView');
+    const zbTorsoImg = images.find((i) => i.texture === 'zombie-boss-torso');
+    assert.ok(zbTorsoImg);
+    const heartLoops = loops.slice();
+    assert.ok(heartLoops.length >= 1 && heartLoops.every((l) => l.stopCalls === 0));
+
+    // Переход в горение: сервер оставляет BOSS_ID в players с isDead: true, hp: 0, bossKind: 'zombie'.
+    remotesRef.current = [
+        {
+            id: BOSS_ID,
+            x: 3100,
+            y: 3000,
+            rotation: 0.2,
+            hp: 0,
+            isDead: true,
+            teleportSeq: 4,
+            bossKind: 'zombie' as const
+        }
+    ];
+    callSync();
+    assert.equal(gs.zombieBossView, zbView, 'ZombieBossView НЕ уничтожается при isDead: true у зомби-босса');
+    assert.equal(zbTorsoImg.destroyCount, 0, 'торс зомби-босса продолжает жить в горении');
+    assert.equal(gs.bossView, null, 'BossView робота НЕ создаётся для горящего зомби-босса');
+    assert.equal((scene.remoteSprites as Map<string, unknown>).size, 0, 'человеческий спрайт не создаётся');
+    assert.ok(
+        heartLoops.every((l) => l.volume === 0 || l.stopCalls >= 1),
+        'сердцебиение начало гаснуть в горении'
+    );
+
+    // Симулируем ~1 с горения (60 кадров по 16.7 мс из 1600 мс ZB_DEATH_BURN_MS): вид продолжает жить и обновляться.
+    for (let f = 0; f < 60; f++) callSync();
+    assert.equal(gs.zombieBossView, zbView, 'ZombieBossView жив на протяжении горения');
+    assert.equal(zbTorsoImg.destroyCount, 0);
+    assert.ok(
+        heartLoops.every((l) => l.stopCalls === 1 && l.destroyCalls === 1),
+        'сердцебиение полностью остановлено и уничтожено после fade-out в горении'
+    );
+    assert.equal(
+        images.filter((i) => i.texture === 'zb-flame' && i.visible).length,
+        5,
+        'на горящем корпусе видны 5 языков bodyFlames (engineFlames скрыты)'
+    );
+
+    const agonyRoars = soundPlayed.filter((s) => s.key === 'boss_roar' && s.rate === 0.8);
+    assert.equal(agonyRoars.length, 1, 'агония boss_roar rate 0.8 сыграла ровно 1 раз на переход в смерть');
+    assert.ok(!removedKeys.includes('boss_roar'), 'пока тело горит, removeByKey(boss_roar) НЕ вызывается');
+
+    // Следующие кадры горения продолжают update без повторной агонии и без destroy.
+    callSync();
+    callSync();
+    assert.equal(gs.zombieBossView, zbView);
+    assert.equal(soundPlayed.filter((s) => s.key === 'boss_roar' && s.rate === 0.8).length, 1);
+    assert.equal(zbTorsoImg.destroyCount, 0);
+
+    // Взрыв: сервер убрал BOSS_ID из players (removedPlayers) → ZombieBossView.destroy() и removeByKey('boss_roar') ровно 1 раз.
+    remotesRef.current = [];
+    callSync();
+    assert.equal(gs.zombieBossView, null, 'после исчезновения boss из remotes ZombieBossView очищен');
+    assert.equal(zbTorsoImg.destroyCount, 1, 'торс уничтожен ровно 1 раз');
+    assert.equal(removedKeys.filter((k) => k === 'boss_roar').length, 1, 'removeByKey(boss_roar) вызван ровно 1 раз');
+    callSync();
+    assert.equal(zbTorsoImg.destroyCount, 1, 'повторный кадр без босса не вызывает повторный destroy');
+    assert.equal(removedKeys.filter((k) => k === 'boss_roar').length, 1);
+
+    (GameScene.prototype as unknown as BossInternals).cleanupScene.call(gs);
+});
+
+test('GameScene.handleSnapshot: explosion kind:blood → spawnBossBurst(angle) + barrel_explosion/impact_flesh без дублей/boss_step/fireball; attackKind → queueWindup', () => {
     const self: SelfState = {
         id: 'p1',
         x: 3000,
@@ -483,16 +574,17 @@ test('GameScene.handleSnapshot: explosion kind:blood → bloodFx.spawnBossBurst 
         respawnRemainingMs: 0,
         grenadeAmmo: 2
     };
-    const bursts: Array<[number, number]> = [];
-    const windups: number[] = [];
+    const bursts: Array<[number, number, number | undefined]> = [];
+    const burstColliders: Array<readonly unknown[] | undefined> = [];
+    const windups: Array<{ angle: number; kind: string | undefined }> = [];
     const bites: number[] = [];
-    const sfxPlayed: string[] = [];
-    const soundPlayed: string[] = [];
+    const soundPlayed: Array<{ key: string; volume?: number; rate?: number }> = [];
     const fxHandled: GameEvent[][] = [];
     let explosionSprites = 0;
     let shakes = 0;
 
     const scene = Object.assign(Object.create(GameScene.prototype), {
+        volumes: { sfx: 100, music: 100 },
         network: {
             objects: new Map(),
             self,
@@ -540,23 +632,21 @@ test('GameScene.handleSnapshot: explosion kind:blood → bloodFx.spawnBossBurst 
         },
         effects: { handleEvents: (evs: readonly GameEvent[]) => fxHandled.push([...evs]) },
         sound: {
-            play(key: string) {
-                soundPlayed.push(key);
+            play(key: string, opts?: { volume?: number; rate?: number }) {
+                soundPlayed.push({ key, volume: opts?.volume, rate: opts?.rate });
             },
             removeByKey() {}
         },
-        playSfx(key: string) {
-            sfxPlayed.push(key);
-        },
         bloodFx: {
             handleEvents() {},
-            spawnBossBurst(x: number, y: number) {
-                bursts.push([x, y]);
+            spawnBossBurst(x: number, y: number, _nowMs: number, angle?: number, colliders?: readonly unknown[]) {
+                bursts.push([x, y, angle]);
+                burstColliders.push(colliders);
             }
         },
         zombieBossView: {
-            queueWindup(angle: number) {
-                windups.push(angle);
+            queueWindup(angle: number, _nowMs: number, attackKind?: string) {
+                windups.push({ angle, kind: attackKind });
             }
         },
         zombieViews: new Map([['zombie-1', { queueBite: () => bites.push(1) }]]),
@@ -571,47 +661,80 @@ test('GameScene.handleSnapshot: explosion kind:blood → bloodFx.spawnBossBurst 
         deathSoundState: null
     });
 
-    const events: GameEvent[] = [
-        { type: 'explosion', id: BOSS_ID, kind: 'blood', x: 3100, y: 3000, radius: 500 },
-        { type: 'zombieAttack', id: BOSS_ID, x: 3050, y: 3000, angle: 0.7 },
-        { type: 'zombieAttack', id: 'zombie-1', x: 3020, y: 3000, angle: 0.2 },
-        { type: 'explosion', id: 'bar-1', kind: 'barrel', x: 3200, y: 3000, radius: 300 }
-    ];
-    const msg: SnapshotMessage = {
+    const makeMsg = (events: GameEvent[], tick: number): SnapshotMessage => ({
         v: 3,
         type: 'snapshot',
         baseline: false,
-        tick: 9,
-        serverTimeMs: 9000,
+        tick,
+        serverTimeMs: 9000 + tick,
         self,
         players: [],
         objects: [],
         removedPlayers: [],
         removedObjects: [],
         events
-    };
+    });
+    const handleSnapshot = (GameScene.prototype as unknown as { handleSnapshot(m: SnapshotMessage): void })
+        .handleSnapshot;
 
-    (GameScene.prototype as unknown as { handleSnapshot(m: SnapshotMessage): void }).handleSnapshot.call(scene, msg);
+    const events: GameEvent[] = [
+        { type: 'explosion', id: BOSS_ID, kind: 'blood', x: 3100, y: 3000, radius: 500, angle: 0.45 },
+        { type: 'zombieAttack', id: BOSS_ID, x: 3050, y: 3000, angle: 0.7, attackKind: 'jabR' },
+        { type: 'zombieAttack', id: BOSS_ID, x: 3050, y: 3000, angle: -0.4, attackKind: 'hookL' },
+        { type: 'zombieAttack', id: BOSS_ID, x: 3050, y: 3000, angle: 1.1, attackKind: 'lunge' },
+        { type: 'zombieAttack', id: BOSS_ID, x: 3050, y: 3000, angle: 0.3 },
+        { type: 'zombieAttack', id: 'zombie-1', x: 3020, y: 3000, angle: 0.2 }
+    ];
+    handleSnapshot.call(scene, makeMsg(events, 9));
 
-    assert.deepEqual(bursts, [[3100, 3000]], 'ровно 1 кровавый всплеск на explosion kind:blood');
-    assert.equal(explosionSprites, 1, 'создан огненный спрайт только у взрыва бочки, у blood нет');
-    assert.deepEqual(windups, [0.7], 'zombieAttack с id BOSS_ID ушёл в zombieBossView.queueWindup(ev.angle)');
-    assert.equal(bites.length, 1, 'zombieAttack обычного зомби по-прежнему ушёл в queueBite');
-    assert.ok(
-        sfxPlayed.includes('impact_flesh') && sfxPlayed.includes('boss_step'),
-        'мясной хлопок через playSfx (с учётом SFX-слайдера)'
+    assert.deepEqual(bursts, [[3100, 3000, 0.45]], 'spawnBossBurst получил x, y и angle из explosion kind:blood');
+    assert.equal(
+        burstColliders[0],
+        (scene as { colliders: unknown }).colliders,
+        'spawnBossBurst получил 5-м аргументом this.colliders'
     );
-    assert.ok(
-        soundPlayed.includes('barrel_explosion') && !sfxPlayed.includes('barrel_explosion'),
-        'barrel_explosion только от бочки'
-    );
-    assert.ok(shakes >= 1, 'тряска камеры от взрывов работает');
-    assert.equal(fxHandled.length, 1, 'в EffectsManager.handleEvents через playServerEventsFeedback ушёл 1 пакет');
+    assert.equal(explosionSprites, 0, 'огненный шар explosion для kind:blood НЕ создаётся');
     assert.deepEqual(
-        fxHandled[0],
-        [events[3]],
-        'в immediateEvents/EffectsManager попал только barrel, без blood и zombieAttack'
+        windups,
+        [
+            { angle: 0.7, kind: 'jabR' },
+            { angle: -0.4, kind: 'hookL' },
+            { angle: 1.1, kind: 'lunge' },
+            { angle: 0.3, kind: undefined }
+        ],
+        'zombieAttack BOSS_ID передаёт attackKind третьим аргументом в queueWindup (без kind → undefined)'
     );
+    assert.equal(bites.length, 1, 'zombieAttack обычного зомби по-прежнему ушёл в queueBite, не в queueWindup');
+
+    // Реальный GameScene.playSfx → scene.sound.play: barrel_explosion ровно 1 (без дубля из playServerEventsFeedback), impact_flesh 1 с rate 0.72, без boss_step.
+    assert.deepEqual(
+        soundPlayed.filter((s) => s.key === 'barrel_explosion').map((s) => s.volume),
+        [1 - 100 / 2500],
+        'barrel_explosion прозвучал ровно 1 раз через playSfx с громкостью fb.volume'
+    );
+    const fleshPlays = soundPlayed.filter((s) => s.key === 'impact_flesh');
+    assert.equal(fleshPlays.length, 1, 'мясной impact_flesh ровно 1 раз');
+    assert.equal(fleshPlays[0].rate, 0.72);
+    assert.ok(Math.abs((fleshPlays[0].volume ?? 0) - (1 - 100 / 2500)) < 1e-9);
+    assert.ok(!soundPlayed.some((s) => s.key === 'boss_step'), 'boss_step больше не играет');
+    assert.ok(shakes >= 1, 'тряска камеры от взрыва работает');
+    assert.equal(fxHandled.flat().length, 0, 'в EffectsManager/ immediateEvents blood и zombieAttack не попали');
+
+    // SFX-слайдер 0% глушит оба звука взрыва через playSfx, но визуальный всплеск и тряска продолжают работать.
+    (scene as { volumes: { sfx: number; music: number } }).volumes = { sfx: 0, music: 100 };
+    const beforeMuteCount = soundPlayed.length;
+    const shakesBeforeMute = shakes;
+    handleSnapshot.call(
+        scene,
+        makeMsg([{ type: 'explosion', id: BOSS_ID, kind: 'blood', x: 3100, y: 3000, radius: 500 }], 10)
+    );
+    assert.equal(soundPlayed.length, beforeMuteCount, 'при SFX 0% ни barrel_explosion, ни impact_flesh не играют');
+    assert.deepEqual(
+        bursts[1],
+        [3100, 3000, undefined],
+        'без angle в событии в spawnBossBurst передаётся undefined (дефолт 0)'
+    );
+    assert.ok(shakes > shakesBeforeMute, 'тряска камеры не зависит от громкости');
 });
 
 class FakeWs implements WebSocketLike {

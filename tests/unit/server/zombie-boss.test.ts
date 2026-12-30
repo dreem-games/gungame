@@ -33,6 +33,7 @@ import {
     ZB_DODGE_SPEED,
     ZB_LUNGE_DAMAGE,
     ZB_LUNGE_SPEED,
+    ZB_DEATH_BURN_MS,
     ZB_MAX_FIRE_PATCHES,
     ZB_MELEE_DAMAGE,
     ZOMBIE_BOSS_BULL_SURGE_AMP,
@@ -57,7 +58,7 @@ import {
 } from '../../../shared/constants.ts';
 import { colliderFromState } from '../../../shared/geometry.ts';
 import type { GameEvent, SnapshotMessage } from '../../../shared/protocol.ts';
-import { parseGameEvent, parseObjectState, parseServerMessage } from '../../../shared/validators.ts';
+import { parseGameEvent, parseObjectState, parsePlayerState, parseServerMessage } from '../../../shared/validators.ts';
 
 import {
     baseInput,
@@ -155,7 +156,7 @@ function bossEntry(world: World) {
     return st;
 }
 
-test('Полный цикл робот -> орда -> зомби-босс -> робот через 12 с -> новая орда; волны и выстрелы; валидатор/self 16 ключей', () => {
+test('Полный цикл робот -> орда -> зомби-босс -> разгорание и blood-взрыв -> робот через 12 с -> новая орда', () => {
     const world = makeBossWorld(3, 7, 1);
     const p = placePlayerWithViewRadius(world, 'p1', 3072, 3072);
     assert.equal(p.hasViewRadiusInput, true, 'клиентский viewRadius уже прислан (гейт первого ввода пройден)');
@@ -238,7 +239,8 @@ test('Полный цикл робот -> орда -> зомби-босс -> р�
     assert.equal(bossEntry(world).bossKind, 'zombie');
     assert.equal('bossKind' in world.buildSelfState(p, now), false);
 
-    // 3. Смерть зомби-босса: 1 blood-взрыв, без копоти/AoE/орды, робот возвращается через BOSS_RESPAWN_MS.
+    // 3. Смерть зомби-босса: ZB_DEATH_BURN_MS разгорания (isDead: true в players), затем 1 blood-взрыв с angle,
+    // без копоти/AoE/орды; робот возвращается через BOSS_RESPAWN_MS ПОСЛЕ взрыва.
     const bx = boss.body.position.x;
     const by = boss.body.position.y;
     const pNear = placePlayer(world, 'pNear', bx + 60, by);
@@ -249,9 +251,10 @@ test('Полный цикл робот -> орда -> зомби-босс -> р�
     world.drainEvents();
     world.damageBoss(ZOMBIE_BOSS_MAX_HP * 20, now);
 
-    assert.equal(boss.inWorld, false, 'зомби-босс удалён из мира синхронно');
+    assert.equal(boss.inWorld, false, 'зомби-босс удалён из физического мира синхронно');
     assert.equal(boss.hp, 0);
-    assert.equal(boss.kind, 'robot', 'следующий спавн после зомби-босса — робот');
+    assert.equal(boss.kind, 'zombie', 'пока тело горит, kind остаётся zombie');
+    assert.equal(boss.zbDeathExplodeAtMs, now + ZB_DEATH_BURN_MS);
     assert.equal(world.scorches.size, scorchesBefore, 'копоть при смерти зомби-босса не создаётся');
     assert.equal(world.hordeEndMs, hordeEndBefore, 'hordeEndMs не изменился');
     assert.equal(world.isHordeActive(now), false);
@@ -260,38 +263,67 @@ test('Полный цикл робот -> орда -> зомби-босс -> р�
     assert.ok(Math.hypot(pNear.knockback.x, pNear.knockback.y) < 1e-6, 'отброса взрыва тоже нет');
 
     const deathEv = world.drainEvents();
-    const expectedBloodEv = {
-        type: 'explosion',
-        id: BOSS_ID,
-        kind: 'blood',
-        x: Math.round(bx * 10) / 10,
-        y: Math.round(by * 10) / 10,
-        radius: EXPLOSION_VISUAL_RADIUS
-    };
-    assert.deepEqual(
-        deathEv,
-        [expectedBloodEv],
-        'ровно одно событие explosion kind blood (без playerDamaged от взрыва)'
-    );
-    assert.deepEqual(parseGameEvent(expectedBloodEv), expectedBloodEv);
-    assert.equal(
-        world.buildPlayerStates().some((s) => s.id === BOSS_ID),
-        false,
-        'мёртвого босса нет в players'
-    );
+    assert.deepEqual(deathEv, [], 'в момент гибели blood-взрыва ещё нет');
+    const burningBoss = bossEntry(world);
+    assert.equal(burningBoss.isDead, true);
+    assert.equal(burningBoss.hp, 0);
+    assert.equal(burningBoss.bossKind, 'zombie');
+    assert.equal(Object.keys(burningBoss).length, 10);
+    assert.notEqual(parsePlayerState(burningBoss), null);
 
-    // 4. Робот возрождается по таймеру BOSS_RESPAWN_MS (12 с), а его новая смерть снова запускает орду.
     const killZNow = now;
-    while (now < killZNow + BOSS_RESPAWN_MS + STEP_MS && !boss.inWorld) {
+    let bloodExploded = false;
+    for (let guard = 0; guard < 200 && !bloodExploded; guard++) {
         keepPlayerAlive(world, p);
         keepPlayerAlive(world, pNear);
         now += STEP_MS;
         world.step(STEP_SECONDS, now);
-        world.drainEvents();
+        const stepEvents = world.drainEvents();
+        const bloods = stepEvents.filter((e) => e.type === 'explosion' && e.kind === 'blood');
+        if (now + 1e-4 < killZNow + ZB_DEATH_BURN_MS) {
+            assert.equal(bloods.length, 0, 'до конца разгорания blood-взрыва нет');
+            const st = bossEntry(world);
+            assert.equal(st.isDead && st.hp === 0 && st.bossKind === 'zombie', true);
+        }
+        if (bloods.length > 0) {
+            assert.equal(bloods.length, 1, 'ровно одно событие explosion kind blood');
+            const bloodEv = bloods[0];
+            assert.ok(bloodEv && bloodEv.type === 'explosion');
+            assert.equal(parseGameEvent(bloodEv) !== null, true);
+            assert.equal(typeof bloodEv.angle, 'number');
+            assert.equal(bloodEv.x, Math.round(bx * 10) / 10);
+            assert.equal(bloodEv.y, Math.round(by * 10) / 10);
+            assert.equal(bloodEv.radius, EXPLOSION_VISUAL_RADIUS);
+            assert.equal(boss.kind, 'robot', 'в момент взрыва kind переключается на robot');
+            assert.equal(boss.zbDeathExplodeAtMs, 0);
+            assert.equal(
+                world.buildPlayerStates().some((s) => s.id === BOSS_ID),
+                false,
+                'после взрыва горящего тела в players нет'
+            );
+            bloodExploded = true;
+        }
     }
-    assert.equal(boss.inWorld, true, 'робот возродился после 12 с');
-    assert.ok(now >= killZNow + BOSS_RESPAWN_MS - STEP_MS - 1, 'не раньше BOSS_RESPAWN_MS');
-    assert.ok(now <= killZNow + BOSS_RESPAWN_MS + STEP_MS + 1, 'не позднее BOSS_RESPAWN_MS + тик');
+    assert.ok(bloodExploded, 'blood-взрыв произошёл по таймеру разгорания');
+
+    // 4. Робот возрождается через BOSS_RESPAWN_MS ПОСЛЕ взрыва, а его новая смерть снова запускает орду.
+    while (now < killZNow + ZB_DEATH_BURN_MS + BOSS_RESPAWN_MS + STEP_MS && !boss.inWorld) {
+        keepPlayerAlive(world, p);
+        keepPlayerAlive(world, pNear);
+        now += STEP_MS;
+        world.step(STEP_SECONDS, now);
+        assert.equal(
+            world.drainEvents().filter((e) => e.type === 'explosion' && e.kind === 'blood').length,
+            0,
+            'повторного blood-взрыва нет'
+        );
+    }
+    assert.equal(boss.inWorld, true, 'робот возродился после взрыва + 12 с');
+    assert.ok(now >= killZNow + ZB_DEATH_BURN_MS + BOSS_RESPAWN_MS - STEP_MS - 1, 'не раньше взрыва + BOSS_RESPAWN_MS');
+    assert.ok(
+        now <= killZNow + ZB_DEATH_BURN_MS + BOSS_RESPAWN_MS + STEP_MS + 1,
+        'не позднее взрыва + BOSS_RESPAWN_MS + тик'
+    );
     assert.equal(boss.kind, 'robot');
     assert.equal(boss.hp, expectedEnemyMaxHp(BOSS_MAX_HP, world));
     assert.equal('bossKind' in bossEntry(world), false);
@@ -394,7 +426,9 @@ test('Melee зомби-босса: zombieAttack проходит валидат�
         'регенерация сброшена на HEALTH_REGEN_DELAY_MS'
     );
     const atkEv = evs.find((e) => e.type === 'zombieAttack');
-    assert.ok(atkEv !== undefined);
+    assert.ok(atkEv !== undefined && atkEv.type === 'zombieAttack');
+    assert.equal(atkEv.attackKind, 'jabR');
+    assert.deepEqual(Object.keys(atkEv), ['type', 'id', 'x', 'y', 'angle', 'attackKind']);
     assert.deepEqual(parseGameEvent(atkEv), atkEv);
 });
 
@@ -418,17 +452,22 @@ test('Пули по зомби-боссу: impact surface flesh, пуля ост
 
     let now = world.lastNowMs;
     const surfaces: string[] = [];
+    const damages: (number | undefined)[] = [];
     for (let i = 0; i < 15 && world.projectiles.has(b.id); i++) {
         Matter.Body.setPosition(boss.body, { x: 2000, y: 3072 });
         now += STEP_MS;
         world.step(STEP_SECONDS, now);
         for (const e of world.drainEvents()) {
-            if (e.type === 'impact' && e.id === BOSS_ID) surfaces.push(e.surface);
+            if (e.type === 'impact' && e.id === BOSS_ID) {
+                surfaces.push(e.surface);
+                damages.push(e.damage);
+            }
         }
     }
     assert.equal(world.projectiles.has(b.id), false, 'пуля остановилась об зомби-босса');
     assert.equal(hpBefore - boss.hp, 30, 'пуля нанесла свой урон боссу');
     assert.deepEqual(surfaces, ['flesh'], 'попадание пули по зомби-боссу — flesh');
+    assert.deepEqual(damages, [30], 'impact пули по зомби-боссу несёт реальный урон пули 30');
     assert.equal(boss.ai.targetId, null, 'retargetBossOnHit роботного ИИ для зомби-босса не вызывался');
 });
 
@@ -703,6 +742,7 @@ test('Выпад в World: замах с zombieAttack, ход ~350–450 px, ц�
         for (const e of world.drainEvents()) {
             if (e.type === 'zombieAttack' && e.id === BOSS_ID) {
                 windupEvents += 1;
+                assert.equal(e.attackKind, 'lunge', 'замах выпада передаёт attackKind lunge');
                 assert.ok(parseGameEvent(e) !== null, 'zombieAttack босса проходит parseGameEvent');
             }
             if (e.type === 'playerDamaged' && e.id === p.id && e.damage === ZB_LUNGE_DAMAGE) dmgCount += 1;
@@ -1217,7 +1257,7 @@ test('Стадия 1 walk в World (600 тиков / 10 с): скорости в
     assert.ok(maxV <= wHi + 2 && maxV > wHi - 5, `walk max скорость около ${wHi}: ${maxV.toFixed(3)}`);
     assert.ok(maxV < RUN_SPEED, `даже максимум суржа ${maxV.toFixed(1)} ниже бега игрока ${RUN_SPEED}`);
 
-    // Фаза накапливается строго от фактической земли: sum(dGroundPx) / 208 == ΔstridePhaseCycles.
+    // Фаза накапливается строго от фактической земли: sum(dGroundPx) / 152 == ΔstridePhaseCycles.
     assert.ok(
         Math.abs(sumGroundPx / ZOMBIE_BOSS_WALK_STRIDE_PERIOD_PX - (phaseEnd - phaseStart)) < 1e-6,
         `расхождение пути/фазы: ${sumGroundPx / ZOMBIE_BOSS_WALK_STRIDE_PERIOD_PX} vs ${phaseEnd - phaseStart}`
@@ -1244,7 +1284,8 @@ test('Стадия 1 walk в World (600 тиков / 10 с): скорости в
     );
     assert.ok(distanceMeanSpeed > WALK_SPEED, 'средняя по земле выше шага героя 300 px/s');
 
-    // Liftoff-переходы фазы ровно в m * 0.5 (0 и 0.5 mod 1): интервалы шагов соответствуют 104 px земли при 280..420 px/s.
+    // Liftoff-переходы фазы ровно в m * 0.5 (0 и 0.5 mod 1): интервалы шагов соответствуют 76 px земли при 280..420 px/s
+    // (теоретический диапазон 181.0..271.4 мс, средний ~225 мс).
     const m0 = Math.floor(phaseStart * 2) + 1;
     const m1 = Math.floor(phaseEnd * 2);
     const liftoffTimes: number[] = [];
@@ -1253,10 +1294,10 @@ test('Стадия 1 walk в World (600 тиков / 10 с): скорости в
     const intervalsMs: number[] = [];
     for (let i = 1; i < liftoffTimes.length; i++) intervalsMs.push((liftoffTimes[i] - liftoffTimes[i - 1]) * 1000);
     for (const iv of intervalsMs) {
-        assert.ok(iv > 230 && iv < 395, `интервал одного шага при 280..420 px/s на 104 px земли: ${iv.toFixed(1)} мс`);
+        assert.ok(iv > 176 && iv < 276, `интервал одного шага при 280..420 px/s на 76 px земли: ${iv.toFixed(1)} мс`);
     }
     const meanLiftoffMs = intervalsMs.reduce((a, b) => a + b, 0) / intervalsMs.length;
-    assert.ok(meanLiftoffMs > 270 && meanLiftoffMs < 340, `средний интервал liftoff: ${meanLiftoffMs.toFixed(2)} мс`);
+    assert.ok(meanLiftoffMs > 205 && meanLiftoffMs < 245, `средний интервал liftoff: ${meanLiftoffMs.toFixed(2)} мс`);
 });
 
 test('Стадия 1 в World: герой бегом 540 убегает каждый тик, уход шагом 300 даёт чистое сокращение дистанции в среднем', () => {
@@ -1322,7 +1363,7 @@ test('Стадия 1 в World: герой бегом 540 убегает кажд
     assert.ok(gapWalkEnd > 400, 'за 8 с босс сократил дистанцию в среднем, не войдя в melee');
 });
 
-test('Chase стадии 2 в World: скорости в [367, 553] с max < 560 (порог 580 не пересекается), фаза по периоду 208', () => {
+test('Chase стадии 2 в World: скорости в [367, 553] с max < 560 (порог 580 не пересекается), фаза по периоду 152', () => {
     const world = makeBossWorld(0, 7, 1);
     placePlayer(world, 'p1', 1440, 3072);
     world.step(STEP_SECONDS, STEP_MS);
@@ -1356,11 +1397,11 @@ test('Chase стадии 2 в World: скорости в [367, 553] с max < 560
     assert.ok(maxV < 560, `chase max < 560 (порог клиента 580 не достигается): ${maxV.toFixed(3)}`);
     assert.ok(
         Math.abs(sumGround / ZOMBIE_BOSS_WALK_STRIDE_PERIOD_PX - (ai.stridePhaseCycles - phaseStart)) < 1e-6,
-        'фаза chase использует walk-период 208'
+        'фаза chase использует walk-период 152'
     );
 });
 
-test('Burst в World: мгновенные скорости в [655, 985] (>580 и <1150 каждый тик), фаза по run-периоду 380', () => {
+test('Burst в World: мгновенные скорости в [655, 985] (>580 и <1150 каждый тик), фаза по run-периоду 176', () => {
     const world = makeBossWorld(0, 7, 1);
     const p = placePlayer(world, 'p1', 1800, 3072);
     world.step(STEP_SECONDS, STEP_MS);
@@ -1400,7 +1441,7 @@ test('Burst в World: мгновенные скорости в [655, 985] (>580 
     assert.ok(maxV < 1150, `каждый burst-тик ниже 1150: ${maxV.toFixed(3)}`);
     assert.ok(
         Math.abs(sumGround / ZOMBIE_BOSS_RUN_STRIDE_PERIOD_PX - (phaseEnd - phaseStart)) < 1e-6,
-        'фаза burst продвигается по run-периоду 380 (не walk 208)'
+        'фаза burst продвигается по run-периоду 176 (не walk 152)'
     );
     const meanBurstRate = sumGround / (nBurst * STEP_SECONDS);
     assert.ok(
@@ -1484,7 +1525,7 @@ test('BullCharge в World на ровной линии: скорости [1289, 
     assert.ok(maxV < 1750, `bull max < 1750: ${maxV.toFixed(3)}`);
     assert.ok(
         Math.abs(sumGround / ZOMBIE_BOSS_RUN_STRIDE_PERIOD_PX - (phaseEnd - phaseBeforeFirstCharge)) < 1e-6,
-        'фаза bullCharge идёт по run-периоду 380'
+        'фаза bullCharge идёт по run-периоду 176'
     );
 
     // 2. Стенной стоп в реальном World: статичная стена bunker поперёк залоченной линии -> ранний stagger.

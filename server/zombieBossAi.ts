@@ -41,6 +41,8 @@ import {
     ZB_LUNGE_WINDUP_MS,
     ZB_MELEE_INTERVAL_MS,
     ZB_MELEE_RANGE,
+    ZB_MELEE_STEP_MS,
+    ZB_MELEE_STEP_SPEED,
     ZB_MELEE_WINDUP_MS,
     ZB_NAV_CLEARANCE,
     ZB_POST_LUNGE_RECOVER_MS,
@@ -66,11 +68,13 @@ import {
 } from '../shared/constants.ts';
 import type { ColliderShape, Point } from '../shared/geometry.ts';
 import { canonicalAngle, turnTowards } from '../shared/movement.ts';
+import type { BossAttackKind } from '../shared/protocol.ts';
 
 import { findBossPath, isCirclePathClear, isSegmentBlocked } from './bossAi.ts';
 
 const EPS_MS = 1e-4;
 const NEVER_AT_MS = -1e9;
+const ZB_MELEE_ATTACK_SEQUENCE = ['jabR', 'hookL', 'jabL', 'hookR'] as const;
 const STEER_OFFSETS_RAD = [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2, 1.65, -1.65, 2.2, -2.2] as const;
 const LOS_PAD = 2;
 
@@ -101,6 +105,10 @@ export interface ZombieBossAiState {
     mode: ZombieBossMode;
     targetId: string | null;
     meleeTargetId: string | null;
+    meleeAttackIndex: number;
+    meleeStepUntilMs: number;
+    meleeStepDirX: number;
+    meleeStepDirY: number;
     nextMeleeAtMs: number;
     burstReadyAtMs: number;
     runLockUntilMs: number;
@@ -179,6 +187,8 @@ export interface ZombieBossAiDecision {
     mode: ZombieBossMode;
     /** Не null только на тике старта замаха (melee / lunge / bull) — World шлёт zombieAttack с id босса. */
     windupAngle: number | null;
+    /** Не null только на тике старта замаха (melee / lunge / bull) — вид атаки для zombieAttack босса. */
+    windupAttackKind: BossAttackKind | null;
     /** Не null только на тике щелчка melee после замаха — World перепроверяет дистанцию/LOS и наносит удар. */
     meleeStrikeTargetId: string | null;
 }
@@ -188,6 +198,10 @@ export function createZombieBossAiState(nowMs = 0, x = 0, y = 0): ZombieBossAiSt
         mode: 'chase',
         targetId: null,
         meleeTargetId: null,
+        meleeAttackIndex: 0,
+        meleeStepUntilMs: 0,
+        meleeStepDirX: 1,
+        meleeStepDirY: 0,
         nextMeleeAtMs: nowMs,
         burstReadyAtMs: nowMs,
         runLockUntilMs: nowMs,
@@ -254,9 +268,10 @@ function makeDecision(
     vy: number,
     rotation: number,
     windupAngle: number | null = null,
-    meleeStrikeTargetId: string | null = null
+    meleeStrikeTargetId: string | null = null,
+    windupAttackKind: BossAttackKind | null = null
 ): ZombieBossAiDecision {
-    return { vx, vy, rotation, mode: ai.mode, windupAngle, meleeStrikeTargetId };
+    return { vx, vy, rotation, mode: ai.mode, windupAngle, windupAttackKind, meleeStrikeTargetId };
 }
 
 function pickTarget(x: number, y: number, targets: readonly ZombieBossTarget[]): ZombieBossTarget | null {
@@ -1148,6 +1163,7 @@ export function stepZombieBossAi(ai: ZombieBossAiState, input: ZombieBossAiInput
         }
         ai.mode = 'chase';
         ai.path.length = 0;
+        ai.meleeStepUntilMs = 0;
         return makeDecision(ai, 0, 0, input.rotation);
     }
     const distToTarget = Math.hypot(target.x - x, target.y - y);
@@ -1163,6 +1179,17 @@ export function stepZombieBossAi(ai: ZombieBossAiState, input: ZombieBossAiInput
             ai.mode = 'chase';
             const strikeId = ai.meleeTargetId;
             ai.meleeTargetId = null;
+            const dx = Math.cos(rot);
+            const dy = Math.sin(rot);
+            const stepDist = (ZB_MELEE_STEP_SPEED * ZB_MELEE_STEP_MS) / 1000;
+            const clearR = BOSS_RADIUS + ZB_NAV_CLEARANCE;
+            if (isCirclePathClear(x, y, x + dx * stepDist, y + dy * stepDist, clearR, obstacles)) {
+                ai.meleeStepUntilMs = nowMs + ZB_MELEE_STEP_MS;
+                ai.meleeStepDirX = dx;
+                ai.meleeStepDirY = dy;
+                return makeDecision(ai, dx * ZB_MELEE_STEP_SPEED, dy * ZB_MELEE_STEP_SPEED, rot, null, strikeId);
+            }
+            ai.meleeStepUntilMs = 0;
             return makeDecision(ai, 0, 0, rot, null, strikeId);
         }
         return makeDecision(ai, 0, 0, rot);
@@ -1282,6 +1309,24 @@ export function stepZombieBossAi(ai: ZombieBossAiState, input: ZombieBossAiInput
 
     // --- Земля (chase): melee, уворот, бык (стадия 4), выпад (стадия 3), беговой рывок (стадии 2–3), шаг/погоня. ---
     ai.mode = 'chase';
+    if (ai.meleeStepUntilMs > 0) {
+        if (nowMs + EPS_MS < ai.meleeStepUntilMs) {
+            const rot = turnTowards(input.rotation, aimAngle, ZB_TURN_RAD_PER_SEC * dtSeconds);
+            const lookPx = Math.max(30, ZB_MELEE_STEP_SPEED * dtSeconds);
+            const clearR = BOSS_RADIUS + ZB_NAV_CLEARANCE;
+            if (
+                isCirclePathClear(x, y, x + ai.meleeStepDirX * lookPx, y + ai.meleeStepDirY * lookPx, clearR, obstacles)
+            ) {
+                return makeDecision(
+                    ai,
+                    ai.meleeStepDirX * ZB_MELEE_STEP_SPEED,
+                    ai.meleeStepDirY * ZB_MELEE_STEP_SPEED,
+                    rot
+                );
+            }
+        }
+        ai.meleeStepUntilMs = 0;
+    }
     const canDodgeNow = nowMs + EPS_MS >= ai.runLockUntilMs;
     const canLungeNow = nowMs + EPS_MS >= ai.runLockUntilMs && nowMs + EPS_MS >= ai.lungeReadyAtMs;
 
@@ -1290,13 +1335,16 @@ export function stepZombieBossAi(ai: ZombieBossAiState, input: ZombieBossAiInput
         nowMs + EPS_MS >= ai.nextMeleeAtMs &&
         !isSegmentBlocked(x, y, target.x, target.y, obstacles, LOS_PAD)
     ) {
+        const kind = ZB_MELEE_ATTACK_SEQUENCE[ai.meleeAttackIndex % ZB_MELEE_ATTACK_SEQUENCE.length];
+        ai.meleeAttackIndex += 1;
         ai.mode = 'meleeWindup';
         ai.modeUntilMs = nowMs + ZB_MELEE_WINDUP_MS;
         ai.nextMeleeAtMs = nowMs + ZB_MELEE_INTERVAL_MS; // интервал от старта замаха (как ZOMBIE_ATTACK_INTERVAL_MS у зомби)
         ai.meleeTargetId = target.id;
+        ai.meleeStepUntilMs = 0;
         ai.path.length = 0;
         ai.chaseEscapeUntilMs = 0;
-        return makeDecision(ai, 0, 0, canonicalAngle(aimAngle), canonicalAngle(aimAngle));
+        return makeDecision(ai, 0, 0, canonicalAngle(aimAngle), canonicalAngle(aimAngle), null, kind);
     }
 
     if (stage >= 3 && canDodgeNow && nowMs + EPS_MS >= ai.dodgeReadyAtMs) {
@@ -1332,7 +1380,7 @@ export function stepZombieBossAi(ai: ZombieBossAiState, input: ZombieBossAiInput
         ai.bullDirX = Math.cos(aimAngle);
         ai.bullDirY = Math.sin(aimAngle);
         ai.path.length = 0;
-        return makeDecision(ai, 0, 0, canonicalAngle(aimAngle), canonicalAngle(aimAngle));
+        return makeDecision(ai, 0, 0, canonicalAngle(aimAngle), canonicalAngle(aimAngle), null, 'bull');
     }
 
     if (stage === 3 && canLungeNow && distToTarget >= ZB_LUNGE_MIN_DIST && distToTarget <= ZB_LUNGE_MAX_DIST) {
@@ -1347,7 +1395,7 @@ export function stepZombieBossAi(ai: ZombieBossAiState, input: ZombieBossAiInput
             ai.lungeDirX = ux;
             ai.lungeDirY = uy;
             ai.path.length = 0;
-            return makeDecision(ai, 0, 0, canonicalAngle(aimAngle), canonicalAngle(aimAngle));
+            return makeDecision(ai, 0, 0, canonicalAngle(aimAngle), canonicalAngle(aimAngle), null, 'lunge');
         }
     }
 

@@ -2,7 +2,9 @@ import type Phaser from 'phaser';
 
 import {
     ADAPTIVE_VOLUME_KNEE_RATIO,
+    BOSS_ID,
     DEFAULT_VIEW_RADIUS,
+    IMPACT_BOSS_STRIKE_INTERVAL_MS,
     IMPACT_CONCRETE_INTERVAL_MS,
     IMPACT_CONCRETE_VOLUME,
     IMPACT_FLESH_INTERVAL_MS,
@@ -178,6 +180,8 @@ export interface ImpactSoundFields {
 export interface ImpactSoundState {
     lastAtMs: ImpactSoundFields;
     playCount: ImpactSoundFields;
+    bossStrikeAtMs: number;
+    bossStrikeCount: number;
 }
 
 export function initialImpactSoundState(): ImpactSoundState {
@@ -188,7 +192,9 @@ export function initialImpactSoundState(): ImpactSoundState {
             wood: Number.NEGATIVE_INFINITY,
             concrete: Number.NEGATIVE_INFINITY
         },
-        playCount: { flesh: 0, metal: 0, wood: 0, concrete: 0 }
+        playCount: { flesh: 0, metal: 0, wood: 0, concrete: 0 },
+        bossStrikeAtMs: Number.NEGATIVE_INFINITY,
+        bossStrikeCount: 0
     };
 }
 
@@ -213,8 +219,21 @@ const IMPACT_SOUND_KEY: Record<ImpactSurface, string> = {
 };
 const IMPACT_RATES = [0.96, 1.04, 1, 0.92, 1.08] as const;
 
+// Удар босса по игроку (id BOSS_ID, flesh без damage и не пробитие пулей) — отдельный от пульного flesh канал.
+function isBossStrikeImpact(ev: GameEvent): boolean {
+    return (
+        ev.type === 'impact' &&
+        ev.id === BOSS_ID &&
+        ev.surface === 'flesh' &&
+        ev.damage === undefined &&
+        ev.pierce !== true
+    );
+}
+
 // До 1 звука каждой поверхности за снимок (ближайший к слушателю), независимый троттлинг и детерминированный rate.
 // Свой flesh (свой герой по id) молчит: свой урон уже озвучивает stepDamageSound, а металл/дерево/бетон по чужим id играют.
+// Удар босса по игроку имеет свой таймер bossStrikeAtMs (≤ 1 за снимок по ближайшему к слушателю): пули в босса его не съедают,
+// а у каждого клиента свой слушатель — жертва всегда слышит удар по себе.
 export function stepImpactSounds(
     events: readonly GameEvent[],
     selfId: string | null,
@@ -230,7 +249,7 @@ export function stepImpactSounds(
         let bestD2 = Number.POSITIVE_INFINITY;
         for (const ev of events) {
             if (ev.type !== 'impact' || ev.surface !== surface) continue;
-            if (surface === 'flesh' && selfId !== null && ev.id === selfId) continue;
+            if (surface === 'flesh' && (isBossStrikeImpact(ev) || (selfId !== null && ev.id === selfId))) continue;
             const dx = ev.x - listenerX;
             const dy = ev.y - listenerY;
             const d2 = dx * dx + dy * dy;
@@ -248,6 +267,24 @@ export function stepImpactSounds(
         state.lastAtMs[surface] = nowMs;
         state.playCount[surface] += 1;
     }
+
+    if (nowMs - state.bossStrikeAtMs < IMPACT_BOSS_STRIKE_INTERVAL_MS) return;
+    let bestStrikeD2 = Number.POSITIVE_INFINITY;
+    for (const ev of events) {
+        if (ev.type !== 'impact' || !isBossStrikeImpact(ev)) continue;
+        const dx = ev.x - listenerX;
+        const dy = ev.y - listenerY;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < bestStrikeD2 - 1e-6) bestStrikeD2 = d2;
+    }
+    if (!Number.isFinite(bestStrikeD2)) return;
+    const volume =
+        computeAdaptiveVolume(Math.sqrt(bestStrikeD2), IMPACT_SOUND_MAX_DIST, IMPACT_SOUND_FAR_RATIO) *
+        IMPACT_FLESH_VOLUME;
+    if (!Number.isFinite(volume) || volume < MIN_PLAY_VOLUME || volume <= 0) return;
+    playSound(IMPACT_SOUND_KEY.flesh, volume, IMPACT_RATES[state.bossStrikeCount % IMPACT_RATES.length]);
+    state.bossStrikeAtMs = nowMs;
+    state.bossStrikeCount += 1;
 }
 
 export interface ZombieAggroSoundState {
@@ -312,14 +349,14 @@ export function stepDeathSounds(
 ): { state: DeathSoundState; volume: number } {
     if (baseline || prev.selfDead === null) {
         const remoteDead = new Map<string, boolean>();
-        for (const p of players) if (p.id !== selfId) remoteDead.set(p.id, p.isDead);
+        for (const p of players) if (p.id !== selfId && p.id !== BOSS_ID) remoteDead.set(p.id, p.isDead);
         return { state: { selfDead, remoteDead }, volume: 0 };
     }
     let volume = !prev.selfDead && selfDead ? 1 : 0;
     const remoteDead = new Map(prev.remoteDead);
     for (const id of removedIds) remoteDead.delete(id);
     for (const p of players) {
-        if (p.id === selfId || isZombieId(p.id)) continue;
+        if (p.id === selfId || p.id === BOSS_ID || isZombieId(p.id)) continue;
         const wasDead = remoteDead.get(p.id);
         remoteDead.set(p.id, p.isDead);
         if (wasDead === false && p.isDead) {

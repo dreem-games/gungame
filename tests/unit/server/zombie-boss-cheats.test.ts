@@ -15,6 +15,7 @@ import {
     STAMINA_MAX,
     STEP_MS,
     STEP_SECONDS,
+    ZB_DEATH_BURN_MS,
     ZOMBIE_BOSS_FIRE_RADIUS,
     ZOMBIE_BOSS_MAX_HP,
     createDefaultCheatFlags,
@@ -328,27 +329,52 @@ test('oneShot: один реальный выстрел ПП (10*300 = 3000) у�
 
     assert.equal(boss.inWorld, false, 'зомби-босс убит одной пулей с oneShot');
     assert.ok(deathNowMs > 0);
-    assert.equal(bloodExplosions, 1, 'ровно один взрыв explosion kind: blood при смерти зомби-босса');
+    assert.equal(bloodExplosions, 0, 'при гибели взрыв не мгновенный — тело сначала горит');
+    assert.equal(boss.kind, 'zombie', 'пока тело горит, kind остаётся zombie');
+    assert.equal(boss.zbDeathExplodeAtMs, deathNowMs + ZB_DEATH_BURN_MS);
+
+    // Доводим разгорание до взрыва: ровно 1 explosion kind: blood, без barrel, затем kind = robot.
+    let explodedNowMs = -1;
+    for (let i = 0; i < 200 && explodedNowMs < 0; i++) {
+        pin(shooter.body, 2200, LINE_Y);
+        now += STEP_MS;
+        world.step(STEP_SECONDS, now);
+        for (const e of world.drainEvents()) {
+            if (e.type === 'explosion' && e.id === BOSS_ID && e.kind === 'blood') {
+                bloodExplosions += 1;
+                explodedNowMs = now;
+            }
+            if (e.type === 'explosion' && e.id === BOSS_ID && e.kind === 'barrel') barrelBossExplosions += 1;
+        }
+    }
+    assert.equal(bloodExplosions, 1, 'ровно один взрыв explosion kind: blood после разгорания зомби-босса');
     assert.equal(barrelBossExplosions, 0, 'взрыва бочки/робота kind: barrel у смерти зомби-босса нет');
-    assert.equal(boss.kind, 'robot', 'после смерти зомби-босса следующий вид босса — robot');
+    assert.ok(
+        explodedNowMs >= deathNowMs + ZB_DEATH_BURN_MS - STEP_MS - 1e-4 &&
+            explodedNowMs <= deathNowMs + ZB_DEATH_BURN_MS + STEP_MS + 1e-4
+    );
+    assert.equal(boss.kind, 'robot', 'после взрыва зомби-босса следующий вид босса — robot');
     assert.equal(world.hordeEndMs, 0, 'смерть зомби-босса НЕ запускает орду');
     assert.equal(world.isHordeActive(now), false);
-    assert.ok(
-        boss.respawnAtMs >= deathNowMs + BOSS_RESPAWN_MS - STEP_MS &&
-            boss.respawnAtMs <= deathNowMs + BOSS_RESPAWN_MS + STEP_MS
-    );
+    assert.equal(boss.respawnAtMs, deathNowMs + ZB_DEATH_BURN_MS + BOSS_RESPAWN_MS);
 
-    // Честные тики до истечения BOSS_RESPAWN_MS (12 с) — босс не появляется раньше, затем возрождается робот.
+    // Честные тики до истечения BOSS_RESPAWN_MS (12 с от взрыва) — босс не появляется раньше, затем возрождается робот.
     let respawnObservedAtMs = -1;
     for (let i = 0; i < 800 && !boss.inWorld; i++) {
         pin(shooter.body, 2200, LINE_Y);
         now += STEP_MS;
         world.step(STEP_SECONDS, now);
-        world.drainEvents();
+        for (const e of world.drainEvents()) {
+            if (e.type === 'explosion' && e.id === BOSS_ID && e.kind === 'blood') bloodExplosions += 1;
+        }
         if (boss.inWorld) respawnObservedAtMs = now;
     }
+    assert.equal(bloodExplosions, 1, 'повторных blood-взрывов нет');
     assert.ok(respawnObservedAtMs > 0, 'босс возродился после BOSS_RESPAWN_MS');
-    assert.ok(respawnObservedAtMs + STEP_MS >= deathNowMs + BOSS_RESPAWN_MS, 'босс не возродился раньше 12 с');
+    assert.ok(
+        respawnObservedAtMs + STEP_MS >= deathNowMs + ZB_DEATH_BURN_MS + BOSS_RESPAWN_MS,
+        'босс не возродился раньше ZB_DEATH_BURN_MS + 12 с'
+    );
     assert.equal(boss.kind, 'robot', 'возродившийся босс — робот');
     assert.equal(
         Object.keys(world.buildPlayerStates().find((s) => s.id === BOSS_ID) ?? {}).length,

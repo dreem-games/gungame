@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import type Phaser from 'phaser';
 
+import { BOSS_ID } from '../../../shared/constants.ts';
 import type { GameEvent, PlayerState, SelfState } from '../../../shared/protocol.ts';
 import { WEAPONS } from '../../../shared/weapons.ts';
 import type { HudProgressPayload, HudWeaponPayload } from '../../../src/core/events.ts';
@@ -251,6 +252,48 @@ test('Звуки смерти: один раз на переход в смерт
     r = stepDeathSounds(prev, 'me', true, [makeSoundPlayer('e3', false, 3300, 1000)], [], false, heroPos);
     r = stepDeathSounds(r.state, 'me', true, [makeSoundPlayer('e3', true, 3300, 1000)], [], false, heroPos);
     assert.equal(r.volume, 0, 'смерть далёкого игрока вне радиуса слышимости не озвучивается');
+});
+
+test('Звуки смерти: переход зомби-босса BOSS_ID isDead false→true при горении молчит, человек рядом озвучивается', () => {
+    const { stepDeathSounds, computeShotVolume } = effects;
+    const heroPos = { x: 1000, y: 1000 };
+    const bossAlive = makeSoundPlayer(BOSS_ID, false, 1100, 1000);
+    const bossBurning = { ...makeSoundPlayer(BOSS_ID, true, 1100, 1000), hp: 0, bossKind: 'zombie' as const };
+    const humanAlive = makeSoundPlayer('p2', false, 1200, 1000);
+
+    const prev = { selfDead: null as boolean | null, remoteDead: new Map<string, boolean>() };
+    // Первый снимок без baseline (prev.selfDead === null) — инициализация молча, BOSS_ID не попадает в remoteDead.
+    let r = stepDeathSounds(prev, 'me', false, [bossAlive, humanAlive], [], false, heroPos);
+    assert.equal(r.volume, 0);
+    assert.equal(r.state.remoteDead.has(BOSS_ID), false, 'BOSS_ID не отслеживается в remoteDead');
+
+    // Горение зомби-босса (isDead: true) и робот на BOSS_ID (isDead: true) не дают человеческий звук death.
+    r = stepDeathSounds(r.state, 'me', false, [bossBurning, humanAlive], [], false, heroPos);
+    assert.equal(r.volume, 0, 'горящий зомби-босс не играет человеческий death');
+    r = stepDeathSounds(r.state, 'me', false, [makeSoundPlayer(BOSS_ID, true, 1100, 1000)], [], false, heroPos);
+    assert.equal(r.volume, 0, 'переход робота BOSS_ID в isDead тоже молчит');
+
+    // На baseline инициализация тоже исключает BOSS_ID и молчит.
+    r = stepDeathSounds(prev, 'me', false, [bossBurning], [], true, heroPos);
+    assert.equal(r.volume, 0);
+    assert.equal(r.state.remoteDead.has(BOSS_ID), false);
+
+    // Человеческая смерть другого игрока рядом по-прежнему озвучивается.
+    r = stepDeathSounds(r.state, 'me', false, [bossBurning, humanAlive], [], false, heroPos);
+    assert.equal(r.volume, 0);
+    r = stepDeathSounds(
+        r.state,
+        'me',
+        false,
+        [bossBurning, makeSoundPlayer('p2', true, 1200, 1000)],
+        [],
+        false,
+        heroPos
+    );
+    assert.ok(
+        Math.abs(r.volume - computeShotVolume(200, 2715)) < 1e-12 && r.volume > 0,
+        `смерть p2 рядом слышна (volume=${r.volume})`
+    );
 });
 
 test('heroFrame: HERO_ORIGIN/HERO_DEAD_ORIGIN, computeHeroOrigin и стабильность мирового якоря', () => {

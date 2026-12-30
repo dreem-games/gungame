@@ -21,6 +21,7 @@ import {
     STEP_MS,
     STEP_SECONDS,
     WALL_THICKNESS,
+    ZB_DEATH_BURN_MS,
     ZOMBIE_BOSS_MAX_HP
 } from '../../../shared/constants.ts';
 import { parseServerMessage } from '../../../shared/validators.ts';
@@ -455,38 +456,68 @@ test('World босс: смерть от реальной пули — ровно
         assert.ok(d >= BOSS_RESPAWN_MIN_DIST - 1, `респавн далеко от живого игрока ${st.id}: ${d}`);
     }
 
-    // Смерть зомби-босса: ровно 1 explosion kind 'blood', без копоти, без орды и без AoE; через BOSS_RESPAWN_MS — робот.
+    // Смерть зомби-босса: сначала ZB_DEATH_BURN_MS разгорания (isDead: true, bossKind: 'zombie'), затем ровно 1 explosion
+    // kind 'blood' с углом корпуса, без копоти/орды/AoE; робот возрождается через BOSS_RESPAWN_MS ПОСЛЕ взрыва.
     const scorchesBeforeZbDeath = worldB.scorches.size;
     const hEndBeforeZbDeath = worldB.hordeEndMs;
     const zbDeathPos = { x: bAfterShort.body.position.x, y: bAfterShort.body.position.y };
     worldB.drainEvents();
-    worldB.damageBoss(ZOMBIE_BOSS_MAX_HP + 10, respawnMs + 10);
+    const zbKillNow = respawnMs + 10;
+    worldB.damageBoss(ZOMBIE_BOSS_MAX_HP + 10, zbKillNow);
     assert.equal(bAfterShort.inWorld, false, 'зомби-босс убит');
-    assert.equal(bAfterShort.kind, 'robot', 'следующий после зомби-босса — робот');
+    assert.equal(bAfterShort.kind, 'zombie', 'пока тело горит, kind остаётся zombie');
+    assert.equal(bAfterShort.zbDeathExplodeAtMs, zbKillNow + ZB_DEATH_BURN_MS);
+    assert.equal(bAfterShort.respawnAtMs, zbKillNow + ZB_DEATH_BURN_MS + BOSS_RESPAWN_MS);
     assert.equal(worldB.scorches.size, scorchesBeforeZbDeath, 'смерть зомби-босса не создаёт копоть');
     assert.equal(worldB.hordeEndMs, hEndBeforeZbDeath, 'смерть зомби-босса не трогает поля орды');
-    assert.equal(worldB.isHordeActive(respawnMs + 10), false);
-    const zbDeathEvents = worldB.drainEvents();
-    assert.deepEqual(zbDeathEvents, [
-        {
-            type: 'explosion',
-            id: BOSS_ID,
-            kind: 'blood',
-            x: Math.round(zbDeathPos.x * 10) / 10,
-            y: Math.round(zbDeathPos.y * 10) / 10,
-            radius: EXPLOSION_VISUAL_RADIUS
-        }
-    ]);
+    assert.equal(worldB.isHordeActive(zbKillNow), false);
+    assert.deepEqual(worldB.drainEvents(), [], 'в момент гибели взрыва ещё нет — тело разгорается');
+    const burningEntry = worldB.buildPlayerStates().find((s) => s.id === BOSS_ID);
+    assert.ok(burningEntry && burningEntry.isDead && burningEntry.hp === 0 && burningEntry.bossKind === 'zombie');
 
-    // Возврат робота после смерти зомби-босса: через BOSS_RESPAWN_MS (12 с), без bossKind.
     const seqBeforeRobotReturn = bAfterShort.teleportSeq;
+    const bloodEvents: unknown[] = [];
+    while (bAfterShort.zbDeathExplodeAtMs > 0) {
+        keepBothAlive();
+        respawnMs += STEP_MS;
+        worldB.step(STEP_SECONDS, respawnMs);
+        for (const e of worldB.drainEvents()) {
+            if (e.type === 'explosion' && e.kind === 'blood') bloodEvents.push(e);
+        }
+        if (bAfterShort.zbDeathExplodeAtMs > 0) {
+            assert.equal(bloodEvents.length, 0, 'до окончания разгорания blood-взрыва нет');
+        }
+    }
+    assert.ok(
+        respawnMs >= zbKillNow + ZB_DEATH_BURN_MS - STEP_MS - 1e-4 &&
+            respawnMs <= zbKillNow + ZB_DEATH_BURN_MS + STEP_MS + 1e-4
+    );
+    assert.equal(bloodEvents.length, 1, 'после разгорания ровно один explosion kind blood');
+    assert.deepEqual(bloodEvents[0], {
+        type: 'explosion',
+        id: BOSS_ID,
+        kind: 'blood',
+        x: Math.round(zbDeathPos.x * 10) / 10,
+        y: Math.round(zbDeathPos.y * 10) / 10,
+        radius: EXPLOSION_VISUAL_RADIUS,
+        angle: Math.round(Math.atan2(Math.sin(bAfterShort.body.angle), Math.cos(bAfterShort.body.angle)) * 1000) / 1000
+    });
+    assert.equal(bAfterShort.kind, 'robot', 'в момент взрыва kind переключается на robot');
+    assert.equal(
+        worldB.buildPlayerStates().some((s) => s.id === BOSS_ID),
+        false,
+        'после взрыва записи босса нет'
+    );
+
+    // Возврат робота после взрыва тела зомби-босса: через BOSS_RESPAWN_MS (12 с) от взрыва, без bossKind.
     for (let i = 0; i < 2000 && !bAfterShort.inWorld; i++) {
         keepBothAlive();
         respawnMs += STEP_MS;
         worldB.step(STEP_SECONDS, respawnMs);
+        worldB.drainEvents();
     }
-    assert.ok(bAfterShort.inWorld, 'робот возродился в пределах 2000 тиков после смерти зомби-босса');
-    assert.ok(respawnMs >= tDeathMs + HORDE_DURATION_MS + BOSS_RESPAWN_MS - STEP_MS - 1);
+    assert.ok(bAfterShort.inWorld, 'робот возродился в пределах 2000 тиков после взрыва зомби-босса');
+    assert.ok(respawnMs >= zbKillNow + ZB_DEATH_BURN_MS + BOSS_RESPAWN_MS - STEP_MS - 1);
     assert.equal(bAfterShort.kind, 'robot');
     assert.equal(bAfterShort.hp, expectedEnemyMaxHp(BOSS_MAX_HP, worldB));
     assert.ok(bAfterShort.teleportSeq > seqBeforeRobotReturn);
