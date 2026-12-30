@@ -62,6 +62,8 @@ export const BLAST_MAX_DAMAGE = 100;
 export const BLAST_PUSH_RADIUS = 700;
 export const BLAST_KNOCKBACK_SPEED = 1800;
 export const KNOCKBACK_DECAY_PER_SEC = 8;
+// Короткое серверное окно защиты от продавливания корпусом NPC через thinWall сразу после отброса/клампа (не сериализуется).
+export const THIN_WALL_KNOCKBACK_GUARD_MS = 500;
 export const KNOCKBACK_MIN_SPEED = 5;
 export const BARREL_CHAIN_DELAY_MS = 60;
 export const EXPLOSION_VISUAL_RADIUS = 500;
@@ -164,6 +166,119 @@ export const BOSS_CRITICAL_HP_RATIO = 0.2;
 export const BOSS_SPARK_INTERVAL_MS = 200;
 export const BOSS_SPARK_DURATION_MS = 70;
 export const BOSS_SMOKE_CYCLE_MS = 1600;
+
+// Зомби-босс (второй босс цикла: робот -> орда -> зомби-босс -> робот через BOSS_RESPAWN_MS).
+// Стадии по доле HP от текущего масштабированного максимума; границы совпадают с клиентским нормализованным r.hp.
+export const ZOMBIE_BOSS_MAX_HP = 2400;
+export const ZOMBIE_BOSS_STAGE2_RATIO = 0.75;
+export const ZOMBIE_BOSS_STAGE3_RATIO = 0.5;
+export const ZOMBIE_BOSS_STAGE4_RATIO = 0.25;
+export const ZOMBIE_BOSS_WALK_SPEED = 350; // стадия 1: между шагом героя (300) и бегом (540) — герой убегает бегом
+export const ZOMBIE_BOSS_CHASE_SPEED = 460; // погоня стадий 2–4 между рывками
+export const ZOMBIE_BOSS_RUN_SPEED = 820; // беговой рывок стадий 2–3 (быстрее бега героя 540)
+export const ZB_DEATH_BURN_MS = 1600; // мс горения тела зомби-босса (isDead: true) до кровавого взрыва; робот возрождается через BOSS_RESPAWN_MS после этого взрыва
+
+export const ZB_NAV_CLEARANCE = 6;
+export const ZB_TURN_RAD_PER_SEC = 6.5;
+export const ZOMBIE_BOSS_WALK_STRIDE_PERIOD_PX = 152; // walk/chase stridePeriodPx = 4 * strideHalf(38); полуцикл = 76 px земли на шаг
+export const ZOMBIE_BOSS_RUN_STRIDE_PERIOD_PX = 176; // burst/bullCharge stridePeriodPx = 4 * strideHalf(44); полуцикл = 88 px земли на шаг
+export const ZOMBIE_BOSS_REST_PHASE_U = 0.25; // начальная фаза походки (restPhaseU клиента)
+export const ZOMBIE_BOSS_WALK_SURGE_AMP = 0.2; // walk 350*[0.8..1.2] = 280..420, chase 460*[0.8..1.2] = 368..552 px/s
+export const ZOMBIE_BOSS_RUN_SURGE_AMP = 0.2; // burst 820*[0.8..1.2] = 656..984 px/s
+export const ZOMBIE_BOSS_BULL_SURGE_AMP = 0.14; // bullCharge 1500*[0.86..1.14] = 1290..1710 px/s
+export const ZB_STEER_LOOKAHEAD_CHASE_MULT = 2.2; // lookahead обхода = BOSS_RADIUS * mult
+export const ZB_STEER_LOOKAHEAD_BURST_MULT = 3;
+export const ZB_STEER_LOOKAHEAD_SHORT_MULT = 1.5;
+export const ZB_CHASE_STOP_DIST = 122;
+
+// Ближняя атака когтями (замах с событием zombieAttack, широкий cleave в окне шага: максимум 1 удар на игрока за замах).
+export const ZB_MELEE_RANGE = 215;
+export const ZB_MELEE_HIT_RANGE = 285;
+export const ZB_MELEE_WINDUP_MS = 240;
+export const ZB_MELEE_DAMAGE = 22;
+export const ZB_MELEE_KNOCKBACK_SPEED = 2000;
+export const ZB_MELEE_INTERVAL_MS = 680;
+export const ZB_MELEE_STEP_SPEED = 1250; // px/s вперёд на шаге удара melee с тика щелчка
+export const ZB_MELEE_STEP_MS = 170; // мс шага корпуса после щелчка melee (~212 px, останавливается об укрытия)
+export const ZB_MELEE_WINDUP_SPEED = 360; // px/s подшагивание вперёд к цели во время замаха melee
+export const ZB_MELEE_TURN_RAD_PER_SEC = 10; // рад/с доворот корпуса к цели во время замаха и окна шага melee
+export const ZB_MELEE_SWING_MS = 170; // мс активного окна поражения melee от щелчка (работает даже при упоре шага в стену)
+export const ZB_MELEE_ARC_COS = Math.cos((85 * Math.PI) / 180); // cos(85°): конус melee ±85° вокруг boss.body.angle
+export const ZB_MELEE_BODY_PAD = 35; // доп. ближний радиус у корпуса (54+30+35 = 119 px), бьёт во все стороны у тела
+
+// Беговые рывки стадий 2–3 и запрет выпада/уворота после бега (от конца рывка).
+export const ZB_BURST_MIN_DIST = 300;
+export const ZB_BURST_MS = 700;
+export const ZB_BURST_COOLDOWN_MS = 1100;
+export const ZB_POST_RUN_NO_DASH_MS = 950;
+
+// Разбрасывание ящиков box начиная со стадии 2 (скорости в px/s, делятся на TICK_HZ для Matter.Body.setVelocity).
+export const ZB_BOX_SCATTER_RADIUS = 190;
+export const ZB_BOX_SCATTER_SPEED = 1350;
+export const ZB_BOX_SCATTER_RADIAL_WEIGHT = 0.65; // доля радиального «от босса» вектора в направлении разброса ящика
+export const ZB_BOX_SCATTER_MOVE_WEIGHT = 0.75; // доля вектора скорости босса в направлении разброса ящика
+export const ZB_BOX_SCATTER_SPIN = 0.22; // рад/тик
+export const ZB_BOX_DEEP_PUSH_MULT = 1.35;
+export const ZB_BULL_BOX_SCATTER_MULT = 1.5;
+export const ZB_BARREL_PUSH_RADIUS = 132; // радиус от центра зомби-босса для расталкивания бочек (54+64+14 запас до контакта)
+export const ZB_BARREL_PUSH_SPEED = 1000; // px/s радиального отталкивания бочек прочь от корпуса/ног зомби-босса
+
+// Выпад вперёд с ударом стадии 3.
+export const ZB_LUNGE_MIN_DIST = 130;
+export const ZB_LUNGE_MAX_DIST = 460;
+export const ZB_LUNGE_WINDUP_MS = 220;
+export const ZB_LUNGE_MS = 230;
+export const ZB_LUNGE_SPEED = 1750;
+export const ZB_LUNGE_HIT_RANGE = 175;
+export const ZB_LUNGE_DAMAGE = 30;
+export const ZB_LUNGE_KNOCKBACK_SPEED = 2400;
+export const ZB_LUNGE_COOLDOWN_MS = 1500;
+export const ZB_POST_LUNGE_RECOVER_MS = 350;
+export const ZB_LUNGE_FRONT_DOT = 0.2;
+export const ZB_LUNGE_BODY_PAD = 25;
+
+// Боковой уворот стадий 3–4 от крупного одиночного урона или упавшей рядом гранаты (не во время и после бега).
+export const ZB_BIG_HIT_DAMAGE = 45;
+export const ZB_STIMULUS_TTL_MS = 350;
+export const ZB_GRENADE_DODGE_DIST = 330;
+export const ZB_GRENADE_DODGE_MIN_AGE_MS = 80;
+export const ZB_GRENADE_DODGE_JITTER_RAD = 0.3;
+export const ZB_DODGE_COOLDOWN_MS = 1400;
+export const ZB_DODGE_MS = 180;
+export const ZB_DODGE_SPEED = 2100;
+export const ZB_DODGE_DIST = 360;
+export const ZB_DODGE_CLEAR_PAD = 4;
+
+// Стадия 4 «бык»: замах с жёстким локом направления в конце, прямой рывок без наведения, остановка об стену и огненный след.
+export const ZB_BULL_MIN_DIST = 220;
+export const ZB_BULL_MAX_DIST = 1500;
+export const ZB_BULL_WINDUP_MS = 850;
+export const ZB_BULL_LOCK_MS = 350;
+export const ZB_BULL_TURN_RATE = 4.5; // рад/с
+export const ZB_BULL_CHARGE_MS = 1250;
+export const ZB_BULL_SPEED = 1500;
+export const ZB_BULL_HIT_RANGE = 130;
+export const ZB_BULL_HIT_DAMAGE = 38;
+export const ZB_BULL_KNOCKBACK_SPEED = 2600;
+export const ZB_BULL_RECOVER_MS = 500;
+export const ZB_BULL_COOLDOWN_MS = 2200; // от конца рывка быка
+export const ZB_BULL_STAGGER_MS = 750;
+export const ZB_BULL_WALL_STOP_RATIO = 0.35;
+export const ZB_BULL_WALL_STOP_TICKS = 2;
+export const ZB_BULL_SMASH_FRONT_DOT = 0.5; // cos(60°): снос thinWall быком только в переднем секторе ±60° вокруг bullDir
+
+// Огненные лужи зомби-босса (не коллайдят; урон героям и поджог бочек с задержкой).
+export const ZOMBIE_BOSS_FIRE_RADIUS = 115;
+export const ZOMBIE_BOSS_FIRE_TTL_MS = 9000;
+export const ZOMBIE_BOSS_FIRE_DAMAGE = 7;
+export const FIRE_DAMAGE_INTERVAL_MS = 400;
+export const FIRE_PLAYER_RADIUS_FACTOR = 0.4;
+export const BARREL_FIRE_RADIUS_FACTOR = 0.5;
+export const ZB_FIRE_SPAWN_STEP_PX = 95;
+export const ZB_FIRE_MERGE_DIST_PX = 105;
+export const ZB_MAX_FIRE_PATCHES = 64;
+export const BARREL_FIRE_BURN_MS = 2400;
+export const BARREL_FIRE_BURN_JITTER_MS = 600; // порог бочки 2400..2999 мс по стабильному хэшу id
 
 // Зомби-преследователи (пачка по 3 в разнесённых точках вдали от игроков; по умолчанию включены в server/main.ts и Vite gameWs).
 export const ZOMBIE_ID_PREFIX = 'zombie-';
@@ -301,6 +416,8 @@ export const IMPACT_SOUND_MAX_DIST = DEFAULT_VIEW_RADIUS;
 export const IMPACT_SOUND_FAR_RATIO = 0.18;
 export const ADAPTIVE_VOLUME_KNEE_RATIO = 0.85;
 export const IMPACT_FLESH_INTERVAL_MS = 60;
+// Независимый троттлинг мясного звука удара босса по игроку: защищает только от мгновенного дубля, не троттлится пулями.
+export const IMPACT_BOSS_STRIKE_INTERVAL_MS = 100;
 export const IMPACT_METAL_INTERVAL_MS = 90;
 export const IMPACT_WOOD_INTERVAL_MS = 70;
 export const IMPACT_FLESH_VOLUME = 0.85;
@@ -399,3 +516,20 @@ export const WEAPON_BENCH_HEIGHT = 120;
 export const WEAPON_BENCH_COUNT = 1;
 export const WEAPON_BENCH_UPGRADE_MS = 7000;
 export const WEAPON_BENCH_INTERACT_RANGE = 200;
+
+// Читы сессии (только сервер, не сериализуются в self/PlayerState): флаги хранятся per-player и применяются в World.
+export const CHEAT_IDS = ['infiniteAmmo', 'oneShot', 'infiniteStamina', 'invincible'] as const;
+export type CheatId = (typeof CHEAT_IDS)[number];
+export type CheatFlags = Record<CheatId, boolean>;
+// Дробина с читом: базовая 5*300 = 1500, дробина+ 6*300 = 1800; СМГ 10*300 = 3000, винтовка 55*300 = 16500 — пуля СМГ/винтовки и одна дробина+ убивают любого босса (робот 1200, зомби-босс до 1600) с 1 попадания, базовый дробовик — залпом дробин.
+export const CHEAT_ONE_SHOT_DAMAGE_MULT = 300;
+// Минимальный интервал выстрела при infiniteAmmo для стволов с fireIntervalMs <= 0: без релоада базовый дробовик иначе стреляет каждый тик 60 Гц и забивает снимок тысячами пуль; положительные fireIntervalMs других стволов не меняются.
+export const CHEAT_INFINITE_AMMO_MIN_FIRE_INTERVAL_MS = 250;
+
+export function createDefaultCheatFlags(): CheatFlags {
+    return { infiniteAmmo: false, oneShot: false, infiniteStamina: false, invincible: false };
+}
+
+export function isCheatId(value: unknown): value is CheatId {
+    return typeof value === 'string' && (CHEAT_IDS as readonly string[]).includes(value);
+}

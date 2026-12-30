@@ -756,7 +756,13 @@ export async function scenario17AssetsAndViews(page: Page, errors: string[], tra
                 'impact_flesh',
                 'impact_metal',
                 'impact_wood',
-                'impact_concrete'
+                'impact_concrete',
+                'boss_step',
+                'boss_dodge',
+                'boss_roar',
+                'boss_heart_ok',
+                'boss_heart_high',
+                'boss_heart_fire'
             ];
             const atlasKeys = ['hero', 'level1', 'explosion', 'projectiles', 'guns'];
             const audioPresent = audioKeys.map((k) => game.cache.audio.exists(k));
@@ -781,8 +787,8 @@ export async function scenario17AssetsAndViews(page: Page, errors: string[], tra
             }
             return { audioPresent, atlasesPresent, checked, maxCenterError };
         });
-        expect(cacheCheck.audioPresent, '17 стартовых SFX AUDIO_KEYS в кэше сразу после PreloadScene').toEqual(
-            Array.from({ length: 17 }, () => true)
+        expect(cacheCheck.audioPresent, '23 стартовых SFX AUDIO_KEYS в кэше сразу после PreloadScene').toEqual(
+            Array.from({ length: 23 }, () => true)
         );
         // Фоновая музыка орды и крик подгружаются после старта GameScene: ждём оба ключа в cache.audio.
         await expect
@@ -829,6 +835,12 @@ export async function scenario17AssetsAndViews(page: Page, errors: string[], tra
     const uniqueOggPaths = new Set(oggResponses.map((r) => r.pathname));
     const expectedSoundNames = [
         'barrel_explosion.ogg',
+        'boss_dodge.ogg',
+        'boss_heart_fire.ogg',
+        'boss_heart_high.ogg',
+        'boss_heart_ok.ogg',
+        'boss_roar.ogg',
+        'boss_step.ogg',
         'damage_1.ogg',
         'damage_2.ogg',
         'dash_1.ogg',
@@ -854,9 +866,9 @@ export async function scenario17AssetsAndViews(page: Page, errors: string[], tra
 
     expect(
         uniqueOggPaths.size,
-        '19 уникальных .ogg URL: 17 SFX из sound/ в Preload + 2 музыки орды из music/ в фоне'
-    ).toBe(19);
-    expect([...uniqueOggPaths].toSorted(), 'точные пути /assets/sound/* (17) и /assets/music/* (2)').toEqual(
+        '25 уникальных .ogg URL: 23 SFX из sound/ в Preload + 2 музыки орды из music/ в фоне'
+    ).toBe(25);
+    expect([...uniqueOggPaths].toSorted(), 'точные пути /assets/sound/* (23) и /assets/music/* (2)').toEqual(
         expectedOggPaths
     );
 
@@ -872,7 +884,7 @@ export async function scenario17AssetsAndViews(page: Page, errors: string[], tra
             expect(r.contentType).toContain('json');
         }
     }
-    expect(oggResponses.length).toBeGreaterThanOrEqual(19);
+    expect(oggResponses.length).toBeGreaterThanOrEqual(23);
 
     if (!dev) {
         expect(await page.evaluate(() => window.__GAME__ === undefined)).toBe(true);

@@ -1,3 +1,4 @@
+import type { CheatId } from './constants.ts';
 import type { WeaponId } from './weapons.ts';
 
 export const PROTOCOL_VERSION = 3;
@@ -12,6 +13,8 @@ export interface PlayerState {
     hp: number;
     isDead: boolean;
     teleportSeq: number;
+    /** У записи зомби-босса в players (живой или горящий мёртвый до взрыва): вид зомби-босса; у робота и у self ключа нет. */
+    bossKind?: 'zombie';
 }
 
 export interface SelfDashState {
@@ -49,7 +52,8 @@ export type ObjectType =
     | 'oilPuddle'
     | 'scorch'
     | 'grenade'
-    | 'weaponBench';
+    | 'weaponBench'
+    | 'fire';
 
 export interface BenchUpgradeState {
     weaponId: WeaponId;
@@ -89,13 +93,17 @@ export interface PlayerDamagedEvent {
     y: number;
 }
 
+export type BossAttackKind = 'jabL' | 'jabR' | 'hookL' | 'hookR' | 'lunge' | 'bull';
+
 export interface ExplosionEvent {
     type: 'explosion';
     id: string;
-    kind: 'barrel' | 'oilTank' | 'grenade';
+    kind: 'barrel' | 'oilTank' | 'grenade' | 'blood';
     x: number;
     y: number;
     radius: number;
+    /** Только у kind 'blood' взрыва зомби-босса: угол корпуса в момент взрыва (для оторванных частей на клиенте). */
+    angle?: number;
 }
 
 export interface ZombieAttackEvent {
@@ -104,6 +112,8 @@ export interface ZombieAttackEvent {
     x: number;
     y: number;
     angle: number;
+    /** Только у зомби-босса (id BOSS_ID): вид удара; обычный зомби шлёт zombieAttack без этого поля. */
+    attackKind?: BossAttackKind;
 }
 
 export type ImpactSurface = 'flesh' | 'metal' | 'wood' | 'concrete';
@@ -117,6 +127,8 @@ export interface ImpactEvent {
     // Опционально только для пробития тела насквозь винтовкой+ (surface 'flesh'): угол полёта пули для струи крови.
     pierce?: true;
     angle?: number;
+    /** Только у попадания пули в живого зомби-босса (id BOSS_ID, surface 'flesh'): реальный урон пули. */
+    damage?: number;
 }
 
 export interface ZombieAggroEvent {
@@ -154,7 +166,8 @@ export type ClientCommand =
     | { type: 'respawn' }
     | { type: 'grenadeStart' }
     | { type: 'grenadeEnd' }
-    | { type: 'interact' };
+    | { type: 'interact' }
+    | { type: 'cheat'; cheat: CheatId; enabled: boolean };
 
 export interface WelcomeMessage {
     v: typeof PROTOCOL_VERSION;

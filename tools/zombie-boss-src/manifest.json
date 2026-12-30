@@ -1,0 +1,357 @@
+{
+    "version": 1,
+    "protocolSpriteFacing": "+X (boss forward = +X, screen down = +Y; positive rotation turns +X toward +Y)",
+    "textureCount": 5,
+    "fileCount": 5,
+    "legShared": true,
+    "legNote": "One symmetric leg sprite (leg.png, hip-to-foot axis along local +X, symmetric about hip line) is reused for both legs; hip positions/angles come from manifest.gait. No flipY and no runtime setTint required.",
+    "layers": {
+        "torso": {
+            "file": "zombie-boss-torso.webp",
+            "width": 183,
+            "height": 317,
+            "scale": 1,
+            "originX": 0.535519,
+            "originY": 0.497792,
+            "pivotX": 0,
+            "pivotY": 0,
+            "sourceAnchorPx": {
+                "x": 585,
+                "y": 1024
+            }
+        },
+        "head": {
+            "file": "zombie-boss-head.webp",
+            "width": 145,
+            "height": 98,
+            "scale": 1,
+            "originX": 0.241379,
+            "originY": 0.5,
+            "pivotX": 2,
+            "pivotY": -0.4,
+            "eyeLocal": {
+                "x": 99.1,
+                "y": -16.8
+            }
+        },
+        "armUpper": {
+            "file": "zombie-boss-arm-u.webp",
+            "width": 340,
+            "height": 121,
+            "scale": 1,
+            "originX": 0.202941,
+            "originY": 0.570248,
+            "pivotX": -10,
+            "pivotY": -95.8,
+            "side": -1,
+            "clawCenterFromPivot": {
+                "x": 241.9,
+                "y": 8
+            },
+            "clawTipFromPivot": {
+                "x": 268.4,
+                "y": 17
+            },
+            "clawX": 241.9,
+            "clawY": 8,
+            "clawOffsetFromBoss": [231.9, -87.8],
+            "tipAngleRad": 0.06325
+        },
+        "armLower": {
+            "file": "zombie-boss-arm-l.webp",
+            "width": 341,
+            "height": 116,
+            "scale": 1,
+            "originX": 0.201173,
+            "originY": 0.437931,
+            "pivotX": -10.4,
+            "pivotY": 95,
+            "side": 1,
+            "clawCenterFromPivot": {
+                "x": 242.5,
+                "y": -7.86
+            },
+            "clawTipFromPivot": {
+                "x": 269.8,
+                "y": -16
+            },
+            "clawX": 242.5,
+            "clawY": -7.86,
+            "clawOffsetFromBoss": [232.1, 87.14],
+            "tipAngleRad": -0.05923
+        },
+        "leg": {
+            "file": "zombie-boss-leg.webp",
+            "width": 192,
+            "height": 68,
+            "scale": 1,
+            "originX": 0.135417,
+            "originY": 0.5,
+            "hipPivotX": -35,
+            "hipPivotY": -26,
+            "hipPivotForPlusYLeg": {
+                "x": -35,
+                "y": 26
+            },
+            "footLength": 138,
+            "footLengthTip": 158,
+            "legLengthWorld": 158,
+            "footTipLocal": [138, 0],
+            "bootHalfW": 20,
+            "bootHalfH": 12
+        }
+    },
+    "torsoMinLocalX": -98,
+    "torsoMaxLocalX": 85,
+    "torsoMinLocalY": -157.8,
+    "torsoMaxLocalY": 159.2,
+    "torsoHalfLenX": 91.5,
+    "torsoHalfSpanY": 158.5,
+    "engineLocal": {
+        "x": -88,
+        "y": 0
+    },
+    "exhaustLeftLocal": {
+        "x": -94.4,
+        "y": -49
+    },
+    "exhaustRightLocal": {
+        "x": -95.4,
+        "y": 49.6
+    },
+    "headEyeLocal": {
+        "x": 99.1,
+        "y": -16.8
+    },
+    "eyeLocalFromBossAtRest": {
+        "x": 101.1,
+        "y": -17.2
+    },
+    "eyeLocal": {
+        "x": 101.1,
+        "y": -17.2
+    },
+    "gait": {
+        "model": "Straight anatomical gait (replaces turtle-splay Variant B): true 2D zero-slip stance with constant lateral foot offset (fy = side*fyStance = ±50) and knee flex/extension via hip-origin sprite scaleFactor; feet step forward in front of hips (fxOffset 125/128, hipX -35, hipAbsY 26) with forward leg angles [-0.54, -0.28] rad; C1 swing with sin^2 for splay and liftPop",
+        "hipX": -35,
+        "hipAbsY": 26,
+        "hipLeft": {
+            "x": -35,
+            "y": -26
+        },
+        "hipRight": {
+            "x": -35,
+            "y": 26
+        },
+        "footLength": 138,
+        "footLengthTip": 158,
+        "bootHalfW": 20,
+        "bootHalfH": 12,
+        "legScale": 1,
+        "drawOrder": ["legLeft", "legRight", "torso", "head", "armUpper", "armLower"],
+        "legRenderDepth": "below torso (legs drawn before torso)",
+        "phaseRule": "phaseCycles += dGroundPx / stridePeriodPx; u = ((phaseCycles % 1) + 1) % 1. Leg L (side = -1) uses phase u, leg R (side = +1) uses phase (u + 0.5) % 1 when moving. When standing still, freeze phaseCycles (planted feet never slide). Active gait stridePeriodPx = 4*strideHalf.",
+        "stridePeriodPxFormula": "stridePeriodPx = 4*strideHalf (2D non-slip invariant: in stance u in [0,0.5) fx = fxOffset + strideHalf - 4*strideHalf*u has slope -4*strideHalf = -stridePeriodPx in u and fy = side*fyStance is CONSTANT (d(fy) = 0) with liftPop = 1, so rendered boot offset from hip stays exactly (fx, fy) via scaleFactor = hypot(fx,fy)/footLength; over stance du = 0.5 boss moves on ground by 0.5*stridePeriodPx = 2*strideHalf along heading while fx decreases by 2*strideHalf -> world 2D boot displacement = (dGround - dGround, 0) rotated = 0)",
+        "formula": {
+            "u": "u = ((uRaw % 1) + 1) % 1 (normalized to [0, 1))",
+            "side": "side = -1 for -Y (legLeft/upper) leg, +1 for +Y (legRight/lower) leg; hip boss-local = (hipX, side*hipAbsY)",
+            "stance": "for u < 0.5: fx = fxOffset + strideHalf - 4*strideHalf*u; fy = side*fyStance (constant!); liftPop = 1",
+            "swing": "for u >= 0.5, w = (u - 0.5)/0.5, smooth = w*w*(3 - 2*w), s = Math.sin(Math.PI*w), s2 = s*s: fx = fxOffset - strideHalf + smooth*(2*strideHalf); fy = side*(fyStance + splayBoost*s2); liftPop = 1 + liftScaleAmp*s2 (liftPop = 1 + liftScaleAmp*sin^2(PI*w), zero derivative at w=0 and w=1)",
+            "common": "reach = Math.hypot(fx, fy); angleRad = Math.atan2(fy, fx); scaleFactor = (reach / footLength) * liftPop",
+            "sprite": "sprite.position = bossPos + rotate((hipX, side*hipAbsY), bodyAngle); sprite.origin = (leg.originX, leg.originY); sprite.rotation = bodyAngle + angleRad; sprite.scale = leg.scale * scaleFactor",
+            "bootCenterLocal": "renderedBootCenterBossLocal = (hipX, side*hipAbsY) + rotate((footLength * leg.scale * scaleFactor, 0), angleRad); in stance (leg.scale = 1, liftPop = 1) equals (hipX + fx, side*hipAbsY + side*fyStance) to < 1e-12 px"
+        },
+        "torsoRectForCoverage": {
+            "minX": -98,
+            "maxX": 85,
+            "minY": -157.8,
+            "maxY": 159.2
+        },
+        "coverageMetric": "Fraction of rendered boot rectangle (center = actual rendered bootCenter = hip + rotate((footLength*leg.scale*scaleFactor, 0), angleRad); half extents = bootHalfW*scaleFactor and bootHalfH*scaleFactor rotated by angleRad, sampled on a 40x24 cell-center grid) outside opaque trimmed torso pixels (torso alpha > 128 mapped with layers.torso origin/scale). walk/run meanExposedFraction averaged over BOTH legs over 200 uniformly spaced phases u in [0, 1); maxMeanExposedFraction = max over the 200 phases of the per-phase mean of the two legs exposures.",
+        "restPhaseU": 0.25,
+        "legBaseAngleAbsRad": 0.3805063771123649,
+        "restScaleFactor": 0.9755733346258161,
+        "restPoseNote": "Symmetric standing at walk mid-stance u = restPhaseU = 0.25 (fx = fxOffsetWalk = 125, fy = side*fyStanceWalk = ±50, liftPop = 1): angleRad = side === -1 ? -legBaseAngleAbsRad : +legBaseAngleAbsRad and scaleFactor = restScaleFactor for both legs (bootCenterLocal [90, -76] and [90, +76]); restExposedFractionVsTorsoAlpha measured by same boot-rect exposure metric against trimmed torso alpha > 128.",
+        "restExposedFractionVsTorsoAlpha": 1,
+        "walk": {
+            "strideHalf": 38,
+            "fxOffset": 125,
+            "fyStance": 50,
+            "splayBoost": 8,
+            "liftScaleAmp": 0.05,
+            "stridePeriodPx": 152,
+            "meanExposedFraction": 0.998658854166666,
+            "maxMeanExposedFraction": 1,
+            "maxSingleLegExposedFraction": 1,
+            "meanExposedFractionVsTorsoRect": 0.5692031249999997,
+            "minBootYSeparationPx": 152,
+            "footCenterBounds": {
+                "minX": 52,
+                "maxX": 128.00000000000003,
+                "minAbsY": 75.99999999999999,
+                "maxAbsY": 86.9
+            },
+            "legMinusYAngleRangeRad": [-0.5216182970963865, -0.29763649109280677],
+            "stanceScaleFactorRange": [0.7271333834736916, 1.2354806831264067],
+            "stanceNonSlipMax2DErrorPx": 5.084229945850415e-13,
+            "stanceMaxRenderedVsTargetErrorPx": 4.0194366942304644e-14,
+            "slipTestSpeedPxPerSec": 350,
+            "slipTestFrames": 500,
+            "slipTestDtSec": 0.016666666666666666,
+            "slipTestHeadingsRad": [0, 1.1],
+            "slipTestStanceFramePairs": 922
+        },
+        "run": {
+            "strideHalf": 44,
+            "fxOffset": 128,
+            "fyStance": 50,
+            "splayBoost": 10,
+            "liftScaleAmp": 0.06,
+            "stridePeriodPx": 176,
+            "meanExposedFraction": 0.998947916666666,
+            "maxMeanExposedFraction": 1,
+            "maxSingleLegExposedFraction": 1,
+            "meanExposedFractionVsTorsoRect": 0.5919427083333333,
+            "minBootYSeparationPx": 152,
+            "footCenterBounds": {
+                "minX": 49,
+                "maxX": 137,
+                "minAbsY": 75.99999999999999,
+                "maxAbsY": 89.60000000000001
+            },
+            "legMinusYAngleRangeRad": [-0.5369107427400456, -0.2829008535280854],
+            "stanceScaleFactorRange": [0.7083680817304311, 1.2979715323221679],
+            "stanceNonSlipMax2DErrorPx": 1.8749713606747085e-12,
+            "stanceMaxRenderedVsTargetErrorPx": 5.859285502108464e-14,
+            "slipTestSpeedPxPerSec": 820,
+            "slipTestFrames": 500,
+            "slipTestDtSec": 0.016666666666666666,
+            "slipTestHeadingsRad": [0, 1.1],
+            "slipTestStanceFramePairs": 844
+        }
+    },
+    "gaitCheck": {
+        "coverageBasis": "opaque trimmed torso alpha > 128 mask boot-rect metric (40x24 cell-center samples per boot rect) over 200 phases (rect fractions in meanExposedFractionVsTorsoRect); 2D slip simulated in world coords over 500 frames at 60 Hz for headings 0 and 1.1 rad",
+        "hipX": -35,
+        "hipAbsY": 26,
+        "footLength": 138,
+        "bootHalfW": 20,
+        "bootHalfH": 12,
+        "walkFootBounds": {
+            "minX": 52,
+            "maxX": 128.00000000000003,
+            "minAbsY": 75.99999999999999,
+            "maxAbsY": 86.9
+        },
+        "runFootBounds": {
+            "minX": 49,
+            "maxX": 137,
+            "minAbsY": 75.99999999999999,
+            "maxAbsY": 89.60000000000001
+        },
+        "walkExposedFraction": 0.998658854166666,
+        "walkMaxExposedFraction": 1,
+        "runExposedFraction": 0.998947916666666,
+        "runMaxExposedFraction": 1,
+        "walkStanceScaleFactorRange": [0.7271333834736916, 1.2354806831264067],
+        "runStanceScaleFactorRange": [0.7083680817304311, 1.2979715323221679],
+        "walkMax2DStanceSlipPx": 5.084229945850415e-13,
+        "runMax2DStanceSlipPx": 1.8749713606747085e-12,
+        "restExposedFractionVsTorsoAlpha": 1,
+        "walkTarget": "Straight walk: strideHalf 38 (anatomical [34,44]), stridePeriodPx = 4*strideHalf = 152, fyStance 50, fxOffset 125, forward angles legMinusYAngleRangeRad in [-0.65, -0.15] rad (feet never splay sideways/back), footCenterBounds.minX >= 40, spanX >= 60, minBootYSeparationPx in [130,190], stance scaleFactor in [0.68,1.28], true 2D stance slip < 1e-9 px",
+        "runTarget": "Straight run: strideHalf 44 (anatomical [40,52]), stridePeriodPx = 4*strideHalf = 176, fyStance 50, fxOffset 128, forward angles legMinusYAngleRangeRad in [-0.65, -0.15] rad, footCenterBounds.minX >= 40, spanX >= 80, minBootYSeparationPx in [130,190], stance scaleFactor in [0.68,1.35], true 2D stance slip < 1e-9 px"
+    },
+    "previewPoses": {
+        "note": "Exact leg phaseU and part angles/scale (boss local, bodyAngle = 0). Walk/stride leg side=-1 (-Y hip) uses phaseU = u, leg side=+1 (+Y hip) uses phaseU = (u + 0.5) % 1. Client sprite scale = layers.leg.scale * leg.scaleFactor about hip origin, rotation = bodyAngle + angleRad. Rest is symmetric standing at phaseU = restPhaseU = 0.25 for both legs (angleRad = side*legBaseAngleAbsRad, scaleFactor = restScaleFactor, bootCenterLocal [90, ±76]).",
+        "rest": {
+            "symmetricRest": true,
+            "legs": [
+                {
+                    "side": -1,
+                    "hipSide": "-Y",
+                    "phaseU": 0.25,
+                    "hipX": -35,
+                    "hipY": -26,
+                    "angleRad": -0.3805063771123649,
+                    "scaleFactor": 0.9755733346258161,
+                    "bootCenterLocal": [90.00000000000003, -76]
+                },
+                {
+                    "side": 1,
+                    "hipSide": "+Y",
+                    "phaseU": 0.25,
+                    "hipX": -35,
+                    "hipY": 26,
+                    "angleRad": 0.3805063771123649,
+                    "scaleFactor": 0.9755733346258161,
+                    "bootCenterLocal": [90.00000000000003, 76]
+                }
+            ],
+            "arms": {
+                "armUpperAngleRad": -0.06325,
+                "armLowerAngleRad": 0.05923,
+                "headAngleRad": 0
+            }
+        },
+        "walk": {
+            "phaseU": 0,
+            "legs": [
+                {
+                    "side": -1,
+                    "hipSide": "-Y",
+                    "phaseU": 0,
+                    "hipX": -35,
+                    "hipY": -26,
+                    "angleRad": -0.29763649109280677,
+                    "scaleFactor": 1.2354806831264067,
+                    "bootCenterLocal": [128.00000000000003, -76.00000000000001]
+                },
+                {
+                    "side": 1,
+                    "hipSide": "+Y",
+                    "phaseU": 0.5,
+                    "hipX": -35,
+                    "hipY": 26,
+                    "angleRad": 0.5216182970963865,
+                    "scaleFactor": 0.7271333834736916,
+                    "bootCenterLocal": [52, 76]
+                }
+            ],
+            "arms": {
+                "armUpperAngleRad": 0.01675,
+                "armLowerAngleRad": -0.020770000000000004,
+                "headAngleRad": 0
+            }
+        },
+        "stride": {
+            "phaseU": 0,
+            "legs": [
+                {
+                    "side": -1,
+                    "hipSide": "-Y",
+                    "phaseU": 0,
+                    "hipX": -35,
+                    "hipY": -26,
+                    "angleRad": -0.2829008535280854,
+                    "scaleFactor": 1.2979715323221679,
+                    "bootCenterLocal": [137, -76]
+                },
+                {
+                    "side": 1,
+                    "hipSide": "+Y",
+                    "phaseU": 0.5,
+                    "hipX": -35,
+                    "hipY": 26,
+                    "angleRad": 0.5369107427400456,
+                    "scaleFactor": 0.7083680817304311,
+                    "bootCenterLocal": [49, 76]
+                }
+            ],
+            "arms": {
+                "armUpperAngleRad": -0.18325,
+                "armLowerAngleRad": 0.19923000000000002,
+                "headAngleRad": 0
+            }
+        }
+    }
+}

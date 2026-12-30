@@ -318,3 +318,110 @@ test('GameScene.handleSnapshot: маршрутизирует impact/zombieAggro 
         'в playServerEventsFeedback/EffectsManager попадает только playerShot'
     );
 });
+
+test('GameScene.handleSnapshot: пуля в своего героя озвучивается impact_flesh в дополнение к голосу урона и глушится SFX 0%', async () => {
+    const { BOSS_ID } = await import('../../../shared/constants.ts');
+    const mod = await loadSrcModule<typeof import('../../../src/scenes/GameScene.ts')>('src/scenes/GameScene.ts');
+    const self = selfAt(900, 900);
+    const played: Array<{ key: string; opts: { volume?: number; rate?: number } }> = [];
+    let flashes = 0;
+
+    const scene = Object.assign(Object.create(mod.GameScene.prototype), {
+        volumes: { sfx: 100, music: 100 },
+        network: {
+            objects: new Map<string, ObjectState>(),
+            self,
+            playerId: 'p1',
+            connectionState: 'ready',
+            getSnapshotServerAgeMs: () => 10,
+            getSnapshotAgeMs: () => 10,
+            isReady: () => true
+        },
+        localHero: {
+            snapTo() {},
+            applyServerState() {},
+            flashDamage() {
+                flashes += 1;
+            },
+            predictor: { visual: () => ({ x: 900, y: 900 }) }
+        },
+        inputManager: { syncWeaponId() {} },
+        recoilByPlayer: new Map(),
+        remoteWeaponIds: new Map(),
+        remoteWeaponUpgraded: new Map(),
+        zombieViews: new Map(),
+        bossView: null,
+        game: { events: { emit() {} } },
+        cameras: { main: { shake() {}, worldView: { contains: () => false } } },
+        flashManager: { createShotFlash() {} },
+        add: { sprite: () => ({}) },
+        sound: {
+            play(key: string, opts: { volume?: number; rate?: number }) {
+                played.push({ key, opts });
+                return true;
+            },
+            removeByKey: () => 0
+        },
+        time: { now: 1000 },
+        lastDamageSoundAtMs: Number.NEGATIVE_INFINITY,
+        lastPlayerId: 'p1',
+        lastAmmoKey: '',
+        lastOverlay: { text: '', visible: false }
+    });
+
+    const makeMsg = (events: SnapshotMessage['events'], tick: number): SnapshotMessage => ({
+        v: 3,
+        type: 'snapshot',
+        baseline: false,
+        tick,
+        serverTimeMs: 1000 + tick * 16,
+        self,
+        players: [],
+        objects: [],
+        removedObjects: [],
+        removedPlayers: [],
+        events
+    });
+    const runSnapshot = (events: SnapshotMessage['events'], tick: number) => {
+        (scene as unknown as { handleSnapshot(m: SnapshotMessage): void }).handleSnapshot(makeMsg(events, tick));
+    };
+
+    // Пуля робота-босса (ownerId BOSS_ID) попадает в нашего героя 'p1'.
+    runSnapshot(
+        [
+            { type: 'playerShot', playerId: BOSS_ID, weaponId: 'assaultRifle', x: 700, y: 900, angle: 0 },
+            { type: 'impact', id: 'p1', x: 910, y: 900, surface: 'flesh' },
+            { type: 'playerDamaged', id: 'p1', damage: 26, x: 900, y: 900 }
+        ],
+        1
+    );
+
+    const fleshAfterFirst = played.filter((p) => p.key === 'impact_flesh');
+    assert.equal(
+        fleshAfterFirst.length,
+        1,
+        'снимок с попаданием пули в себя вызывает playSfx → sound.play impact_flesh ровно 1 раз'
+    );
+    assert.ok((fleshAfterFirst[0].opts.volume ?? 0) > 0.5, 'impact_flesh по нам громкий');
+    assert.equal(typeof fleshAfterFirst[0].opts.rate, 'number', 'impact_flesh играет с rate');
+    assert.ok(
+        played.some((p) => p.key === 'damage_1' || p.key === 'damage_2'),
+        'голосовой звук урона damage_1/damage_2 звучит вместе с impact_flesh (аддитивно)'
+    );
+    assert.equal(flashes, 1, 'красная вспышка урона от playerDamaged сохранилась');
+
+    // Слайдер громкости эффектов 0%: тот же путь playSfx глушит impact_flesh (и повторный снимок после троттлинга).
+    (scene as { volumes: { sfx: number; music: number } }).volumes = { sfx: 0, music: 100 };
+    scene.time.now = 2000;
+    runSnapshot([{ type: 'impact', id: 'p1', x: 910, y: 900, surface: 'flesh' }], 2);
+    assert.equal(
+        played.filter((p) => p.key === 'impact_flesh').length,
+        1,
+        'при громкости эффектов 0% новый impact_flesh не проигрывается'
+    );
+    assert.equal(
+        (scene as unknown as { impactSoundState: { selfBulletAtMs: number } }).impactSoundState.selfBulletAtMs,
+        2000,
+        'планировщик selfBullet отработал штатно, звук погашен именно в playSfx'
+    );
+});

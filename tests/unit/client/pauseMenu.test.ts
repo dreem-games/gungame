@@ -31,7 +31,8 @@ const CONTROLS_LINES = [
     'Геймпад: стики — движение/прицел, R2 — огонь',
     'A — бег (удерж.) / подтверждение, B — дэш, Y — перезарядка',
     'LB — граната, X — станок, D-pad ←/→ — оружие',
-    'Esc / Start (9) — меню'
+    'Esc / Start (9) — меню',
+    'O (в меню) — меню читов'
 ];
 
 function deepFreeze<T>(value: T): T {
@@ -314,7 +315,7 @@ test('computePauseMenuView: точные подписи модели, проце
         body: CONTROLS_LINES.join('\n'),
         footer: 'Esc / B / Start — назад'
     });
-    assert.equal(controlsView.body.split('\n').length, 8);
+    assert.equal(controlsView.body.split('\n').length, 9);
 });
 
 test('emitHudMenu / onHudMenu: типизированная доставка hudMenu на game.events и отписка', () => {
@@ -563,4 +564,157 @@ test('computePauseMenuView с diagnostics: строка пинга и серве
         { pingMs: 10, serverP95Ms: 0.5, serverP99Ms: 1 }
     );
     assert.equal(controls.footer, 'Esc / B / Start — назад');
+});
+
+const CHEAT_BASE_LABELS = ['Бесконечный магазин', 'Один выстрел - один труп', 'Бесконечная выносливость', 'Бессмертие'];
+
+function allCheatsFlags(value: boolean) {
+    return { infiniteAmmo: value, oneShot: value, infiniteStamina: value, invincible: value };
+}
+
+test('pauseMenu читы: O открывает cheats из открытого меню (корень/справка), повторная O / Esc / B возвращают в корень; закрытое меню игнорирует O', () => {
+    const closed = closedState();
+    for (const ev of [{ cheatMenu: true }, { cheatMenu: true, confirm: true, down: true }]) {
+        const res = stepPauseMenu(closed, ev);
+        assert.equal(res.action, 'none');
+        assert.equal(res.state, closed, 'закрытое меню по O не открывается');
+        assert.equal(res.cheatToggle, undefined);
+    }
+
+    const root = { open: true, page: 'menu' as const, selectedIndex: 2 };
+    const opened = stepPauseMenu(root, { cheatMenu: true });
+    assert.deepEqual(opened, { state: { open: true, page: 'cheats', selectedIndex: 0 }, action: 'none' });
+
+    for (const ev of [{ cheatMenu: true }, { toggle: true }, { back: true }]) {
+        const back = stepPauseMenu(opened.state, ev);
+        assert.deepEqual(back, {
+            state: { open: true, page: 'menu', selectedIndex: 0 },
+            action: 'none'
+        });
+        assert.equal(back.cheatToggle, undefined);
+        assert.equal(back.action, 'none');
+        assert.equal(back.state.open, true, 'меню остаётся открытым на корневой странице');
+    }
+
+    // Из справки controls O тоже открывает читы — подсказка «O (в меню) — меню читов» верна на всех страницах открытого меню.
+    const controls = { open: true, page: 'controls' as const, selectedIndex: 4 };
+    assert.deepEqual(stepPauseMenu(controls, { cheatMenu: true }), {
+        state: { open: true, page: 'cheats', selectedIndex: 0 },
+        action: 'none'
+    });
+    assert.equal(stepPauseMenu(controls, { toggle: true }).state.page, 'menu');
+});
+
+test('pauseMenu читы: навигация ↑/↓ по 4 пунктам с циклом, Enter/confirm и ←/→ возвращают flipped cheatToggle без мутации входа', () => {
+    const s0 = { open: true, page: 'cheats' as const, selectedIndex: 0 };
+    assert.equal(stepPauseMenu(s0, { down: true }).state.selectedIndex, 1);
+    assert.equal(stepPauseMenu(s0, { up: true }).state.selectedIndex, 3, 'up с 0 циклически ведёт на 3');
+    assert.equal(stepPauseMenu({ ...s0, selectedIndex: 3 }, { down: true }).state.selectedIndex, 0);
+    assert.equal(stepPauseMenu({ ...s0, selectedIndex: 3 }, { up: true }).state.selectedIndex, 2);
+    assert.equal(stepPauseMenu(s0, { up: true, down: true }).state.selectedIndex, 0);
+
+    const ids = ['infiniteAmmo', 'oneShot', 'infiniteStamina', 'invincible'];
+    for (let i = 0; i < 4; i++) {
+        const state = deepFreeze({ open: true, page: 'cheats' as const, selectedIndex: i });
+        const offFlags = deepFreeze(allCheatsFlags(false));
+        for (const ev of [{ confirm: true }, { left: true }, { right: true }]) {
+            const res = stepPauseMenu(state, ev, offFlags);
+            assert.equal(res.action, 'none');
+            assert.deepEqual(res.cheatToggle, { cheat: ids[i], enabled: true });
+            assert.equal(res.volumeStep, undefined);
+            assert.equal(res.graphicsToggle, undefined);
+            assert.equal(res.state, state, 'переключение чита не меняет selectedIndex/страницу');
+        }
+        const onFlags = deepFreeze(allCheatsFlags(true));
+        assert.deepEqual(stepPauseMenu(state, { confirm: true }, onFlags).cheatToggle, {
+            cheat: ids[i],
+            enabled: false
+        });
+        assert.deepEqual(stepPauseMenu(state, { right: true }, onFlags).cheatToggle, {
+            cheat: ids[i],
+            enabled: false
+        });
+    }
+});
+
+test('computePauseMenuView читы: заголовок Читы, 4 точные русские подписи с ВКЛ/ВЫКЛ, выделение ▸ и футер с назад и сборкой', () => {
+    const flags = { infiniteAmmo: true, oneShot: false, infiniteStamina: true, invincible: false };
+    for (let i = 0; i < 4; i++) {
+        const view = computePauseMenuView(
+            { open: true, page: 'cheats', selectedIndex: i },
+            undefined,
+            'normal',
+            'abc1234',
+            undefined,
+            flags
+        );
+        const vals = ['ВКЛ', 'ВЫКЛ', 'ВКЛ', 'ВЫКЛ'];
+        assert.deepEqual(view, {
+            visible: true,
+            page: 'cheats',
+            title: 'Читы',
+            body: CHEAT_BASE_LABELS.map((l, idx) => `${idx === i ? '▸ ' : '  '}${l}: ${vals[idx]}`).join('\n'),
+            footer: '↑/↓ — выбор · Enter / ←/→ — вкл/выкл · O / Esc — назад\nСборка: abc1234'
+        });
+        assert.equal(selectedBodyIndex(view.body), i);
+    }
+    const offView = computePauseMenuView(
+        { open: true, page: 'cheats', selectedIndex: 0 },
+        undefined,
+        'normal',
+        'abc1234',
+        { pingMs: 10, serverP95Ms: 1, serverP99Ms: 2 },
+        undefined
+    );
+    assert.ok(offView.body.includes('Бессмертие: ВЫКЛ'), 'без переданных флагов все читы показаны как ВЫКЛ');
+    assert.ok(
+        offView.footer.endsWith('\n' + formatMenuDiagnosticsLine({ pingMs: 10, serverP95Ms: 1, serverP99Ms: 2 }))
+    );
+
+    const helpView = computePauseMenuView({ open: true, page: 'controls', selectedIndex: 4 });
+    assert.ok(helpView.body.includes('O (в меню) — меню читов'), 'в справке «Управление» есть подсказка про O');
+});
+
+test('UIScene: страница cheats рисуется и укладывается с кеглем body ≥ 18px и целыми координатами на 480×640 и 1280×720', () => {
+    for (const [w, hgt] of [
+        [480, 640],
+        [1280, 720]
+    ] as const) {
+        const h = makeUiStubScene(UIScene, w, hgt);
+        h.ui.create();
+        const bg = h.createdObjects.find((o) => o.name === 'pauseMenuBg') as StubObj & {
+            bgHeight?: number;
+            setSize?: (a: number, b: number) => void;
+        };
+        let bgH = 300;
+        bg.setSize = (_a: number, b: number) => {
+            bgH = b;
+        };
+        const title = h.createdObjects.find((o) => o.name === 'pauseMenuTitle') as StyledStub;
+        const body = h.createdObjects.find((o) => o.name === 'pauseMenuBody') as StyledStub;
+        const footer = h.createdObjects.find((o) => o.name === 'pauseMenuFooter') as StyledStub;
+        attachMeasuredText(title, 26);
+        const bodyStyle = attachMeasuredText(body, 19);
+        attachMeasuredText(footer, 15);
+
+        emitHudMenu(
+            h.game,
+            computePauseMenuView(
+                { open: true, page: 'cheats', selectedIndex: 1 },
+                undefined,
+                'normal',
+                '1a2b3c4',
+                { pingMs: 12, serverP95Ms: 0.8, serverP99Ms: 1.4 },
+                { infiniteAmmo: true, oneShot: true, infiniteStamina: false, invincible: false }
+            )
+        );
+        assert.equal(title.text, 'Читы');
+        assert.equal(body.visible, true);
+        assert.ok(Number.parseFloat(bodyStyle.fontSize()) >= 18, `${w}x${hgt}: body fontSize ≥ 18px`);
+        assert.ok((title.y ?? 0) + (title.height ?? 0) <= (body.y ?? 0));
+        assert.ok((footer.y ?? 0) - ((body.y ?? 0) + (body.height ?? 0)) >= 4, 'footer ниже body с зазором');
+        assert.ok(Math.round(footer.y ?? 0) === footer.y && Math.round(body.y ?? 0) === body.y);
+        assert.ok(bgH >= 120 && bgH <= hgt);
+        h.cleanup();
+    }
 });

@@ -27,6 +27,7 @@ import {
     ZOMBIE_HORDE_SPEED_MIN_MULT,
     ZOMBIE_MAX_HP,
     ZOMBIE_MOVE_SPEED,
+    ZOMBIE_BOSS_MAX_HP,
     ZOMBIE_RADIUS,
     ZOMBIE_RESPAWN_MIN_DIST,
     ZOMBIE_SPAWN_VIEW_MARGIN,
@@ -205,10 +206,16 @@ test('Босс НЕ респавнится до конца саундтрека 
     world.step(STEP_SECONDS, tKill + HORDE_DURATION_MS); // ровно hordeEndMs
     assert.equal(world.isHordeActive(tKill + HORDE_DURATION_MS), false, 'после hordeEndMs фаза завершена');
     assert.equal(boss.inWorld, true, 'после окончания саундтрека при живом игроке босс возродился');
+    assert.equal(boss.kind, 'zombie', 'после орды возрождается зомби-босс');
     assert.equal(
         boss.hp,
-        expectedEnemyMaxHp(BOSS_MAX_HP, world),
-        'полный HP босса после респавна с учётом шкалы игроков'
+        expectedEnemyMaxHp(ZOMBIE_BOSS_MAX_HP, world),
+        'полный HP зомби-босса после орды с учётом шкалы игроков'
+    );
+    assert.equal(
+        world.buildPlayerStates().find((s) => s.id === BOSS_ID)?.bossKind,
+        'zombie',
+        'запись босса в снимке помечена bossKind: zombie'
     );
     assert.ok(boss.teleportSeq > seqAtKill, 'teleportSeq босса вырос');
     assert.equal(countBodyInEngine(world, boss.body), 1);
@@ -614,14 +621,22 @@ test('Модель слотов орды: 3 полных цикла «убийс
         };
 
         for (let cycle = 1; cycle <= 3; cycle++) {
-            // Ждём живого босса (для цикла > 1 он возрождается после hordeEndMs).
-            for (let guard = 0; guard < 20 && !(world.boss && world.boss.inWorld); guard++) {
+            // Каждый цикл проверяет полную орду от смерти РОБОТА: после прошлой орды возрождается зомби-босс,
+            // поэтому добиваем зомби-босса и ждём штатного респавна робота через BOSS_RESPAWN_MS.
+            for (let guard = 0; guard < 3000; guard++) {
+                if (world.boss && world.boss.inWorld && world.boss.kind === 'robot') break;
                 now += STEP_MS;
                 keepAlive(world, p);
+                if (world.boss && world.boss.inWorld && world.boss.kind === 'zombie') {
+                    world.damageBoss(BOSS_MAX_HP * 2, now);
+                }
                 world.step(STEP_SECONDS, now);
                 sendDeltaFrame();
             }
-            assert.ok(world.boss && world.boss.inWorld, `цикл ${cycle}: босс жив перед убийством`);
+            assert.ok(
+                world.boss && world.boss.inWorld && world.boss.kind === 'robot',
+                `цикл ${cycle}: живой робот-босс перед убийством и ордой`
+            );
             now += 10;
             keepAlive(world, p);
             world.damageBoss(BOSS_MAX_HP * 2, now);

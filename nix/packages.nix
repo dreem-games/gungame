@@ -17,6 +17,7 @@ let
       ../scripts/convert_atlas.js
       ../scripts/pack_textures.mjs
       ../scripts/pack_zombie_textures.mjs
+      ../scripts/pack_zombie_boss_textures.mjs
       ../scripts/pack_sfx.mjs
       ../scripts/pack_music.mjs
       ../scripts/check_budgets.mjs

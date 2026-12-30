@@ -14,6 +14,7 @@ const KEY_CODES = [
     'R',
     'E',
     'G',
+    'O',
     'ENTER',
     'ESC',
     'UP',
@@ -52,6 +53,7 @@ export class InputManager {
         grenadeStart: false,
         grenadeEnd: false,
         interact: false,
+        cheatMenuToggle: false,
         menuToggle: false,
         menuUp: false,
         menuDown: false,
@@ -104,6 +106,7 @@ export class InputManager {
             dash: this.keyEdge('SPACE') || edge(1),
             reload: this.keyEdge('R') || edge(3),
             interact: this.keyEdge('E') || edge(2),
+            cheatMenuToggle: this.keyEdge('O'),
             confirm: this.keyEdge('ENTER') || edge(0),
             grenadeStart: grenadeHeld && !this.prevGrenadeHeld,
             grenadeEnd: !grenadeHeld && this.prevGrenadeHeld,
@@ -149,6 +152,7 @@ export class InputManager {
             | 'grenadeStart'
             | 'grenadeEnd'
             | 'interact'
+            | 'cheatMenuToggle'
             | 'menuToggle'
             | 'menuUp'
             | 'menuDown'
@@ -163,6 +167,7 @@ export class InputManager {
     consumeDash = (): boolean => this.take('dash');
     consumeReload = (): boolean => this.take('reload');
     consumeInteract = (): boolean => this.take('interact');
+    consumeCheatMenuToggle = (): boolean => this.take('cheatMenuToggle');
     consumeConfirm = (): boolean => this.take('confirm');
     consumeGrenadeStart = (): boolean => this.take('grenadeStart');
     consumeGrenadeEnd = (): boolean => this.take('grenadeEnd');
@@ -195,6 +200,7 @@ export class InputManager {
 
     destroy(): void {
         this.edges.interact = false;
+        this.edges.cheatMenuToggle = false;
         this.edges.menuToggle = false;
         this.edges.menuUp = false;
         this.edges.menuDown = false;

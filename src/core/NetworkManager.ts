@@ -3,7 +3,9 @@ import {
     INTERP_DELAY_MS,
     MAX_FRAME_MS,
     MENU_DIAGNOSTICS_STALE_MS,
-    clampViewRadius
+    clampViewRadius,
+    isCheatId,
+    type CheatId
 } from '../../shared/constants.ts';
 import { PROTOCOL_VERSION } from '../../shared/protocol.ts';
 import type { InputPayload, ObjectState, SelfState, ServerTickStats, SnapshotMessage } from '../../shared/protocol.ts';
@@ -52,6 +54,7 @@ export type RemotePlayerViewState = { id: string; x: number; y: number; rotation
     hp: number;
     isDead: boolean;
     teleportSeq: number;
+    bossKind?: 'zombie';
 };
 
 export class NetworkManager {
@@ -261,7 +264,8 @@ export class NetworkManager {
                 rotation: p.rotation,
                 hp: p.hp,
                 isDead: p.isDead,
-                teleportSeq: p.teleportSeq
+                teleportSeq: p.teleportSeq,
+                ...(p.bossKind === 'zombie' ? { bossKind: 'zombie' as const } : {})
             });
         }
         if (visiblePlayers) this.interpolator.prune(visiblePlayers);
@@ -281,7 +285,8 @@ export class NetworkManager {
                     rotation: s.rotation,
                     hp: s.hp,
                     isDead: s.isDead,
-                    teleportSeq: s.teleportSeq
+                    teleportSeq: s.teleportSeq,
+                    ...(s.bossKind === 'zombie' ? { bossKind: 'zombie' as const } : {})
                 });
         }
         return result;
@@ -327,6 +332,11 @@ export class NetworkManager {
 
     sendReload = (): boolean => this.isReady() && this.sendJson({ v: PROTOCOL_VERSION, type: 'reload' });
     sendInteract = (): boolean => this.isReady() && this.sendJson({ v: PROTOCOL_VERSION, type: 'interact' });
+    sendCheat = (cheat: CheatId, enabled: boolean): boolean =>
+        this.isReady() &&
+        isCheatId(cheat) &&
+        typeof enabled === 'boolean' &&
+        this.sendJson({ v: PROTOCOL_VERSION, type: 'cheat', cheat, enabled });
     getEstimatedServerNowMs = (): number => this.lastServerTimeMs + this.getSnapshotAgeMs();
     sendGrenadeStart = (): boolean => this.isReady() && this.sendJson({ v: PROTOCOL_VERSION, type: 'grenadeStart' });
     sendGrenadeEnd = (): boolean => this.isReady() && this.sendJson({ v: PROTOCOL_VERSION, type: 'grenadeEnd' });

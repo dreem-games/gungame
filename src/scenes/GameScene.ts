@@ -19,9 +19,11 @@ import {
     SWITCH_DELAY_MS,
     WEAPON_BENCH_INTERACT_RANGE,
     WORLD_SIZE,
+    createDefaultCheatFlags,
     grenadeFreeTravelPx,
     grenadeThrowSpeedPxPerSec,
-    isZombieId
+    isZombieId,
+    type CheatFlags
 } from '../../shared/constants.ts';
 import { colliderFromState, muzzlePosition } from '../../shared/geometry.ts';
 import type { ColliderShape } from '../../shared/geometry.ts';
@@ -80,8 +82,12 @@ import { BloodFxManager, type BloodEntityState } from '../view/bloodFx.ts';
 import { BossView } from '../view/bossView.ts';
 import { DEPTHS } from '../view/depths.ts';
 import {
+    MIN_PLAY_VOLUME,
+    computeExplosionFeedback,
     initialImpactSoundState,
     initialZombieAggroSoundState,
+    isBloodExplosionEvent,
+    isInPaddedWorldView,
     playServerEventsFeedback,
     stepDamageSound,
     stepDeathSounds,
@@ -98,8 +104,10 @@ import {
 } from '../view/effects.ts';
 import { EffectsManager } from '../view/effectsManager.ts';
 import { ElectricFxManager, type WeaponAuraTarget } from '../view/electricFx.ts';
+import { FireFxManager } from '../view/fireFx.ts';
 import { MusicSynth } from '../view/musicSynth.ts';
 import { drawArenaBackdrop, ObjectViewSync, type ObjectViewObject } from '../view/objectView.ts';
+import { ZombieBossView } from '../view/zombieBossView.ts';
 import { ZombieView } from '../view/zombieView.ts';
 
 const MAX_VFX_SPEED = DASH_SPEED + BLAST_KNOCKBACK_SPEED;
@@ -147,6 +155,7 @@ export class GameScene extends Phaser.Scene {
     private grenadeGraphics: Phaser.GameObjects.Graphics | null = null;
     private grenadeChargeMs = 0;
     private bossView: BossView | null = null;
+    private zombieBossView: ZombieBossView | null = null;
     private readonly zombieViews = new Map<string, ZombieView>();
     private music: MusicSynth | null = null;
     private hordeMusicState: HordeMusicState = initialHordeMusicState();
@@ -155,8 +164,11 @@ export class GameScene extends Phaser.Scene {
     private electricFx: ElectricFxManager | null = null;
     private benchOverlay: WeaponBenchOverlay | null = null;
     private bloodFx: BloodFxManager | null = null;
+    private fireFx: FireFxManager | null = null;
     private lastActionKey = '';
     private pauseMenu: PauseMenuState = initialPauseMenuState();
+    // Локальное отображение переключателей меню читов; меняется только после успешного sendCheat и сбрасывается на welcome.
+    private cheatFlags: CheatFlags = createDefaultCheatFlags();
     private volumes: VolumeSettings = defaultVolumeSettings();
     private graphicsQuality: GraphicsQuality = 'normal';
     private readonly sfxBaseVolumes = new WeakMap<Phaser.Sound.BaseSound, number>();
@@ -190,11 +202,14 @@ export class GameScene extends Phaser.Scene {
         this.hordeAudioPrefetch = null;
         this.grenadeChargeMs = 0;
         this.bossView = null;
+        this.zombieBossView = null;
         this.electricFx = null;
         this.benchOverlay = null;
         this.bloodFx = null;
+        this.fireFx = null;
         this.lastActionKey = '';
         this.pauseMenu = initialPauseMenuState();
+        this.cheatFlags = createDefaultCheatFlags();
         this.volumes = loadVolumeSettings();
         this.graphicsQuality = getActiveGraphicsQuality();
         this.lastMenuKey = '';
@@ -218,6 +233,7 @@ export class GameScene extends Phaser.Scene {
         this.electricFx = new ElectricFxManager(this);
         this.benchOverlay = new WeaponBenchOverlay(this);
         this.bloodFx = new BloodFxManager(this);
+        this.fireFx = new FireFxManager(this);
         this.grenadeGraphics = this.add.graphics().setDepth(DEPTHS.laser);
         this.effects = this.graphicsQuality === 'low' ? null : new EffectsManager(this);
         this.music = MusicSynth.create(this.sound);
@@ -262,7 +278,7 @@ export class GameScene extends Phaser.Scene {
 
         this.network.onSnapshot = (msg) => this.handleSnapshot(msg);
         this.network.onStateChange = () => this.pushOverlay();
-        this.network.onWelcome = () => this.localHero.resetPrediction();
+        this.network.onWelcome = () => this.onNetworkWelcome();
         this.unsubscribeUiReady = onUiReady(this.game, () => {
             this.pushHud();
             this.pushMenu(true);
@@ -289,16 +305,23 @@ export class GameScene extends Phaser.Scene {
         const menuRight = this.inputManager.consumeMenuRight?.() ?? false;
         const menuBack = this.inputManager.consumeMenuBack?.() ?? false;
         const confirmEdge = this.inputManager.consumeConfirm();
+        // O читается безусловно каждый кадр до проверки inputEnabled: в открытом меню игровой ввод выключен.
+        const cheatMenuEdge = this.inputManager.consumeCheatMenuToggle?.() ?? false;
         const menuWasOpen = this.pauseMenu.open;
-        const step = stepPauseMenu(this.pauseMenu, {
-            toggle: menuToggle,
-            up: menuUp,
-            down: menuDown,
-            left: menuLeft,
-            right: menuRight,
-            back: menuBack,
-            confirm: menuWasOpen ? confirmEdge : false
-        });
+        const step = stepPauseMenu(
+            this.pauseMenu,
+            {
+                toggle: menuToggle,
+                up: menuUp,
+                down: menuDown,
+                left: menuLeft,
+                right: menuRight,
+                back: menuBack,
+                confirm: menuWasOpen ? confirmEdge : false,
+                cheatMenu: cheatMenuEdge
+            },
+            this.cheatFlags
+        );
         if (step.graphicsToggle) {
             this.setGraphicsQuality(this.graphicsQuality === 'low' ? 'normal' : 'low');
             this.pushMenu();
@@ -315,6 +338,14 @@ export class GameScene extends Phaser.Scene {
                 this.pushMenu();
             }
         }
+        if (step.cheatToggle) {
+            const { cheat, enabled: nextEnabled } = step.cheatToggle;
+            // Локальный флаг меняется только после успешной постановки команды на сервер (иначе UI врёт о состоянии).
+            if (this.network.sendCheat(cheat, nextEnabled)) {
+                this.cheatFlags[cheat] = nextEnabled;
+                this.pushMenu();
+            }
+        }
         if (step.state !== this.pauseMenu || step.action !== 'none') {
             this.pauseMenu = step.state;
             if (step.action === 'opened') {
@@ -324,7 +355,7 @@ export class GameScene extends Phaser.Scene {
             }
             this.pushMenu();
         }
-        if (this.pauseMenu.open && this.pauseMenu.page === 'menu') {
+        if (this.pauseMenu.open && this.pauseMenu.page !== 'controls') {
             const nowPerfMs = performance.now();
             if (nowPerfMs - this.lastMenuDiagnosticsMs >= SERVER_TICK_STATS_REFRESH_MS) {
                 this.lastMenuDiagnosticsMs = nowPerfMs;
@@ -534,7 +565,7 @@ export class GameScene extends Phaser.Scene {
         lp.y = sp.y;
         lp.teleportSeq = seq;
         const visibleObjects = this.network.getVisibleObjects();
-        this.objectViewSync.sync(visibleObjects, this.network.getSnapshotAgeMs());
+        this.objectViewSync.sync(visibleObjects, this.network.getSnapshotAgeMs(), this.colliders);
         this.effects?.update(delta);
         const remotes = this.syncRemotePlayers(delta);
         const auraTargets: WeaponAuraTarget[] = [];
@@ -549,6 +580,7 @@ export class GameScene extends Phaser.Scene {
         const fxNowMs = performance.now();
         this.electricFx?.update(fxNowMs, auraTargets, this.cameras.main.worldView);
         this.benchOverlay?.update(visibleObjects, this.getServerNowMs(), fxNowMs, this.cameras.main.worldView);
+        this.fireFx?.update(visibleObjects, fxNowMs, this.cameras.main.worldView);
         const bloodEntities: BloodEntityState[] = [];
         if (self) {
             bloodEntities.push({
@@ -706,17 +738,37 @@ export class GameScene extends Phaser.Scene {
         const bossShots: PlayerShotEvent[] = [];
         for (const ev of msg.events) {
             if (ev.type === 'playerShot' && ev.playerId === BOSS_ID) bossShots.push(ev);
-            else if (ev.type !== 'zombieAttack' && ev.type !== 'impact' && ev.type !== 'zombieAggro') {
+            else if (
+                ev.type !== 'zombieAttack' &&
+                ev.type !== 'impact' &&
+                ev.type !== 'zombieAggro' &&
+                !isBloodExplosionEvent(ev)
+            ) {
                 immediateEvents.push(ev);
             }
         }
         const nowPerfMs = performance.now();
         this.bloodFx?.handleEvents(msg.events, nowPerfMs, this.colliders);
+        const heroVisual = this.localHero.predictor.visual();
+        // Взрыв смерти зомби-босса kind:'blood': брызги/части/лужи и звук взрыва с мясным разрывом без огненного шара.
+        let bloodBursts = 0;
+        for (const ev of msg.events) {
+            if (ev.type !== 'explosion' || ev.kind !== 'blood' || bloodBursts >= 2) continue;
+            bloodBursts += 1;
+            this.bloodFx?.spawnBossBurst(ev.x, ev.y, nowPerfMs, ev.angle, this.colliders);
+            const dist = Math.hypot(ev.x - heroVisual.x, ev.y - heroVisual.y);
+            const fb = computeExplosionFeedback(dist, isInPaddedWorldView(this, ev.x, ev.y, ev.radius));
+            if (fb.play && fb.volume >= MIN_PLAY_VOLUME) {
+                this.playSfx('barrel_explosion', { volume: fb.volume });
+                this.playSfx('impact_flesh', { volume: fb.volume, rate: 0.72 });
+            }
+            if (fb.shakeIntensity > 0) this.cameras.main.shake(fb.shakeMs, fb.shakeIntensity);
+        }
         for (const ev of msg.events) {
             if (ev.type !== 'zombieAttack') continue;
-            this.zombieViews.get(ev.id)?.queueBite(nowPerfMs);
+            if (ev.id === BOSS_ID) this.zombieBossView?.queueWindup(ev.angle, nowPerfMs, ev.attackKind);
+            else this.zombieViews.get(ev.id)?.queueBite(nowPerfMs);
         }
-        const heroVisual = this.localHero.predictor.visual();
         this.electricFx?.handleShotEvents(msg.events, performance.now(), heroVisual, this.network.playerId);
         playServerEventsFeedback(
             this,
@@ -761,27 +813,52 @@ export class GameScene extends Phaser.Scene {
 
     private syncRemotePlayers(delta = 0): RemotePlayerViewState[] {
         const remotes = this.network.getRemotePlayers(this.network.getNowMs());
+        const dtSec = delta > 0 && delta <= 250 ? delta / 1000 : 0;
+        const nowMs = performance.now();
         const bossState = remotes.find((r) => r.id === BOSS_ID);
-        if (bossState && !bossState.isDead) {
-            if (!this.bossView) {
-                this.bossView = new BossView(this, {
-                    flashManager: this.flashManager,
+        if (bossState && bossState.bossKind === 'zombie') {
+            if (this.bossView) {
+                this.bossView.destroy();
+                this.bossView = null;
+            }
+            if (!this.zombieBossView) {
+                this.zombieBossView = new ZombieBossView(this, {
+                    playSound: (key, volume, rate) => {
+                        this.playSfx(key, rate !== undefined ? { volume, rate } : { volume });
+                    },
                     getEffects: () => this.effects ?? undefined,
                     getHeroPos: () => this.localHero.predictor.visual(),
                     getSelfId: () => this.network.playerId,
-                    getSfxVolumeScale: () => this.sfxVolumeScale()
+                    getSfxVolumeScale: () => this.sfxVolumeScale(),
+                    isAudioUnlocked: () => !this.sound.locked
                 });
             }
-            this.bossView.update(bossState, performance.now());
-        } else if (this.bossView) {
-            this.bossView.destroy();
-            this.bossView = null;
+            this.zombieBossView.update(bossState, dtSec, nowMs);
+        } else {
+            if (this.zombieBossView) {
+                this.zombieBossView.destroy();
+                this.zombieBossView = null;
+                this.sound.removeByKey('boss_roar');
+            }
+            if (bossState && !bossState.isDead) {
+                if (!this.bossView) {
+                    this.bossView = new BossView(this, {
+                        flashManager: this.flashManager,
+                        getEffects: () => this.effects ?? undefined,
+                        getHeroPos: () => this.localHero.predictor.visual(),
+                        getSelfId: () => this.network.playerId,
+                        getSfxVolumeScale: () => this.sfxVolumeScale()
+                    });
+                }
+                this.bossView.update(bossState, nowMs);
+            } else if (this.bossView) {
+                this.bossView.destroy();
+                this.bossView = null;
+            }
         }
 
         const seen = new Set<string>();
         const seenZombies = new Set<string>();
-        const dtSec = delta > 0 && delta <= 250 ? delta / 1000 : 0;
-        const nowMs = performance.now();
         for (const r of remotes) {
             if (r.id === BOSS_ID) continue;
             if (isZombieId(r.id)) {
@@ -1017,10 +1094,24 @@ export class GameScene extends Phaser.Scene {
         this.onScaleResizeDpr();
     }
 
+    private onNetworkWelcome(): void {
+        this.localHero.resetPrediction();
+        // Сервер сбрасывает читы на смене сокета/сессии (setConnected) — UI переключателей синхронизирован с ним.
+        this.cheatFlags = createDefaultCheatFlags();
+        if (this.pauseMenu.open) this.pushMenu();
+    }
+
     private pushMenu(force = false): void {
         const diagnostics =
             typeof this.network.getMenuDiagnostics === 'function' ? this.network.getMenuDiagnostics() : null;
-        const view = computePauseMenuView(this.pauseMenu, this.volumes, this.graphicsQuality, undefined, diagnostics);
+        const view = computePauseMenuView(
+            this.pauseMenu,
+            this.volumes,
+            this.graphicsQuality,
+            undefined,
+            diagnostics,
+            this.cheatFlags
+        );
         const key = JSON.stringify(view);
         if (force || key !== this.lastMenuKey) {
             this.lastMenuKey = key;
@@ -1090,15 +1181,21 @@ export class GameScene extends Phaser.Scene {
         this.hordeMusicState = initialHordeMusicState();
         this.bossView?.destroy();
         this.bossView = null;
+        this.zombieBossView?.destroy();
+        this.zombieBossView = null;
+        this.sound.removeByKey('boss_roar');
         this.electricFx?.destroy();
         this.electricFx = null;
         this.benchOverlay?.destroy();
         this.benchOverlay = null;
         this.bloodFx?.destroy();
         this.bloodFx = null;
+        this.fireFx?.destroy();
+        this.fireFx = null;
         this.pushBenchPrompt(true);
         this.lastActionKey = '';
         this.pauseMenu = initialPauseMenuState();
+        this.cheatFlags = createDefaultCheatFlags();
         this.lastMenuKey = '';
         this.lastMenuDiagnosticsMs = Number.NEGATIVE_INFINITY;
         emitHudMenu(this.game, computePauseMenuView(this.pauseMenu));

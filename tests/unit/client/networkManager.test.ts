@@ -6,7 +6,8 @@ import {
     INTERP_DELAY_MS,
     MAX_FRAME_MS,
     MAX_VIEW_RADIUS,
-    MIN_VIEW_RADIUS
+    MIN_VIEW_RADIUS,
+    type CheatId
 } from '../../../shared/constants.ts';
 import type { ObjectState, PlayerState, SelfState, SnapshotMessage } from '../../../shared/protocol.ts';
 import { createMemoryStorage, TOKEN_STORAGE_KEY } from '../../../shared/sessionEnv.ts';
@@ -688,6 +689,32 @@ test('NetworkManager: sendInteract шлёт ровно { v: 3, type: "interact" 
     assert.equal(nm.isReady(), false);
     assert.equal(nm.sendInteract(), false, 'при закрытом сокете sendInteract возвращает false');
     assert.equal(sentCountOfType(s, 'interact'), 2, 'при неготовом сокете новых кадров interact не ушло');
+    nm.destroy();
+});
+
+test('NetworkManager: sendCheat шлёт ровно { v: 3, type: "cheat", cheat, enabled } только при isReady и валидном cheatId', () => {
+    const { nm, sockets, timers } = setupNetwork();
+    assert.equal(nm.isReady(), false);
+    assert.equal(nm.sendCheat('infiniteAmmo', true), false, 'до welcome sendCheat возвращает false');
+    assert.equal(sentCountOfType(sockets[0]!, 'cheat'), 0);
+
+    const s = welcomeAndReady(sockets, 0);
+    for (const cheat of ['infiniteAmmo', 'oneShot', 'infiniteStamina', 'invincible'] as const) {
+        for (const enabled of [true, false]) {
+            assert.equal(nm.sendCheat(cheat, enabled), true);
+            assert.deepEqual(s.lastSentJson(), { v: 3, type: 'cheat', cheat, enabled });
+        }
+    }
+    assert.equal(sentCountOfType(s, 'cheat'), 8);
+
+    timers.nowMs += 50;
+    assert.equal(nm.sendCheat('not-a-cheat' as CheatId, true), false, 'невалидный id отклоняется на клиенте');
+    assert.equal(sentCountOfType(s, 'cheat'), 8);
+
+    s.serverClose(1006);
+    assert.equal(nm.isReady(), false);
+    assert.equal(nm.sendCheat('invincible', true), false, 'при закрытом сокете sendCheat возвращает false');
+    assert.equal(sentCountOfType(s, 'cheat'), 8, 'при неготовом сокете новых кадров cheat не ушло');
     nm.destroy();
 });
 

@@ -27,7 +27,7 @@ export type HudGrenadesPayload = { grenadeAmmo: number };
 export type HudActionPayload = { text: string; visible: boolean; progressRatio?: number | null };
 export type HudMenuPayload = {
     visible: boolean;
-    page: 'menu' | 'controls';
+    page: 'menu' | 'controls' | 'cheats';
     title: string;
     body: string;
     footer: string;

@@ -3,6 +3,7 @@ import Phaser from 'phaser';
 import {
     BARREL_RADIUS,
     BOX_SIZE,
+    BULLET_RADIUS,
     BUNKER_SIZE,
     GRENADE_DISPLAY_HEIGHT,
     OIL_TANK_RADIUS,
@@ -10,7 +11,7 @@ import {
     THIN_WALL_SEGMENT_SIZE,
     WEAPON_BENCH_HEIGHT
 } from '../../shared/constants.ts';
-import { borderWallShapes } from '../../shared/geometry.ts';
+import { borderWallShapes, segmentShapeT, type ColliderShape } from '../../shared/geometry.ts';
 import type { ObjectState } from '../../shared/protocol.ts';
 import { mulberry32 } from '../../shared/rng.ts';
 
@@ -95,7 +96,7 @@ export const OBJECT_VIEW: Record<ObjectState['type'], ObjectViewSpec> = {
         texture: 'level1',
         frame: 'barrel',
         displaySize: BARREL_RADIUS * 2,
-        depth: DEPTHS.worldObject
+        depth: DEPTHS.barrel
     },
     oilTank: {
         texture: 'level1',
@@ -118,7 +119,9 @@ export const OBJECT_VIEW: Record<ObjectState['type'], ObjectViewSpec> = {
         depth: DEPTHS.heroAndProjectile
     },
     oilPuddle: { texture: 'level1', frame: 'puddle1', alpha: 1, depth: DEPTHS.oilPuddle },
-    scorch: { texture: 'level1', frame: 'scorch', displaySize: SCORCH_RADIUS * 2, depth: DEPTHS.scorch }
+    scorch: { texture: 'level1', frame: 'scorch', displaySize: SCORCH_RADIUS * 2, depth: DEPTHS.scorch },
+    // Огненные лужи рисует FireFxManager отдельно (анимация языков), здесь только невидимый заполнитель схемы.
+    fire: { texture: 'level1', frame: 'puddle1', alpha: 0, depth: DEPTHS.fireGlow }
 };
 
 // Статический бэкдроп выпекается один раз на две CanvasTexture (разрешение 0.5 под зум камеры 0.5), а в DisplayList
@@ -436,6 +439,46 @@ export function drawArenaBackdrop(scene: Phaser.Scene, worldSize: number): void 
     scene.add.image(half, half, perimeterKey).setDisplaySize(worldSize, worldSize).setDepth(DEPTHS.perimeterWall);
 }
 
+const PROJECTILE_BORDER_SHAPES: readonly ColliderShape[] = borderWallShapes();
+
+function minSegmentHitT(
+    x: number,
+    y: number,
+    ex: number,
+    ey: number,
+    list: readonly ColliderShape[],
+    bestT: number
+): number {
+    const midX = (x + ex) * 0.5;
+    const midY = (y + ey) * 0.5;
+    const halfSegX = Math.abs(ex - x) * 0.5;
+    const halfSegY = Math.abs(ey - y) * 0.5;
+    for (const shape of list) {
+        const reach = (shape.kind === 'circle' ? shape.r : shape.halfW + shape.halfH) + BULLET_RADIUS;
+        if (Math.abs(shape.x - midX) > halfSegX + reach || Math.abs(shape.y - midY) > halfSegY + reach) continue;
+        const t = segmentShapeT(shape, x, y, ex, ey, BULLET_RADIUS);
+        // t <= 1e-4 — укрытие уже под точкой старта (например ящик под дулом): не замираем, идём к следующему.
+        if (t !== null && t > 1e-4 && t < bestT) bestT = t;
+    }
+    return bestT;
+}
+
+// Между 30 Гц снимками пуля не залетает в ящик/стену и не исчезает за ним: ждёт removedObjects у грани, синхронно со звуком impact.
+export function projectileExtrapolationFrac(
+    x: number,
+    y: number,
+    vx: number,
+    vy: number,
+    extraSec: number,
+    shapes: readonly ColliderShape[]
+): number {
+    if (!(extraSec > 0) || Math.hypot(vx, vy) * extraSec <= 1e-6) return 1;
+    const ex = x + vx * extraSec;
+    const ey = y + vy * extraSec;
+    const bestT = minSegmentHitT(x, y, ex, ey, shapes, 1);
+    return minSegmentHitT(x, y, ex, ey, PROJECTILE_BORDER_SHAPES, bestT);
+}
+
 export type ObjectViewObject = Phaser.GameObjects.Image;
 
 export class ObjectViewSync {
@@ -446,17 +489,22 @@ export class ObjectViewSync {
         this.scene = scene;
     }
 
-    sync(states: readonly ObjectState[], extrapolationMs = 0): void {
+    sync(states: readonly ObjectState[], extrapolationMs = 0, colliders?: readonly ColliderShape[]): void {
         const seen = new Set<string>();
         const extraSec = Math.min(Math.max(extrapolationMs, 0), PROJECTILE_EXTRAPOLATION_MAX_MS) / 1000;
         for (const state of states) {
+            // type: 'fire' рисуется FireFxManager и никогда не попадает в views/DisplayList как объект.
+            if (state.type === 'fire') continue;
             seen.add(state.id);
             let view = this.views.get(state.id);
             if (!view) {
                 view = this.createView(state);
                 this.views.set(state.id, view);
             }
-            const extra = state.type === 'projectile' ? extraSec : 0;
+            let extra = state.type === 'projectile' ? extraSec : 0;
+            if (extra > 0 && colliders !== undefined) {
+                extra *= projectileExtrapolationFrac(state.x, state.y, state.vx, state.vy, extra, colliders);
+            }
             view.setPosition(state.x + state.vx * extra, state.y + state.vy * extra);
             if (state.type === 'oilPuddle') {
                 view.setRotation(state.rotation + (view.getData('rotOff') as number));
