@@ -712,6 +712,34 @@ export async function scenario12ProtocolGarbageResilience(page: Page, errors: st
     expectNoErrors(errors);
 }
 
+const SCENARIO_17_AUDIO_KEYS = [
+    'rifle_shot_sound',
+    'smg_shot_sound',
+    'shotgun_shot_sound',
+    'reload',
+    'empty_gun_shot',
+    'barrel_explosion',
+    'death',
+    'damage_1',
+    'damage_2',
+    'dash_1',
+    'dash_2',
+    'zombie_growl',
+    'zombie_scream',
+    'impact_flesh',
+    'impact_metal',
+    'impact_wood',
+    'impact_concrete',
+    'boss_step',
+    'boss_dodge',
+    'boss_roar',
+    'boss_heart_ok',
+    'boss_heart_high',
+    'boss_heart_fire',
+    'robot_step',
+    'robot_turn'
+] as const;
+
 export async function scenario17AssetsAndViews(page: Page, errors: string[], traffic: TrafficLog): Promise<void> {
     const self = await openAndWaitReady(page);
 
@@ -736,72 +764,102 @@ export async function scenario17AssetsAndViews(page: Page, errors: string[], tra
 
     const dev = await isDevHookAvailable(page);
     if (dev) {
-        const cacheCheck = await page.evaluate(() => {
-            const game = window.__GAME__;
-            if (!game) throw new Error('no __GAME__');
-            const audioKeys = [
-                'rifle_shot_sound',
-                'smg_shot_sound',
-                'shotgun_shot_sound',
-                'reload',
-                'empty_gun_shot',
-                'barrel_explosion',
-                'death',
-                'damage_1',
-                'damage_2',
-                'dash_1',
-                'dash_2',
-                'zombie_growl',
-                'zombie_scream',
-                'impact_flesh',
-                'impact_metal',
-                'impact_wood',
-                'impact_concrete',
-                'boss_step',
-                'boss_dodge',
-                'boss_roar',
-                'boss_heart_ok',
-                'boss_heart_high',
-                'boss_heart_fire'
-            ];
-            const atlasKeys = ['hero', 'level1', 'explosion', 'projectiles', 'guns'];
-            const audioPresent = audioKeys.map((k) => game.cache.audio.exists(k));
-            const atlasesPresent = atlasKeys.map((k) => game.textures.exists(k));
-
-            const gs = game.scene.getScene('GameScene') as GameScene;
-            const stateById = new Map<string, ObjectState>();
-            for (const o of gs.network.getVisibleObjects()) stateById.set(o.id, o);
-            let checked = 0;
-            let maxCenterError = 0;
-            for (const view of gs.objectViews.values()) {
-                const objType = view.getData('objType');
-                if (objType !== 'box' && objType !== 'barrel' && objType !== 'oilTank') continue;
-                const st = stateById.get(view.name.slice('object:'.length));
-                if (!st) continue;
-                const b = view.getBounds();
-                const cx = b.x + b.width / 2;
-                const cy = b.y + b.height / 2;
-                const err = Math.hypot(cx - st.x, cy - st.y);
-                if (err > maxCenterError) maxCenterError = err;
-                checked += 1;
-            }
-            return { audioPresent, atlasesPresent, checked, maxCenterError };
-        });
-        expect(cacheCheck.audioPresent, '23 стартовых SFX AUDIO_KEYS в кэше сразу после PreloadScene').toEqual(
-            Array.from({ length: 23 }, () => true)
-        );
-        // Фоновая музыка орды и крик подгружаются после старта GameScene: ждём оба ключа в cache.audio.
+        // Сразу после входа (до ожидания фонового декода) в кэше уже лежат 3 критических выстрела из PreloadScene.
         await expect
             .poll(
                 async () =>
                     page.evaluate(() => {
                         const g = window.__GAME__;
-                        return !!g && g.cache.audio.exists('horde_music') && g.cache.audio.exists('horde_roar');
+                        if (!g || !g.cache?.audio) return false;
+                        return ['rifle_shot_sound', 'smg_shot_sound', 'shotgun_shot_sound'].every((k) =>
+                            g.cache.audio.exists(k)
+                        );
                     }),
-                { timeout: 15_000 }
+                { timeout: 5_000, message: '3 критических выстрела в cache.audio сразу после PreloadScene' }
             )
             .toBe(true);
+
+        // Дожидаемся фоновой загрузки всех 25 SFX AUDIO_KEYS и 2 ключей музыки хорды, и только потом проверяем audioPresent.
+        await expect
+            .poll(
+                async () =>
+                    page.evaluate(
+                        (keys: string[]) => {
+                            const g = window.__GAME__;
+                            if (!g || !g.cache?.audio) return false;
+                            return (
+                                keys.every((k) => g.cache.audio.exists(k)) &&
+                                g.cache.audio.exists('horde_music') &&
+                                g.cache.audio.exists('horde_roar')
+                            );
+                        },
+                        [...SCENARIO_17_AUDIO_KEYS]
+                    ),
+                { timeout: 20_000, message: 'Все 25 SFX AUDIO_KEYS и 2 ключа музыки хорды в game.cache.audio' }
+            )
+            .toBe(true);
+
+        const cacheCheck = await page.evaluate(
+            (audioKeys: string[]) => {
+                const game = window.__GAME__;
+                if (!game) throw new Error('no __GAME__');
+                const atlasKeys = ['hero', 'level1', 'explosion', 'projectiles', 'guns'];
+                const audioPresent = audioKeys.map((k) => game.cache.audio.exists(k));
+                const atlasesPresent = atlasKeys.map((k) => game.textures.exists(k));
+                const newTextureKeys = [
+                    'robot-boss-torso-ok',
+                    'robot-boss-torso-dmg',
+                    'robot-boss-head',
+                    'robot-boss-arm-l-ok',
+                    'robot-boss-arm-l-dmg',
+                    'robot-boss-arm-r-ok',
+                    'robot-boss-arm-r-dmg',
+                    'robot-boss-leg',
+                    'zombie-b-torso',
+                    'zombie-b-head',
+                    'zombie-b-arm-u',
+                    'zombie-b-arm-l',
+                    'zombie-b-corpse-1',
+                    'zombie-b-corpse-2',
+                    'zombie-c-torso',
+                    'zombie-c-head-a',
+                    'zombie-c-head-b',
+                    'zombie-c-head-h',
+                    'zombie-c-arm-u',
+                    'zombie-c-arm-l',
+                    'zombie-c-corpse-1',
+                    'zombie-c-corpse-2',
+                    'zombie-leg',
+                    'zombie-helmet'
+                ];
+                const newTexturesPresent = newTextureKeys.every((k) => game.textures.exists(k));
+
+                const gs = game.scene.getScene('GameScene') as GameScene;
+                const stateById = new Map<string, ObjectState>();
+                for (const o of gs.network.getVisibleObjects()) stateById.set(o.id, o);
+                let checked = 0;
+                let maxCenterError = 0;
+                for (const view of gs.objectViews.values()) {
+                    const objType = view.getData('objType');
+                    if (objType !== 'box' && objType !== 'barrel' && objType !== 'oilTank') continue;
+                    const st = stateById.get(view.name.slice('object:'.length));
+                    if (!st) continue;
+                    const b = view.getBounds();
+                    const cx = b.x + b.width / 2;
+                    const cy = b.y + b.height / 2;
+                    const err = Math.hypot(cx - st.x, cy - st.y);
+                    if (err > maxCenterError) maxCenterError = err;
+                    checked += 1;
+                }
+                return { audioPresent, atlasesPresent, newTexturesPresent, checked, maxCenterError };
+            },
+            [...SCENARIO_17_AUDIO_KEYS]
+        );
+        expect(cacheCheck.audioPresent, '25 SFX AUDIO_KEYS (3 preload + 22 фоновых sfx/) в кэше').toEqual(
+            Array.from({ length: 25 }, () => true)
+        );
         expect(cacheCheck.atlasesPresent).toEqual([true, true, true, true, true]);
+        expect(cacheCheck.newTexturesPresent, '24 новых WebP робота и вариантов зомби загружены в textures').toBe(true);
         expect(cacheCheck.checked, 'В кадре есть спрайты box/barrel/oilTank для сверки центров').toBeGreaterThanOrEqual(
             5
         );
@@ -816,14 +874,20 @@ export async function scenario17AssetsAndViews(page: Page, errors: string[], tra
     expect(wavPaths, 'Ни одного запроса .wav за сессию').toEqual([]);
     expect(atlasPaths, 'Ни одного запроса .atlas за сессию').toEqual([]);
 
-    // В prod-сборке без __GAME__ ждём сетевого завершения обоих фоновых файлов до подсчёта уникальных URL.
+    // Ждём сетевого завершения всех 27 .ogg (работает и в prod без __GAME__, и в dev до подсчёта уникальных URL).
     await expect
         .poll(
             () => {
-                const paths = new Set(traffic.responses.map((r) => new URL(r.url).pathname));
-                return paths.has('/assets/music/horde_battle.ogg') && paths.has('/assets/music/horde_roar.ogg');
+                const paths = new Set(
+                    traffic.responses.map((r) => new URL(r.url).pathname).filter((p) => p.endsWith('.ogg'))
+                );
+                return (
+                    paths.size >= 27 &&
+                    paths.has('/assets/music/horde_battle.ogg') &&
+                    paths.has('/assets/music/horde_roar.ogg')
+                );
             },
-            { timeout: 15_000 }
+            { timeout: 20_000, message: 'Сетевые ответы для всех 27 уникальных .ogg (3+22+2)' }
         )
         .toBe(true);
 
@@ -833,7 +897,8 @@ export async function scenario17AssetsAndViews(page: Page, errors: string[], tra
     }));
     const oggResponses = assetPaths.filter((r) => r.pathname.endsWith('.ogg'));
     const uniqueOggPaths = new Set(oggResponses.map((r) => r.pathname));
-    const expectedSoundNames = [
+    const criticalSoundNames = ['rifle_shot_sound.ogg', 'smg_shot_sound.ogg', 'shotgun_shot_sound.ogg'];
+    const deferredSfxNames = [
         'barrel_explosion.ogg',
         'boss_dodge.ogg',
         'boss_heart_fire.ogg',
@@ -852,25 +917,23 @@ export async function scenario17AssetsAndViews(page: Page, errors: string[], tra
         'impact_metal.ogg',
         'impact_wood.ogg',
         'reload.ogg',
-        'rifle_shot_sound.ogg',
-        'shotgun_shot_sound.ogg',
-        'smg_shot_sound.ogg',
+        'robot_step.ogg',
+        'robot_turn.ogg',
         'zombie_growl.ogg',
         'zombie_scream.ogg'
     ];
     const expectedOggPaths = [
-        ...expectedSoundNames.map((n) => `/assets/sound/${n}`),
+        ...criticalSoundNames.map((n) => `/assets/sound/${n}`),
+        ...deferredSfxNames.map((n) => `/assets/sfx/${n}`),
         '/assets/music/horde_battle.ogg',
         '/assets/music/horde_roar.ogg'
     ].toSorted();
 
     expect(
         uniqueOggPaths.size,
-        '25 уникальных .ogg URL: 23 SFX из sound/ в Preload + 2 музыки орды из music/ в фоне'
-    ).toBe(25);
-    expect([...uniqueOggPaths].toSorted(), 'точные пути /assets/sound/* (23) и /assets/music/* (2)').toEqual(
-        expectedOggPaths
-    );
+        '27 уникальных .ogg URL: 3 выстрела в sound/, 22 SFX фоном в sfx/, 2 музыки в music/'
+    ).toBe(27);
+    expect([...uniqueOggPaths].toSorted(), 'точные пути sound/ (3), sfx/ (22) и music/ (2)').toEqual(expectedOggPaths);
 
     for (const r of assetPaths) {
         if (r.pathname.endsWith('.ogg')) {
@@ -884,7 +947,7 @@ export async function scenario17AssetsAndViews(page: Page, errors: string[], tra
             expect(r.contentType).toContain('json');
         }
     }
-    expect(oggResponses.length).toBeGreaterThanOrEqual(23);
+    expect(oggResponses.length).toBeGreaterThanOrEqual(25);
 
     if (!dev) {
         expect(await page.evaluate(() => window.__GAME__ === undefined)).toBe(true);

@@ -3,7 +3,7 @@ import type Phaser from 'phaser';
 import { ZB_DEATH_BURN_MS } from '../../shared/constants.ts';
 
 import { DEPTHS } from './depths.ts';
-import { MIN_PLAY_VOLUME, computeAdaptiveVolume } from './effects.ts';
+import { MIN_PLAY_VOLUME, computeAdaptiveVolume, isSfxCached } from './effects.ts';
 import type { EffectsManager } from './effectsManager.ts';
 import {
     ZB_GROWL_BASE_VOLUME,
@@ -42,6 +42,7 @@ import {
 } from './zombieBossFxTextures.ts';
 import {
     createZombieBossHeartState,
+    heartTrackForStage,
     stepZombieBossHeart,
     stopZombieBossHeart,
     type HeartSoundManagerLike,
@@ -141,6 +142,7 @@ export class ZombieBossView {
     readonly engineFlames: readonly Phaser.GameObjects.Image[];
     readonly bodyFlames: readonly Phaser.GameObjects.Image[];
 
+    private readonly scene: Phaser.Scene;
     private readonly deps: ZombieBossDeps;
     private readonly animState: ZombieBossAnimState = createZombieBossAnimState();
     private readonly heartState: ZombieBossHeartState = createZombieBossHeartState();
@@ -153,6 +155,7 @@ export class ZombieBossView {
     private destroyed = false;
 
     constructor(scene: Phaser.Scene, deps: ZombieBossDeps) {
+        this.scene = scene;
         this.deps = deps;
         this.heartManager = { add: (key, config) => scene.sound.add(key, config) };
         ensureZombieBossFxTextures(scene.textures);
@@ -358,7 +361,9 @@ export class ZombieBossView {
             distPx: Math.hypot(r.x - hero.x, r.y - hero.y),
             dtSec,
             sfxVolumeScale: this.deps.getSfxVolumeScale ? this.deps.getSfxVolumeScale() : 1,
-            audioUnlocked: this.deps.isAudioUnlocked ? this.deps.isAudioUnlocked() : true
+            audioUnlocked:
+                (this.deps.isAudioUnlocked ? this.deps.isAudioUnlocked() : true) &&
+                isSfxCached(this.scene, heartTrackForStage(pose.stage))
         });
 
         if (pose.windupStarted && !isDead) {

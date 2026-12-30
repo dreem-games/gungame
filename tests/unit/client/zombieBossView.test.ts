@@ -752,6 +752,47 @@ test('ZombieBossView: heart-циклы через deps.getSfxVolumeScale и deps
     view.destroy();
 });
 
+test('ZombieBossView: сердцебиение стадии 2/3 ждёт кэш boss_heart_high (keyReady через isSfxCached), стартует с fade-in после загрузки', () => {
+    const { scene, loops } = makeMockScene();
+    let highReady = false;
+    (scene as unknown as Record<string, unknown>).cache = {
+        audio: {
+            exists: (key: string) => (key === 'boss_heart_high' ? highReady : true),
+            get: (key: string) =>
+                key === 'boss_heart_high' ? (highReady ? { duration: 3.9 } : undefined) : { duration: 4 }
+        }
+    };
+    const view = new ZombieBossView(scene, {
+        playSound: () => {},
+        getHeroPos: () => ({ x: 0, y: 0 }),
+        getEffects: () => undefined,
+        getSfxVolumeScale: () => 1,
+        isAudioUnlocked: () => true
+    });
+    const r = { x: 0, y: 0, rotation: 0, hp: 60, teleportSeq: 1 };
+    view.update(r, 1 / 60, 1000);
+    for (let f = 1; f < 40; f++) view.update(r, 1 / 60, 1000 + f * (1000 / 60));
+    assert.equal(loops.length, 0, 'пока boss_heart_high нет в кэше, scene.sound.add для сердца НЕ вызывается');
+
+    highReady = true;
+    let now = 2000;
+    view.update(r, 1 / 60, now);
+    assert.equal(loops.length, 1, 'после появления boss_heart_high в кэше голос создаётся один раз');
+    assert.equal(loops[0].key, 'boss_heart_high');
+    assert.equal(loops[0].playCalls, 1);
+    const earlyVol = loops[0].volume;
+    for (let f = 1; f < 30; f++) {
+        now += 1000 / 60;
+        view.update(r, 1 / 60, now);
+    }
+    assert.ok(
+        loops.length === 1 && loops[0].volume > earlyVol && loops[0].volume > 0.5,
+        'плавный fade-in до рабочей громкости'
+    );
+    view.destroy();
+    assert.equal(loops[0].destroyCalls, 1);
+});
+
 test('ZombieBossView.queueWindup с attackKind проигрывает разные одноручные клипы и 1 zombie_growl, легаси без kind тоже работает', () => {
     const { scene } = makeMockScene();
     const sounds: Array<{ key: string; volume: number; rate?: number }> = [];

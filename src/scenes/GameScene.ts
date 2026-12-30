@@ -55,9 +55,17 @@ import {
 } from '../core/graphicsQuality.ts';
 import {
     createHordeAudioPrefetch,
+    createHtml5AudioPrefetch,
+    createSfxAudioPrefetch,
     HORDE_MUSIC_AUDIO_KEY,
+    HORDE_PREFETCH_AUDIO,
     HORDE_ROAR_AUDIO_KEY,
-    type HordeAudioPrefetch
+    resolveAudioBackend,
+    SFX_PREFETCH_AUDIO,
+    type AudioBackendKind,
+    type HordeAudioPrefetch,
+    type HordeAudioPrefetchDeps,
+    type Html5AudioSharedState
 } from '../core/hordeAudioPrefetch.ts';
 import { InputManager } from '../core/InputManager.ts';
 import {
@@ -108,6 +116,7 @@ import {
     stepDeathSounds,
     stepHordeMusic,
     initialHordeMusicState,
+    isSfxCached,
     type HordeMusicState,
     stepImpactSounds,
     stepReloadSound,
@@ -180,7 +189,11 @@ export class GameScene extends Phaser.Scene {
     private music: MusicSynth | null = null;
     private hordeMusicState: HordeMusicState = initialHordeMusicState();
     private hordeAudioPrefetch: HordeAudioPrefetch | null = null;
+    private sfxAudioPrefetch: HordeAudioPrefetch | null = null;
     private hordeAudioPrefetchLastKickMs = 0;
+    // Стартовое значение для старых моков сцены без create(); реальный create() выставляет бэкенд в setupBackgroundAudioPrefetch().
+    private audioPrefetchBackend: AudioBackendKind = 'webaudio';
+    private html5PrefetchShared: Html5AudioSharedState = { busy: false };
     private electricFx: ElectricFxManager | null = null;
     private benchOverlay: WeaponBenchOverlay | null = null;
     private bloodFx: BloodFxManager | null = null;
@@ -231,6 +244,9 @@ export class GameScene extends Phaser.Scene {
         this.sound.removeByKey(HORDE_MUSIC_AUDIO_KEY);
         this.hordeMusicState = initialHordeMusicState();
         this.hordeAudioPrefetch = null;
+        this.sfxAudioPrefetch = null;
+        this.html5PrefetchShared = { busy: false };
+        this.audioPrefetchBackend = 'noaudio';
         this.grenadeChargeMs = 0;
         this.bossView = null;
         this.zombieBossView = null;
@@ -277,31 +293,7 @@ export class GameScene extends Phaser.Scene {
         this.grenadeGraphics = this.add.graphics().setDepth(DEPTHS.laser);
         this.effects = this.graphicsQuality === 'low' ? null : new EffectsManager(this);
         this.music = MusicSynth.create(this.sound);
-        this.hordeAudioPrefetchLastKickMs = performance.now();
-        this.hordeAudioPrefetch = createHordeAudioPrefetch({
-            fetchBuffer: async (url) => {
-                const res = await fetch(url);
-                if (!res.ok) throw new Error(`HTTP ${res.status} при загрузке ${url}`);
-                return res.arrayBuffer();
-            },
-            decode: async (buf) => {
-                const ctx = (this.sound as Phaser.Sound.BaseSoundManager & { context?: AudioContext }).context;
-                if (!ctx) throw new Error('WebAudio AudioContext недоступен для фоновой музыки орды');
-                return ctx.decodeAudioData(buf.slice(0));
-            },
-            has: (key) => this.cache?.audio?.exists(key) ?? false,
-            put: (key, decoded) => {
-                // Тот же путь, что и штатный WebAudioSoundManager Phaser: cache.audio.add(key, audioBuffer).
-                this.cache?.audio?.add(key, decoded as AudioBuffer);
-            },
-            now: () => performance.now(),
-            isCacheAlive: () => Boolean(this.cache?.audio),
-            // Только warn (никогда console.error), частота ограничена HORDE_AUDIO_RETRY_MS на ключ.
-            onError: (err) => {
-                console.warn('horde audio prefetch retry:', err instanceof Error ? err.message : String(err));
-            }
-        });
-        this.hordeAudioPrefetch.start();
+        this.setupBackgroundAudioPrefetch();
         this.inputManager = new InputManager(this);
         this.flashManager = new FlashManager(this, () => this.colliders, this.graphicsQuality === 'low');
         // Подключение откладываем до выхода из лобби (если нет sessionToken на resume) — на сервере герой не спавнится.
@@ -344,8 +336,86 @@ export class GameScene extends Phaser.Scene {
         this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.cleanupScene, this);
     }
 
+    private setupBackgroundAudioPrefetch(): void {
+        this.hordeAudioPrefetchLastKickMs = performance.now();
+        this.hordeAudioPrefetch = null;
+        this.sfxAudioPrefetch = null;
+        const gameConfig = (this.game?.config ?? {}) as {
+            audio?: { noAudio?: boolean; disableWebAudio?: boolean };
+        };
+        const deviceAudio = (this.game?.device as { audio?: { webAudio?: boolean; audioData?: boolean } } | undefined)
+            ?.audio;
+        const backend = resolveAudioBackend(gameConfig.audio, deviceAudio);
+        this.audioPrefetchBackend = backend;
+        if (backend === 'noaudio') return;
+
+        if (backend === 'webaudio') {
+            const ctx = (this.sound as Phaser.Sound.BaseSoundManager & { context?: AudioContext }).context;
+            if (!ctx || ctx.state === 'closed') {
+                this.audioPrefetchBackend = 'noaudio';
+                return;
+            }
+            const prefetchDeps: HordeAudioPrefetchDeps = {
+                fetchBuffer: async (url) => {
+                    const res = await fetch(url);
+                    if (!res.ok) throw new Error(`HTTP ${res.status} при загрузке ${url}`);
+                    return res.arrayBuffer();
+                },
+                decode: async (buf) => ctx.decodeAudioData(buf.slice(0)),
+                has: (key) => this.cache?.audio?.exists(key) ?? false,
+                put: (key, decoded) => {
+                    // Тот же путь, что и штатный WebAudioSoundManager Phaser: cache.audio.add(key, audioBuffer).
+                    this.cache?.audio?.add(key, decoded as AudioBuffer);
+                },
+                now: () => performance.now(),
+                isCacheAlive: () => Boolean(this.cache?.audio),
+                // Только warn (никогда console.error), частота ограничена HORDE_AUDIO_RETRY_MS на ключ.
+                onError: (err) => {
+                    console.warn('background audio prefetch retry:', err instanceof Error ? err.message : String(err));
+                }
+            };
+            this.hordeAudioPrefetch = createHordeAudioPrefetch(prefetchDeps);
+            this.sfxAudioPrefetch = createSfxAudioPrefetch(prefetchDeps);
+        } else {
+            this.hordeAudioPrefetch = this.createSceneHtml5Prefetch(HORDE_PREFETCH_AUDIO);
+            this.sfxAudioPrefetch = this.createSceneHtml5Prefetch(SFX_PREFETCH_AUDIO);
+        }
+        this.hordeAudioPrefetch?.start();
+        this.sfxAudioPrefetch?.start();
+    }
+
+    // Общий локальный метод HTML5-очереди для обоих списков: единый пакет 22 SFX + 2 хорды (SFX первыми) и один load.start() на пакет.
+    private createSceneHtml5Prefetch(items: readonly { key: string; url: string }[]): HordeAudioPrefetch {
+        return createHtml5AudioPrefetch(items, {
+            loader: {
+                audio: (key, url) => this.load.audio(key, url),
+                start: () => this.load.start(),
+                on: (event, listener) => this.load.on(event, listener),
+                off: (event, listener) => this.load.off(event, listener),
+                isLoading: () => this.load.isLoading()
+            },
+            has: (key) => this.cache?.audio?.exists(key) ?? false,
+            isPlayable: (key) => isSfxCached(this, key),
+            batchItems: [...SFX_PREFETCH_AUDIO, ...HORDE_PREFETCH_AUDIO],
+            shared: this.html5PrefetchShared,
+            now: () => performance.now(),
+            onError: (err) => {
+                console.warn('html5 audio prefetch retry:', err instanceof Error ? err.message : String(err));
+            }
+        });
+    }
+
+    private kickBackgroundAudioPrefetch(): void {
+        const nowMs = performance.now();
+        if (nowMs - this.hordeAudioPrefetchLastKickMs < HORDE_AUDIO_RETRY_MS) return;
+        this.hordeAudioPrefetchLastKickMs = nowMs;
+        if (this.hordeAudioPrefetch && !this.hordeAudioPrefetch.isReady()) this.hordeAudioPrefetch.start();
+        if (this.sfxAudioPrefetch && !this.sfxAudioPrefetch.isReady()) this.sfxAudioPrefetch.start();
+    }
+
     update(_time: number, delta: number): void {
         this.inputManager.update();
+        this.kickBackgroundAudioPrefetch();
         if (this.lobbyMenu) {
             this.prevLobbyExitBackspace =
                 typeof this.inputManager.readLobbyRaw === 'function'
@@ -709,19 +779,12 @@ export class GameScene extends Phaser.Scene {
         this.bloodFx?.update(fxNowMs, bloodEntities, this.objectViewSync.views);
         this.pushLocalStatuses();
         this.pushBenchPrompt(this.pauseMenu.open, visibleObjects);
-        // Пока музыка/рык не в общем cache.audio — повторный start() с троттлингом HORDE_AUDIO_RETRY_MS (общий реестр и кулдаун внутри).
-        if (this.hordeAudioPrefetch && !this.hordeAudioPrefetch.isReady()) {
-            if (fxNowMs - this.hordeAudioPrefetchLastKickMs >= HORDE_AUDIO_RETRY_MS) {
-                this.hordeAudioPrefetchLastKickMs = fxNowMs;
-                this.hordeAudioPrefetch.start();
-            }
-        }
         stepHordeMusic(
             worldNet.isReady() ? worldNet.self?.hordeRemainingMs : undefined,
             fxNowMs,
-            Boolean(
-                this.cache?.audio?.exists(HORDE_MUSIC_AUDIO_KEY) && this.cache?.audio?.exists(HORDE_ROAR_AUDIO_KEY)
-            ),
+            this.audioPrefetchBackend !== 'noaudio' &&
+                isSfxCached(this, HORDE_MUSIC_AUDIO_KEY) &&
+                isSfxCached(this, HORDE_ROAR_AUDIO_KEY),
             this.hordeMusicState,
             {
                 startMusic: () => {
@@ -1908,6 +1971,7 @@ export class GameScene extends Phaser.Scene {
         const scale = this.sfxVolumeScale();
         const baseVolume = opts?.volume ?? 1;
         if (scale <= 0 || baseVolume <= 0) return;
+        if (!isSfxCached(this, key)) return;
         const volume = Math.min(1, baseVolume * scale);
         this.sound.play(key, opts?.rate !== undefined ? { volume, rate: opts.rate } : { volume });
     }
@@ -1990,7 +2054,11 @@ export class GameScene extends Phaser.Scene {
         this.music = null;
         this.hordeAudioPrefetch?.stop();
         this.hordeAudioPrefetch = null;
+        this.sfxAudioPrefetch?.stop();
+        this.sfxAudioPrefetch = null;
         this.hordeAudioPrefetchLastKickMs = 0;
+        if (this.html5PrefetchShared) this.html5PrefetchShared.busy = false;
+        this.audioPrefetchBackend = 'noaudio';
         this.sound.removeByKey(HORDE_MUSIC_AUDIO_KEY);
         this.sound.removeByKey(HORDE_ROAR_AUDIO_KEY);
         this.hordeMusicState = initialHordeMusicState();

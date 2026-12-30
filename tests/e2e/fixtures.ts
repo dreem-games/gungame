@@ -712,7 +712,61 @@ export function traceShotObstacleId(
     return ray.hit ? ray.hit.id : null;
 }
 
+// Все 25 ключей SFX AUDIO_KEYS в точном порядке I.4 (3 выстрела из sound/ в Preload + 22 фоновых из sfx/).
+export const ALL_SFX_AUDIO_KEYS = [
+    'rifle_shot_sound',
+    'smg_shot_sound',
+    'shotgun_shot_sound',
+    'reload',
+    'empty_gun_shot',
+    'barrel_explosion',
+    'death',
+    'damage_1',
+    'damage_2',
+    'dash_1',
+    'dash_2',
+    'zombie_growl',
+    'zombie_scream',
+    'impact_flesh',
+    'impact_metal',
+    'impact_wood',
+    'impact_concrete',
+    'boss_step',
+    'boss_dodge',
+    'boss_roar',
+    'boss_heart_ok',
+    'boss_heart_high',
+    'boss_heart_fire',
+    'robot_step',
+    'robot_turn'
+] as const;
+
+// Ждём, пока все 25 SFX окажутся в game.cache.audio (иначе тесты звуков, поставившие spy на sound.play,
+// гонятся с фоновым декодированием sfx/ и не видят ранних вызовов). Только для dev (где есть __GAME__).
+export async function waitForAllSfxDecoded(page: Page): Promise<void> {
+    await expect
+        .poll(
+            () =>
+                page.evaluate(
+                    (keys: readonly string[]) => {
+                        const g = window.__GAME__;
+                        if (!g || !g.cache || !g.cache.audio) return 0;
+                        let n = 0;
+                        for (const k of keys) if (g.cache.audio.exists(k)) n++;
+                        return n;
+                    },
+                    [...ALL_SFX_AUDIO_KEYS]
+                ),
+            {
+                timeout: 20_000,
+                message: 'Все 25 SFX декодированы в game.cache.audio до начала сценария со звуками'
+            }
+        )
+        .toBe(25);
+}
+
 export async function installSoundSpy(page: Page): Promise<void> {
+    await waitForAllSfxDecoded(page);
     await page.evaluate(() => {
         interface SoundCall {
             key: string;

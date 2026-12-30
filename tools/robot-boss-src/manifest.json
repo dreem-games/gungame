@@ -1,0 +1,189 @@
+{
+    "version": 1,
+    "sourceScale": 0.18,
+    "bodyOriginCanvas": [613.5, 1020.5],
+    "pivotLocal": {
+        "x": -8.01,
+        "y": 0.72
+    },
+    "RB_EYE_LOCAL": {
+        "x": 30.34,
+        "y": 0.89
+    },
+    "RB_BACKPACK": {
+        "fireGlowLocal": {
+            "x": -80,
+            "y": 0
+        },
+        "arcLocal": {
+            "x": -76,
+            "y": 0
+        },
+        "flameLocals": [
+            {
+                "x": -88,
+                "y": -17
+            },
+            {
+                "x": -88,
+                "y": 17
+            },
+            {
+                "x": -85,
+                "y": 0
+            }
+        ],
+        "smokeNozzlesLocal": [
+            {
+                "x": -92,
+                "y": -17
+            },
+            {
+                "x": -89,
+                "y": 17
+            }
+        ]
+    },
+    "specs": [
+        {
+            "key": "robot-boss-torso-ok",
+            "png": "torso-ok.png",
+            "width": 159,
+            "height": 170,
+            "bytes": 9904,
+            "originX": 0.6139455782312925,
+            "originY": 0.4962923728813559,
+            "displayWidth": 159,
+            "displayHeight": 170,
+            "source": "tmp/robot_boss/body_ok.png",
+            "sourceCrop": [72, 552, 882, 944],
+            "pivot": [613.5, 1020.5],
+            "pivotLocal": {
+                "x": 0,
+                "y": 0
+            }
+        },
+        {
+            "key": "robot-boss-torso-dmg",
+            "png": "torso-dmg.png",
+            "width": 159,
+            "height": 170,
+            "bytes": 10326,
+            "originX": 0.6139455782312925,
+            "originY": 0.4962923728813559,
+            "displayWidth": 159,
+            "displayHeight": 170,
+            "source": "tmp/robot_boss/body_damaged.png",
+            "sourceCrop": [72, 552, 882, 944],
+            "pivot": [613.5, 1020.5],
+            "pivotLocal": {
+                "x": 0,
+                "y": 0
+            }
+        },
+        {
+            "key": "robot-boss-head",
+            "png": "head.png",
+            "width": 102,
+            "height": 102,
+            "bytes": 4832,
+            "originX": 0.5,
+            "originY": 0.5008802816901409,
+            "displayWidth": 102,
+            "displayHeight": 102,
+            "source": "tmp/robot_boss/head.png",
+            "sourceCrop": [285, 740, 568, 568],
+            "pivot": [569, 1024.5],
+            "pivotLocal": {
+                "x": -8.01,
+                "y": 0.72
+            }
+        },
+        {
+            "key": "robot-boss-arm-l-ok",
+            "png": "arm-l-ok.png",
+            "width": 278,
+            "height": 70,
+            "bytes": 6312,
+            "originX": 0.11010362694300518,
+            "originY": 0.5346153846153846,
+            "displayWidth": 278,
+            "displayHeight": 70,
+            "source": "tmp/robot_boss/l_arm_or.png",
+            "sourceCrop": [366, 354, 1544, 390],
+            "pivot": [536, 562.5],
+            "pivotLocal": {
+                "x": -13.95,
+                "y": -82.44
+            }
+        },
+        {
+            "key": "robot-boss-arm-l-dmg",
+            "png": "arm-l-dmg.png",
+            "width": 278,
+            "height": 70,
+            "bytes": 6906,
+            "originX": 0.11010362694300518,
+            "originY": 0.5346153846153846,
+            "displayWidth": 278,
+            "displayHeight": 70,
+            "source": "tmp/robot_boss/l_arm_damaged.png",
+            "sourceCrop": [366, 354, 1544, 390],
+            "pivot": [536, 562.5],
+            "pivotLocal": {
+                "x": -13.95,
+                "y": -82.44
+            }
+        },
+        {
+            "key": "robot-boss-arm-r-ok",
+            "png": "arm-r-ok.png",
+            "width": 278,
+            "height": 76,
+            "bytes": 6726,
+            "originX": 0.1094559585492228,
+            "originY": 0.4857482185273159,
+            "displayWidth": 278,
+            "displayHeight": 76,
+            "source": "tmp/robot_boss/r_arm_ok.png",
+            "sourceCrop": [367, 1274, 1544, 421],
+            "pivot": [536, 1478.5],
+            "pivotLocal": {
+                "x": -13.95,
+                "y": 82.44
+            }
+        },
+        {
+            "key": "robot-boss-arm-r-dmg",
+            "png": "arm-r-dmg.png",
+            "width": 278,
+            "height": 76,
+            "bytes": 6714,
+            "originX": 0.1094559585492228,
+            "originY": 0.4857482185273159,
+            "displayWidth": 278,
+            "displayHeight": 76,
+            "source": "tmp/robot_boss/r_arm_damaged.png",
+            "sourceCrop": [367, 1274, 1544, 421],
+            "pivot": [536, 1478.5],
+            "pivotLocal": {
+                "x": -13.95,
+                "y": 82.44
+            }
+        },
+        {
+            "key": "robot-boss-leg",
+            "png": "leg.png",
+            "width": 128,
+            "height": 72,
+            "bytes": 1536,
+            "originX": 0.125,
+            "originY": 0.5,
+            "displayWidth": 128,
+            "displayHeight": 72,
+            "procedural": true,
+            "pivot": [16, 36],
+            "footLength": 88
+        }
+    ]
+}

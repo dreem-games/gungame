@@ -1,32 +1,9 @@
 import Phaser from 'phaser';
 
+import { AUDIO_KEYS, CRITICAL_AUDIO_KEYS } from '../core/hordeAudioPrefetch.ts';
 import { computeRenderResolution, getBrowserDevicePixelRatio } from '../core/renderResolution.ts';
 
-export const AUDIO_KEYS = [
-    'rifle_shot_sound',
-    'smg_shot_sound',
-    'shotgun_shot_sound',
-    'reload',
-    'empty_gun_shot',
-    'barrel_explosion',
-    'death',
-    'damage_1',
-    'damage_2',
-    'dash_1',
-    'dash_2',
-    'zombie_growl',
-    'zombie_scream',
-    'impact_flesh',
-    'impact_metal',
-    'impact_wood',
-    'impact_concrete',
-    'boss_step',
-    'boss_dodge',
-    'boss_roar',
-    'boss_heart_ok',
-    'boss_heart_high',
-    'boss_heart_fire'
-] as const;
+export { AUDIO_KEYS, CRITICAL_AUDIO_KEYS };
 
 export class PreloadScene extends Phaser.Scene {
     private loadFailed = false;
@@ -51,7 +28,41 @@ export class PreloadScene extends Phaser.Scene {
         for (const part of ['torso', 'head', 'arm-u', 'arm-l', 'leg'] as const) {
             this.load.image(`zombie-boss-${part}`, `${base}assets/texture/zombie-boss-${part}.webp${v}`);
         }
-        for (const key of AUDIO_KEYS) this.load.audio(key, `${base}assets/sound/${key}.ogg${v}`);
+        for (const part of [
+            'torso-ok',
+            'torso-dmg',
+            'head',
+            'arm-l-ok',
+            'arm-l-dmg',
+            'arm-r-ok',
+            'arm-r-dmg',
+            'leg'
+        ] as const) {
+            this.load.image(`robot-boss-${part}`, `${base}assets/texture/robot-boss-${part}.webp${v}`);
+        }
+        for (const key of [
+            'zombie-b-torso',
+            'zombie-b-head',
+            'zombie-b-arm-u',
+            'zombie-b-arm-l',
+            'zombie-b-corpse-1',
+            'zombie-b-corpse-2',
+            'zombie-c-torso',
+            'zombie-c-head-a',
+            'zombie-c-head-b',
+            'zombie-c-head-h',
+            'zombie-c-arm-u',
+            'zombie-c-arm-l',
+            'zombie-c-corpse-1',
+            'zombie-c-corpse-2',
+            'zombie-leg',
+            'zombie-helmet'
+        ] as const) {
+            this.load.image(key, `${base}assets/texture/${key}.webp${v}`);
+        }
+        for (const key of CRITICAL_AUDIO_KEYS) {
+            this.load.audio(key, `${base}assets/sound/${key}.ogg${v}`);
+        }
     }
 
     create(): void {

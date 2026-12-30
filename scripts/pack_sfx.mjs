@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Сборка 12 звуков игры (6 звуков зомби/попаданий + 6 звуков зомби-босса) из реальных записей владельца (tools/sfx-src/*.wav) в .ogg через ffmpeg libvorbis (44100 Гц, mono, -q:a 6).
-// Ещё 11 базовых .ogg собираются scripts/reencode_assets.sh — суммарно в public/assets/sound/ ровно 23 .ogg.
+// Сборка 14 звуков игры (6 звуков зомби/попаданий + 6 звуков зомби-босса + 2 звука робот-босса) из записей владельца (tools/sfx-src/*.wav) в .ogg через ffmpeg libvorbis (44100 Гц, mono, -q:a 6).
+// Все 14 пишутся в public/assets/sfx/; ещё 8 базовых некритических .ogg лежат там же после сборки scripts/reencode_assets.sh (всего 22 .ogg в sfx/).
+// В public/assets/sound/ остаются только 3 критических выстрела (44 670 Б), которые грузит PreloadScene. Всего 25 .ogg (3 + 22).
 // Высокое качество по требованию владельца: 44 100 Гц mono Vorbis -q:a 6, без низкого битрейта и без синтеза PCM.
 // --check читает только готовые файлы (включая sample rate/channels из Vorbis id-заголовка), не пишет и не запускает ffmpeg.
 import { spawnSync } from 'node:child_process';
@@ -18,7 +19,21 @@ const OGG_MAGIC = 'OggS';
 const MAX_DECODED_PEAK_DB = -0.5;
 const MIN_OGG_BYTES = 400;
 const MAX_OGG_BYTES = 40_000;
-const TOTAL_OGG_COUNT = 23;
+export const CRITICAL_OGG_COUNT = 3;
+export const SFX_OGG_COUNT = 22;
+export const TOTAL_OGG_COUNT = CRITICAL_OGG_COUNT + SFX_OGG_COUNT;
+
+export const CRITICAL_SOUND_OGG_NAMES = ['rifle_shot_sound.ogg', 'shotgun_shot_sound.ogg', 'smg_shot_sound.ogg'];
+export const BASE_SFX_OGG_NAMES = [
+    'barrel_explosion.ogg',
+    'damage_1.ogg',
+    'damage_2.ogg',
+    'dash_1.ogg',
+    'dash_2.ogg',
+    'death.ogg',
+    'empty_gun_shot.ogg',
+    'reload.ogg'
+].toSorted();
 
 const GROWL_START_SEC = 0.155;
 const GROWL_SLICE_SEC = 0.32;
@@ -72,6 +87,14 @@ function buildFilter(spec) {
     }
     if (spec.key === 'boss_heart_fire') {
         return 'volume=-0.5dB,aresample=44100';
+    }
+    if (spec.key === 'robot_step') {
+        // Удар шага робота 0.512–0.802 с: короткая атака 2 мс, затухание хвоста к следующему шагу, пик под лимитером.
+        return `atrim=start=${spec.startSec}:end=${spec.endSec},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.002,afade=t=out:st=0.15:d=0.14,volume=${spec.volume}dB,alimiter=limit=0.8:level=false,aresample=44100`;
+    }
+    if (spec.key === 'robot_turn') {
+        // Бесшовная петля сервопривода 1.5 с: стационарное окно 0.1–1.5 с, хвост 1.5–1.6 с склеен с началом 0–0.1 с кроссфейдом 100 мс.
+        return 'atrim=start=0:end=1.6,asetpts=PTS-STARTPTS,asplit=3[a][b][c];[a]atrim=start=0.1:end=1.5,asetpts=PTS-STARTPTS[mid];[b]atrim=start=1.5,asetpts=PTS-STARTPTS[end];[c]atrim=end=0.1,asetpts=PTS-STARTPTS[start];[end][start]acrossfade=d=0.1:c1=qsin:c2=qsin[seam];[mid][seam]concat=n=2:v=0:a=1,aresample=44100';
     }
     if (spec.key === 'zombie_growl') {
         const windupSec = ZOMBIE_WINDUP_MS / 1000;
@@ -192,6 +215,18 @@ export const SFX_SPECS = [
         src: 'boss_heart_fire.wav',
         volume: -0.5,
         maxBytes: 240_000
+    },
+    {
+        key: 'robot_step',
+        src: 'robot_step.wav',
+        startSec: 0.512,
+        endSec: 0.802,
+        volume: 1
+    },
+    {
+        key: 'robot_turn',
+        src: 'robot_turn.wav',
+        volume: 1
     }
 ];
 
@@ -227,45 +262,106 @@ function measureDecodedPeakDb(oggPath) {
 export function checkPackedSfx(rootDir = defaultRootDir) {
     const errors = [];
     const soundDir = path.join(rootDir, 'public/assets/sound');
+    const sfxDir = path.join(rootDir, 'public/assets/sfx');
+    const expectedSoundOgg = CRITICAL_SOUND_OGG_NAMES.toSorted();
+    const expectedSfxOgg = [...BASE_SFX_OGG_NAMES, ...SFX_SPECS.map((s) => `${s.key}.ogg`)].toSorted();
 
-    for (const spec of SFX_SPECS) {
-        const file = path.join(soundDir, `${spec.key}.ogg`);
-        if (!fs.existsSync(file)) {
-            errors.push(`нет public/assets/sound/${spec.key}.ogg`);
+    if (expectedSfxOgg.length !== SFX_OGG_COUNT) {
+        errors.push(`внутренняя ошибка списка SFX: ожидалось ${SFX_OGG_COUNT} имён, собрано ${expectedSfxOgg.length}`);
+    }
+
+    for (const [label, dir, expectedOgg] of [
+        ['public/assets/sound', soundDir, expectedSoundOgg],
+        ['public/assets/sfx', sfxDir, expectedSfxOgg]
+    ]) {
+        if (!fs.existsSync(dir)) {
+            errors.push(`нет каталога ${label}`);
             continue;
         }
+        const allFiles = fs.readdirSync(dir);
+        if (allFiles.some((f) => f.endsWith('.wav'))) {
+            errors.push(`в ${label} не должно быть .wav файлов`);
+        }
+        for (const legacy of removedLegacyOgg) {
+            if (allFiles.includes(legacy)) {
+                errors.push(`удалённый синтезированный звук всё ещё лежит в ${label}: ${legacy}`);
+            }
+        }
+        const oggFiles = allFiles.filter((f) => f.endsWith('.ogg')).toSorted();
+        if (oggFiles.join('\n') !== expectedOgg.join('\n')) {
+            errors.push(
+                `набор .ogg в ${label} не совпадает: ожидалось ${expectedOgg.length} [${expectedOgg.join(', ')}], найдено ${oggFiles.length} [${oggFiles.join(', ')}]`
+            );
+        }
+    }
+
+    const checkOggContainer = (file, label) => {
         const buf = fs.readFileSync(file);
-        if (buf.length < MIN_OGG_BYTES || buf.length > (spec.maxBytes ?? MAX_OGG_BYTES)) {
-            errors.push(`${spec.key}.ogg неправдоподобного размера (${buf.length} Б)`);
-        }
         if (buf.subarray(0, 4).toString('ascii') !== OGG_MAGIC) {
-            errors.push(`${spec.key}.ogg не Ogg-контейнер (нет OggS в заголовке)`);
+            errors.push(`${label}: не Ogg-контейнер (нет OggS в заголовке)`);
+            return null;
         }
-        const info = readVorbisStreamInfo(buf);
-        if (!info || info.sampleRate !== SAMPLE_RATE || info.channels !== CHANNELS) {
-            errors.push(`${spec.key}.ogg должен быть ${SAMPLE_RATE} Гц mono, факт ${JSON.stringify(info)}`);
+        return { buf, info: readVorbisStreamInfo(buf) };
+    };
+
+    for (const name of CRITICAL_SOUND_OGG_NAMES) {
+        const file = path.join(soundDir, name);
+        if (!fs.existsSync(file)) continue;
+        const res = checkOggContainer(file, `sound/${name}`);
+        if (!res) continue;
+        if (res.buf.length <= 4000) errors.push(`sound/${name} слишком мал (${res.buf.length} Б)`);
+        if (!res.info || !(res.info.sampleRate > 0) || (res.info.channels !== 1 && res.info.channels !== 2)) {
+            errors.push(`sound/${name}: некорректный Vorbis id-заголовок ${JSON.stringify(res.info)}`);
         }
     }
 
-    for (const legacy of removedLegacyOgg) {
-        if (fs.existsSync(path.join(soundDir, legacy))) {
-            errors.push(`удалённый синтезированный звук всё ещё лежит в каталоге: ${legacy}`);
+    for (const spec of SFX_SPECS) {
+        const file = path.join(sfxDir, `${spec.key}.ogg`);
+        if (!fs.existsSync(file)) {
+            errors.push(`нет public/assets/sfx/${spec.key}.ogg`);
+            continue;
+        }
+        const res = checkOggContainer(file, `sfx/${spec.key}.ogg`);
+        if (!res) continue;
+        if (res.buf.length < MIN_OGG_BYTES || res.buf.length > (spec.maxBytes ?? MAX_OGG_BYTES)) {
+            errors.push(`${spec.key}.ogg неправдоподобного размера (${res.buf.length} Б)`);
+        }
+        if (!res.info || res.info.sampleRate !== SAMPLE_RATE || res.info.channels !== CHANNELS) {
+            errors.push(`${spec.key}.ogg должен быть ${SAMPLE_RATE} Гц mono, факт ${JSON.stringify(res.info)}`);
         }
     }
 
-    if (fs.existsSync(soundDir)) {
-        const oggFiles = fs.readdirSync(soundDir).filter((f) => f.endsWith('.ogg'));
-        if (oggFiles.length !== TOTAL_OGG_COUNT) {
-            errors.push(`ожидалось ровно ${TOTAL_OGG_COUNT} .ogg в public/assets/sound, найдено ${oggFiles.length}`);
+    for (const name of BASE_SFX_OGG_NAMES) {
+        const file = path.join(sfxDir, name);
+        if (!fs.existsSync(file)) continue;
+        const res = checkOggContainer(file, `sfx/${name}`);
+        if (!res) continue;
+        if (res.buf.length <= 2000) errors.push(`sfx/${name} слишком мал (${res.buf.length} Б)`);
+        if (
+            !res.info ||
+            (res.info.channels !== 1 && res.info.channels !== 2) ||
+            ![22050, 44100, 48000].includes(res.info.sampleRate)
+        ) {
+            errors.push(`sfx/${name}: неожиданные параметры Vorbis ${JSON.stringify(res.info)}`);
         }
     }
 
     return { ok: errors.length === 0, errors };
 }
 
-export function packSfx(rootDir = defaultRootDir) {
+export function packSfx(rootDir = defaultRootDir, keys) {
+    let specsToBuild = SFX_SPECS;
+    if (keys !== undefined) {
+        const known = new Set(SFX_SPECS.map((s) => s.key));
+        for (const key of keys) {
+            if (!known.has(key)) throw new Error(`Неизвестный ключ SFX для выборочной сборки: ${key}`);
+        }
+        const wanted = new Set(keys);
+        specsToBuild = SFX_SPECS.filter((s) => wanted.has(s.key));
+    }
+
     const srcDir = path.join(rootDir, 'tools/sfx-src');
-    for (const file of new Set(SFX_SPECS.map((s) => s.src))) {
+    for (const file of new Set(specsToBuild.map((s) => s.src))) {
         const srcPath = path.join(srcDir, file);
         if (!fs.existsSync(srcPath)) throw new Error(`Нет исходного WAV: ${srcPath}`);
         const head = fs.readFileSync(srcPath).subarray(0, 12).toString('ascii');
@@ -277,7 +373,7 @@ export function packSfx(rootDir = defaultRootDir) {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pack-sfx-'));
     try {
         const encoded = [];
-        for (const spec of SFX_SPECS) {
+        for (const spec of specsToBuild) {
             const oggPath = path.join(tmpDir, `${spec.key}.ogg`);
             const res = spawnSync(
                 'ffmpeg',
@@ -311,13 +407,13 @@ export function packSfx(rootDir = defaultRootDir) {
             encoded.push({ key: spec.key, buf: fs.readFileSync(oggPath), peakDb });
         }
 
-        const soundDir = path.join(rootDir, 'public/assets/sound');
-        fs.mkdirSync(soundDir, { recursive: true });
+        const sfxDir = path.join(rootDir, 'public/assets/sfx');
+        fs.mkdirSync(sfxDir, { recursive: true });
         for (const legacy of removedLegacyOgg) {
-            fs.rmSync(path.join(soundDir, legacy), { force: true });
+            fs.rmSync(path.join(sfxDir, legacy), { force: true });
         }
         for (const item of encoded) {
-            fs.writeFileSync(path.join(soundDir, `${item.key}.ogg`), item.buf);
+            fs.writeFileSync(path.join(sfxDir, `${item.key}.ogg`), item.buf);
         }
 
         const check = checkPackedSfx(rootDir);
