@@ -18,6 +18,7 @@ type NetworkModule = typeof import('../../../src/core/NetworkManager.ts');
 const gameSceneMod = await loadSrcModule<GameSceneModule>('src/scenes/GameScene.ts');
 const netMod = await loadSrcModule<NetworkModule>('src/core/NetworkManager.ts');
 const { GameScene } = gameSceneMod;
+const robotArtMod = await loadSrcModule<typeof import('../../../src/view/robotBossArt.ts')>('src/view/robotBossArt.ts');
 
 const level1Json = JSON.parse(
     fs.readFileSync(fileURLToPath(new URL('../../../public/assets/texture/level1.json', import.meta.url)), 'utf8')
@@ -45,7 +46,7 @@ interface MockImage {
     active: boolean;
     blendMode: string | number;
     destroyCount: number;
-    setTexture(key: string, frame?: string): MockImage;
+    setTexture(key: string, frame?: string, updateSize?: boolean, updateOrigin?: boolean): MockImage;
     setFrame(frame: string): MockImage;
     setOrigin(x: number, y?: number): MockImage;
     setPosition(x: number, y: number): MockImage;
@@ -60,7 +61,9 @@ interface MockImage {
     setName(n: string): MockImage;
     setFlip(): MockImage;
     setData(): MockImage;
-    setTint(): MockImage;
+    setTint(t?: number): MockImage;
+    clearTint(): MockImage;
+    tint: number | null;
     destroy(): void;
 }
 
@@ -79,6 +82,7 @@ function makeImageFactory(images: MockImage[]) {
             scaleX: 1,
             scaleY: 1,
             alpha: 1,
+            tint: null,
             depth: 0,
             visible: true,
             active: true,
@@ -148,7 +152,12 @@ function makeImageFactory(images: MockImage[]) {
             setData() {
                 return this;
             },
-            setTint() {
+            setTint(t?: number) {
+                this.tint = t ?? 0;
+                return this;
+            },
+            clearTint() {
+                this.tint = null;
                 return this;
             },
             destroy() {
@@ -368,7 +377,21 @@ test('GameScene.syncRemotePlayers: робот и зомби-босс делят 
     assert.ok(rbView1 !== null, 'создан BossView робота');
     const robotBodyImg = images.find((i) => i.name === 'bossBody');
     assert.ok(robotBodyImg);
-    assert.equal(robotBodyImg.frame.name, 'boss', 'робот рисуется кадром boss');
+    assert.equal(
+        robotBodyImg.texture,
+        'robot-boss-torso-ok',
+        'робот рисуется многослойно со здоровой текстурой торса robot-boss-torso-ok'
+    );
+    assert.equal(robotBodyImg.originX, robotArtMod.RB_TORSO_LAYER.originX);
+    assert.equal(robotBodyImg.scaleX, 1);
+    assert.ok(
+        images.some((i) => i.name === 'bossLegL' && !i.destroyCount),
+        'у робота есть живая левая нога bossLegL'
+    );
+    assert.ok(
+        images.some((i) => i.name === 'bossLegR' && !i.destroyCount),
+        'у робота есть живая правая нога bossLegR'
+    );
 
     callSync();
     assert.equal(gs.bossView, rbView1, 'робот переиспользует свой BossView');
@@ -910,5 +933,142 @@ test('NetworkManager: bossKind проходит валидатор и интер
         });
     } finally {
         nm.destroy();
+    }
+});
+
+async function startRobotTurningScenario() {
+    const remotesRef: { current: RemotePlayerViewState[] } = {
+        current: [{ id: BOSS_ID, x: 3200, y: 3100, rotation: 0, hp: 80, isDead: false, teleportSeq: 1 }]
+    };
+    const m = makeGameSceneViewMock(remotesRef);
+    const gs = Object.assign(Object.create(GameScene.prototype), m.scene) as unknown as BossInternals & {
+        volumes: { sfx: number; music: number };
+        sfxBaseVolumes: Map<unknown, number>;
+        sound: {
+            add: (...args: unknown[]) => unknown;
+            getAllPlaying?: () => Array<{ key: string; volume: number; setVolume(v: number): unknown }>;
+        };
+    };
+    gs.sfxBaseVolumes = new Map();
+    const callSync = (): void => {
+        (GameScene.prototype as unknown as BossInternals).syncRemotePlayers.call(gs, 16.7);
+    };
+    let rot = 0;
+    for (let k = 0; k < 60; k++) {
+        rot = (rot + 2.4 * 0.0167) % (Math.PI * 2);
+        remotesRef.current = [{ id: BOSS_ID, x: 3200, y: 3100, rotation: rot, hp: 80, isDead: false, teleportSeq: 1 }];
+        callSync();
+    }
+    const servoLoops = m.loops.filter((l) => l.key === 'robot_turn');
+    assert.equal(servoLoops.length, 1, 'при непрерывном вращении робота создан ровно 1 loop robot_turn');
+    const loop = servoLoops[0];
+    assert.equal(loop.playCalls, 1);
+    assert.ok(loop.volume > 0.05, `петля robot_turn играет с слышимой громкостью (${loop.volume})`);
+    assert.ok(!m.removedKeys.includes('robot_turn'), 'петля не снимается через removeByKey');
+
+    // applyVolumesToPlaying при смене слайдера SFX пропускает robot_turn — сам планировщик серво пересчитает gain*sfxScale сам.
+    (gs.sound as unknown as Record<string, unknown>).getAllPlaying = () => [
+        { key: 'robot_turn', volume: loop.volume, setVolume: (v: number) => loop.setVolume(v) }
+    ];
+    gs.volumes = { sfx: 20, music: 100 };
+    (
+        GameScene.prototype as unknown as { applyVolumesToPlaying(a: number, b: number): void }
+    ).applyVolumesToPlaying.call(gs, 1, 1);
+    assert.ok(
+        Math.abs(loop.volume - servoLoops[0].volume) < 1e-9,
+        'applyVolumesToPlaying не перезаписывает volume петли robot_turn'
+    );
+    // Следующий кадр планировщика подхватывает новый SFX-масштаб (0.2): громкость падает пропорционально.
+    const prevVol = loop.volume;
+    rot = (rot + 2.4 * 0.0167) % (Math.PI * 2);
+    remotesRef.current = [{ id: BOSS_ID, x: 3200, y: 3100, rotation: rot, hp: 80, isDead: false, teleportSeq: 1 }];
+    callSync();
+    assert.ok(
+        loop.volume < prevVol * 0.5,
+        `после кадра серво громкость следует слайдеру 20% (${loop.volume} от ${prevVol})`
+    );
+
+    // Возвращаем громкий слайдер, чтобы дальше гасить уже слышимый голос:
+    gs.volumes = { sfx: 100, music: 100 };
+    for (let k = 0; k < 10; k++) {
+        rot = (rot + 2.4 * 0.0167) % (Math.PI * 2);
+        remotesRef.current = [{ id: BOSS_ID, x: 3200, y: 3100, rotation: rot, hp: 80, isDead: false, teleportSeq: 1 }];
+        callSync();
+    }
+
+    return { gs, m, remotesRef, loop, rot, callSync };
+}
+
+test('GameScene: петля robot_turn живёт в BossView, не перезаписывается applyVolumesToPlaying и останавливается при смене вида/удалении/SHUTDOWN/лобби', async () => {
+    const startRobotTurning = startRobotTurningScenario;
+
+    // 1. Смена вида на зомби-босса: BossView уничтожен, петля остановлена и уничтожена по 1 разу.
+    {
+        const { gs, m, remotesRef, loop } = await startRobotTurning();
+        const stopBefore = loop.stopCalls;
+        remotesRef.current = [
+            {
+                id: BOSS_ID,
+                x: 3200,
+                y: 3100,
+                rotation: loop.volume,
+                hp: 90,
+                isDead: false,
+                teleportSeq: 2,
+                bossKind: 'zombie'
+            }
+        ];
+        (GameScene.prototype as unknown as BossInternals).syncRemotePlayers.call(gs, 16.7);
+        assert.equal(gs.bossView, null, 'при смене на зомби-босса BossView робота удалён');
+        assert.ok(gs.zombieBossView !== null);
+        assert.equal(loop.stopCalls - stopBefore, 1, 'петля robot_turn остановлена 1 раз при смене вида');
+        assert.equal(loop.destroyCalls, 1, 'петля robot_turn уничтожена 1 раз при смене вида');
+        assert.ok(!m.removedKeys.includes('robot_turn'), 'при смене вида removeByKey(robot_turn) не вызывается');
+        (GameScene.prototype as unknown as BossInternals).cleanupScene.call(gs);
+        assert.equal(loop.stopCalls - stopBefore, 1, 'повторный cleanupScene не трогает уже уничтоженную петлю');
+    }
+
+    // 2. Удаление босса из remotes: петля остановлена, недоигравший robot_step снят через removeByKey.
+    {
+        const { gs, m, remotesRef, loop } = await startRobotTurning();
+        const stopBefore = loop.stopCalls;
+        remotesRef.current = [];
+        (GameScene.prototype as unknown as BossInternals).syncRemotePlayers.call(gs, 16.7);
+        assert.equal(gs.bossView, null);
+        assert.equal(loop.stopCalls - stopBefore, 1);
+        assert.equal(loop.destroyCalls, 1);
+        assert.ok(m.removedKeys.includes('robot_step'), 'при удалении BossView снимается one-shot robot_step');
+        assert.ok(!m.removedKeys.includes('robot_turn'), 'removeByKey(robot_turn) не вызывается при удалении');
+    }
+
+    // 3. SHUTDOWN (cleanupScene): все циклы (включая серво) остановлены и уничтожены ровно по 1 разу.
+    {
+        const { gs, m, loop } = await startRobotTurning();
+        (GameScene.prototype as unknown as BossInternals).cleanupScene.call(gs);
+        assert.equal(gs.bossView, null);
+        assert.equal(loop.stopCalls, 1);
+        assert.equal(loop.destroyCalls, 1);
+        assert.ok(m.loops.every((l) => l.stopCalls === 1 && l.destroyCalls === 1));
+    }
+
+    // 4. Возврат в лобби: свежий пустой NetworkManager сбрасывает syncRemotePlayers(0) и уничтожает BossView вместе с петлёй.
+    {
+        const { gs, remotesRef, loop } = await startRobotTurning();
+        remotesRef.current = [];
+        // returnToLobby вызывает syncRemotePlayers(0, this.network) с новым пустым network:
+        const freshNet = {
+            playerId: null,
+            getRemotePlayers: () => [],
+            getNowMs: () => 1000,
+            isReady: () => true
+        };
+        (GameScene.prototype as unknown as { syncRemotePlayers(d?: number, n?: unknown): void }).syncRemotePlayers.call(
+            gs,
+            0,
+            freshNet
+        );
+        assert.equal(gs.bossView, null, 'при возврате в лобби BossView робота очищен');
+        assert.equal(loop.stopCalls, 1, 'при возврате в лобби петля серво остановлена ровно 1 раз');
+        assert.equal(loop.destroyCalls, 1);
     }
 });

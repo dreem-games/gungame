@@ -1081,10 +1081,17 @@ export class GameScene extends Phaser.Scene {
                         getEffects: () => this.effects ?? undefined,
                         getHeroPos: () => this.localHero.predictor.visual(),
                         getSelfId: () => this.network.playerId,
-                        getSfxVolumeScale: () => this.sfxVolumeScale()
+                        getSfxVolumeScale: () => this.sfxVolumeScale(),
+                        playSound: (key, volume, rate) => {
+                            this.playSfx(key, rate !== undefined ? { volume, rate } : { volume });
+                        },
+                        removeSound: (key) => {
+                            this.sound.removeByKey(key);
+                        },
+                        isAudioUnlocked: () => !this.sound.locked
                     });
                 }
-                this.bossView.update(bossState, nowMs);
+                this.bossView.update(bossState, nowMs, dtSec);
             } else if (this.bossView) {
                 this.bossView.destroy();
                 this.bossView = null;
@@ -1980,7 +1987,8 @@ export class GameScene extends Phaser.Scene {
         const sfxScale = this.sfxVolumeScale();
         if (sfxScale !== prevSfxScale && typeof this.sound.getAllPlaying === 'function') {
             for (const item of this.sound.getAllPlaying()) {
-                if (item.key === HORDE_MUSIC_AUDIO_KEY) continue;
+                // Петля серво сама пересчитывает gain * sfxScale каждый кадр; общий слайдер ей не перезаписывает громкость.
+                if (item.key === HORDE_MUSIC_AUDIO_KEY || item.key === 'robot_turn') continue;
                 const sound = adjustableSound(item);
                 if (!sound) continue;
                 const base = this.sfxBaseVolumes.get(item) ?? (prevSfxScale > 0 ? sound.volume / prevSfxScale : 1);
