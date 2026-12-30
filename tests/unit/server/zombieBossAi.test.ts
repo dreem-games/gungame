@@ -37,6 +37,7 @@ import {
     ZB_LUNGE_WINDUP_MS,
     ZB_MELEE_INTERVAL_MS,
     ZB_MELEE_WINDUP_MS,
+    ZB_MELEE_WINDUP_SPEED,
     ZB_POST_RUN_NO_DASH_MS,
     ZOMBIE_BOSS_BULL_SURGE_AMP,
     ZOMBIE_BOSS_CHASE_SPEED,
@@ -197,6 +198,12 @@ test('Стадия 1: средняя скорость ходьбы между ш
             targets: [{ id: 'p1', x: 120, y: 0 }]
         });
         mMoved = r.movedPx;
+        if (meleeAi.mode === 'meleeWindup' && r.d.windupAngle === null) {
+            assert.ok(
+                Math.abs(Math.hypot(r.d.vx, r.d.vy) - ZB_MELEE_WINDUP_SPEED) < 1e-6 || Math.hypot(r.d.vx, r.d.vy) === 0,
+                'во время замаха melee босс либо подшагивает с ZB_MELEE_WINDUP_SPEED, либо стоит у препятствия'
+            );
+        }
         if (r.d.windupAngle !== null) {
             windups += 1;
             windupAtMs = nowMs;
@@ -208,29 +215,69 @@ test('Стадия 1: средняя скорость ходьбы между ш
             assert.equal(r.d.meleeStrikeTargetId, 'p1');
         }
     }
-    assert.equal(windups, 1, 'ровно один замах за 1 с (кулдаун melee)');
-    assert.equal(strikes, 1, 'ровно один щелчок удара на замах');
+    assert.equal(windups, 2, 'за 1 с два замаха при каденсе ZB_MELEE_INTERVAL_MS = 680 мс');
+    assert.equal(strikes, 2, 'ровно один щелчок удара на каждый из двух замахов');
     assert.ok(
         strikeAtMs - windupAtMs >= ZB_MELEE_WINDUP_MS - STEP_MS - 1e-3,
         `удар после замаха: ${strikeAtMs - windupAtMs} мс`
     );
 
-    // Каденс melee: старт следующего замаха через ZB_MELEE_INTERVAL_MS (1100 мс) от старта предыдущего (не 380+1100).
+    // Подшагивание во время замаха направлено к цели на открытом поле и блокируется стеной на пути.
+    {
+        const subAi = createZombieBossAiState(0);
+        const startD = stepZombieBossAi(subAi, inputAt(0, { targets: [{ id: 'p1', x: 150, y: 50 }] }));
+        assert.equal(startD.mode, 'meleeWindup');
+        const openD = stepZombieBossAi(
+            subAi,
+            inputAt(STEP_MS, { rotation: startD.rotation, targets: [{ id: 'p1', x: 150, y: 50 }] })
+        );
+        const targetAng = Math.atan2(50, 150);
+        assert.ok(
+            Math.abs(Math.hypot(openD.vx, openD.vy) - ZB_MELEE_WINDUP_SPEED) < 1e-6,
+            `скорость подшага замаха = ${ZB_MELEE_WINDUP_SPEED}: ${Math.hypot(openD.vx, openD.vy)}`
+        );
+        const moveAng = Math.atan2(openD.vy, openD.vx);
+        assert.ok(Math.abs(moveAng - targetAng) < 1e-6, 'вектор подшага направлен точно на цель');
+        const blockWall = makeBoxShape('windup-block', 56, 18, 6, 80, 0);
+        const blockedD = stepZombieBossAi(
+            subAi,
+            inputAt(2 * STEP_MS, {
+                rotation: openD.rotation,
+                obstacles: [blockWall],
+                targets: [{ id: 'p1', x: 150, y: 50 }]
+            })
+        );
+        assert.equal(
+            Math.hypot(blockedD.vx, blockedD.vy),
+            0,
+            'подшаг замаха не идёт сквозь препятствие перед корпусом'
+        );
+    }
+
+    // Каденс melee: старт следующего замаха через ZB_MELEE_INTERVAL_MS (680 мс) от старта предыдущего (не 240+680).
     const cadAi = createZombieBossAiState(0);
     const cPose: Pose = { x: 0, y: 0, rotation: 0 };
     let cMoved = 0;
     const windupTimes: number[] = [];
+    const strikeTimes: number[] = [];
     for (let i = 0; i < 80; i++) {
         const tMs = i * STEP_MS;
         const r = simStep(cadAi, cPose, tMs, cMoved, { stage: 1, targets: [{ id: 'p1', x: 120, y: 0 }] });
         cMoved = r.movedPx;
         if (r.d.windupAngle !== null) windupTimes.push(tMs);
+        if (r.d.meleeStrikeTargetId !== null) strikeTimes.push(tMs);
     }
-    assert.equal(windupTimes.length, 2, 'за 80 тиков (~1.32 с) ровно 2 замаха melee при интервале 1100 мс');
+    assert.equal(windupTimes.length, 2, 'за 80 тиков (~1.32 с) ровно 2 замаха melee при интервале 680 мс');
     assert.ok(
         Math.abs(windupTimes[1] - windupTimes[0] - ZB_MELEE_INTERVAL_MS) <= STEP_MS + 0.01,
-        `период замахов ~1100 мс, факт ${(windupTimes[1] - windupTimes[0]).toFixed(2)} мс`
+        `период замахов ~${ZB_MELEE_INTERVAL_MS} мс, факт ${(windupTimes[1] - windupTimes[0]).toFixed(2)} мс`
     );
+    for (let k = 0; k < strikeTimes.length; k++) {
+        assert.ok(
+            strikeTimes[k] - windupTimes[k] >= ZB_MELEE_WINDUP_MS - STEP_MS - 1e-3,
+            `каждый щелчок строго после замаха (замах ${windupTimes[k]}, щелчок ${strikeTimes[k]})`
+        );
+    }
 
     // Закрытый укрытием путь melee не начинает замах через стену.
     const blockedAi = createZombieBossAiState(0);

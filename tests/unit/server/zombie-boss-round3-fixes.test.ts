@@ -97,7 +97,6 @@ function runMeleeChase(
     maxTicks = 1800,
     ignoreBoxes = false
 ): ChaseRunResult {
-    const shapes = world.physicalColliderShapes();
     const sx = boss.body.position.x;
     const sy = boss.body.position.y;
     let now = world.lastNowMs;
@@ -112,6 +111,8 @@ function runMeleeChase(
         now += STEP_MS;
         world.step(STEP_SECONDS, now);
         ticksRun = t;
+        // Актуальные позиции коллайдеров каждого тика: расталкиваемые бочки уезжают с исходных точек.
+        const shapes = world.physicalColliderShapes();
         const bx = boss.body.position.x;
         const by = boss.body.position.y;
         const clear = minBossClearance(shapes, bx, by, ignoreBoxes);
@@ -128,7 +129,18 @@ function runMeleeChase(
                 damageEvents += 1;
                 if (firstDamageTick < 0) {
                     firstDamageTick = t;
-                    losClearAtFirstDamage = !isSegmentBlocked(bx, by, p.body.position.x, p.body.position.y, shapes, 2);
+                    // Паритет с melee LOS в World: удар проходит рядом с box/barrel, но блокируется стенами, бункерами и периметром.
+                    const meleeLosShapes = shapes.filter(
+                        (s) => !s.id.startsWith('box-') && !s.id.startsWith('barrel-')
+                    );
+                    losClearAtFirstDamage = !isSegmentBlocked(
+                        bx,
+                        by,
+                        p.body.position.x,
+                        p.body.position.y,
+                        meleeLosShapes,
+                        2
+                    );
                 }
             }
         }

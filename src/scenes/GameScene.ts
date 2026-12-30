@@ -565,7 +565,7 @@ export class GameScene extends Phaser.Scene {
         lp.y = sp.y;
         lp.teleportSeq = seq;
         const visibleObjects = this.network.getVisibleObjects();
-        this.objectViewSync.sync(visibleObjects, this.network.getSnapshotAgeMs());
+        this.objectViewSync.sync(visibleObjects, this.network.getSnapshotAgeMs(), this.colliders);
         this.effects?.update(delta);
         const remotes = this.syncRemotePlayers(delta);
         const auraTargets: WeaponAuraTarget[] = [];

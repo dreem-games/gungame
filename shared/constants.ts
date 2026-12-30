@@ -169,7 +169,7 @@ export const BOSS_SMOKE_CYCLE_MS = 1600;
 
 // Зомби-босс (второй босс цикла: робот -> орда -> зомби-босс -> робот через BOSS_RESPAWN_MS).
 // Стадии по доле HP от текущего масштабированного максимума; границы совпадают с клиентским нормализованным r.hp.
-export const ZOMBIE_BOSS_MAX_HP = 1600;
+export const ZOMBIE_BOSS_MAX_HP = 2400;
 export const ZOMBIE_BOSS_STAGE2_RATIO = 0.75;
 export const ZOMBIE_BOSS_STAGE3_RATIO = 0.5;
 export const ZOMBIE_BOSS_STAGE4_RATIO = 0.25;
@@ -191,15 +191,20 @@ export const ZB_STEER_LOOKAHEAD_BURST_MULT = 3;
 export const ZB_STEER_LOOKAHEAD_SHORT_MULT = 1.5;
 export const ZB_CHASE_STOP_DIST = 122;
 
-// Ближняя атака когтями (замах с событием zombieAttack, один удар на замах).
-export const ZB_MELEE_RANGE = 175;
-export const ZB_MELEE_HIT_RANGE = 205;
-export const ZB_MELEE_WINDUP_MS = 380;
+// Ближняя атака когтями (замах с событием zombieAttack, широкий cleave в окне шага: максимум 1 удар на игрока за замах).
+export const ZB_MELEE_RANGE = 215;
+export const ZB_MELEE_HIT_RANGE = 285;
+export const ZB_MELEE_WINDUP_MS = 240;
 export const ZB_MELEE_DAMAGE = 22;
 export const ZB_MELEE_KNOCKBACK_SPEED = 2000;
-export const ZB_MELEE_INTERVAL_MS = 1100;
-export const ZB_MELEE_STEP_SPEED = 720; // px/s вперёд на шаге удара melee после щелчка
-export const ZB_MELEE_STEP_MS = 130; // мс шага корпуса после щелчка melee (~94 px, останавливается об укрытия)
+export const ZB_MELEE_INTERVAL_MS = 680;
+export const ZB_MELEE_STEP_SPEED = 1250; // px/s вперёд на шаге удара melee с тика щелчка
+export const ZB_MELEE_STEP_MS = 170; // мс шага корпуса после щелчка melee (~212 px, останавливается об укрытия)
+export const ZB_MELEE_WINDUP_SPEED = 360; // px/s подшагивание вперёд к цели во время замаха melee
+export const ZB_MELEE_TURN_RAD_PER_SEC = 10; // рад/с доворот корпуса к цели во время замаха и окна шага melee
+export const ZB_MELEE_SWING_MS = 170; // мс активного окна поражения melee от щелчка (работает даже при упоре шага в стену)
+export const ZB_MELEE_ARC_COS = Math.cos((85 * Math.PI) / 180); // cos(85°): конус melee ±85° вокруг boss.body.angle
+export const ZB_MELEE_BODY_PAD = 35; // доп. ближний радиус у корпуса (54+30+35 = 119 px), бьёт во все стороны у тела
 
 // Беговые рывки стадий 2–3 и запрет выпада/уворота после бега (от конца рывка).
 export const ZB_BURST_MIN_DIST = 300;
@@ -215,6 +220,8 @@ export const ZB_BOX_SCATTER_MOVE_WEIGHT = 0.75; // доля вектора ск�
 export const ZB_BOX_SCATTER_SPIN = 0.22; // рад/тик
 export const ZB_BOX_DEEP_PUSH_MULT = 1.35;
 export const ZB_BULL_BOX_SCATTER_MULT = 1.5;
+export const ZB_BARREL_PUSH_RADIUS = 132; // радиус от центра зомби-босса для расталкивания бочек (54+64+14 запас до контакта)
+export const ZB_BARREL_PUSH_SPEED = 1000; // px/s радиального отталкивания бочек прочь от корпуса/ног зомби-босса
 
 // Выпад вперёд с ударом стадии 3.
 export const ZB_LUNGE_MIN_DIST = 130;
@@ -258,6 +265,7 @@ export const ZB_BULL_COOLDOWN_MS = 2200; // от конца рывка быка
 export const ZB_BULL_STAGGER_MS = 750;
 export const ZB_BULL_WALL_STOP_RATIO = 0.35;
 export const ZB_BULL_WALL_STOP_TICKS = 2;
+export const ZB_BULL_SMASH_FRONT_DOT = 0.5; // cos(60°): снос thinWall быком только в переднем секторе ±60° вокруг bullDir
 
 // Огненные лужи зомби-босса (не коллайдят; урон героям и поджог бочек с задержкой).
 export const ZOMBIE_BOSS_FIRE_RADIUS = 115;

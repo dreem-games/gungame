@@ -118,7 +118,7 @@ test('invincible: гасит когти, выпад, таран быка и на
     assert.equal(god.cheats.invincible, true);
 
     const boss = spawnZombieBossAt(world, 2000, LINE_Y, 1);
-    assert.equal(boss.hp, ZOMBIE_BOSS_MAX_HP, 'при 4 подключённых игроках HP зомби-босса = 1600 (масштаб 1)');
+    assert.equal(boss.hp, ZOMBIE_BOSS_MAX_HP, 'при 4 подключённых игроках HP зомби-босса = 2400 (масштаб 1)');
     world.fires.set('fire-god-melee', {
         id: 'fire-god-melee',
         x: 2120,
@@ -269,7 +269,7 @@ test('invincible: гасит когти, выпад, таран быка и на
     assert.equal(control.isDead, false);
 });
 
-test('oneShot: один реальный выстрел ПП (10*300 = 3000) убивает зомби-босса 1600 HP → kind blood, без орды, респавн робота', () => {
+test('oneShot: один реальный выстрел ПП (10*300 = 3000) убивает зомби-босса 2400 HP → kind blood, без орды, респавн робота', () => {
     const world = makeBossWorld(11);
     const shooter = placePlayerWithViewRadius(world, 'shooter', 2200, LINE_Y);
     const d1 = placePlayerWithViewRadius(world, 'd1', 600, 600);
@@ -282,10 +282,15 @@ test('oneShot: один реальный выстрел ПП (10*300 = 3000) у�
     assert.ok(WEAPONS.assaultRifle.damage * CHEAT_ONE_SHOT_DAMAGE_MULT > ZOMBIE_BOSS_MAX_HP);
     assert.equal(UPGRADED_WEAPONS.shotgun.damage, 6);
     assert.ok(
-        UPGRADED_WEAPONS.shotgun.damage * CHEAT_ONE_SHOT_DAMAGE_MULT > ZOMBIE_BOSS_MAX_HP,
-        'дробь+ 6*300 = 1800 > 1600'
+        UPGRADED_WEAPONS.shotgun.damage * CHEAT_ONE_SHOT_DAMAGE_MULT < ZOMBIE_BOSS_MAX_HP,
+        'одна дробина дроби+ 6*300 = 1800 < 2400 уже не убивает'
     );
-    assert.equal(ZOMBIE_BOSS_MAX_HP, 1600);
+    assert.ok(
+        UPGRADED_WEAPONS.shotgun.damage * UPGRADED_WEAPONS.shotgun.pellets * CHEAT_ONE_SHOT_DAMAGE_MULT >
+            ZOMBIE_BOSS_MAX_HP,
+        'полный залп дроби+ 16*6*300 = 28800 > 2400 убивает одним выстрелом'
+    );
+    assert.equal(ZOMBIE_BOSS_MAX_HP, 2400);
 
     let now = switchToSmg(world, shooter, 0);
     queueCheatCmd(world, shooter, 'oneShot', true);
@@ -294,7 +299,7 @@ test('oneShot: один реальный выстрел ПП (10*300 = 3000) у�
     assert.equal(shooter.cheats.oneShot, true);
 
     const boss = spawnZombieBossAt(world, 2600, LINE_Y, 1);
-    assert.equal(boss.hp, ZOMBIE_BOSS_MAX_HP, 'зомби-босс на полном масштабированном HP 1600');
+    assert.equal(boss.hp, ZOMBIE_BOSS_MAX_HP, 'зомби-босс на полном масштабированном HP 2400');
     assert.equal(boss.kind, 'zombie');
     assert.equal(world.hordeEndMs, 0);
     world.projectiles.clear();

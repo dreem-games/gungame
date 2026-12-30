@@ -209,7 +209,7 @@ test('HP босса: 960 в соло, 1080 в дуо, 1200 при 3+, пропо
     world.step(STEP_SECONDS, tKill + HORDE_DURATION_MS);
     assert.equal(boss.inWorld, true, 'босс возродился после конца орды при живом игроке');
     assert.equal(boss.kind, 'zombie', 'после орды возродился зомби-босс');
-    assert.equal(boss.hp, ZOMBIE_BOSS_MAX_HP * 0.8, 'при 1 игроке респавн зомби-босса даёт 1600 * 0.8 = 1280 HP');
+    assert.equal(boss.hp, ZOMBIE_BOSS_MAX_HP * 0.8, 'при 1 игроке респавн зомби-босса даёт 2400 * 0.8 = 1920 HP');
     assert.equal(bossSnapshotHp(world), 100);
 
     // Пересчёт множителя HP работает и для зомби-босса (шкала 0.8 -> 0.9 -> 0.8 пропорциональна без скачка полоски).

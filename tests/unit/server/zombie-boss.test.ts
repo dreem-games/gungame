@@ -406,7 +406,8 @@ test('Melee зомби-босса: zombieAttack проходит валидат�
     let attacks = 0;
     let damageEvents = 0;
     const evs: GameEvent[] = [];
-    // 54 тика = 900 мс: один замах (380 мс) + удар, следующий кулдаун 1100 мс ещё не наступил.
+    // Один замах (240 мс) + удар с сильным отбросом игрока из зоны ZB_MELEE_RANGE (215 px) до конца окна 54 тиков (900 мс).
+    // Каденс следующего замаха (ZB_MELEE_INTERVAL_MS = 680 мс) проверен отдельно в zombieBossAi.test.ts.
     for (let i = 0; i < 54; i++) {
         Matter.Body.setPosition(boss.body, { x: 2000, y: 3072 });
         Matter.Body.setVelocity(boss.body, { x: 0, y: 0 });

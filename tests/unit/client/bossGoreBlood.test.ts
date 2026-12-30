@@ -365,18 +365,30 @@ test('stepImpactSounds: удар босса impact с id BOSS_ID без damage �
     assert.equal(neighborCalls.length, 1, 'сосед в 200 px тоже слышит удар босса');
     assert.ok(neighborCalls[0].volume > 0.5);
 
-    // Контраст: прямое попадание пули в своего героя (id === selfId) по-прежнему пропускается (его озвучивает stepDamageSound).
-    const selfBulletCalls: string[] = [];
+    // Прямое попадание пули в своего героя (id === selfId) озвучивается каналом selfBullet, а не ударом босса.
+    const selfBulletState = effectsMod.initialImpactSoundState();
+    const selfBulletCalls: Array<{ key: string; volume: number }> = [];
     effectsMod.stepImpactSounds(
         [{ type: 'impact', id: 'p1', x: 1000, y: 1000, surface: 'flesh' }],
         'p1',
         1000,
         1000,
         10_000,
-        effectsMod.initialImpactSoundState(),
-        (k) => selfBulletCalls.push(k)
+        selfBulletState,
+        (k, v) => selfBulletCalls.push({ key: k, volume: v })
     );
-    assert.equal(selfBulletCalls.length, 0, 'свой id в impact по-прежнему пропускается');
+    assert.equal(selfBulletCalls.length, 1, 'попадание пули в своего героя даёт ровно 1 звук');
+    assert.equal(selfBulletCalls[0].key, 'impact_flesh');
+    assert.ok(
+        selfBulletCalls[0].volume > 0.5,
+        `попадание по нам звучит громко (volume=${selfBulletCalls[0].volume.toFixed(3)})`
+    );
+    assert.equal(selfBulletState.selfBulletAtMs, 10_000, 'таймер selfBulletAtMs обновился');
+    assert.equal(
+        selfBulletState.bossStrikeAtMs,
+        Number.NEGATIVE_INFINITY,
+        'пульный impact по нам не притворяется ударом босса (bossStrikeAtMs остался -Infinity)'
+    );
 });
 
 test('computeBossDeathLimbs / computeBossDeathLimbPose: 3 части в 3 стороны, инвариант вращения, ≥300 px разнос, точная посадка без дрейфа', () => {

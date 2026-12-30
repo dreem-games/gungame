@@ -182,6 +182,8 @@ export interface ImpactSoundState {
     playCount: ImpactSoundFields;
     bossStrikeAtMs: number;
     bossStrikeCount: number;
+    selfBulletAtMs: number;
+    selfBulletCount: number;
 }
 
 export function initialImpactSoundState(): ImpactSoundState {
@@ -194,7 +196,9 @@ export function initialImpactSoundState(): ImpactSoundState {
         },
         playCount: { flesh: 0, metal: 0, wood: 0, concrete: 0 },
         bossStrikeAtMs: Number.NEGATIVE_INFINITY,
-        bossStrikeCount: 0
+        bossStrikeCount: 0,
+        selfBulletAtMs: Number.NEGATIVE_INFINITY,
+        selfBulletCount: 0
     };
 }
 
@@ -231,7 +235,11 @@ function isBossStrikeImpact(ev: GameEvent): boolean {
 }
 
 // До 1 звука каждой поверхности за снимок (ближайший к слушателю), независимый троттлинг и детерминированный rate.
-// Свой flesh (свой герой по id) молчит: свой урон уже озвучивает stepDamageSound, а металл/дерево/бетон по чужим id играют.
+// Чужие flesh (id ≠ selfId, кроме ударов босса) играют из общего пула lastAtMs.flesh; свой flesh (id === selfId) из общего
+// пула исключён, чтобы не смешиваться с чужими попаданиями и не звучать дважды за снимок, а идёт каналом selfBullet ниже.
+// Попадание пули в нашего героя (id === selfId, surface === 'flesh', включая pierce) играет impact_flesh (как по зомби)
+// в дополнение к голосовому stepDamageSound через свой таймер selfBulletAtMs (интервал IMPACT_FLESH_INTERVAL_MS, ≤ 1 за снимок):
+// ни чужие flesh пули, ни общий пул flesh не съедают и не сбивают звук попадания по нам.
 // Удар босса по игроку имеет свой таймер bossStrikeAtMs (≤ 1 за снимок по ближайшему к слушателю): пули в босса его не съедают,
 // а у каждого клиента свой слушатель — жертва всегда слышит удар по себе.
 export function stepImpactSounds(
@@ -266,6 +274,28 @@ export function stepImpactSounds(
         playSound(IMPACT_SOUND_KEY[surface], volume, IMPACT_RATES[state.playCount[surface] % IMPACT_RATES.length]);
         state.lastAtMs[surface] = nowMs;
         state.playCount[surface] += 1;
+    }
+
+    // Без ранних return, чтобы не перепрыгивать независимый канал bossStrike ниже.
+    if (selfId !== null && nowMs - state.selfBulletAtMs >= IMPACT_FLESH_INTERVAL_MS) {
+        let bestSelfD2 = Number.POSITIVE_INFINITY;
+        for (const ev of events) {
+            if (ev.type !== 'impact' || ev.surface !== 'flesh' || ev.id !== selfId) continue;
+            const dx = ev.x - listenerX;
+            const dy = ev.y - listenerY;
+            const d2 = dx * dx + dy * dy;
+            if (d2 < bestSelfD2 - 1e-6) bestSelfD2 = d2;
+        }
+        if (Number.isFinite(bestSelfD2)) {
+            const volume =
+                computeAdaptiveVolume(Math.sqrt(bestSelfD2), IMPACT_SOUND_MAX_DIST, IMPACT_SOUND_FAR_RATIO) *
+                IMPACT_FLESH_VOLUME;
+            if (Number.isFinite(volume) && volume >= MIN_PLAY_VOLUME && volume > 0) {
+                playSound(IMPACT_SOUND_KEY.flesh, volume, IMPACT_RATES[state.selfBulletCount % IMPACT_RATES.length]);
+                state.selfBulletAtMs = nowMs;
+                state.selfBulletCount += 1;
+            }
+        }
     }
 
     if (nowMs - state.bossStrikeAtMs < IMPACT_BOSS_STRIKE_INTERVAL_MS) return;

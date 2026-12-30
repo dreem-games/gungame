@@ -26,6 +26,7 @@ import {
     ZB_MELEE_DAMAGE,
     ZB_MELEE_STEP_MS,
     ZB_MELEE_STEP_SPEED,
+    ZB_MELEE_SWING_MS,
     ZB_MELEE_WINDUP_MS,
     ZOMBIE_BOSS_MAX_HP,
     enemyHpMultiplierForPlayers
@@ -688,8 +689,12 @@ test('ИИ: на щелчке melee корпус шагает вперёд с ZB
     assert.equal(blocked.vx, 0);
     assert.equal(blocked.vy, 0);
     assert.equal(wallAi.meleeStepUntilMs, 0);
+    assert.ok(
+        wallAi.meleeSwingUntilMs > ZB_MELEE_WINDUP_MS,
+        'окно поражения melee открыто даже при стене на пути шага'
+    );
 
-    // Блок во время окна продолжения шага: окно шага обнуляется, дальше работает обычный chase (не скорость шага 720).
+    // Блок во время окна продолжения шага: окно шага обнуляется, дальше работает обычный chase (не скорость шага ZB_MELEE_STEP_SPEED).
     const contAi = createZombieBossAiState(0);
     stepZombieBossAi(contAi, pureAiInput(0, { targets: [{ id: 'p1', x: 130, y: 0 }] }));
     const freeStrike = stepZombieBossAi(contAi, pureAiInput(ZB_MELEE_WINDUP_MS));
@@ -732,9 +737,10 @@ test('World melee: impact звука удара есть при 12 пульны�
     let bossXBeforeStrike = 0;
     let strikeTickImpacts: ImpactEvent[] = [];
     let meleeDamagedCount = 0;
+    let meleeDamagedInSwingWindow = 0;
     let bossStepDx = 0;
 
-    const totalTicks = 80;
+    const totalTicks = 120;
     for (let i = 0; i < totalTicks; i++) {
         const nextNow = now + STEP_MS;
         world.applyInput(p, baseInput({ seq: i + 1, moveX: 0, moveY: 0, running: false, trigger: false }));
@@ -760,7 +766,10 @@ test('World melee: impact звука удара есть при 12 пульны�
         world.step(STEP_SECONDS, now);
         const evs = world.drainEvents();
         for (const e of evs) {
-            if (e.type === 'playerDamaged' && e.id === p.id && e.damage === ZB_MELEE_DAMAGE) meleeDamagedCount += 1;
+            if (e.type === 'playerDamaged' && e.id === p.id && e.damage === ZB_MELEE_DAMAGE) {
+                meleeDamagedCount += 1;
+                if (strikeNow >= 0 && now <= strikeNow + ZB_MELEE_SWING_MS + 1e-3) meleeDamagedInSwingWindow += 1;
+            }
         }
 
         if (strikeNow < 0) {
@@ -773,11 +782,23 @@ test('World melee: impact звука удара есть при 12 пульны�
                 playerYBeforeStrike = prevPy;
                 bossXBeforeStrike = prevBx;
                 strikeTickImpacts = evs.filter((e): e is ImpactEvent => e.type === 'impact');
+                meleeDamagedInSwingWindow = 1;
+                // Изолируем один замах: следующий по кулдауну 680 мс запрещаем, досматриваем окно шага и отброс (~0.5 с).
+                boss.zbAi.nextMeleeAtMs = 1e12;
             }
-        } else if (bossStepDx === 0 && now + 1e-4 >= strikeNow + ZB_MELEE_STEP_MS) {
-            bossStepDx = boss.body.position.x - bossXBeforeStrike;
+        } else {
+            if (bossStepDx === 0 && now + 1e-4 >= strikeNow + ZB_MELEE_STEP_MS) {
+                bossStepDx = boss.body.position.x - bossXBeforeStrike;
+            }
+            if (now >= strikeNow + 500 && bossStepDx !== 0) break;
         }
     }
+
+    assert.equal(
+        meleeDamagedInSwingWindow,
+        1,
+        'внутри одного окна meleeSwingUntilMs повторных попаданий по тому же игроку нет'
+    );
 
     assert.ok(strikeNow > 0, 'melee-удар по стоящему игроку состоялся');
     assert.equal(meleeDamagedCount, 1, 'один удар melee на замах');
@@ -805,7 +826,10 @@ test('World melee: impact звука удара есть при 12 пульны�
         playerKnockbackDist >= 120,
         `заметный отброс игрока за ~0.5 с: ${playerKnockbackDist.toFixed(1)} px (>= 120)`
     );
-    assert.ok(bossStepDx >= 40, `корпус босса фактически шагнул вперёд на ударе: ${bossStepDx.toFixed(1)} px`);
+    assert.ok(
+        bossStepDx > 100,
+        `корпус босса фактически шагнул вперёд на ударе (> 100 px): ${bossStepDx.toFixed(1)} px`
+    );
     console.log(
         `[ZB-v2 measured] meleePlayerKnockbackPx=${playerKnockbackDist.toFixed(2)} bossMeleeStepForwardPx=${bossStepDx.toFixed(2)}`
     );

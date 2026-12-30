@@ -2026,7 +2026,7 @@ test('Типизированные атаки (6 kind): таймлайн windup�
     ] satisfies readonly BossAttackKind[];
     assert.equal(anim.ZB_ATTACK_STRIKE_MS, 170);
     assert.equal(anim.ZB_ATTACK_RECOVER_MS, 200);
-    assert.equal(ZB_MELEE_WINDUP_MS, 380);
+    assert.equal(ZB_MELEE_WINDUP_MS, 240);
     assert.equal(ZB_LUNGE_WINDUP_MS, 220);
     assert.equal(ZB_LUNGE_MS, 230);
     assert.equal(ZB_BULL_WINDUP_MS, 850);
@@ -2151,8 +2151,9 @@ test('Таймеры атак против раннего срыва: melee/hook
     let x = 0;
     anim.queueZombieBossWindup(sJab, 0, 1000, 'jabR');
     anim.stepZombieBossAnim(sJab, { x, y: 0, rotation: 0, hp: 90, teleportSeq: 0, dtSec, nowMs: 1000 });
-    for (let f = 1; f <= 20; f++) {
-        const nowMs = 1000 + f * 15; // до 1300 мс (< 380 мс от 1000)
+    const jabPreEndFrames = Math.max(1, Math.floor((ZB_MELEE_WINDUP_MS - 1) / 15));
+    for (let f = 1; f <= jabPreEndFrames; f++) {
+        const nowMs = 1000 + f * 15; // строго внутри ZB_MELEE_WINDUP_MS от 1000
         x += 1300 * dtSec;
         const p = anim.stepZombieBossAnim(sJab, { x, y: 0, rotation: 0, hp: 90, teleportSeq: 0, dtSec, nowMs });
         assert.equal(p.windupActive, true);
@@ -2162,6 +2163,17 @@ test('Таймеры атак против раннего срыва: melee/hook
             `jabR при speed=${p.speed.toFixed(0)} держит замах до таймера сервера`
         );
     }
+    const jabNearEnd = anim.stepZombieBossAnim(sJab, {
+        x,
+        y: 0,
+        rotation: 0,
+        hp: 90,
+        teleportSeq: 0,
+        dtSec,
+        nowMs: 1000 + ZB_MELEE_WINDUP_MS - 0.001
+    });
+    assert.equal(jabNearEnd.windupActive, true);
+    assert.equal(sJab.activeWindup?.phase, 'windup', 'jabR ещё в замахе за 0.001 мс до ZB_MELEE_WINDUP_MS');
 
     // 2. lunge на скорости >= ZB_LUNGE_RELEASE_SPEED (1000) срывается в strike раньше 220 мс.
     const sLunge = anim.createZombieBossAnimState();

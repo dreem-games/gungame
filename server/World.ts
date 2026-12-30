@@ -113,10 +113,13 @@ import {
     BARREL_FIRE_RADIUS_FACTOR,
     FIRE_DAMAGE_INTERVAL_MS,
     FIRE_PLAYER_RADIUS_FACTOR,
+    ZB_BARREL_PUSH_RADIUS,
+    ZB_BARREL_PUSH_SPEED,
     ZB_BULL_BOX_SCATTER_MULT,
     ZB_BULL_HIT_DAMAGE,
     ZB_BULL_HIT_RANGE,
     ZB_BULL_KNOCKBACK_SPEED,
+    ZB_BULL_SMASH_FRONT_DOT,
     ZB_DEATH_BURN_MS,
     ZB_BOX_DEEP_PUSH_MULT,
     ZB_BOX_SCATTER_MOVE_WEIGHT,
@@ -133,6 +136,8 @@ import {
     ZB_LUNGE_HIT_RANGE,
     ZB_LUNGE_KNOCKBACK_SPEED,
     ZB_MAX_FIRE_PATCHES,
+    ZB_MELEE_ARC_COS,
+    ZB_MELEE_BODY_PAD,
     ZB_MELEE_DAMAGE,
     ZB_MELEE_HIT_RANGE,
     ZB_MELEE_KNOCKBACK_SPEED,
@@ -1237,15 +1242,13 @@ export class World {
 
         const stage = zombieBossStage(boss.hp / this.currentBossMaxHp());
         const allShapes = this.physicalColliderShapes();
-        let obstacles = allShapes;
-        if (stage >= 2) {
-            // В стадиях >= 2 ящики box разбрасываются и НЕ считаются препятствием навигации/LOS (bunker и прочие — считаются).
-            const boxIds = new Set<string>();
-            for (const obj of this.worldObjects.values()) {
-                if (obj.type === 'box') boxIds.add(obj.id);
-            }
-            obstacles = allShapes.filter((s) => !boxIds.has(s.id));
+        // Бочки barrel исключены из препятствий навигации/LOS во всех стадиях (зомби-босс идёт сквозь них и расталкивает);
+        // ящики box исключаются в стадиях >= 2. bunker, thinWall, weaponBench, oilTank и прочие остаются препятствиями.
+        const excludedIds = new Set<string>();
+        for (const obj of this.worldObjects.values()) {
+            if (obj.type === 'barrel' || (stage >= 2 && obj.type === 'box')) excludedIds.add(obj.id);
         }
+        const obstacles = excludedIds.size === 0 ? allShapes : allShapes.filter((s) => !excludedIds.has(s.id));
         const grenades: Point2D[] = [];
         if (stage >= 3) {
             for (const g of this.grenades.values()) {
@@ -1280,23 +1283,44 @@ export class World {
             });
         }
 
-        if (decision.meleeStrikeTargetId !== null) {
-            const target = this.players.get(decision.meleeStrikeTargetId);
-            if (target && target.connected && !target.isDead && target.inWorld) {
-                const tx = target.body.position.x;
-                const ty = target.body.position.y;
-                const dx = tx - pos.x;
-                const dy = ty - pos.y;
-                const dist = Math.hypot(dx, dy);
-                if (dist <= ZB_MELEE_HIT_RANGE && !isSegmentBlocked(pos.x, pos.y, tx, ty, obstacles, 2)) {
-                    this.damagePlayer(target, ZB_MELEE_DAMAGE, nowMs);
-                    const ux = dist > 1e-6 ? dx / dist : 1;
-                    const uy = dist > 1e-6 ? dy / dist : 0;
-                    target.knockback.x += ux * ZB_MELEE_KNOCKBACK_SPEED;
-                    target.knockback.y += uy * ZB_MELEE_KNOCKBACK_SPEED;
-                    this.pushBossStrikeImpact(tx, ty);
+        // Бык сносит thinWall и взрывает barrel в капсуле движения тика ДО Engine.update (иначе их тела тормозят рывок).
+        if (ai.mode === 'bullCharge') {
+            const endX = pos.x + decision.vx * dtSeconds;
+            const endY = pos.y + decision.vy * dtSeconds;
+            const moveDx = endX - pos.x;
+            const moveDy = endY - pos.y;
+            for (const obj of Array.from(this.worldObjects.values())) {
+                if (!obj.inWorld || (obj.type !== 'thinWall' && obj.type !== 'barrel')) continue;
+                const ox = obj.body.position.x;
+                const oy = obj.body.position.y;
+                const halfExtent = obj.type === 'barrel' ? BARREL_RADIUS : THIN_WALL_SEGMENT_SIZE;
+                if (Math.abs(ox - pos.x) > halfExtent + BOSS_RADIUS + Math.abs(moveDx)) continue;
+                if (Math.abs(oy - pos.y) > halfExtent + BOSS_RADIUS + Math.abs(moveDy)) continue;
+                const shape = colliderFromRecord({
+                    id: obj.id,
+                    type: obj.type,
+                    x: ox,
+                    y: oy,
+                    angle: obj.body.angle
+                });
+                if (!shape) continue;
+                if (segmentShapeT(shape, pos.x, pos.y, endX, endY, BOSS_RADIUS) === null) continue;
+
+                if (obj.type === 'thinWall') {
+                    const fx = ox - pos.x;
+                    const fy = oy - pos.y;
+                    const fLen = Math.hypot(fx, fy);
+                    const fwdDot = fLen > 1e-6 ? (fx * ai.bullDirX + fy * ai.bullDirY) / fLen : 1;
+                    if (fwdDot < ZB_BULL_SMASH_FRONT_DOT) continue;
+                    this.destroyObjectWithRespawn(obj, nowMs);
+                    this.pushImpactEvent(obj.id, ox, oy, 'wood');
+                } else {
+                    this.scheduledExplosionIds.delete(obj.id);
+                    this.explodeBarrel(obj, nowMs);
+                    if (!boss.inWorld || boss.hp <= 0) return;
                 }
             }
+            if (!boss.inWorld || boss.hp <= 0) return;
         }
 
         Matter.Body.setVelocity(boss.body, {
@@ -1319,6 +1343,7 @@ export class World {
 
         const stage = zombieBossStage(boss.hp / this.currentBossMaxHp());
         if (stage >= 2) this.scatterZombieBossBoxes(pos.x, pos.y);
+        this.pushZombieBossBarrels(pos.x, pos.y);
 
         // Укрытия для проверки попаданий — те же, что у melee зомби-босса: в стадиях >= 2 разбрасываемые box не блокируют.
         let hitObstacles: ColliderShape[] | null = null;
@@ -1337,6 +1362,41 @@ export class World {
             }
             return isSegmentBlocked(pos.x, pos.y, tx, ty, hitObstacles, 2);
         };
+
+        // Широкий cleave melee в активном окне по фактической позиции после Engine.update: конус ±85° + ближний круг у корпуса.
+        // Окно действует только в режиме chase: при уходе в dodge/замах другой атаки остаток окна урона не наносит.
+        // Ящики box и бочки barrel не блокируют удар вблизи (бочку можно ударить сквозь/рядом, не «съедая» замах); стены/бункеры/периметр блокируют.
+        if (ai.mode === 'chase' && nowMs + EPS_MS < ai.meleeSwingUntilMs) {
+            const meleeIgnoreIds = new Set<string>();
+            for (const obj of this.worldObjects.values()) {
+                if (obj.type === 'box' || obj.type === 'barrel') meleeIgnoreIds.add(obj.id);
+            }
+            const meleeShapes = this.physicalColliderShapes().filter((s) => !meleeIgnoreIds.has(s.id));
+            const cosR = Math.cos(boss.body.angle);
+            const sinR = Math.sin(boss.body.angle);
+            for (const p of this.players.values()) {
+                if (!p.connected || p.isDead || !p.inWorld || ai.meleeSwingHitIds.has(p.id)) continue;
+                const px = p.body.position.x;
+                const py = p.body.position.y;
+                const dx = px - pos.x;
+                const dy = py - pos.y;
+                const dist = Math.hypot(dx, dy);
+                if (dist > ZB_MELEE_HIT_RANGE) continue;
+                const dot = dist > 1e-6 ? (dx * cosR + dy * sinR) / dist : 1;
+                if (dot < ZB_MELEE_ARC_COS && dist > BOSS_RADIUS + PLAYER_RADIUS + ZB_MELEE_BODY_PAD) continue;
+                if (isSegmentBlocked(pos.x, pos.y, px, py, meleeShapes, 2)) continue;
+
+                this.damagePlayer(p, ZB_MELEE_DAMAGE, nowMs);
+                if (!p.isDead) {
+                    const ux = dist > 1e-6 ? dx / dist : cosR;
+                    const uy = dist > 1e-6 ? dy / dist : sinR;
+                    p.knockback.x += ux * ZB_MELEE_KNOCKBACK_SPEED;
+                    p.knockback.y += uy * ZB_MELEE_KNOCKBACK_SPEED;
+                }
+                this.pushBossStrikeImpact(px, py);
+                ai.meleeSwingHitIds.add(p.id);
+            }
+        }
 
         if (ai.mode === 'lunge') {
             for (const p of this.players.values()) {
@@ -1416,6 +1476,23 @@ export class World {
             Matter.Body.setVelocity(obj.body, { x: (dirX * speed) / TICK_HZ, y: (dirY * speed) / TICK_HZ });
             const cross = radX * mvY - radY * mvX;
             Matter.Body.setAngularVelocity(obj.body, (cross >= 0 ? 1 : -1) * ZB_BOX_SCATTER_SPIN);
+        }
+    }
+
+    // Расталкивает бочки строго радиально от центра корпуса до физического контакта с ногами/корпусом (во всех стадиях и режимах).
+    private pushZombieBossBarrels(bx: number, by: number): void {
+        for (const obj of this.worldObjects.values()) {
+            if (obj.type !== 'barrel' || !obj.inWorld) continue;
+            const dx = obj.body.position.x - bx;
+            const dy = obj.body.position.y - by;
+            const dist = Math.hypot(dx, dy);
+            if (dist > ZB_BARREL_PUSH_RADIUS) continue;
+            const ux = dist > 1e-6 ? dx / dist : 1;
+            const uy = dist > 1e-6 ? dy / dist : 0;
+            Matter.Body.setVelocity(obj.body, {
+                x: (ux * ZB_BARREL_PUSH_SPEED) / TICK_HZ,
+                y: (uy * ZB_BARREL_PUSH_SPEED) / TICK_HZ
+            });
         }
     }
 
