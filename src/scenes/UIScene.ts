@@ -7,6 +7,7 @@ import {
     onHudGrenades,
     onHudHealth,
     onHudMenu,
+    onHudPlayerStatus,
     onHudProgress,
     onHudStamina,
     onHudWeapon,
@@ -14,6 +15,7 @@ import {
     emitUiReady,
     type HudProgressPayload
 } from '../core/events.ts';
+import { LOCAL_SLOT_COLORS } from '../core/localCoop.ts';
 import {
     computeLogicalViewport,
     computeRenderResolution,
@@ -29,6 +31,23 @@ const FONT = { fontFamily: 'Orbitron, Arial, sans-serif', color: '#ffffff' };
 function measuredHeight(obj: Phaser.GameObjects.Text, fallback: number): number {
     return Number.isFinite(obj.height) && obj.height > 0 ? obj.height : fallback;
 }
+
+type HudPanel = {
+    slot: number;
+    visible: boolean;
+    weaponIcon: Phaser.GameObjects.Sprite;
+    ammoText: Phaser.GameObjects.Text;
+    healthBar: Phaser.GameObjects.Rectangle;
+    staminaBar: Phaser.GameObjects.Rectangle;
+    reloadBar: Phaser.GameObjects.Rectangle;
+    grenadeIcon: Phaser.GameObjects.Image;
+    grenadeText: Phaser.GameObjects.Text;
+    statusText: Phaser.GameObjects.Text;
+    positioned: Array<{ obj: { setPosition(x: number, y: number): unknown }; dx: number; dy: number }>;
+    baseItems: Array<{ setVisible(v: boolean): unknown }>;
+    progress: HudProgressPayload;
+    progressReceivedAt: number;
+};
 
 export class UIScene extends Phaser.Scene {
     weaponIcon!: Phaser.GameObjects.Sprite;
@@ -47,10 +66,12 @@ export class UIScene extends Phaser.Scene {
     private pauseMenuTitle!: Phaser.GameObjects.Text;
     private pauseMenuBody!: Phaser.GameObjects.Text;
     private pauseMenuFooter!: Phaser.GameObjects.Text;
+    private panels: Array<HudPanel | undefined> = [];
     private actionRatio: number | null = null;
     private effectiveDpr = 1;
     private readonly onScaleResize = (): void => {
         this.syncUiCameraDpr();
+        this.layoutHudPanels();
         this.layoutActionPrompt();
         this.layoutPauseMenu();
     };
@@ -71,13 +92,6 @@ export class UIScene extends Phaser.Scene {
         }
     }
 
-    private progress: HudProgressPayload = {
-        reloadRemainingMs: 0,
-        reloadTotalMs: WEAPONS.rifle.reloadMs,
-        switchRemainingMs: 0,
-        switchTotalMs: SWITCH_DELAY_MS
-    };
-    private progressReceivedAt = 0;
     private readonly unsubscribers: Array<() => void> = [];
 
     constructor() {
@@ -86,29 +100,18 @@ export class UIScene extends Phaser.Scene {
 
     create(): void {
         this.unsubscribers.length = 0;
+        this.panels = [];
         this.syncUiCameraDpr();
         this.actionRatio = null;
-        const cx = 24,
-            top = 16;
-        this.add
-            .rectangle(cx, top + 24, ICON_DISPLAY_BOX.w + 16, ICON_DISPLAY_BOX.h + 12, 0x000000, 0.35)
-            .setOrigin(0, 0.5);
-        this.weaponIcon = this.add.sprite(cx + 70, top + 22, 'guns', 'rifle').setName('weaponIcon');
-        this.ammoText = this.add.text(cx, top + 52, '5 / ∞', { ...FONT, fontSize: '28px' }).setName('ammoText');
-        this.healthBar = this.createBar(cx, top + 98, 14, 0xd83a3a, 'healthBar');
-        this.staminaBar = this.createBar(cx, top + 118, 10, 0x4cd964, 'staminaBar');
-        this.add.rectangle(cx + (DASH_STAMINA_COST / STAMINA_MAX) * BAR_WIDTH, top + 118, 3, 14, 0xffffff, 0.85);
-        this.reloadBar = this.add
-            .rectangle(cx, top + 134, BAR_WIDTH, 6, 0xffd24c, 1)
-            .setOrigin(0, 0.5)
-            .setName('reloadBar')
-            .setScale(0, 1)
-            .setVisible(false);
-
-        this.add.rectangle(cx, top + 162, 96, 32, 0x000000, 0.35).setOrigin(0, 0.5);
-        this.grenadeIcon = this.add.image(cx + 20, top + 162, 'projectiles', 'grenade').setName('grenadeIcon');
-        this.grenadeIcon.setScale(26 / this.grenadeIcon.frame.realHeight);
-        this.grenadeText = this.add.text(cx + 40, top + 149, '2', { ...FONT, fontSize: '22px' }).setName('grenadeText');
+        const p0 = this.createHudPanel(0);
+        this.panels[0] = p0;
+        this.weaponIcon = p0.weaponIcon;
+        this.ammoText = p0.ammoText;
+        this.healthBar = p0.healthBar;
+        this.staminaBar = p0.staminaBar;
+        this.reloadBar = p0.reloadBar;
+        this.grenadeIcon = p0.grenadeIcon;
+        this.grenadeText = p0.grenadeText;
 
         const cxS = this.uiLogicalSize().width / 2,
             cyS = this.uiLogicalSize().height / 2;
@@ -191,34 +194,48 @@ export class UIScene extends Phaser.Scene {
             () => this.scale.off('resize', this.onScaleResize),
             onHudWeapon(this.game, (p) => {
                 ensureUpgradedHudIcons(this.textures);
+                const panel = this.getHudPanel(p.slot ?? 0);
+                const weaponIcon = panel.weaponIcon;
                 const upgraded = p.upgraded === true;
                 const texKey = hudWeaponIconTextureKey(p.weaponId, upgraded);
                 if (upgraded) {
-                    if (this.weaponIcon.texture.key !== texKey) this.weaponIcon.setTexture(texKey);
-                } else if (this.weaponIcon.texture.key !== texKey || this.weaponIcon.frame.name !== p.iconFrame) {
-                    this.weaponIcon.setTexture(texKey, p.iconFrame);
+                    if (weaponIcon.texture.key !== texKey) weaponIcon.setTexture(texKey);
+                } else if (weaponIcon.texture.key !== texKey || weaponIcon.frame.name !== p.iconFrame) {
+                    weaponIcon.setTexture(texKey, p.iconFrame);
                 }
-                this.weaponIcon.setScale(
-                    computeIconScale(this.weaponIcon.frame.realWidth, this.weaponIcon.frame.realHeight)
-                );
-                if (this.ammoText.text !== `${p.ammo} / ∞`) this.ammoText.setText(`${p.ammo} / ∞`);
-                this.ammoText.setColor(upgraded ? '#5ce1ff' : FONT.color);
+                weaponIcon.setScale(computeIconScale(weaponIcon.frame.realWidth, weaponIcon.frame.realHeight));
+                if (panel.ammoText.text !== `${p.ammo} / ∞`) panel.ammoText.setText(`${p.ammo} / ∞`);
+                panel.ammoText.setColor(upgraded ? '#5ce1ff' : FONT.color);
             }),
             onHudHealth(this.game, (p) => {
-                this.healthBar.setScale(Math.max(0, Math.min(1, p.hp / 100)), 1);
-                this.healthBar.setFillStyle(p.hp > 30 ? 0xd83a3a : 0xff7b00, 1);
+                const panel = this.getHudPanel(p.slot ?? 0);
+                panel.healthBar.setScale(Math.max(0, Math.min(1, p.hp / 100)), 1);
+                panel.healthBar.setFillStyle(p.hp > 30 ? 0xd83a3a : 0xff7b00, 1);
             }),
-            onHudStamina(this.game, (p) =>
-                this.staminaBar.setScale(Math.max(0, Math.min(1, p.stamina / STAMINA_MAX)), 1)
-            ),
+            onHudStamina(this.game, (p) => {
+                const panel = this.getHudPanel(p.slot ?? 0);
+                panel.staminaBar.setScale(Math.max(0, Math.min(1, p.stamina / STAMINA_MAX)), 1);
+            }),
             onHudProgress(this.game, (p) => {
-                this.progress = p;
-                this.progressReceivedAt = performance.now();
+                const panel = this.getHudPanel(p.slot ?? 0);
+                panel.progress = p;
+                panel.progressReceivedAt = performance.now();
             }),
             onHudGrenades(this.game, (p) => {
+                const panel = this.getHudPanel(p.slot ?? 0);
                 const text = String(p.grenadeAmmo);
-                if (this.grenadeText.text !== text) this.grenadeText.setText(text);
-                this.grenadeIcon.setAlpha(p.grenadeAmmo > 0 ? 1 : 0.4);
+                if (panel.grenadeText.text !== text) panel.grenadeText.setText(text);
+                panel.grenadeIcon.setAlpha(p.grenadeAmmo > 0 ? 1 : 0.4);
+            }),
+            onHudPlayerStatus(this.game, (p) => {
+                const idx = Math.max(0, Math.min(3, Math.trunc(p.slot)));
+                if (!this.panels[idx] && p.visible === false) return;
+                const panel = this.getHudPanel(idx);
+                if (p.visible === false) panel.visible = false;
+                else panel.visible = true;
+                if (panel.statusText.text !== p.text) panel.statusText.setText(p.text);
+                panel.statusText.setColor(LOCAL_SLOT_COLORS[idx] ?? '#ffd24c');
+                this.syncPanelVisibility(panel);
             }),
             onUiOverlay(this.game, (p) => {
                 if (this.overlayText.text !== p.text) this.overlayText.setText(p.text);
@@ -257,24 +274,168 @@ export class UIScene extends Phaser.Scene {
         emitUiReady(this.game);
     }
 
-    private createBar(x: number, y: number, h: number, color: number, name: string): Phaser.GameObjects.Rectangle {
-        this.add.rectangle(x, y, BAR_WIDTH, h, 0x222222, 0.9).setOrigin(0, 0.5);
-        return this.add.rectangle(x, y, BAR_WIDTH, h, color, 1).setOrigin(0, 0.5).setName(name);
+    private createBar(
+        x: number,
+        y: number,
+        h: number,
+        color: number,
+        name: string
+    ): { bg: Phaser.GameObjects.Rectangle; bar: Phaser.GameObjects.Rectangle } {
+        const bg = this.add.rectangle(x, y, BAR_WIDTH, h, 0x222222, 0.9).setOrigin(0, 0.5);
+        const bar = this.add.rectangle(x, y, BAR_WIDTH, h, color, 1).setOrigin(0, 0.5).setName(name);
+        return { bg, bar };
+    }
+
+    private createHudPanel(slot: number): HudPanel {
+        const suffix = slot === 0 ? '' : String(slot + 1);
+        const cx = 24,
+            top = 16;
+        const panelBg = this.add
+            .rectangle(cx, top + 24, ICON_DISPLAY_BOX.w + 16, ICON_DISPLAY_BOX.h + 12, 0x000000, 0.35)
+            .setOrigin(0, 0.5);
+        const weaponIcon = this.add.sprite(cx + 70, top + 22, 'guns', 'rifle').setName(`weaponIcon${suffix}`);
+        weaponIcon.setScale(computeIconScale(weaponIcon.frame.realWidth, weaponIcon.frame.realHeight));
+        const ammoText = this.add
+            .text(cx, top + 52, '5 / ∞', { ...FONT, fontSize: '28px' })
+            .setName(`ammoText${suffix}`);
+        const health = this.createBar(cx, top + 98, 14, 0xd83a3a, `healthBar${suffix}`);
+        const stamina = this.createBar(cx, top + 118, 10, 0x4cd964, `staminaBar${suffix}`);
+        const healthBar = health.bar;
+        const staminaBar = stamina.bar;
+        const dashTick = this.add.rectangle(
+            cx + (DASH_STAMINA_COST / STAMINA_MAX) * BAR_WIDTH,
+            top + 118,
+            3,
+            14,
+            0xffffff,
+            0.85
+        );
+        const reloadBar = this.add
+            .rectangle(cx, top + 134, BAR_WIDTH, 6, 0xffd24c, 1)
+            .setOrigin(0, 0.5)
+            .setName(`reloadBar${suffix}`)
+            .setScale(0, 1)
+            .setVisible(false);
+
+        const grenadeBg = this.add.rectangle(cx, top + 162, 96, 32, 0x000000, 0.35).setOrigin(0, 0.5);
+        const grenadeIcon = this.add
+            .image(cx + 20, top + 162, 'projectiles', 'grenade')
+            .setName(`grenadeIcon${suffix}`);
+        grenadeIcon.setScale(26 / grenadeIcon.frame.realHeight);
+        const grenadeText = this.add
+            .text(cx + 40, top + 149, '2', { ...FONT, fontSize: '22px' })
+            .setName(`grenadeText${suffix}`);
+        const statusText = this.add
+            .text(cx, top + 192, '', { ...FONT, fontSize: '14px', color: '#ffd24c' })
+            .setName(`playerStatus${suffix}`)
+            .setVisible(false);
+        const panel: HudPanel = {
+            slot,
+            visible: slot === 0,
+            weaponIcon,
+            ammoText,
+            healthBar,
+            staminaBar,
+            reloadBar,
+            grenadeIcon,
+            grenadeText,
+            statusText,
+            positioned: [
+                { obj: panelBg, dx: 0, dy: 24 },
+                { obj: weaponIcon, dx: 70, dy: 22 },
+                { obj: ammoText, dx: 0, dy: 52 },
+                { obj: health.bg, dx: 0, dy: 98 },
+                { obj: healthBar, dx: 0, dy: 98 },
+                { obj: stamina.bg, dx: 0, dy: 118 },
+                { obj: staminaBar, dx: 0, dy: 118 },
+                { obj: dashTick, dx: (DASH_STAMINA_COST / STAMINA_MAX) * BAR_WIDTH, dy: 118 },
+                { obj: reloadBar, dx: 0, dy: 134 },
+                { obj: grenadeBg, dx: 0, dy: 162 },
+                { obj: grenadeIcon, dx: 20, dy: 162 },
+                { obj: grenadeText, dx: 40, dy: 149 },
+                { obj: statusText, dx: 0, dy: 192 }
+            ],
+            baseItems: [
+                panelBg,
+                weaponIcon,
+                ammoText,
+                health.bg,
+                healthBar,
+                stamina.bg,
+                staminaBar,
+                dashTick,
+                grenadeBg,
+                grenadeIcon,
+                grenadeText
+            ],
+            progress: {
+                reloadRemainingMs: 0,
+                reloadTotalMs: WEAPONS.rifle.reloadMs,
+                switchRemainingMs: 0,
+                switchTotalMs: SWITCH_DELAY_MS
+            },
+            progressReceivedAt: 0
+        };
+        this.layoutHudPanel(panel);
+        this.syncPanelVisibility(panel);
+        return panel;
+    }
+
+    private getHudPanel(slot: number): HudPanel {
+        const idx = Math.max(0, Math.min(3, Math.trunc(slot)));
+        let panel = this.panels[idx];
+        if (!panel) {
+            panel = this.createHudPanel(idx);
+            this.panels[idx] = panel;
+        }
+        if (!panel.visible) {
+            panel.visible = true;
+            this.syncPanelVisibility(panel);
+        }
+        return panel;
+    }
+
+    private syncPanelVisibility(panel: HudPanel): void {
+        for (const item of panel.baseItems) item.setVisible(panel.visible);
+        if (!panel.visible) {
+            panel.reloadBar.setVisible(false);
+            panel.statusText.setVisible(false);
+        } else {
+            panel.statusText.setVisible(panel.statusText.text !== '');
+        }
+    }
+
+    private layoutHudPanel(panel: HudPanel): void {
+        const col = panel.slot % 2;
+        const row = Math.floor(panel.slot / 2);
+        const cx = col === 0 ? 24 : this.uiLogicalSize().width - 24 - BAR_WIDTH;
+        const top = 16 + row * 220;
+        for (const { obj, dx, dy } of panel.positioned) {
+            obj.setPosition(cx + dx, top + dy);
+        }
+    }
+
+    private layoutHudPanels(): void {
+        for (const panel of this.panels ?? []) if (panel) this.layoutHudPanel(panel);
     }
 
     update(): void {
-        const elapsed = performance.now() - this.progressReceivedAt;
-        const switchMs = Math.max(0, this.progress.switchRemainingMs - elapsed),
-            reloadMs = Math.max(0, this.progress.reloadRemainingMs - elapsed);
-        if (switchMs > 0)
-            this.reloadBar
-                .setVisible(true)
-                .setScale(Math.min(1, Math.max(0.01, switchMs / Math.max(1, this.progress.switchTotalMs))), 1);
-        else if (reloadMs > 0)
-            this.reloadBar
-                .setVisible(true)
-                .setScale(Math.min(1, Math.max(0.01, 1 - reloadMs / Math.max(1, this.progress.reloadTotalMs))), 1);
-        else this.reloadBar.setVisible(false).setScale(0, 1);
+        const nowMs = performance.now();
+        for (const panel of this.panels ?? []) {
+            if (!panel) continue;
+            const elapsed = nowMs - panel.progressReceivedAt;
+            const switchMs = Math.max(0, panel.progress.switchRemainingMs - elapsed),
+                reloadMs = Math.max(0, panel.progress.reloadRemainingMs - elapsed);
+            if (panel.visible && switchMs > 0)
+                panel.reloadBar
+                    .setVisible(true)
+                    .setScale(Math.min(1, Math.max(0.01, switchMs / Math.max(1, panel.progress.switchTotalMs))), 1);
+            else if (panel.visible && reloadMs > 0)
+                panel.reloadBar
+                    .setVisible(true)
+                    .setScale(Math.min(1, Math.max(0.01, 1 - reloadMs / Math.max(1, panel.progress.reloadTotalMs))), 1);
+            else panel.reloadBar.setVisible(false).setScale(0, 1);
+        }
     }
 
     private layoutActionPrompt(): void {

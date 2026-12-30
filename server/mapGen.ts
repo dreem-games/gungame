@@ -3,11 +3,19 @@ import {
     HORDE_VIEW_RECT_MARGIN_PX,
     BARREL_RADIUS,
     BARREL_RESPAWN_MS,
+    BOSS_FIRE_RANGE,
     BOSS_RADIUS,
     BOSS_RESPAWN_MIN_DIST,
     BOSS_SPAWN_CLEARANCE,
     BOX_SIZE,
+    BULLET_RADIUS,
     BUNKER_SIZE,
+    COOP_RESPAWN_FALLBACK_ZOMBIE_DIST,
+    COOP_RESPAWN_MAX_NEARBY_ZOMBIES,
+    COOP_RESPAWN_MIN_ZOMBIE_DIST,
+    COOP_RESPAWN_SHOOTER_CONE_COS,
+    COOP_RESPAWN_SHOOTER_RANGE,
+    COOP_RESPAWN_ZOMBIE_CROWD_RADIUS,
     DEFAULT_VIEW_RADIUS,
     OIL_TANK_RADIUS,
     PLAYER_RADIUS,
@@ -39,6 +47,8 @@ import {
 import { MAP_DATA, MIN_SPAWN_SEPARATION_PX, type Point2D } from '../shared/mapData.ts';
 import { mulberry32 } from '../shared/rng.ts';
 import { computeClampedWorldViewRect } from '../shared/viewRadius.ts';
+
+import { isSegmentBlocked } from './bossAi.ts';
 
 export type PhysicalObjectType = 'box' | 'bunker' | 'barrel' | 'oilTank' | 'thinWall' | 'weaponBench';
 
@@ -443,6 +453,152 @@ export function chooseSpawn(
         }
     }
     return best ? { x: best.x, y: best.y } : { x: worldSize / 2, y: worldSize / 2 };
+}
+
+// Спавн напарника по явному coopGroup рядом с уже вошедшим игроком группы (общий экран локального коопа):
+// кольца вокруг точки напарника, свободно от укрытий (isSpawnAreaFree с запасом +6) и без наложения на тела игроков.
+// Ровно 1 вызов rng (поворот колец); null — если рядом физически нет свободного места (тогда прежний chooseSpawn).
+export function chooseCoopSpawnNear(
+    center: Point2D,
+    avoidPoints: readonly Point2D[],
+    obstacles: readonly ColliderShape[],
+    worldSize: number = WORLD_SIZE,
+    rng?: () => number
+): Point2D | null {
+    const baseAngle = rng ? rng() * Math.PI * 2 : 0;
+    const radii = [160, 200, 240, 300, 380, 480, 600];
+    const minBodyGapSq = (2 * PLAYER_RADIUS + 12) ** 2;
+    let best: Point2D | null = null;
+    let bestScore = Infinity;
+    for (const r of radii) {
+        for (let i = 0; i < 16; i++) {
+            const angle = baseAngle + (i * Math.PI * 2) / 16;
+            const x = Math.round(center.x + Math.cos(angle) * r);
+            const y = Math.round(center.y + Math.sin(angle) * r);
+            if (!isSpawnAreaFree(x, y, PLAYER_RADIUS + 6, obstacles, worldSize)) continue;
+            let overlaps = false;
+            for (const a of avoidPoints) {
+                if ((x - a.x) ** 2 + (y - a.y) ** 2 < minBodyGapSq) {
+                    overlaps = true;
+                    break;
+                }
+            }
+            if (overlaps) continue;
+            const distToBuddy = Math.hypot(x - center.x, y - center.y);
+            const score = Math.abs(distToBuddy - 180);
+            if (score < bestScore) {
+                bestScore = score;
+                best = { x, y };
+            }
+        }
+    }
+    return best;
+}
+
+export interface CoopRespawnThreats {
+    zombies: readonly Point2D[];
+    boss: Point2D | null;
+    shooters: readonly { x: number; y: number; angle: number }[];
+}
+
+// Безопасный респавн погибшего рядом с живыми напарниками группы: кольца до 1000 px (рядом на общем экране, не в другой части карты).
+// Общий жёсткий фильтр: свободно от укрытий (isSpawnAreaFree с +6) и без наложения на тела игроков, точка НЕ на линии огня
+// (босс не простреливает её в пределах BOSS_FIRE_RANGE с прямым коридором пули, чужие стрелки не держат её в конусе прицела с чистым LOS).
+// Ярус A — вне толпы зомби (>=650 px до ближайшего и <=3 зомби в радиусе 1200); ярус B (если A пуст) — хотя бы >=380 px до зомби.
+// Среди годных балансирует близость к напарнику и удалённость от зомби. null — безопасного места рядом нет (обычный chooseSpawn).
+// Ровно 1 вызов rng (начальный угол колец) при любом раскладе.
+export function chooseCoopRespawnSafeNear(
+    centers: readonly Point2D[],
+    avoidPoints: readonly Point2D[],
+    obstacles: readonly ColliderShape[],
+    threats: CoopRespawnThreats,
+    worldSize: number = WORLD_SIZE,
+    rng?: () => number
+): Point2D | null {
+    const baseAngle = rng ? rng() * Math.PI * 2 : 0;
+    if (centers.length === 0) return null;
+    const radii = [180, 260, 360, 480, 620, 800, 1000];
+    const minBodyGapSq = (2 * PLAYER_RADIUS + 12) ** 2;
+    const minBossBodySq = (BOSS_RADIUS + PLAYER_RADIUS + 2) ** 2;
+    const bossFireSq = BOSS_FIRE_RANGE ** 2;
+    const shooterRangeSq = COOP_RESPAWN_SHOOTER_RANGE ** 2;
+    const tierA: { x: number; y: number; score: number }[] = [];
+    const tierB: { x: number; y: number; score: number }[] = [];
+
+    for (const center of centers) {
+        for (const r of radii) {
+            for (let i = 0; i < 24; i++) {
+                const angle = baseAngle + (i * Math.PI * 2) / 24;
+                const x = Math.round(center.x + Math.cos(angle) * r);
+                const y = Math.round(center.y + Math.sin(angle) * r);
+                if (!isSpawnAreaFree(x, y, PLAYER_RADIUS + 6, obstacles, worldSize)) continue;
+
+                let overlapsBody = false;
+                for (const a of avoidPoints) {
+                    if ((x - a.x) ** 2 + (y - a.y) ** 2 < minBodyGapSq) {
+                        overlapsBody = true;
+                        break;
+                    }
+                }
+                if (overlapsBody) continue;
+
+                let buddyDist = Number.POSITIVE_INFINITY;
+                for (const c of centers) {
+                    const d = Math.hypot(x - c.x, y - c.y);
+                    if (d < buddyDist) buddyDist = d;
+                }
+
+                let minZombieDist = Number.POSITIVE_INFINITY;
+                let crowd = 0;
+                for (const z of threats.zombies) {
+                    const d = Math.hypot(x - z.x, y - z.y);
+                    if (d < minZombieDist) minZombieDist = d;
+                    if (d < COOP_RESPAWN_ZOMBIE_CROWD_RADIUS) crowd += 1;
+                }
+                if (minZombieDist < COOP_RESPAWN_FALLBACK_ZOMBIE_DIST) continue;
+
+                if (threats.boss) {
+                    const bDx = x - threats.boss.x;
+                    const bDy = y - threats.boss.y;
+                    const bDistSq = bDx * bDx + bDy * bDy;
+                    if (bDistSq < minBossBodySq) continue;
+                    if (
+                        bDistSq <= bossFireSq &&
+                        !isSegmentBlocked(threats.boss.x, threats.boss.y, x, y, obstacles, BULLET_RADIUS)
+                    ) {
+                        continue;
+                    }
+                }
+
+                let inShooterFireLine = false;
+                for (const s of threats.shooters) {
+                    const dx = x - s.x;
+                    const dy = y - s.y;
+                    const dSq = dx * dx + dy * dy;
+                    if (dSq > shooterRangeSq || dSq < 1) continue;
+                    const along = (dx * Math.cos(s.angle) + dy * Math.sin(s.angle)) / Math.sqrt(dSq);
+                    if (along < COOP_RESPAWN_SHOOTER_CONE_COS) continue;
+                    if (!isSegmentBlocked(s.x, s.y, x, y, obstacles, BULLET_RADIUS)) {
+                        inShooterFireLine = true;
+                        break;
+                    }
+                }
+                if (inShooterFireLine) continue;
+
+                tierB.push({ x, y, score: buddyDist + crowd * 200 - Math.min(minZombieDist, 1800) * 1.2 });
+                if (minZombieDist >= COOP_RESPAWN_MIN_ZOMBIE_DIST && crowd <= COOP_RESPAWN_MAX_NEARBY_ZOMBIES) {
+                    tierA.push({ x, y, score: buddyDist - Math.min(minZombieDist, 1800) * 0.4 });
+                }
+            }
+        }
+    }
+
+    const pool = tierA.length > 0 ? tierA : tierB;
+    let best: { x: number; y: number; score: number } | null = null;
+    for (const c of pool) {
+        if (!best || c.score < best.score) best = c;
+    }
+    return best ? { x: best.x, y: best.y } : null;
 }
 
 // Точка появления босса: свободная от укрытий и срезов, внутри ярусов дистанции предпочитает невидимую точку (viewers);

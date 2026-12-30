@@ -49,6 +49,8 @@ export type NetworkManagerOptions = {
     clearTimer?: (handle: unknown) => void;
     viewRadius?: number;
     autoConnect?: boolean;
+    /** Необязательная группа совместного входа из локального лобби: сервер ставит напарников рядом при первом hello. */
+    coopGroup?: string;
 };
 export type RemotePlayerViewState = { id: string; x: number; y: number; rotation: number } & {
     hp: number;
@@ -81,6 +83,7 @@ export class NetworkManager {
     private readonly setTimer: (cb: () => void, ms: number) => unknown;
     private readonly clearTimer: (handle: unknown) => void;
     private readonly viewRadius: number | undefined;
+    coopGroup: string | undefined;
     private reconnectTimer: unknown = null;
     private backoffIndex = 0;
     private serverFullThrottleUntilMs = 0;
@@ -107,6 +110,7 @@ export class NetworkManager {
         this.setTimer = options.setTimer ?? ((cb, ms) => setTimeout(cb, ms));
         this.clearTimer = options.clearTimer ?? ((h) => clearTimeout(h as Parameters<typeof clearTimeout>[0]));
         this.viewRadius = options.viewRadius;
+        this.coopGroup = options.coopGroup;
         try {
             const stored = this.storage.getItem(TOKEN_STORAGE_KEY);
             this.sessionToken = stored && stored.length > 0 ? stored : null;
@@ -157,6 +161,7 @@ export class NetworkManager {
             if (this.destroyed || socket !== this.ws) return;
             const hello: Record<string, unknown> = { v: PROTOCOL_VERSION, type: 'hello' };
             if (this.sessionToken) hello.sessionToken = this.sessionToken;
+            if (this.coopGroup) hello.coopGroup = this.coopGroup;
             this.sendRaw(socket, JSON.stringify(hello));
         };
         socket.onmessage = (ev) => {

@@ -96,6 +96,13 @@ export class LocalHeroController {
         this.predictor.snapTo(x, y);
     }
 
+    setVisible(visible: boolean): void {
+        for (const part of [this.sprite, this.weaponSprite, this.armU, this.armB, this.gloves, this.legL, this.legR]) {
+            part.setVisible(visible);
+        }
+        if (!visible) this.laser.setVisible(false);
+    }
+
     flashDamage(): void {
         if (this.destroyed) return;
         this.damageFlashCount += 1;
@@ -121,6 +128,8 @@ export class LocalHeroController {
                 ? deadRotation
                 : this.predictor.renderAngle;
         const pose = frameOpts.rigPose ?? IDLE_RIG_POSE;
+        // updateVisual вызывается только в игре (не в лобби) — корпус всегда возвращается в видимое состояние.
+        this.sprite.setVisible(true);
         applyRigPose(
             {
                 base: this.sprite,

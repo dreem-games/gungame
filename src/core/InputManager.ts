@@ -2,6 +2,8 @@ import type Phaser from 'phaser';
 
 import { WEAPON_IDS, type WeaponId } from '../../shared/weapons.ts';
 
+import type { LobbyRawInput } from './localCoop.ts';
+
 const STICK_DEADZONE = 0.15;
 const TRIGGER_THRESHOLD = 0.4;
 const KEY_CODES = [
@@ -16,6 +18,7 @@ const KEY_CODES = [
     'G',
     'O',
     'ENTER',
+    'BACKSPACE',
     'ESC',
     'UP',
     'DOWN',
@@ -30,6 +33,8 @@ export type PadButtonLike = { pressed: boolean; value: number };
 export type PadLike = { axes: ArrayLike<number>; buttons: ArrayLike<PadButtonLike>; connected?: boolean };
 export type GamepadProvider = () => ArrayLike<PadLike | null>;
 export type StickVector = { x: number; y: number; magnitude: number };
+/** gamepadIndex: undefined — первый подключённый (прежнее поведение), null — без геймпада, число — конкретный слот. */
+export type InputManagerOptions = { gamepadIndex?: number | null; keyboard?: boolean };
 
 export function applyRadialDeadzone(x: number, y: number, deadzone = STICK_DEADZONE): StickVector {
     const raw = Math.hypot(x, y);
@@ -45,6 +50,9 @@ export class InputManager {
     trigger = false;
     grenadeHeld = false;
     rightStick = { x: 0, y: 0, active: false };
+    gamepadIndex: number | null | undefined;
+    keyboardEnabled: boolean;
+    mouseAimEnabled: boolean;
 
     private edges = {
         dash: false,
@@ -70,21 +78,31 @@ export class InputManager {
     private prevPadButtons: boolean[] = [];
     private wheelSteps = 0;
     private readonly getGamepads: GamepadProvider;
+    private wheelTarget: {
+        off?: (event: string, listener: (ev: { deltaY?: number } | number) => void) => void;
+    } | null = null;
+    private readonly onWheel = (ev: { deltaY?: number } | number): void => {
+        this.wheelSteps += Math.sign(typeof ev === 'number' ? ev : (ev?.deltaY ?? 0));
+    };
 
-    constructor(scene: Phaser.Scene, getGamepads?: GamepadProvider) {
+    constructor(scene: Phaser.Scene, getGamepads?: GamepadProvider, options: InputManagerOptions = {}) {
         this.getGamepads =
             getGamepads ?? (() => (typeof navigator?.getGamepads === 'function' ? navigator.getGamepads() : []));
+        this.gamepadIndex = options.gamepadIndex;
+        this.keyboardEnabled = options.keyboard !== false;
+        this.mouseAimEnabled = this.keyboardEnabled;
         for (const code of KEY_CODES) {
             if (scene.input.keyboard) this.keys[code] = scene.input.keyboard.addKey(code) as { isDown: boolean };
         }
-        scene.input.on('wheel', (ev: { deltaY?: number } | number) => {
-            this.wheelSteps += Math.sign(typeof ev === 'number' ? ev : (ev?.deltaY ?? 0));
-        });
+        if (this.keyboardEnabled) {
+            this.wheelTarget = scene.input;
+            scene.input.on('wheel', this.onWheel);
+        }
     }
 
     update(): void {
-        const kx = (this.down('D') ? 1 : 0) - (this.down('A') ? 1 : 0),
-            ky = (this.down('S') ? 1 : 0) - (this.down('W') ? 1 : 0);
+        const kx = this.keyboardEnabled ? (this.down('D') ? 1 : 0) - (this.down('A') ? 1 : 0) : 0,
+            ky = this.keyboardEnabled ? (this.down('S') ? 1 : 0) - (this.down('W') ? 1 : 0) : 0;
         const kMag = Math.hypot(kx, ky),
             pad = this.findPad();
         const left = pad ? applyRadialDeadzone(Number(pad.axes[0] ?? 0), Number(pad.axes[1] ?? 0)) : null;
@@ -95,12 +113,12 @@ export class InputManager {
 
         this.moveX = left && left.magnitude > 0 ? left.x : kMag > 0 ? kx / kMag : 0;
         this.moveY = left && left.magnitude > 0 ? left.y : kMag > 0 ? ky / kMag : 0;
-        this.running = this.down('SHIFT') || btn(0);
+        this.running = (this.keyboardEnabled && this.down('SHIFT')) || btn(0);
         this.rightStick =
             right && right.magnitude > 0 ? { x: right.x, y: right.y, active: true } : { x: 0, y: 0, active: false };
 
         // Эджи считаются каждый кадр (даже на оверлее), prev-значения всегда синхронизируются.
-        const grenadeHeld = this.down('G') || btn(4);
+        const grenadeHeld = (this.keyboardEnabled && this.down('G')) || btn(4);
         this.grenadeHeld = grenadeHeld;
         this.edges = {
             dash: this.keyEdge('SPACE') || edge(1),
@@ -119,7 +137,7 @@ export class InputManager {
         };
         this.prevGrenadeHeld = grenadeHeld;
         this.weaponSlot = this.keyEdge('ONE') ? 0 : this.keyEdge('TWO') ? 1 : this.keyEdge('THREE') ? 2 : null;
-        this.weaponStep = this.wheelSteps + (edge(14) ? -1 : 0) + (edge(15) ? 1 : 0);
+        this.weaponStep = (this.keyboardEnabled ? this.wheelSteps : 0) + (edge(14) ? -1 : 0) + (edge(15) ? 1 : 0);
         this.wheelSteps = 0;
 
         for (const code of KEY_CODES) this.prevKeys[code] = this.down(code);
@@ -128,20 +146,43 @@ export class InputManager {
 
     updateTrigger(mouseLeftDown: boolean): void {
         const r2 = this.findPad()?.buttons[7];
-        this.trigger = mouseLeftDown || Boolean(r2 && (r2.pressed || r2.value >= TRIGGER_THRESHOLD));
+        this.trigger =
+            (mouseLeftDown && this.mouseAimEnabled) || Boolean(r2 && (r2.pressed || r2.value >= TRIGGER_THRESHOLD));
     }
 
     private down = (code: string): boolean => this.keys[code]?.isDown ?? false;
-    private keyEdge = (code: string): boolean => this.down(code) && !this.prevKeys[code];
+    private keyEdge = (code: string): boolean => this.keyboardEnabled && this.down(code) && !this.prevKeys[code];
 
     private findPad(): PadLike | null {
         try {
             const pads = this.getGamepads();
+            if (this.gamepadIndex === null) return null;
+            if (typeof this.gamepadIndex === 'number') {
+                const p = pads?.[this.gamepadIndex];
+                return p && p.connected !== false ? p : null;
+            }
             for (let i = 0; i < (pads?.length ?? 0); i++) if (pads[i]) return pads[i];
         } catch {
             return null;
         }
         return null;
+    }
+
+    readLobbyRaw(): LobbyRawInput {
+        const pads: LobbyRawInput['pads'] = [];
+        try {
+            const gp = this.getGamepads();
+            for (let i = 0; i < (gp?.length ?? 0); i++) {
+                const p = gp[i];
+                if (!p || p.connected === false) continue;
+                const b = (n: number): boolean =>
+                    Boolean(p.buttons[n] && (p.buttons[n].pressed || p.buttons[n].value > 0.5));
+                pads.push({ padIndex: i, a: b(0), b: b(1), start: b(9) });
+            }
+        } catch {
+            // Геймпады недоступны — лобби продолжает работать с клавиатуры.
+        }
+        return { enter: this.down('ENTER'), backspace: this.down('BACKSPACE'), pads };
     }
 
     private take = (
@@ -199,6 +240,8 @@ export class InputManager {
     }
 
     destroy(): void {
+        this.wheelTarget?.off?.('wheel', this.onWheel);
+        this.wheelTarget = null;
         this.edges.interact = false;
         this.edges.cheatMenuToggle = false;
         this.edges.menuToggle = false;

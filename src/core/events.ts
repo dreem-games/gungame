@@ -10,20 +10,30 @@ export const HUD_EVENTS = {
     hudGrenades: 'hudGrenades',
     hudAction: 'hudAction',
     hudMenu: 'hudMenu',
+    hudPlayerStatus: 'hudPlayerStatus',
     uiOverlay: 'uiOverlay',
     uiReady: 'uiReady'
 } as const;
 
-export type HudWeaponPayload = { weaponId: WeaponId; iconFrame: string; ammo: number; upgraded?: boolean };
-export type HudHealthPayload = { hp: number };
-export type HudStaminaPayload = { stamina: number };
+export type HudWeaponPayload = {
+    weaponId: WeaponId;
+    iconFrame: string;
+    ammo: number;
+    upgraded?: boolean;
+    /** Слот локального игрока (0/отсутствует — основной HUD слева сверху, 1..3 — дополнительные панели). */
+    slot?: number;
+};
+export type HudHealthPayload = { hp: number; slot?: number };
+export type HudStaminaPayload = { stamina: number; slot?: number };
 export type HudProgressPayload = {
     reloadRemainingMs: number;
     reloadTotalMs: number;
     switchRemainingMs: number;
     switchTotalMs: number;
+    slot?: number;
 };
-export type HudGrenadesPayload = { grenadeAmmo: number };
+export type HudGrenadesPayload = { grenadeAmmo: number; slot?: number };
+export type HudPlayerStatusPayload = { slot: number; text: string; visible?: boolean };
 export type HudActionPayload = { text: string; visible: boolean; progressRatio?: number | null };
 export type HudMenuPayload = {
     visible: boolean;
@@ -55,6 +65,10 @@ export const emitHudAction = (g: Phaser.Game, p: HudActionPayload) => void g.eve
 export const onHudAction = (g: Phaser.Game, l: (p: HudActionPayload) => void) => on(g, HUD_EVENTS.hudAction, l);
 export const emitHudMenu = (g: Phaser.Game, p: HudMenuPayload) => void g.events.emit(HUD_EVENTS.hudMenu, p);
 export const onHudMenu = (g: Phaser.Game, l: (p: HudMenuPayload) => void) => on(g, HUD_EVENTS.hudMenu, l);
+export const emitHudPlayerStatus = (g: Phaser.Game, p: HudPlayerStatusPayload) =>
+    void g.events.emit(HUD_EVENTS.hudPlayerStatus, p);
+export const onHudPlayerStatus = (g: Phaser.Game, l: (p: HudPlayerStatusPayload) => void) =>
+    on(g, HUD_EVENTS.hudPlayerStatus, l);
 export const emitUiOverlay = (g: Phaser.Game, p: UiOverlayPayload) => void g.events.emit(HUD_EVENTS.uiOverlay, p);
 export const onUiOverlay = (g: Phaser.Game, l: (p: UiOverlayPayload) => void) => on(g, HUD_EVENTS.uiOverlay, l);
 export const emitUiReady = (g: Phaser.Game) => void g.events.emit(HUD_EVENTS.uiReady);

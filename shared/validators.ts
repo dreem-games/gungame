@@ -1,5 +1,6 @@
 import {
     BOSS_ID,
+    COOP_GROUP_MIN_LENGTH,
     DASH_COOLDOWN_MS,
     DASH_DURATION_MS,
     HORDE_DURATION_MS,
@@ -94,12 +95,19 @@ export function parseClientCommand(raw: unknown): ClientParseResult {
             if (raw.sessionToken !== undefined && !isTokenString(raw.sessionToken)) {
                 return { ok: false, reason: 'invalid' };
             }
+            if (
+                raw.coopGroup !== undefined &&
+                !(isTokenString(raw.coopGroup) && raw.coopGroup.length >= COOP_GROUP_MIN_LENGTH)
+            ) {
+                return { ok: false, reason: 'invalid' };
+            }
             return {
                 ok: true,
-                command:
-                    raw.sessionToken === undefined
-                        ? { type: 'hello' }
-                        : { type: 'hello', sessionToken: raw.sessionToken }
+                command: {
+                    type: 'hello',
+                    ...(raw.sessionToken !== undefined ? { sessionToken: raw.sessionToken } : {}),
+                    ...(raw.coopGroup !== undefined ? { coopGroup: raw.coopGroup } : {})
+                }
             };
         }
         case 'input': {

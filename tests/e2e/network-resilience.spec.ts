@@ -8,6 +8,7 @@ import {
     expectNoErrors,
     installSoundSpy,
     installWsTrace,
+    leaveLobbySolo,
     openAndWaitReady,
     projectBaseURL,
     readOverlay,
@@ -187,6 +188,7 @@ test('9. retryNow при задержанном welcome и защита UIScene 
     });
 
     await page.goto('/');
+    await leaveLobbySolo(page);
     await expect
         .poll(async () => (await readOverlay(page))?.text, {
             timeout: 15_000,

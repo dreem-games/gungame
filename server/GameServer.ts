@@ -6,7 +6,11 @@ import type { Duplex } from 'node:stream';
 import { WebSocket, WebSocketServer } from 'ws';
 
 import {
+    BOSS_ID,
+    BOSS_RADIUS,
     BROADCAST_HZ,
+    COOP_GROUP_JOIN_WINDOW_MS,
+    COOP_GROUP_MAX_MEMBERS,
     HEARTBEAT_INTERVAL_MS,
     HELLO_TIMEOUT_MS,
     INPUT_BUCKET_BURST,
@@ -23,14 +27,17 @@ import {
     STEP_MS,
     STEP_SECONDS,
     ZOMBIE_GROUP_SIZE,
-    ZOMBIE_MAX_GROUP_SIZE
+    ZOMBIE_MAX_GROUP_SIZE,
+    ZOMBIE_RADIUS
 } from '../shared/constants.ts';
+import { makeCircleShape } from '../shared/geometry.ts';
 import { PROTOCOL_VERSION } from '../shared/protocol.ts';
 import type { SelfState } from '../shared/protocol.ts';
 import { parseClientCommand } from '../shared/validators.ts';
 
 import { RecipientDelta } from './delta.ts';
 import type { DeltaBuildInput, EventEntry, ObjectEntry, PlayerEntry } from './delta.ts';
+import { chooseCoopSpawnNear } from './mapGen.ts';
 import { World } from './World.ts';
 import type { ServerPlayer } from './World.ts';
 
@@ -76,6 +83,10 @@ export interface SessionEntry {
     socket: WebSocket | null;
     expiresAtMs: number;
     delta: RecipientDelta;
+    /** Необязательная группа совместного входа из hello (локальный кооп) — только для стартового спавна рядом с группой. */
+    coopGroup?: string;
+    /** simulationTimeMs первого входа этой сессии в группу (на resume не продлевается); окно близкого спавна от первой сессии. */
+    coopGroupSinceMs?: number;
 }
 
 interface PendingSocket {
@@ -614,7 +625,7 @@ export class GameServer {
                     this.closeSocket(ws, 1008, 'hello-required');
                     return;
                 }
-                this.handleHello(ws, cmd.sessionToken);
+                this.handleHello(ws, cmd.sessionToken, cmd.coopGroup);
                 return;
             }
 
@@ -666,7 +677,7 @@ export class GameServer {
         }
     }
 
-    private handleHello(ws: WebSocket, requestedToken: string | undefined): void {
+    private handleHello(ws: WebSocket, requestedToken: string | undefined, coopGroup?: string): void {
         let session = requestedToken ? this.sessionsByToken.get(requestedToken) : undefined;
 
         if (!session) {
@@ -676,7 +687,9 @@ export class GameServer {
             }
             const id = `p${++this.playerSeq}`;
             const token = randomUUID();
-            const player = this.world.addPlayer(id);
+            // Напарник по явному coopGroup появляется рядом с уже живым членом группы (на одном экране коопа).
+            const spawnNear = coopGroup ? this.findCoopSpawn(coopGroup) : null;
+            const player = spawnNear ? this.world.addPlayer(id, spawnNear) : this.world.addPlayer(id);
             session = {
                 id,
                 token,
@@ -685,6 +698,11 @@ export class GameServer {
                 expiresAtMs: Number.POSITIVE_INFINITY,
                 delta: new RecipientDelta()
             };
+            if (coopGroup) {
+                session.coopGroup = coopGroup;
+                session.coopGroupSinceMs = this.simulationTimeMs;
+                player.coopGroup = coopGroup;
+            }
             this.sessionsByToken.set(token, session);
         } else {
             const oldSocket = session.socket;
@@ -727,6 +745,39 @@ export class GameServer {
             ws,
             JSON.stringify({ v: PROTOCOL_VERSION, type: 'welcome', id: session.id, sessionToken: session.token })
         );
+    }
+
+    private findCoopSpawn(coopGroup: string): { x: number; y: number } | null {
+        let buddy: { x: number; y: number } | null = null;
+        const avoid: { x: number; y: number }[] = [];
+        let groupSessions = 0;
+        let firstJoinedAtMs = Number.POSITIVE_INFINITY;
+        for (const s of this.sessionsByToken.values()) {
+            // Учитываем и офлайн-сессии в grace: иначе переподключениями можно обойти лимит 4 мест в группе.
+            if (s.coopGroup === coopGroup && (s.socket !== null || s.expiresAtMs > this.simulationTimeMs)) {
+                groupSessions += 1;
+                firstJoinedAtMs = Math.min(firstJoinedAtMs, s.coopGroupSinceMs ?? this.simulationTimeMs);
+            }
+            if (!s.player.connected || s.player.isDead || !s.player.inWorld) continue;
+            const pos = { x: s.player.body.position.x, y: s.player.body.position.y };
+            avoid.push(pos);
+            if (s.coopGroup === coopGroup) buddy = pos;
+        }
+        // Близкий старт — только для компактной группы в первые COOP_GROUP_JOIN_WINDOW_MS от её первой сессии.
+        if (!buddy || groupSessions >= COOP_GROUP_MAX_MEMBERS) return null;
+        if (this.simulationTimeMs - firstJoinedAtMs > COOP_GROUP_JOIN_WINDOW_MS) return null;
+        const obstacles = this.world.nonPlayerObstacleShapes();
+        // Тела живого босса и зомби — тоже препятствия: напарник не должен появиться внутри босса/толпы зомби.
+        if (this.world.boss && this.world.boss.inWorld) {
+            const b = this.world.boss.body.position;
+            obstacles.push(makeCircleShape(BOSS_ID, b.x, b.y, BOSS_RADIUS));
+        }
+        for (const z of this.world.zombies) {
+            if (!z.inWorld) continue;
+            const zp = z.body.position;
+            obstacles.push(makeCircleShape(z.id, zp.x, zp.y, ZOMBIE_RADIUS));
+        }
+        return chooseCoopSpawnNear(buddy, avoid, obstacles, this.world.worldSize, () => this.world.rng());
     }
 
     private onSocketClose(ws: WebSocket): void {
