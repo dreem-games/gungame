@@ -12,7 +12,7 @@ import { loadSrcModule } from './srcModuleLoader.ts';
 const mod = await loadSrcModule<typeof import('../../../src/view/bloodFx.ts')>('src/view/bloodFx.ts');
 const effectsMod = await loadSrcModule<typeof import('../../../src/view/effects.ts')>('src/view/effects.ts');
 const { DEPTHS } = await loadSrcModule<typeof import('../../../src/view/depths.ts')>('src/view/depths.ts');
-const { ZB_ARM_LOWER_LAYER, ZB_ARM_UPPER_LAYER, ZB_HEAD_LAYER } =
+const { ZB_ARM_LOWER_LAYER, ZB_ARM_UPPER_LAYER, ZB_HEAD_LAYER, ZB_TORSO_LAYER } =
     await loadSrcModule<typeof import('../../../src/view/zombieBossArt.ts')>('src/view/zombieBossArt.ts');
 
 const level1Json = JSON.parse(
@@ -432,12 +432,15 @@ test('computeBossDeathLimbs / computeBossDeathLimbPose: 3 части в 3 сто
 
     for (const spec of base) {
         assert.ok(spec.flightMs >= 620 && spec.flightMs <= 800);
+        assert.equal(spec.groundScale, mod.BOSS_GORE_LIMB_SCALE);
+        assert.ok(spec.groundScale < ZB_HEAD_LAYER.scale && spec.groundScale < ZB_ARM_UPPER_LAYER.scale);
         if (spec.part === 'head') {
-            assert.equal(spec.groundScale, mod.BOSS_GORE_HEAD_SCALE);
             assert.ok(spec.poolWidth >= 155 && spec.poolWidth <= 175);
         } else {
-            assert.equal(spec.groundScale, mod.BOSS_GORE_ARM_SCALE);
-            assert.ok(spec.poolWidth >= mod.BOSS_GORE_ARM_SCALE * 340, 'лужа руки шире её лежащей длины 265 px');
+            assert.ok(
+                spec.poolWidth >= mod.BOSS_GORE_LIMB_SCALE * ZB_ARM_UPPER_LAYER.width,
+                `лужа руки шире её лежащей длины ${Math.round(mod.BOSS_GORE_LIMB_SCALE * ZB_ARM_UPPER_LAYER.width)} px`
+            );
         }
 
         const p0 = mod.computeBossDeathLimbPose(spec, 0);
@@ -454,6 +457,17 @@ test('computeBossDeathLimbs / computeBossDeathLimbPose: 3 части в 3 сто
                 Math.hypot(spec.startX - spec.landX, spec.startY - spec.landY)
         );
         assert.ok(mid.scale > spec.groundScale, 'в середине полёта часть подбрасывает (scale больше наземного)');
+        const aliveScale =
+            spec.part === 'head'
+                ? ZB_HEAD_LAYER.scale
+                : spec.part === 'armL'
+                  ? ZB_ARM_UPPER_LAYER.scale
+                  : ZB_ARM_LOWER_LAYER.scale;
+        assert.ok(
+            spec.groundScale * 1.4 < aliveScale,
+            'максимум масштаба в полёте строго меньше масштаба на живом боссе'
+        );
+        assert.ok(mid.scale < aliveScale, `масштаб части ${spec.part} в пике полёта меньше живого босса`);
 
         const nearLand = mod.computeBossDeathLimbPose(spec, spec.flightMs - 0.01);
         assert.ok(Math.hypot(nearLand.x - spec.landX, nearLand.y - spec.landY) < 1e-4, 'перед посадкой плавно у цели');
@@ -471,6 +485,18 @@ test('computeBossDeathLimbs / computeBossDeathLimbPose: 3 части в 3 сто
         assert.equal(nanPose.landed, false);
         assert.equal(nanPose.x, spec.startX);
     }
+
+    // Пропорции на земле: отдельный кадр головы заметно уже и ниже габарита торса (не больше 65% его ширины).
+    const headGroundW = ZB_HEAD_LAYER.width * mod.BOSS_GORE_LIMB_SCALE;
+    const headGroundH = ZB_HEAD_LAYER.height * mod.BOSS_GORE_LIMB_SCALE;
+    assert.ok(
+        headGroundW < ZB_TORSO_LAYER.width * ZB_TORSO_LAYER.scale * 0.65,
+        `ширина головы на земле ${headGroundW} < 65% ширины торса (${ZB_TORSO_LAYER.width})`
+    );
+    assert.ok(
+        headGroundH < ZB_TORSO_LAYER.width * ZB_TORSO_LAYER.scale * 0.65,
+        `высота головы на земле ${headGroundH} < 65% ширины торса (${ZB_TORSO_LAYER.width})`
+    );
 });
 
 test('spawnBossBurst: 3 части летят и лежат на своих лужах на bossGorePart 28 с с синхронным затуханием; струи разлетаются наружу', () => {
@@ -540,7 +566,7 @@ test('spawnBossBurst: 3 части летят и лежат на своих лу
         assert.ok(poolImg.visible && poolImg.alpha > 0.9, `лужа видна с alpha=${poolImg.alpha}`);
         assert.ok(poolImg.depth < limbImg.depth, 'глубина лужи строго ниже глубины части');
         assert.ok(Math.abs(poolImg.displayWidth - spec.poolWidth) < 1e-6);
-        const minPoolW = spec.part === 'head' ? 140 : 0.78 * 340;
+        const minPoolW = spec.part === 'head' ? 140 : mod.BOSS_GORE_LIMB_SCALE * ZB_ARM_UPPER_LAYER.width;
         assert.ok(
             poolImg.displayWidth >= minPoolW,
             `ширина лужи ${poolImg.displayWidth} покрывает часть (≥ ${minPoolW})`

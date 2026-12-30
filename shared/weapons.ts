@@ -76,8 +76,8 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
         iconFrame: 'shotgun',
         sound: 'shotgun_shot_sound',
         flashRadius: 500,
-        shakeMs: 150,
-        shakeIntensity: 0.01
+        shakeMs: 100,
+        shakeIntensity: 0.005
     }
 };
 

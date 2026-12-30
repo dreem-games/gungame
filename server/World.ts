@@ -256,6 +256,8 @@ export interface ServerPlayer {
     // seq input последнего принятого сервером рывка (для self.dash во время кулдауна).
     lastDashSeq: number;
     dashUntilMs: number;
+    // Рывок начат вне огня: до dashUntilMs герой не получает урон от огня (только сервер, не сериализуется).
+    dashFireImmuneUntilMs: number;
     dashReadyAtMs: number;
     dashDir: { x: number; y: number };
     knockback: { x: number; y: number };
@@ -677,6 +679,7 @@ export class World {
             tickAckInputSeq: -1,
             lastDashSeq: 0,
             dashUntilMs: 0,
+            dashFireImmuneUntilMs: 0,
             dashReadyAtMs: 0,
             dashDir: { x: 1, y: 0 },
             knockback: { x: 0, y: 0 },
@@ -810,6 +813,7 @@ export class World {
             player.knockback = { x: 0, y: 0 };
             player.thinWallGuardUntilMs = 0;
             player.dashUntilMs = 0;
+            player.dashFireImmuneUntilMs = 0;
             Body_setZeroVelocity(player.body);
             if (player.inWorld) {
                 Matter.Composite.remove(this.engine.world, player.body);
@@ -940,6 +944,7 @@ export class World {
         player.knockback = { x: 0, y: 0 };
         player.thinWallGuardUntilMs = 0;
         player.dashUntilMs = 0;
+        player.dashFireImmuneUntilMs = 0;
         player.dashQueued = null;
         player.reloadUntilMs = 0;
         player.reloadForWeapon = null;
@@ -1516,6 +1521,14 @@ export class World {
         });
     }
 
+    private isInsideFireDamageZone(x: number, y: number, nowMs: number): boolean {
+        for (const f of this.fires.values()) {
+            if (nowMs + EPS_MS >= f.expiresAtMs) continue;
+            if (Math.hypot(x - f.x, y - f.y) <= f.radius + PLAYER_RADIUS * FIRE_PLAYER_RADIUS_FACTOR) return true;
+        }
+        return false;
+    }
+
     private stepFires(dtSeconds: number, nowMs: number): void {
         for (const [id, f] of this.fires) {
             if (nowMs + EPS_MS >= f.expiresAtMs) this.fires.delete(id);
@@ -1533,6 +1546,8 @@ export class World {
             // стоя в нескольких пятнах сразу, герой получает не больше одного тика урона за интервал.
             for (const player of this.players.values()) {
                 if (!player.connected || player.isDead || !player.inWorld) continue;
+                // Рывок, начатый вне огня: на всём протяжении рывка урона от огня нет (таймер урона от огня не трогаем).
+                if (nowMs + EPS_MS < player.dashFireImmuneUntilMs) continue;
                 const px = player.body.position.x;
                 const py = player.body.position.y;
                 for (const f of fires) {
@@ -2269,6 +2284,7 @@ export class World {
         player.cheatFireLockUntilMs = -Infinity;
         player.switchUntilMs = 0;
         player.dashUntilMs = 0;
+        player.dashFireImmuneUntilMs = 0;
         player.dashReadyAtMs = nowMs;
         player.dashQueued = null;
         player.lastDashSeq = 0;
@@ -2395,6 +2411,9 @@ export class World {
                     player.stamina = Math.max(0, player.stamina - DASH_STAMINA_COST);
                 }
                 player.dashUntilMs = nowMs + DASH_DURATION_MS;
+                const px = player.body.position.x;
+                const py = player.body.position.y;
+                player.dashFireImmuneUntilMs = this.isInsideFireDamageZone(px, py, nowMs) ? 0 : player.dashUntilMs;
                 player.thinWallGuardUntilMs = 0;
                 player.dashReadyAtMs = nowMs + DASH_COOLDOWN_MS;
                 player.dashDir = computeDashDirection(dashInput.moveX, dashInput.moveY, dashInput.aimAngle);

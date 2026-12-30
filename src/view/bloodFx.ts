@@ -97,8 +97,8 @@ export const MAX_BOSS_HIT_POOLS_PER_CALL = 8;
 export const BOSS_GORE_LIMB_TTL_MS = 28_000;
 export const BOSS_GORE_LIMB_FADE_MS = 3_000;
 export const BOSS_GORE_LIMB_RING_SIZE = 12;
-export const BOSS_GORE_HEAD_SCALE = 1;
-export const BOSS_GORE_ARM_SCALE = 0.78;
+// Общий масштаб оторванных частей зомби-босса на земле: все части как на боссе, но меньше (пик полёта ×1.4 = 0.98 < 1).
+export const BOSS_GORE_LIMB_SCALE = 0.7;
 export const LIMB_LAND_RADIUS_PX = 36;
 export const LIMB_LAND_MIN_SEP_PX = 180;
 
@@ -311,7 +311,6 @@ export function computeBossDeathLimbs(x: number, y: number, angle = 0): BossDeat
             lx: 20,
             ly: 0,
             dirAngle: safeAngle + (rng() - 0.5) * 0.5,
-            groundScale: BOSS_GORE_HEAD_SCALE,
             poolMin: 155,
             poolSpan: 20
         },
@@ -321,7 +320,6 @@ export function computeBossDeathLimbs(x: number, y: number, angle = 0): BossDeat
             lx: -10,
             ly: -95,
             dirAngle: safeAngle - (2.1 + (rng() - 0.5) * 0.4),
-            groundScale: BOSS_GORE_ARM_SCALE,
             poolMin: 285,
             poolSpan: 30
         },
@@ -331,7 +329,6 @@ export function computeBossDeathLimbs(x: number, y: number, angle = 0): BossDeat
             lx: -10,
             ly: 95,
             dirAngle: safeAngle + (2.1 + (rng() - 0.5) * 0.4),
-            groundScale: BOSS_GORE_ARM_SCALE,
             poolMin: 285,
             poolSpan: 30
         }
@@ -357,7 +354,7 @@ export function computeBossDeathLimbs(x: number, y: number, angle = 0): BossDeat
             landRot,
             spinRad,
             flightMs,
-            groundScale: p.groundScale,
+            groundScale: BOSS_GORE_LIMB_SCALE,
             poolWidth,
             poolRotation,
             poolFrame
