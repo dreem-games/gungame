@@ -361,11 +361,11 @@ export async function leaveLobbySolo(page: Page, timeoutMs = 10_000): Promise<vo
                     };
                 });
                 if (gsState.left) return true;
-                // Страница с sessionToken пропускает лобби и сама делает retryNow() в GameScene.create:
-                // Enter при !ready вызовет второй retryNow() и откроет второй сокет со старым токеном.
-                const hasStoredToken = await page.evaluate((key: string) => {
+                // Авто-resume с sessionToken пропускает лобби (retryNow в create): Enter вызвал бы второй retryNow() со старым токеном.
+                const hasStoredToken = await page.evaluate((key: string): boolean => {
+                    const gs = window.__GAME__?.scene.getScene('GameScene') as GameScene | null;
                     try {
-                        return Boolean(sessionStorage.getItem(key));
+                        return gs?.network ? gs.network.sessionToken !== null : Boolean(sessionStorage.getItem(key));
                     } catch {
                         return false;
                     }
