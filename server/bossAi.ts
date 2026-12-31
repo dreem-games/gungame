@@ -16,6 +16,7 @@ import {
     BOSS_BARREL_DEBT_DECAY_RATIO,
     BOSS_BARREL_ESCAPE_GOAL_COMMIT_MS,
     BOSS_BARREL_ESCAPE_INDIRECT_SCORE_MULT,
+    BOSS_BARREL_ESCAPE_RETRY_MS,
     BOSS_BARREL_REPOSITION_DIRECTIONS,
     BOSS_BARREL_REPOSITION_STILL_SPEED,
     BOSS_BARREL_REPOSITION_RADII_PX,
@@ -133,6 +134,8 @@ export interface BossAiState {
     barrelEscapeGoalY: number;
     /** До какого nowMs удерживается выбранная цель выхода (не переключается между кандидатами каждые 500 мс). */
     barrelEscapeGoalUntilMs: number;
+    /** Момент nowMs, раньше которого поиск огневой точки выхода не повторяется после неудачного поиска (goal === null). */
+    barrelEscapeRetryAtMs: number;
 }
 
 export interface BossAiInput {
@@ -206,7 +209,8 @@ export function createBossAiState(nowMs = 0): BossAiState {
         barrelRepositioning: false,
         barrelEscapeGoalX: 0,
         barrelEscapeGoalY: 0,
-        barrelEscapeGoalUntilMs: 0
+        barrelEscapeGoalUntilMs: 0,
+        barrelEscapeRetryAtMs: 0
     };
 }
 
@@ -404,6 +408,7 @@ function applyTargetSwitch(ai: BossAiState, nextId: string | null, nowMs: number
     ai.barrelBlockDebtMs = 0;
     ai.barrelRepositioning = false;
     ai.barrelEscapeGoalUntilMs = 0;
+    ai.barrelEscapeRetryAtMs = 0;
     ai.nextShotAtMs = Math.max(ai.nextShotAtMs, nowMs + BOSS_REACTION_MS);
 }
 
@@ -1011,6 +1016,7 @@ export function stepBossAi(ai: BossAiState, input: BossAiInput): BossAiDecision 
         ai.barrelBlockDebtMs = 0;
         ai.barrelRepositioning = false;
         ai.barrelEscapeGoalUntilMs = 0;
+        ai.barrelEscapeRetryAtMs = 0;
         if (dtSec > 0) {
             ai.sweepAmp += (0 - ai.sweepAmp) * (1 - Math.exp(-dtSec / BOSS_ARM_SWEEP_AMP_TAU_SEC));
         }
@@ -1322,31 +1328,47 @@ export function stepBossAi(ai: BossAiState, input: BossAiInput): BossAiDecision 
         losBlockedMs >= BOSS_BARREL_BLOCK_REPOSITION_MS &&
         Math.hypot(vx, vy) < BOSS_BARREL_REPOSITION_STILL_SPEED
     ) {
+        // Удерживаемая цель (barrelRepositioning) живёт до commit-окна/достижения; ранний сброс barrelRepositioning
+        // сразу разрешает новый поиск. После goal === null оставляем штатные vx/vy и откладываем повторный поиск на
+        // BOSS_BARREL_ESCAPE_RETRY_MS через отдельный barrelEscapeRetryAtMs (не блокируя будущий успешный commit).
+        let hasEscapeGoal = ai.barrelRepositioning;
         if (
-            !ai.barrelRepositioning ||
+            !hasEscapeGoal ||
             nowMs + EPS_MS >= ai.barrelEscapeGoalUntilMs ||
             Math.hypot(ai.barrelEscapeGoalX - x, ai.barrelEscapeGoalY - y) < BOSS_RADIUS
         ) {
-            const goal = findBarrelEscapeGoal(x, y, target, preferred, obstacles, input.worldSize);
-            ai.barrelEscapeGoalX = goal ? goal.x : x;
-            ai.barrelEscapeGoalY = goal ? goal.y : y;
-            ai.barrelEscapeGoalUntilMs = nowMs + BOSS_BARREL_ESCAPE_GOAL_COMMIT_MS;
+            if (nowMs + EPS_MS >= ai.barrelEscapeRetryAtMs) {
+                const goal = findBarrelEscapeGoal(x, y, target, preferred, obstacles, input.worldSize);
+                if (goal) {
+                    ai.barrelEscapeGoalX = goal.x;
+                    ai.barrelEscapeGoalY = goal.y;
+                    ai.barrelEscapeGoalUntilMs = nowMs + BOSS_BARREL_ESCAPE_GOAL_COMMIT_MS;
+                    hasEscapeGoal = true;
+                } else {
+                    ai.barrelEscapeRetryAtMs = nowMs + BOSS_BARREL_ESCAPE_RETRY_MS;
+                    ai.barrelEscapeGoalUntilMs = 0;
+                    hasEscapeGoal = false;
+                }
+            }
         }
-        const escapeV = escapeMoveVelocity(
-            x,
-            y,
-            ai.barrelEscapeGoalX,
-            ai.barrelEscapeGoalY,
-            BOSS_MOVE_SPEED,
-            obstacles
-        );
-        if (escapeV.x !== 0 || escapeV.y !== 0) {
-            ai.barrelRepositioning = true;
-            ai.commitKind = 'none';
-            ai.commitUntilMs = 0;
-            mode = 'reposition';
-            vx = escapeV.x;
-            vy = escapeV.y;
+        ai.barrelRepositioning = false;
+        if (hasEscapeGoal) {
+            const escapeV = escapeMoveVelocity(
+                x,
+                y,
+                ai.barrelEscapeGoalX,
+                ai.barrelEscapeGoalY,
+                BOSS_MOVE_SPEED,
+                obstacles
+            );
+            if (escapeV.x !== 0 || escapeV.y !== 0) {
+                ai.barrelRepositioning = true;
+                ai.commitKind = 'none';
+                ai.commitUntilMs = 0;
+                mode = 'reposition';
+                vx = escapeV.x;
+                vy = escapeV.y;
+            }
         }
     } else if (ai.barrelRepositioning) {
         ai.barrelRepositioning = false;

@@ -3,12 +3,21 @@ import { test } from 'node:test';
 
 import Matter from 'matter-js';
 
-import { isSegmentBlocked, stepBossAi, createBossAiState } from '../../../server/bossAi.ts';
+import { isSegmentBlocked, hasBossLineOfSight, stepBossAi, createBossAiState } from '../../../server/bossAi.ts';
+import type { BossAiDecision, BossAiState } from '../../../server/bossAi.ts';
 import { World } from '../../../server/World.ts';
 import {
     BOSS_ARM_MAX_FIRE_OMEGA,
     BOSS_FIRE_ANGLE_TOLERANCE,
+    BOSS_FIRE_RANGE,
     BOSS_SPREAD_RAD,
+    BOSS_ARM_YAW_MAX_RAD,
+    BOSS_NAV_CLEARANCE,
+    BOSS_BARREL_BLOCK_REPOSITION_MS,
+    BOSS_BARREL_REPOSITION_DIRECTIONS,
+    BOSS_BARREL_REPOSITION_RADII_PX,
+    BOSS_BARREL_ESCAPE_RETRY_MS,
+    BOSS_BARREL_REPOSITION_STILL_SPEED,
     BOSS_ID,
     BOSS_RADIUS,
     BULLET_RADIUS,
@@ -23,6 +32,7 @@ import {
     makeBoxShape,
     resolveCircle
 } from '../../../shared/geometry.ts';
+import type { ColliderShape } from '../../../shared/geometry.ts';
 import { mulberry32 } from '../../../shared/rng.ts';
 
 import { placePlayer } from './worldTestUtils.ts';
@@ -43,6 +53,115 @@ function trapObstacles() {
     ];
 }
 
+// Независимая проверка геометрии выстрела по фактическим углам/положению (не через внутренние хелперы ИИ).
+// Цель в этих тестах неподвижна (vx = vy = 0), поэтому точка упреждения равна её координатам.
+function assertShotGeometry(
+    d: BossAiDecision,
+    ai: BossAiState,
+    obstacles: readonly ColliderShape[],
+    x: number,
+    y: number,
+    target: { x: number; y: number }
+): void {
+    const shot = d.shot;
+    assert.ok(shot);
+    const sign = shot.barrelSign;
+    assert.ok(sign === -1 || sign === 1, 'd.shot.barrelSign равен -1 или 1');
+    const idx = sign === -1 ? 0 : 1;
+    const armAngle = d.armAngles[idx];
+    const m = bossArmMuzzlePosition(x, y, d.rotation, armAngle, sign);
+    assert.ok(
+        Math.hypot(shot.x - m.x, shot.y - m.y) < 1e-6,
+        `пуля рождается в дуле фактического armAngle (отклонение ${Math.hypot(shot.x - m.x, shot.y - m.y).toFixed(6)} px)`
+    );
+
+    const sh = bossShoulderPosition(x, y, d.rotation, sign);
+    const wantAngle = Math.atan2(target.y - sh.y, target.x - sh.x);
+    assert.ok(
+        Math.abs(angleDiff(wantAngle, armAngle)) <= BOSS_FIRE_ANGLE_TOLERANCE + 1e-6,
+        `angleOk: |angleDiff(want, armAngle)| = ${Math.abs(angleDiff(wantAngle, armAngle))} <= ${BOSS_FIRE_ANGLE_TOLERANCE}`
+    );
+    assert.ok(
+        Math.abs(ai.armOmegas[idx]) <= BOSS_ARM_MAX_FIRE_OMEGA + 1e-6,
+        `omegaOk: |armOmega| = ${Math.abs(ai.armOmegas[idx])} <= ${BOSS_ARM_MAX_FIRE_OMEGA}`
+    );
+    const dxA = target.x - m.x;
+    const dyA = target.y - m.y;
+    const fwd = dxA * Math.cos(armAngle) + dyA * Math.sin(armAngle);
+    assert.ok(fwd > 0, `fwd > 0 (${fwd})`);
+    assert.ok(Math.hypot(dxA, dyA) <= BOSS_FIRE_RANGE, 'дальность от дула до цели в пределах BOSS_FIRE_RANGE');
+    assert.equal(isSegmentBlocked(x, y, m.x, m.y, obstacles, BULLET_RADIUS), false, 'LOS 1 (центр→дуло) чист');
+    assert.equal(
+        isSegmentBlocked(m.x, m.y, target.x, target.y, obstacles, BULLET_RADIUS),
+        false,
+        'LOS 2 (дуло→цель) чист'
+    );
+    assert.equal(
+        isSegmentBlocked(
+            m.x,
+            m.y,
+            m.x + Math.cos(armAngle) * fwd,
+            m.y + Math.sin(armAngle) * fwd,
+            obstacles,
+            BULLET_RADIUS
+        ),
+        false,
+        'LOS 3 (дуло→проекция вдоль ствола) чист'
+    );
+    assert.ok(
+        Math.abs(angleDiff(shot.angle, armAngle)) <= BOSS_SPREAD_RAD + 1e-6,
+        `|angleDiff(shot.angle, armAngle)| = ${Math.abs(angleDiff(shot.angle, armAngle))} <= BOSS_SPREAD_RAD`
+    );
+}
+
+// Независимый пересчёт числа кандидатов findBarrelEscapeGoal, проходящих геометрию огня isBarrelFiringSpotForSign
+// для неподвижной цели: 0 означает, что любой вызов findBarrelEscapeGoal вернёт goal === null.
+function countBarrelEscapeSpotsForSign(
+    x: number,
+    y: number,
+    target: { x: number; y: number },
+    sign: -1 | 1,
+    obstacles: readonly ColliderShape[]
+): number {
+    let okCount = 0;
+    for (const radius of BOSS_BARREL_REPOSITION_RADII_PX) {
+        for (let k = 0; k < BOSS_BARREL_REPOSITION_DIRECTIONS; k++) {
+            const angle = (k * Math.PI * 2) / BOSS_BARREL_REPOSITION_DIRECTIONS;
+            const cx = x + radius * Math.cos(angle);
+            const cy = y + radius * Math.sin(angle);
+            if (cx < BOSS_RADIUS || cy < BOSS_RADIUS || cx > WORLD_SIZE - BOSS_RADIUS || cy > WORLD_SIZE - BOSS_RADIUS)
+                continue;
+            if (isSegmentBlocked(cx, cy, cx, cy, obstacles, BOSS_RADIUS + BOSS_NAV_CLEARANCE)) continue;
+            if (isSegmentBlocked(cx, cy, target.x, target.y, obstacles, BULLET_RADIUS)) continue;
+            const bodyAngle = Math.atan2(target.y - cy, target.x - cx);
+            const sh = bossShoulderPosition(cx, cy, bodyAngle, sign);
+            const wantAngle = Math.atan2(target.y - sh.y, target.x - sh.x);
+            if (Math.abs(angleDiff(bodyAngle, wantAngle)) > BOSS_ARM_YAW_MAX_RAD - BOSS_FIRE_ANGLE_TOLERANCE) continue;
+            const m = bossArmMuzzlePosition(cx, cy, bodyAngle, wantAngle, sign);
+            const dxA = target.x - m.x;
+            const dyA = target.y - m.y;
+            const fwd = dxA * Math.cos(wantAngle) + dyA * Math.sin(wantAngle);
+            if (fwd <= 0 || Math.hypot(dxA, dyA) > BOSS_FIRE_RANGE) continue;
+            if (isSegmentBlocked(cx, cy, m.x, m.y, obstacles, BULLET_RADIUS)) continue;
+            if (isSegmentBlocked(m.x, m.y, target.x, target.y, obstacles, BULLET_RADIUS)) continue;
+            if (
+                isSegmentBlocked(
+                    m.x,
+                    m.y,
+                    m.x + Math.cos(wantAngle) * fwd,
+                    m.y + Math.sin(wantAngle) * fwd,
+                    obstacles,
+                    BULLET_RADIUS
+                )
+            ) {
+                continue;
+            }
+            okCount += 1;
+        }
+    }
+    return okCount;
+}
+
 test('P1 (чистый ИИ): ловушка 3 боксов с заблокированным очередным стволом не глушит огонь навсегда — выстрелы идут и во второй половине', () => {
     const obstacles = trapObstacles();
     assert.equal(
@@ -59,9 +178,13 @@ test('P1 (чистый ИИ): ловушка 3 боксов с заблокир�
     let totalShots = 0;
     let shotsInSecondHalf = 0;
     let firstShotAtMs = -1;
+    let fallbackShots = 0;
 
     for (let i = 1; i <= 360; i++) {
         const nowMs = i * STEP_MS;
+        const nextBefore = ai.nextBarrelSign;
+        const stepX = x;
+        const stepY = y;
         const d = stepBossAi(ai, {
             x,
             y,
@@ -73,6 +196,10 @@ test('P1 (чистый ИИ): ловушка 3 боксов с заблокир�
             targets: [{ id: 'p1', x: TRAP_TARGET_X, y: TRAP_TARGET_Y, vx: 0, vy: 0 }],
             rng
         });
+        if (d.shot) {
+            assertShotGeometry(d, ai, obstacles, stepX, stepY, { x: TRAP_TARGET_X, y: TRAP_TARGET_Y });
+            if (d.shot.barrelSign !== nextBefore) fallbackShots += 1;
+        }
         x += d.vx * STEP_SECONDS;
         y += d.vy * STEP_SECONDS;
         const resolved = resolveCircle(x, y, BOSS_RADIUS, obstacles, WORLD_SIZE);
@@ -95,6 +222,10 @@ test('P1 (чистый ИИ): ловушка 3 боксов с заблокир�
     assert.ok(
         firstShotAtMs > 0 && firstShotAtMs <= 4500,
         `первый выстрел после блокировки не позднее 4.5 с (факт ${firstShotAtMs})`
+    );
+    assert.ok(
+        fallbackShots >= 1,
+        `в ловушке 3 боксов произошёл хотя бы 1 резервный выстрел other (факт ${fallbackShots})`
     );
 });
 
@@ -187,6 +318,7 @@ test('P1 страховка безопасности: при закрытых л
         });
         rotation = d.rotation;
         if (!d.shot) continue;
+        assertShotGeometry(d, ai, obstacles, bx, by, { x: tx, y: ty });
         totalShots += 1;
         const sign = d.shot.barrelSign;
         assert.ok(sign === -1 || sign === 1);
@@ -277,5 +409,120 @@ test('P1 открытое поле без регресса: при рывках 
     assert.ok(signs.length >= 10, `в открытом поле с рывками босс продолжает вести огонь (${signs.length})`);
     for (let i = 1; i < signs.length; i++) {
         assert.notEqual(signs[i], signs[i - 1], 'строгое чередование фактических стволов в открытом поле сохранено');
+    }
+});
+
+test('P2 #1 (goal === null): без огневой точки выхода вектор движения штатного ИИ не подменяется, а повторный поиск ограничен BOSS_BARREL_ESCAPE_RETRY_MS', () => {
+    const bx = 3000;
+    const by = 3000;
+    const tx = 3620;
+    const ty = 3000;
+    // Карман вокруг босса с узкой щелью вдоль y = by в длинный канал к цели: центральный луч проходит через щель,
+    // луч очередного ствола (-1) закрыт стеной, а ни одна из 80 точек кандидатов стадии A не простреливает к цели.
+    const innerHalf = 85;
+    const slitHalf = 15;
+    const wallHalfTh = 16;
+    const pRightWallX = bx + innerHalf + wallHalfTh;
+    const ruTop = by - innerHalf;
+    const ruBot = by - slitHalf;
+    const rlTop = by + slitHalf;
+    const rlBot = by + innerHalf;
+    const chLeft = bx + innerHalf + 2 * wallHalfTh;
+    const chRight = tx + 41;
+    const obstacles = [
+        ...borderWallShapes(WORLD_SIZE),
+        makeBoxShape('np-left', bx - innerHalf - wallHalfTh, by, wallHalfTh, innerHalf + wallHalfTh, 0),
+        makeBoxShape('np-top', bx, by - innerHalf - wallHalfTh, innerHalf + wallHalfTh, wallHalfTh, 0),
+        makeBoxShape('np-bot', bx, by + innerHalf + wallHalfTh, innerHalf + wallHalfTh, wallHalfTh, 0),
+        makeBoxShape('np-ru', pRightWallX, (ruTop + ruBot) / 2, wallHalfTh, (ruBot - ruTop) / 2, 0),
+        makeBoxShape('np-rl', pRightWallX, (rlTop + rlBot) / 2, wallHalfTh, (rlBot - rlTop) / 2, 0),
+        makeBoxShape('np-ch-u', (chLeft + chRight) / 2, by - slitHalf - 100, (chRight - chLeft) / 2, 100, 0),
+        makeBoxShape('np-ch-l', (chLeft + chRight) / 2, by + slitHalf + 100, (chRight - chLeft) / 2, 100, 0),
+        makeBoxShape('np-back', chRight + wallHalfTh, by, wallHalfTh, 220, 0)
+    ];
+    const target = { id: 'p1', x: tx, y: ty, vx: 0, vy: 0 };
+    assert.equal(hasBossLineOfSight(bx, by, tx, ty, obstacles), true, 'центральный LOS к цели чист');
+    assert.equal(
+        countBarrelEscapeSpotsForSign(bx, by, target, -1, obstacles),
+        0,
+        'независимая проверка: все 80 кандидатов стадии A отвергнуты → findBarrelEscapeGoal всегда возвращает null'
+    );
+
+    const ai = createBossAiState(0);
+    const aiRef = createBossAiState(0);
+    const rng = mulberry32(12345);
+    const rngRef = mulberry32(12345);
+    let stageATicks = 0;
+    const retryRecords: Array<{ nowMs: number; retryAtMs: number }> = [];
+
+    for (let i = 1; i <= 360; i++) {
+        const nowMs = i * STEP_MS;
+        assert.equal(ai.nextBarrelSign, -1, 'очередной ствол остаётся -1 (кандидаты выше проверены именно для -1)');
+        const prevRetryAtMs = ai.barrelEscapeRetryAtMs;
+        const d = stepBossAi(ai, {
+            x: bx,
+            y: by,
+            rotation: 0,
+            nowMs,
+            dtSeconds: STEP_SECONDS,
+            worldSize: WORLD_SIZE,
+            obstacles,
+            targets: [target],
+            rng
+        });
+        const dRef = stepBossAi(aiRef, {
+            x: bx,
+            y: by,
+            rotation: 0,
+            nowMs,
+            dtSeconds: STEP_SECONDS,
+            worldSize: WORLD_SIZE,
+            obstacles,
+            targets: [target],
+            rng: rngRef
+        });
+        // Эталон штатного ИИ без перехвата стадии A: сброс долга в 0 не даёт стадии A переписывать vx/vy эталона.
+        aiRef.barrelBlockDebtMs = 0;
+
+        if (ai.barrelEscapeRetryAtMs !== prevRetryAtMs) {
+            retryRecords.push({ nowMs, retryAtMs: ai.barrelEscapeRetryAtMs });
+        }
+
+        if (ai.barrelBlockDebtMs >= BOSS_BARREL_BLOCK_REPOSITION_MS) {
+            stageATicks += 1;
+            assert.ok(
+                Math.hypot(dRef.vx, dRef.vy) < BOSS_BARREL_REPOSITION_STILL_SPEED,
+                'эталонное штатное движение на этих тиках стоит (условие входа в стадию A выполняется)'
+            );
+            assert.equal(
+                d.vx,
+                dRef.vx,
+                'при goal === null vx решения остаётся штатным (не подменяется направлением +X)'
+            );
+            assert.equal(d.vy, dRef.vy, 'при goal === null vy решения остаётся штатным');
+            assert.equal(ai.barrelRepositioning, false, 'при goal === null barrelRepositioning не включается');
+            if (retryRecords.length > 0) {
+                assert.equal(ai.barrelEscapeGoalUntilMs, 0, 'после goal === null commit-таймер цели не взводится');
+            }
+        }
+    }
+
+    assert.ok(stageATicks >= 250, `стадия A по долгу активна на большинстве тиков прогона (${stageATicks}/360)`);
+    assert.ok(
+        retryRecords.length >= 3,
+        `неудачный поиск повторяется через интервал retry (${retryRecords.length} поисков вместо >= 3)`
+    );
+    for (const r of retryRecords) {
+        assert.ok(
+            Math.abs(r.retryAtMs - (r.nowMs + BOSS_BARREL_ESCAPE_RETRY_MS)) < 1e-6,
+            `barrelEscapeRetryAtMs = nowMs + BOSS_BARREL_ESCAPE_RETRY_MS (${r.retryAtMs} vs ${r.nowMs + BOSS_BARREL_ESCAPE_RETRY_MS})`
+        );
+    }
+    for (let k = 1; k < retryRecords.length; k++) {
+        const gapMs = retryRecords[k].nowMs - retryRecords[k - 1].nowMs;
+        assert.ok(
+            gapMs >= BOSS_BARREL_ESCAPE_RETRY_MS - 1e-3,
+            `между повторными поисками при goal === null проходит >= BOSS_BARREL_ESCAPE_RETRY_MS (факт ${gapMs.toFixed(2)} мс)`
+        );
     }
 });
