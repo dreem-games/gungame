@@ -95,6 +95,7 @@ import {
     type VolumeSettings
 } from '../core/volumeSettings.ts';
 import { pickDeadVariant, pickSkinVariant } from '../player/heroFrame.ts';
+import { applyHeroLegsPose, createHeroLegGaitState, stepHeroLegGait } from '../player/heroLegGait.ts';
 import { createHeroLegSprites } from '../player/heroLegs.ts';
 import { LocalHeroController } from '../player/LocalHeroController.ts';
 import { applyRigPose, computeRigPose } from '../player/rigAnim.ts';
@@ -165,6 +166,7 @@ export class GameScene extends Phaser.Scene {
     private readonly recoilByPlayer = new Map<string, number>();
     private localWalkAnim = new HeroWalkAnimator();
     private readonly remoteWalkAnims = new Map<string, HeroWalkAnimator>();
+    private readonly remoteLegGaits = new Map<string, ReturnType<typeof createHeroLegGaitState>>();
     private readonly prevMap = new Map<string, { x: number; y: number; teleportSeq: number }>();
     private readonly localPrev = { x: 0, y: 0, teleportSeq: -1 };
     private unsubscribeUiReady: (() => void) | null = null;
@@ -304,6 +306,7 @@ export class GameScene extends Phaser.Scene {
         this.localHero = new LocalHeroController(this, WORLD_SIZE / 2, WORLD_SIZE / 2);
         this.localWalkAnim.reset();
         this.remoteWalkAnims.clear();
+        this.remoteLegGaits?.clear();
         this.cameras.main
             .setBounds(0, 0, WORLD_SIZE, WORLD_SIZE)
             .setZoom(computeGameCameraZoom(getBrowserDevicePixelRatio()))
@@ -704,7 +707,10 @@ export class GameScene extends Phaser.Scene {
             skinVariant: pickSkinVariant(localPlayerId),
             weaponId,
             weaponUpgraded: selfUpgraded,
-            rigPose
+            rigPose,
+            gait: walkStep.gait,
+            dtSec,
+            teleportSeq: self?.teleportSeq ?? 0
         });
         // В коопе не рисуем «призрак» при обрыве и не оставляем тело мёртвого на месте гибели (респавн рядом с напарником).
         if ((this.extraLocalSlots?.length ?? 0) > 0 && (!ready || isDead)) this.localHero.setVisible(false);
@@ -861,6 +867,7 @@ export class GameScene extends Phaser.Scene {
         if (this.lastPlayerId !== self.id) {
             this.lastPlayerId = self.id;
             this.localHero.snapTo(self.x, self.y);
+            this.remoteLegGaits?.clear();
         }
         this.localHero.applyServerState(self, this.network.getSnapshotServerAgeMs(), msg.ackInputSeq);
         this.inputManager.syncWeaponId(self.weaponId);
@@ -1216,6 +1223,24 @@ export class GameScene extends Phaser.Scene {
                     pose: remotePose
                 }
             );
+            if (r.isDead) {
+                this.remoteLegGaits?.delete(r.id);
+            } else {
+                let legGait = this.remoteLegGaits?.get(r.id);
+                if (!legGait) {
+                    legGait = createHeroLegGaitState();
+                    this.remoteLegGaits?.set(r.id, legGait);
+                }
+                const legPose = stepHeroLegGait(legGait, {
+                    x: r.x,
+                    y: r.y,
+                    rotation: r.rotation,
+                    dtSec,
+                    teleportSeq: r.teleportSeq,
+                    gait: walkStep.gait
+                });
+                applyHeroLegsPose(rigLayers.legL, rigLayers.legR, legPose.legs);
+            }
             if (speed > RUN_SPEED + 100) {
                 for (let k = 2; k >= 0; k--) {
                     const t = k * 0.5;
@@ -1231,6 +1256,7 @@ export class GameScene extends Phaser.Scene {
                 this.remoteSprites.delete(id);
                 this.prevMap.delete(id);
                 this.remoteWalkAnims.delete(id);
+                this.remoteLegGaits?.delete(id);
                 this.remoteWeaponIds.delete(id);
                 this.remoteWeaponUpgraded?.delete(id);
                 this.recoilByPlayer.delete(id);
@@ -1395,6 +1421,7 @@ export class GameScene extends Phaser.Scene {
 
     private onNetworkWelcome(): void {
         this.localHero.resetPrediction();
+        this.remoteLegGaits?.clear();
         // Сервер сбрасывает читы на смене сокета/сессии (setConnected) — UI переключателей синхронизирован с ним.
         this.cheatFlags = createDefaultCheatFlags();
         if (this.pauseMenu.open) this.pushMenu();
@@ -1490,6 +1517,7 @@ export class GameScene extends Phaser.Scene {
 
         this.lastPlayerId = null;
         this.localHero.resetPrediction();
+        this.remoteLegGaits?.clear();
         this.localHero.setVisible(false);
         this.objectViewSync.destroyAll();
         this.inputManager.gamepadIndex = undefined;
@@ -1793,7 +1821,10 @@ export class GameScene extends Phaser.Scene {
             skinVariant: pickSkinVariant(playerId),
             weaponId,
             weaponUpgraded: selfUpgraded,
-            rigPose
+            rigPose,
+            gait: walkStep.gait,
+            dtSec,
+            teleportSeq: self?.teleportSeq ?? 0
         });
         if (!ready || isDead) hero.setVisible(false);
         this.drawGrenadeIndicator(
@@ -2159,6 +2190,7 @@ export class GameScene extends Phaser.Scene {
         this.localHero.destroy();
         this.localWalkAnim.reset();
         this.remoteWalkAnims.clear();
+        this.remoteLegGaits?.clear();
         for (const extra of this.remoteRigLayers.values()) {
             destroyRemoteRigLayers(extra);
         }

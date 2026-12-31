@@ -286,6 +286,7 @@ function makeGameSceneViewMock(remotesRef: { current: RemotePlayerViewState[] })
         recoilByPlayer: new Map(),
         prevMap: new Map(),
         remoteWalkAnims: new Map(),
+        remoteLegGaits: new Map(),
         localWalkAnim: { reset() {} },
         zombieViews: new Map(),
         bossView: null,

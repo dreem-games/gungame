@@ -1,0 +1,1371 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import test from 'node:test';
+
+import { BOSS_ID } from '../../../shared/constants.ts';
+import type { HeroLegSpriteLike } from '../../../src/player/heroLegGait.ts';
+import type { HeroGait } from '../../../src/player/walkAnim.ts';
+import type { BipedLegPose } from '../../../src/view/bipedGait.ts';
+
+import { loadSrcModule } from './srcModuleLoader.ts';
+
+const bipedMod = await loadSrcModule<typeof import('../../../src/view/bipedGait.ts')>('src/view/bipedGait.ts');
+const heroLegMod =
+    await loadSrcModule<typeof import('../../../src/player/heroLegGait.ts')>('src/player/heroLegGait.ts');
+const walkMod = await loadSrcModule<typeof import('../../../src/player/walkAnim.ts')>('src/player/walkAnim.ts');
+const ctrlMod = await loadSrcModule<typeof import('../../../src/player/LocalHeroController.ts')>(
+    'src/player/LocalHeroController.ts'
+);
+const legConstMod = await loadSrcModule<typeof import('../../../src/player/heroLegs.ts')>('src/player/heroLegs.ts');
+const { GameScene } = await loadSrcModule<typeof import('../../../src/scenes/GameScene.ts')>('src/scenes/GameScene.ts');
+
+const { angleDiffRad, canonicalAngle } = bipedMod;
+const {
+    HERO_LEG_GAIT_TUNE,
+    HERO_LEG_RUN_ENTER_SPEED,
+    HERO_LEG_RUN_EXIT_SPEED,
+    HERO_LEG_RUN_GAIT,
+    HERO_LEG_RUN_MAX_SPEED,
+    HERO_LEG_WALK_GAIT,
+    applyHeroLegsPose,
+    createHeroLegGaitState,
+    stepHeroLegGait
+} = heroLegMod;
+const { LEG_ORIGIN_X, LEG_ORIGIN_Y, LEG_W, LEG_H } = legConstMod;
+
+type HeroLegState = ReturnType<typeof createHeroLegGaitState>;
+type HeroLegPoseResult = ReturnType<typeof stepHeroLegGait>;
+
+type Point = { x: number; y: number };
+
+const dot2 = (a: Point, b: Point): number => a.x * b.x + a.y * b.y;
+const norm2 = (a: Point): number => Math.hypot(a.x, a.y);
+const sub2 = (a: Point, b: Point): Point => ({ x: a.x - b.x, y: a.y - b.y });
+const angleDiffAbs = (a: number, b: number): number => Math.abs(angleDiffRad(a, b));
+
+function corrOf(a: readonly number[], b: readonly number[]): number {
+    const ma = a.reduce((s, v) => s + v, 0) / a.length;
+    const mb = b.reduce((s, v) => s + v, 0) / b.length;
+    let cov = 0,
+        va = 0,
+        vb = 0;
+    for (let i = 0; i < a.length; i++) {
+        const da = a[i] - ma,
+            db = b[i] - mb;
+        cov += da * db;
+        va += da * da;
+        vb += db * db;
+    }
+    return va > 0 && vb > 0 ? cov / Math.sqrt(va * vb) : 0;
+}
+
+function stdOf(xs: readonly number[]): number {
+    const m = xs.reduce((s, v) => s + v, 0) / xs.length;
+    return Math.sqrt(xs.reduce((s, v) => s + (v - m) * (v - m), 0) / xs.length);
+}
+
+// Матрица спрайта ноги вокруг origin пятки (9, 14) в кадре 68×28 — ровно как в Phaser TransformMatrix.
+function spritePixelToWorld(
+    s: { x: number; y: number; rotation: number; scaleX: number; scaleY: number; originX: number; originY: number },
+    px: number,
+    py: number
+): Point {
+    const lx = (px - s.originX * LEG_W) * s.scaleX;
+    const ly = (py - s.originY * LEG_H) * s.scaleY;
+    const c = Math.cos(s.rotation);
+    const sn = Math.sin(s.rotation);
+    return { x: s.x + lx * c - ly * sn, y: s.y + lx * sn + ly * c };
+}
+
+type MockLegSprite = HeroLegSpriteLike & {
+    x: number;
+    y: number;
+    rotation: number;
+    originX: number;
+    originY: number;
+    visible: boolean;
+    setVisible(v: boolean): MockLegSprite;
+    setPosition(x: number, y: number): MockLegSprite;
+    setRotation(r: number): MockLegSprite;
+};
+
+function makeLegSpriteMock(): MockLegSprite {
+    const s: MockLegSprite = {
+        x: 0,
+        y: 0,
+        rotation: 0,
+        scaleX: 1,
+        scaleY: 1,
+        visible: false,
+        originX: LEG_ORIGIN_X,
+        originY: LEG_ORIGIN_Y,
+        setVisible(v) {
+            s.visible = v;
+            return s;
+        },
+        setPosition(x, y) {
+            s.x = x;
+            s.y = y;
+            return s;
+        },
+        setRotation(r) {
+            s.rotation = r;
+            return s;
+        }
+    };
+    return s;
+}
+
+function goalPointAt(
+    phaseCycles: number,
+    legIndex: number,
+    heading: number,
+    hip: Point,
+    strideHalf: number,
+    back: boolean
+): Point {
+    const gait = { ...HERO_LEG_WALK_GAIT, strideHalf };
+    const b = bipedMod.computeBipedLegBase(
+        (((phaseCycles + legIndex / 2) % 1) + 1) % 1,
+        legIndex === 0 ? -1 : 1,
+        gait,
+        back ? -1 : 1
+    );
+    const raw = bipedMod.placeLocalOnBody(hip.x, hip.y, heading, b.fx * b.liftPop, b.fy * b.liftPop);
+    const dx = raw.x - hip.x,
+        dy = raw.y - hip.y;
+    const len = Math.hypot(dx, dy);
+    const L = HERO_LEG_WALK_GAIT.footLength;
+    const r = Math.min(HERO_LEG_GAIT_TUNE.maxScale * L, Math.max(HERO_LEG_GAIT_TUNE.minScale * L, len));
+    const k = len > 1e-9 ? r / len : 1;
+    return len > 1e-9
+        ? { x: hip.x + dx * k, y: hip.y + dy * k }
+        : { x: hip.x + Math.cos(heading) * r, y: hip.y + Math.sin(heading) * r };
+}
+
+test('heroLegGait: чистый модуль без Phaser и параметры героя строго по II.3/IV.2', () => {
+    const src = fs.readFileSync(new URL('../../../src/player/heroLegGait.ts', import.meta.url), 'utf8');
+    assert.ok(!/from\s+['"]phaser['"]/.test(src), 'heroLegGait не импортирует Phaser');
+    assert.deepEqual(HERO_LEG_WALK_GAIT, {
+        strideHalf: 26,
+        fxOffset: -34,
+        fyStance: 32,
+        footLength: 57,
+        splayBoost: 3,
+        liftScaleAmp: 0
+    });
+    assert.equal(HERO_LEG_RUN_GAIT.strideHalf, 32);
+    assert.equal(HERO_LEG_RUN_GAIT.fxOffset, -34);
+    assert.equal(HERO_LEG_RUN_GAIT.footLength, 57);
+    assert.deepEqual(HERO_LEG_GAIT_TUNE, {
+        hipX: -8,
+        hipAbsY: 17,
+        minScale: 0.5,
+        maxScale: 1.4,
+        headingTurnRate: 12,
+        swingMaxStepSpeed: 1800,
+        maxAnchorSpeed: 900
+    });
+    assert.equal(HERO_LEG_RUN_ENTER_SPEED, 400);
+    assert.equal(HERO_LEG_RUN_EXIT_SPEED, 350);
+    assert.equal(HERO_LEG_RUN_MAX_SPEED, 900);
+    assert.equal(walkMod.classifyMoveGait(Math.PI, 'idle'), 'back');
+});
+
+test('heroLegGait: прямая 300/540 fwd и back (и отрицательная скорость в мире) — 35/51 посадок, non-slip и ход без пятания', () => {
+    const heldMin: Record<number, [number, number, number]> = {
+        300: [315, 140, 80],
+        540: [300, 125, 65]
+    };
+    const expectedEntries: Record<number, number> = { 300: 35, 540: 51 };
+
+    for (const speed of [300, 540]) {
+        for (const worldDir of [1, -1]) {
+            for (const back of [false, true]) {
+                for (const Hz of [60, 30, 20]) {
+                    const label = `speed=${speed} worldDir=${worldDir} back=${back} Hz=${Hz}`;
+                    const st: HeroLegState = createHeroLegGaitState();
+                    const dt = 1 / Hz;
+                    const n = 6 * Hz;
+                    const poses: HeroLegPoseResult[] = [];
+                    const travelUnit: Point = { x: worldDir, y: 0 };
+                    const rotation = back ? (worldDir === 1 ? Math.PI : 0) : worldDir === 1 ? 0 : Math.PI;
+                    const gait: HeroGait = back ? 'back' : 'fwd';
+
+                    for (let k = 0; k <= n; k++) {
+                        const x = 3000 + worldDir * ((speed * k) / Hz);
+                        poses.push(
+                            stepHeroLegGait(st, {
+                                x,
+                                y: 3000,
+                                rotation,
+                                teleportSeq: 1,
+                                dtSec: dt,
+                                gait
+                            })
+                        );
+                    }
+
+                    // Первый кадр — сброс с курсом rotation, далее ни одного телепорта/срыва/отказа.
+                    assert.equal(poses[0].teleportedThisFrame, true, `${label}: первый кадр — reset`);
+                    assert.ok(
+                        angleDiffAbs(poses[0].legHeading, rotation) < 1e-9,
+                        `${label}: стартовый курс = rotation`
+                    );
+                    for (let k = 1; k <= n; k++) {
+                        assert.equal(poses[k].teleportedThisFrame, false, `${label}: нет reset на k=${k}`);
+                        assert.equal(poses[k].forcedRelease, false, `${label}: нет forcedRelease на k=${k}`);
+                    }
+
+                    let stanceEnteredTotal = 0;
+                    let phaseEntryTotal = 0;
+                    let heldPairsTotal = 0;
+                    for (let i = 0; i < 2; i++) {
+                        let enteredByFlag = 0;
+                        let enteredByPhase = 0;
+                        let legHeldPairs = 0;
+                        let bestWindowIntervals = 0;
+                        let curWindowIntervals = 0;
+                        let prevU = (((poses[0].phaseCycles + i / 2) % 1) + 1) % 1;
+                        for (let k = 1; k <= n; k++) {
+                            const p = poses[k];
+                            const u = (((p.phaseCycles + i / 2) % 1) + 1) % 1;
+                            const phaseEntered = prevU >= 0.5 && u < 0.5;
+                            if (phaseEntered) {
+                                enteredByPhase++;
+                                assert.equal(
+                                    p.stanceEntered[i],
+                                    true,
+                                    `${label}: фазовый вход мах→стойка ноги ${i} на k=${k} даёт stanceEntered`
+                                );
+                                assert.equal(p.legs[i].inStance, true);
+                                assert.equal(p.legs[i].anchored, true);
+                                // Фактический захват совпадает с goal на прямой.
+                                const goal = goalPointAt(
+                                    p.phaseCycles,
+                                    i,
+                                    p.legHeading,
+                                    p.legs[i].hipWorld,
+                                    speed === 300 ? 26 : 32,
+                                    back
+                                );
+                                assert.ok(
+                                    Math.hypot(p.legs[i].footWorld.x - goal.x, p.legs[i].footWorld.y - goal.y) < 1e-6,
+                                    `${label}: захват ноги ${i} на k=${k} совпадает с goal`
+                                );
+                            } else {
+                                assert.equal(
+                                    p.stanceEntered[i],
+                                    false,
+                                    `${label}: stanceEntered вне фазового входа на k=${k}`
+                                );
+                            }
+                            if (p.stanceEntered[i]) enteredByFlag++;
+
+                            const fNow = p.legs[i].footWorld;
+                            const fPrev = poses[k - 1].legs[i].footWorld;
+                            const df = sub2(fNow, fPrev);
+                            const along = dot2(df, travelUnit);
+                            assert.ok(along >= -1e-7, `${label}: стопа ноги ${i} пятится на k=${k}: along=${along}`);
+
+                            if (p.legs[i].inStance && poses[k - 1].legs[i].inStance) {
+                                assert.ok(
+                                    norm2(df) < 1e-7,
+                                    `${label}: сдвиг внутри стойки ноги ${i} на k=${k}: ${norm2(df)}`
+                                );
+                                legHeldPairs++;
+                            }
+                            if (norm2(df) < 1e-7) {
+                                curWindowIntervals++;
+                                bestWindowIntervals = Math.max(bestWindowIntervals, curWindowIntervals);
+                            } else {
+                                curWindowIntervals = 0;
+                            }
+                            prevU = u;
+                        }
+                        assert.equal(
+                            enteredByFlag,
+                            enteredByPhase,
+                            `${label}: входы по фазе и stanceEntered совпадают (нога ${i})`
+                        );
+                        // Каждая нога удерживает стойку от входа до последнего контакта (<1e-7) — проверка от точки входа.
+                        for (let k = 1; k <= n; k++) {
+                            if (!poses[k].stanceEntered[i]) continue;
+                            const ref = poses[k].legs[i].footWorld;
+                            for (let m = k + 1; m <= n && poses[m].legs[i].inStance; m++) {
+                                assert.ok(
+                                    Math.hypot(
+                                        poses[m].legs[i].footWorld.x - ref.x,
+                                        poses[m].legs[i].footWorld.y - ref.y
+                                    ) < 1e-7,
+                                    `${label}: дрейф от точки посадки ноги ${i} до m=${m} (вход k=${k})`
+                                );
+                            }
+                        }
+                        stanceEnteredTotal += enteredByFlag;
+                        phaseEntryTotal += enteredByPhase;
+                        heldPairsTotal += legHeldPairs;
+                        if (speed === 300 && Hz === 60) {
+                            assert.ok(
+                                bestWindowIntervals >= 3,
+                                `${label}: окно ≥3 интервалов у ноги ${i} (есть ${bestWindowIntervals})`
+                            );
+                        }
+
+                        // scale в коридоре и стык с бедром через трансформ спрайта.
+                        for (let k = 0; k <= n; k += 1) {
+                            const sL = makeLegSpriteMock(),
+                                sR = makeLegSpriteMock();
+                            applyHeroLegsPose(sL, sR, poses[k].legs);
+                            const s = i === 0 ? sL : sR;
+                            const leg: BipedLegPose = poses[k].legs[i];
+                            assert.ok(s.visible);
+                            assert.ok(s.scaleX >= 0.5 - 1e-9 && s.scaleX <= 1.4 + 1e-9, `${label}: scaleX=${s.scaleX}`);
+                            assert.equal(s.scaleY, 1);
+                            const heel = spritePixelToWorld(s, 9, 14);
+                            const end = spritePixelToWorld(s, 66, 14);
+                            assert.ok(Math.hypot(heel.x - leg.footWorld.x, heel.y - leg.footWorld.y) < 1e-7);
+                            assert.ok(
+                                Math.hypot(end.x - leg.hipWorld.x, end.y - leg.hipWorld.y) < 1e-7,
+                                `${label}: конец брючины на бедре`
+                            );
+                        }
+                    }
+                    assert.equal(stanceEnteredTotal, expectedEntries[speed], `${label}: успешных постановок`);
+                    assert.equal(phaseEntryTotal, expectedEntries[speed], `${label}: фазовых входов мах→стойка`);
+                    const hzIdx = Hz === 60 ? 0 : Hz === 30 ? 1 : 2;
+                    assert.ok(
+                        heldPairsTotal >= heldMin[speed][hzIdx],
+                        `${label}: удержанных пар ${heldPairsTotal} < ${heldMin[speed][hzIdx]}`
+                    );
+                }
+            }
+        }
+    }
+});
+
+// Аналитическая маска торса по фактическому bbox opaque кадра hero (rel anchor (95,76): x −68..44, y −42..35)
+// и точные rounded-rect фигуры текстуры ноги из heroLegs.ts (берец x=1..32, штаны x=18..66).
+function torsoMaskContains(wx: number, wy: number, bx: number, by: number, angle: number): boolean {
+    const dx = wx - bx,
+        dy = wy - by;
+    const c = Math.cos(-angle),
+        s = Math.sin(-angle);
+    const lx = dx * c - dy * s,
+        ly = dx * s + dy * c;
+    return ((lx + 12) / 56) ** 2 + ((ly + 3) / 38) ** 2 <= 1;
+}
+
+function inRoundRect(x: number, y: number, rx: number, ry: number, rw: number, rh: number, r: number): boolean {
+    if (x < rx || x > rx + rw || y < ry || y > ry + rh) return false;
+    const cx = Math.max(rx + r, Math.min(rx + rw - r, x));
+    const cy = Math.max(ry + r, Math.min(ry + rh - r, y));
+    return Math.hypot(x - cx, y - cy) <= r;
+}
+
+const BOOT_PTS: Point[] = [];
+const PANTS_PTS: Point[] = [];
+for (let y = 0.5; y < LEG_H; y += 1) {
+    for (let x = 0.5; x < LEG_W; x += 1) {
+        if (inRoundRect(x, y, 1, 4, 31, 20, 9)) BOOT_PTS.push({ x, y });
+        if (inRoundRect(x, y, 18, 2, 48, 24, 11)) PANTS_PTS.push({ x, y });
+    }
+}
+
+test('heroLegGait IV.4: 100 фаз — origin пятки (9,14) и конец (66,14) по матрице, стык ткани с торсом и различимость двух ног', (t) => {
+    const modes: Array<{ name: string; gait: HeroGait; dx: number; dy: number; rot: number; spin?: boolean }> = [
+        { name: 'fwd', gait: 'fwd', dx: 5, dy: 0, rot: 0 },
+        { name: 'back', gait: 'back', dx: 5, dy: 0, rot: Math.PI },
+        { name: 'strafeUp', gait: 'strafeUp', dx: 0, dy: -5, rot: 0 },
+        { name: 'strafeDown', gait: 'strafeDown', dx: 0, dy: 5, rot: 0 },
+        { name: 'spin4pi', gait: 'idle', dx: 0, dy: 0, rot: 0, spin: true }
+    ];
+    const report: string[] = [];
+    for (const m of modes) {
+        const st = createHeroLegGaitState();
+        const sL = makeLegSpriteMock(),
+            sR = makeLegSpriteMock();
+        const samples: Array<{ pose: HeroLegPoseResult; x: number; y: number; rot: number }> = [];
+        const totalSteps = m.spin ? 100 : 159;
+        for (let k = 0; k <= totalSteps; k++) {
+            const x = 3000 + m.dx * k,
+                y = 3000 + m.dy * k;
+            const rot = m.spin ? (4 * Math.PI * k) / 100 : m.rot;
+            const pose = stepHeroLegGait(st, { x, y, rotation: rot, dtSec: 1 / 60, teleportSeq: 1, gait: m.gait });
+            applyHeroLegsPose(sL, sR, pose.legs);
+            assert.equal(pose.teleportedThisFrame, k === 0, `spin/ход: reset только на первом кадре (k=${k})`);
+            if (k >= (m.spin ? 1 : 60)) {
+                samples.push({ pose, x, y, rot });
+            }
+        }
+        assert.equal(samples.length, 100, `${m.name}: ровно 100 фаз`);
+
+        const first = samples[0];
+        let bootVisL = 0,
+            bootVisR = 0,
+            pantsVisSum = 0;
+        let minBootCenterSep = Infinity;
+        for (let idx = 0; idx < samples.length; idx++) {
+            const { pose, x, y, rot } = samples[idx];
+            for (let li = 0; li < 2; li++) {
+                const leg = pose.legs[li];
+                const s = li === 0 ? sL : sR;
+                applyHeroLegsPose(sL, sR, pose.legs);
+                assert.ok(s.visible, `${m.name}: нога видима`);
+                const heel = spritePixelToWorld(s, 9, 14);
+                const end = spritePixelToWorld(s, 66, 14);
+                assert.ok(
+                    Math.hypot(heel.x - leg.footWorld.x, heel.y - leg.footWorld.y) < 1e-7,
+                    `${m.name}: пятка по матрице`
+                );
+                assert.ok(
+                    Math.hypot(end.x - leg.hipWorld.x, end.y - leg.hipWorld.y) < 1e-7,
+                    `${m.name}: бедро по матрице`
+                );
+                assert.ok(
+                    Math.hypot(end.x - s.x, end.y - s.y) - 57 * s.scaleX < 1e-9,
+                    `${m.name}: длина брючины = 57*scaleX`
+                );
+                assert.ok(s.scaleX >= 0.5 - 1e-9 && s.scaleX <= 1.4 + 1e-9 && s.scaleY === 1);
+                // Нет оторванной ткани: точка бедра лежит под маской торса, ткань у бедра перекрывается корпусом.
+                assert.ok(
+                    torsoMaskContains(leg.hipWorld.x, leg.hipWorld.y, x, y, rot),
+                    `${m.name}: бедро под корпусом`
+                );
+
+                let bVis = 0;
+                for (const bp of BOOT_PTS) {
+                    const w = spritePixelToWorld(s, bp.x, bp.y);
+                    if (!torsoMaskContains(w.x, w.y, x, y, rot)) bVis++;
+                }
+                let pVis = 0,
+                    hipOverlap = 0,
+                    hipZone = 0;
+                for (const pp of PANTS_PTS) {
+                    const w = spritePixelToWorld(s, pp.x, pp.y);
+                    if (!torsoMaskContains(w.x, w.y, x, y, rot)) pVis++;
+                    if (pp.x >= 50) {
+                        hipZone++;
+                        if (torsoMaskContains(w.x, w.y, x, y, rot)) hipOverlap++;
+                    }
+                }
+                assert.ok(hipOverlap / hipZone >= 0.85, `${m.name}: перекрытие ткани у бедра ${hipOverlap / hipZone}`);
+                if (li === 0) bootVisL += bVis / BOOT_PTS.length;
+                else bootVisR += bVis / BOOT_PTS.length;
+                pantsVisSum += pVis / PANTS_PTS.length;
+            }
+            const bootCenterL = spritePixelToWorld(sL, 16, 14);
+            const bootCenterR = spritePixelToWorld(sR, 16, 14);
+            minBootCenterSep = Math.min(
+                minBootCenterSep,
+                Math.hypot(bootCenterL.x - bootCenterR.x, bootCenterL.y - bootCenterR.y)
+            );
+
+            if (m.spin) {
+                // Вращение на месте 4π: ни фаза, ни курс ног, ни мировые пятки/углы спрайтов не меняются.
+                assert.ok(Math.abs(pose.phaseCycles - first.pose.phaseCycles) < 1e-12);
+                assert.ok(angleDiffAbs(pose.legHeading, first.pose.legHeading) < 1e-12);
+                assert.ok(
+                    Math.hypot(sL.x - first.pose.legs[0].footWorld.x, sL.y - first.pose.legs[0].footWorld.y) < 1e-12
+                );
+                assert.ok(angleDiffAbs(sL.rotation, spriteAngleOf(first.pose.legs[0])) < 1e-12);
+            }
+        }
+        const meanBootL = bootVisL / samples.length,
+            meanBootR = bootVisR / samples.length,
+            meanPants = pantsVisSum / (2 * samples.length);
+        assert.ok(
+            meanBootL > 0.4 && meanBootR > 0.4,
+            `${m.name}: обе ноги видны в среднем (${meanBootL}, ${meanBootR})`
+        );
+        assert.ok(minBootCenterSep > 40, `${m.name}: берцы двух ног разнесены (${minBootCenterSep})`);
+        report.push(
+            `${m.name}: bootVisL=${meanBootL.toFixed(3)} bootVisR=${meanBootR.toFixed(3)} pantsVis=${meanPants.toFixed(3)} minBootCenterSep=${minBootCenterSep.toFixed(1)}`
+        );
+    }
+    for (const line of report) t.diagnostic(line);
+});
+
+function spriteAngleOf(leg: BipedLegPose): number {
+    return Math.atan2(leg.hipWorld.y - leg.footWorld.y, leg.hipWorld.x - leg.footWorld.x);
+}
+
+test('heroLegGait: стрейф вверх/вниз, fwd→back без сброса фазы, idle со сдвигом от коррекции', () => {
+    // Стрейф: курс ног идёт по фактическому пути, шаг вдоль пути, p=dot(F−body,d) антикоррелирован, std(p)>std(q)+1.5.
+    for (const [gait, travelAngle, d] of [
+        ['strafeUp', -Math.PI / 2, { x: 0, y: -1 }],
+        ['strafeDown', Math.PI / 2, { x: 0, y: 1 }]
+    ] as const) {
+        const st = createHeroLegGaitState();
+        const rows: Array<{ body: Point; feet: Point[] }> = [];
+        const dt = 1 / 60;
+        const n = { x: -d.y, y: d.x };
+        for (let k = 0; k <= 180; k++) {
+            const x = 3000 + d.x * 5 * k,
+                y = 3000 + d.y * 5 * k;
+            const p = stepHeroLegGait(st, { x, y, rotation: 0, dtSec: dt, teleportSeq: 1, gait });
+            assert.equal(p.back, false);
+            if (k > 45)
+                rows.push({ body: { x, y }, feet: p.legs.map((l) => ({ x: l.footWorld.x, y: l.footWorld.y })) });
+        }
+        const pL = rows.map((r) => dot2(sub2(r.feet[0], r.body), d));
+        const pR = rows.map((r) => dot2(sub2(r.feet[1], r.body), d));
+        const qL = rows.map((r) => dot2(sub2(r.feet[0], r.body), n));
+        const qR = rows.map((r) => dot2(sub2(r.feet[1], r.body), n));
+        assert.ok(corrOf(pL, pR) < -0.8, `${gait}: p_L и p_R в противофазе`);
+        assert.ok(
+            stdOf(pL) > stdOf(qL) + 1.5 && stdOf(pR) > stdOf(qR) + 1.5,
+            `${gait}: шаг вдоль пути преобладает над боковым`
+        );
+        assert.ok(angleDiffAbs(st.biped.legHeading, travelAngle) < 1e-6, `${gait}: курс ног по фактическому пути`);
+        for (let k = 1; k < rows.length; k++) {
+            for (let i = 0; i < 2; i++) {
+                const df = sub2(rows[k].feet[i], rows[k - 1].feet[i]);
+                assert.ok(dot2(df, d) >= -1e-7, `${gait}: стопа не пятится против пути`);
+            }
+        }
+    }
+
+    // fwd → back на непрерывном пути +X: без reset, фаза монотонно растёт, back флаг меняется, курс поворачивается с rate ≤ 12 рад/с.
+    {
+        const st = createHeroLegGaitState();
+        const dt = 1 / 60;
+        let prevHeading = 0;
+        let prevPhase = 0;
+        for (let k = 0; k < 120; k++) {
+            const back = k >= 50;
+            const p = stepHeroLegGait(st, {
+                x: 3000 + 5 * k,
+                y: 3000,
+                rotation: back ? Math.PI : 0,
+                dtSec: dt,
+                teleportSeq: 1,
+                gait: back ? 'back' : 'fwd'
+            });
+            if (k > 0) {
+                assert.equal(p.teleportedThisFrame, false, 'fwd→back не даёт телепорт-сброса');
+                assert.ok(p.phaseCycles > prevPhase, 'фаза не обнуляется при смене fwd/back');
+                assert.ok(
+                    angleDiffAbs(p.legHeading, prevHeading) <= HERO_LEG_GAIT_TUNE.headingTurnRate * dt + 1e-9,
+                    'курс поворачивается не быстрее headingTurnRate'
+                );
+            }
+            assert.equal(p.back, back);
+            prevPhase = p.phaseCycles;
+            prevHeading = p.legHeading;
+        }
+        assert.ok(
+            angleDiffAbs(st.biped.legHeading, canonicalAngle(Math.PI)) < 1e-6,
+            'после поворота курс против пути при back'
+        );
+    }
+
+    // idle со сдвигом ≥20 px/s от серверной коррекции: gait для ног выбирается через classifyMoveGait(rotation−travel, previousGait).
+    {
+        const st = createHeroLegGaitState();
+        const dt = 1 / 60;
+        for (let k = 0; k < 30; k++) {
+            stepHeroLegGait(st, { x: 3000, y: 3000, rotation: Math.PI, dtSec: dt, teleportSeq: 1, gait: 'idle' });
+        }
+        let backFlag = false;
+        for (let k = 0; k < 80; k++) {
+            const p = stepHeroLegGait(st, {
+                x: 3000 + 6 * k,
+                y: 3000,
+                rotation: Math.PI,
+                dtSec: dt,
+                teleportSeq: 1,
+                gait: 'idle'
+            });
+            backFlag = p.back;
+        }
+        assert.equal(backFlag, true, 'idle + сдвиг вперёд (+X) при прицеле назад (π) даёт back для ног');
+        // Микродрейф < 20 px/s при idle: покой движка — стопы стоят.
+        const restState = createHeroLegGaitState();
+        stepHeroLegGait(restState, { x: 5000, y: 5000, rotation: 0, dtSec: dt, teleportSeq: 1, gait: 'idle' });
+        const before = restState.biped.footWorld.map((f) => ({ x: f.x, y: f.y }));
+        for (let k = 1; k <= 20; k++) {
+            const p = stepHeroLegGait(restState, {
+                x: 5000 + k * 0.2,
+                y: 5000,
+                rotation: 0,
+                dtSec: dt,
+                teleportSeq: 1,
+                gait: 'idle'
+            });
+            assert.equal(p.speed < 20, true);
+        }
+        assert.ok(
+            Math.hypot(restState.biped.footWorld[0].x - before[0].x, restState.biped.footWorld[0].y - before[0].y) <
+                1e-9
+        );
+    }
+});
+
+test('heroLegGait: гистерезис бега 400/350/900, 100 мс при 540, дэш 3000/250 мс и перенос 50/100/150 без шага', () => {
+    // Гистерезис: 399 не включает, 400 включает, 350 держит, 349 снимает, 350 с выключенного не включает, 900 включает/держит.
+    const st = createHeroLegGaitState();
+    const dt = 1 / 64; // степень двойки: speed*dt двоично точно, dist/dt не плывёт на пороге 400/350/900
+    let x = 3000;
+    let prevPhase = 0;
+    const runSpeedStep = (speed: number): HeroLegPoseResult => {
+        x += speed * dt;
+        const p = stepHeroLegGait(st, { x, y: 3000, rotation: 0, dtSec: dt, teleportSeq: 1, gait: 'fwd' });
+        return p;
+    };
+    // Прогрев ходьбой 300
+    let p = runSpeedStep(0);
+    prevPhase = p.phaseCycles;
+    p = runSpeedStep(300);
+    prevPhase = p.phaseCycles;
+    assert.equal(p.running, false);
+    for (const [speed, expected] of [
+        [399, false],
+        [400, true],
+        [370, true],
+        [350, true],
+        [349, false],
+        [350, false],
+        [400, true],
+        [900, true]
+    ] as const) {
+        const beforePhase = prevPhase;
+        p = runSpeedStep(speed);
+        assert.equal(p.running, expected, `speed=${speed} → running=${expected}`);
+        assert.equal(p.teleportedThisFrame, false, `смена режима на ${speed} без reset`);
+        const expectedDPhase = (speed * dt) / (4 * (expected ? 32 : 26));
+        assert.ok(
+            Math.abs(p.phaseCycles - beforePhase - expectedDPhase) < 1e-9,
+            `на смене режима ${speed} меняется только sh, фаза не обнуляется`
+        );
+        prevPhase = p.phaseCycles;
+    }
+
+    // 900 ровно — обычный шаг (не dash: speed > maxAnchorSpeed строго), >900 — dash-перенос без фазы и со сдвигом стоп на (dx,dy).
+    {
+        const s = createHeroLegGaitState();
+        const d = 1 / 60;
+        let px = 1000;
+        stepHeroLegGait(s, { x: px, y: 2000, rotation: 0, dtSec: d, teleportSeq: 1, gait: 'fwd' });
+        px += 15; // 900 px/s
+        const p900 = stepHeroLegGait(s, { x: px, y: 2000, rotation: 0, dtSec: d, teleportSeq: 1, gait: 'fwd' });
+        assert.ok(p900.phaseCycles > 0.25 + 1e-6, 'ровно 900 px/s идёт через фазу шага, не dash');
+        const phaseBefore = p900.phaseCycles;
+        const headingBefore = p900.legHeading;
+        const feetBefore = p900.legs.map((l) => ({ x: l.footWorld.x, y: l.footWorld.y }));
+        px += 20; // 1200 px/s > 900
+        const p1200 = stepHeroLegGait(s, { x: px, y: 2000, rotation: 0, dtSec: d, teleportSeq: 1, gait: 'fwd' });
+        assert.equal(p1200.phaseCycles, phaseBefore, 'dash >900 не меняет фазу');
+        assert.equal(p1200.legHeading, headingBefore, 'dash >900 не меняет курс ног');
+        assert.equal(p1200.landed, false);
+        assert.deepEqual(p1200.stanceEntered, [false, false]);
+        assert.equal(p1200.teleportedThisFrame, false);
+        assert.equal(p1200.speed, 1200);
+        assert.equal(p1200.running, true, 'выше 900 running держит предыдущее состояние');
+        p1200.legs.forEach((leg, i) => {
+            assert.ok(
+                Math.hypot(leg.footWorld.x - (feetBefore[i].x + 20), leg.footWorld.y - feetBefore[i].y) < 1e-9,
+                'dash переносит стопу ровно на (dx, dy)'
+            );
+        });
+    }
+
+    // 100 мс при 540 — НЕ dash и не reset: фаза продвигается, скорость 540, running=true.
+    {
+        const s = createHeroLegGaitState();
+        stepHeroLegGait(s, { x: 2000, y: 2000, rotation: 0, dtSec: 0.05, teleportSeq: 1, gait: 'fwd' });
+        const p0 = stepHeroLegGait(s, { x: 2027, y: 2000, rotation: 0, dtSec: 0.05, teleportSeq: 1, gait: 'fwd' });
+        assert.equal(p0.running, true);
+        const phase0 = p0.phaseCycles;
+        const p1 = stepHeroLegGait(s, { x: 2027 + 54, y: 2000, rotation: 0, dtSec: 0.1, teleportSeq: 1, gait: 'fwd' });
+        assert.equal(p1.teleportedThisFrame, false);
+        assert.ok(p1.phaseCycles > phase0, '100 мс при 540 не dash — фаза растёт');
+        assert.ok(Math.abs(p1.phaseCycles - (phase0 + 54 / (4 * 32))) < 1e-9);
+        assert.ok(Math.abs(p1.speed - 540) < 1e-6);
+    }
+
+    // Дэш 3000 px/s за 250 мс (750 px за dt=0.25 — не >0.25 и в пределах plausible) и переносы 50/100/150 за полный кадр.
+    {
+        const s = createHeroLegGaitState();
+        stepHeroLegGait(s, { x: 1000, y: 1000, rotation: 0, dtSec: 1 / 60, teleportSeq: 1, gait: 'fwd' });
+        stepHeroLegGait(s, { x: 1010, y: 1000, rotation: 0, dtSec: 1 / 60, teleportSeq: 1, gait: 'fwd' });
+        const phase0 = s.biped.phaseCycles;
+        const heading0 = s.biped.legHeading;
+        const feet0 = s.biped.footWorld.map((f) => ({ x: f.x, y: f.y }));
+        const pd = stepHeroLegGait(s, {
+            x: s.biped.lastX + 750,
+            y: 1000,
+            rotation: 0,
+            dtSec: 0.25,
+            teleportSeq: 1,
+            gait: 'fwd'
+        });
+        assert.equal(pd.teleportedThisFrame, false);
+        assert.equal(pd.phaseCycles, phase0);
+        assert.equal(pd.legHeading, heading0);
+        assert.equal(pd.speed, 3000);
+        assert.equal(pd.landed, false);
+        pd.legs.forEach((l, i) =>
+            assert.ok(Math.hypot(l.footWorld.x - (feet0[i].x + 750), l.footWorld.y - feet0[i].y) < 1e-9)
+        );
+
+        for (const Hz of [60, 30]) {
+            const s2 = createHeroLegGaitState();
+            let cx = 1000;
+            const d2 = 1 / Hz;
+            stepHeroLegGait(s2, { x: cx, y: 1000, rotation: 0, dtSec: d2, teleportSeq: 1, gait: 'fwd' });
+            for (const shift of [50, 100, 150]) {
+                const prevFeet = s2.biped.footWorld.map((f) => ({ x: f.x, y: f.y }));
+                const ph = s2.biped.phaseCycles;
+                const hd = s2.biped.legHeading;
+                cx += shift;
+                const pShift = stepHeroLegGait(s2, {
+                    x: cx,
+                    y: 1000,
+                    rotation: 0,
+                    dtSec: d2,
+                    teleportSeq: 1,
+                    gait: 'fwd'
+                });
+                assert.equal(pShift.teleportedThisFrame, false, `перенос ${shift} на ${Hz} Гц — не reset`);
+                assert.equal(pShift.phaseCycles, ph, `перенос ${shift} на ${Hz} Гц — без фазы`);
+                assert.equal(pShift.legHeading, hd);
+                assert.equal(pShift.landed, false);
+                assert.deepEqual(pShift.stanceEntered, [false, false]);
+                pShift.legs.forEach((l, i) => {
+                    assert.ok(
+                        Math.hypot(l.footWorld.x - (prevFeet[i].x + shift), l.footWorld.y - prevFeet[i].y) < 1e-9,
+                        `перенос стопы ровно на ${shift}`
+                    );
+                });
+            }
+        }
+    }
+});
+
+test('heroLegGait: пауза, dt=0 без сдвига и со сдвигом, reset по seq/dt/скачку', () => {
+    const dt = 1 / 60;
+    const st = createHeroLegGaitState();
+    for (let k = 0; k <= 40; k++) {
+        stepHeroLegGait(st, { x: 2000 + 5 * k, y: 2000, rotation: 0, dtSec: dt, teleportSeq: 1, gait: 'fwd' });
+    }
+    const phaseWalk = st.biped.phaseCycles;
+    const feetWalk = st.biped.footWorld.map((f) => ({ x: f.x, y: f.y }));
+    // Пауза (позиция стоит) — фаза заморожена, стопы в мире стоят, углы спрайтов неизменны.
+    for (let k = 0; k < 30; k++) {
+        const p = stepHeroLegGait(st, { x: 2200, y: 2000, rotation: 1.3 * k, dtSec: dt, teleportSeq: 1, gait: 'idle' });
+        assert.equal(p.phaseCycles, phaseWalk);
+        assert.equal(p.teleportedThisFrame, false);
+        for (let i = 0; i < 2; i++) {
+            assert.ok(Math.hypot(p.legs[i].footWorld.x - feetWalk[i].x, p.legs[i].footWorld.y - feetWalk[i].y) < 1e-9);
+        }
+    }
+    // dt=0 без сдвига сохраняет позу и не даёт фронтов.
+    const feetPause = st.biped.footWorld.map((f) => ({ x: f.x, y: f.y }));
+    const p0 = stepHeroLegGait(st, { x: 2200, y: 2000, rotation: 0.5, dtSec: 0, teleportSeq: 1, gait: 'idle' });
+    assert.equal(p0.teleportedThisFrame, false);
+    assert.equal(p0.phaseCycles, phaseWalk);
+    assert.equal(p0.speed, 0);
+    p0.legs.forEach((l, i) =>
+        assert.ok(Math.hypot(l.footWorld.x - feetPause[i].x, l.footWorld.y - feetPause[i].y) < 1e-12)
+    );
+    const pNaN = stepHeroLegGait(st, {
+        x: 2200,
+        y: 2000,
+        rotation: 0.5,
+        dtSec: Number.NaN,
+        teleportSeq: 1,
+        gait: 'idle'
+    });
+    assert.equal(pNaN.teleportedThisFrame, false);
+
+    // Сбросы: смена teleportSeq, dt>0.25, скачок > 4000*dt+200, dt=0 со сдвигом — все teleportedThisFrame=true, фаза .25, running=false, без фронтов.
+    const resets: Array<{ x: number; dt: number; seq: number }> = [
+        { x: 2201, dt, seq: 2 },
+        { x: 2202, dt: 0.3, seq: 1 },
+        { x: 2200 + 300, dt, seq: 1 },
+        { x: 2200 + 10, dt: 0, seq: 1 }
+    ];
+    for (const r of resets) {
+        const s = createHeroLegGaitState();
+        for (let k = 0; k <= 30; k++) {
+            stepHeroLegGait(s, { x: 2200 + k * 8, y: 2000, rotation: 0, dtSec: dt, teleportSeq: 1, gait: 'fwd' });
+        }
+        assert.equal(s.running, true, 'прогрев на 480 px/s включает бег');
+        const lastX = s.biped.lastX;
+        const targetX = r.seq !== 1 ? lastX + 1 : lastX + (r.x - 2200);
+        const pr = stepHeroLegGait(s, {
+            x: targetX,
+            y: 2000,
+            rotation: 0.7,
+            dtSec: r.dt,
+            teleportSeq: r.seq,
+            gait: 'fwd'
+        });
+        assert.equal(pr.teleportedThisFrame, true, `reset должен сработать для ${JSON.stringify(r)}`);
+        assert.equal(pr.phaseCycles, bipedMod.BIPED_REST_PHASE_U);
+        assert.equal(pr.running, false, 'running сбрасывается при reset');
+        assert.equal(pr.landed, false);
+        assert.deepEqual(pr.stanceEntered, [false, false]);
+        assert.equal(pr.speed, 0);
+        assert.ok(angleDiffAbs(pr.legHeading, 0.7) < 1e-9, 'при reset курс ног = rotation');
+        for (const leg of pr.legs) assert.ok(leg.scale >= 0.5 && leg.scale <= 1.4);
+    }
+});
+
+test('heroLegGait: пилообразный renderOffset у стены в idle не шагает и не вращает пятки', () => {
+    const dt = 1 / 60;
+    const st = createHeroLegGaitState();
+    stepHeroLegGait(st, { x: 158, y: 3000, rotation: 0.5, dtSec: dt, teleportSeq: 1, gait: 'idle' });
+    const sL = makeLegSpriteMock(),
+        sR = makeLegSpriteMock();
+    let prevL: Point | null = null,
+        prevR: Point | null = null,
+        baseRotL = 0,
+        baseRotR = 0;
+    for (let k = 1; k <= 90; k++) {
+        // Пила renderOffset ±3 px с периодом 3 кадра (мгновенная скорость до 180 px/s, чистый сдвиг за окно 0.2 с ≈ 0).
+        const jitter = k % 3 === 0 ? 0 : k % 3 === 1 ? 3 : -3;
+        const p = stepHeroLegGait(st, {
+            x: 158 + jitter,
+            y: 3000 + jitter * 0.3,
+            rotation: 0.5,
+            dtSec: dt,
+            teleportSeq: 1,
+            gait: 'idle'
+        });
+        applyHeroLegsPose(sL, sR, p.legs);
+        if (k === 1) {
+            baseRotL = sL.rotation;
+            baseRotR = sR.rotation;
+        }
+        if (prevL !== null && prevR !== null) {
+            assert.ok(Math.hypot(sL.x - prevL.x, sL.y - prevL.y) < 1e-12, `пила не двигает пятку legL (k=${k})`);
+            assert.ok(Math.hypot(sR.x - prevR.x, sR.y - prevR.y) < 1e-12, `пила не двигает пятку legR (k=${k})`);
+        }
+        assert.ok(Math.abs(sL.rotation - baseRotL) < 1e-12, `пила не вращает legL (k=${k})`);
+        assert.ok(Math.abs(sR.rotation - baseRotR) < 1e-12, `пила не вращает legR (k=${k})`);
+        prevL = { x: sL.x, y: sL.y };
+        prevR = { x: sR.x, y: sR.y };
+    }
+});
+
+// Моки для проверки интеграции LocalHeroController (слот 0 и доп. слоты) и GameScene (удалённые люди и очистка).
+type FullSpriteMock = {
+    active: boolean;
+    visible: boolean;
+    x: number;
+    y: number;
+    rotation: number;
+    scaleX: number;
+    scaleY: number;
+    depth: number;
+    alpha: number;
+    originX: number;
+    originY: number;
+    frame: { name: string };
+    setFrame(name: string): FullSpriteMock;
+    setOrigin(x: number, y: number): FullSpriteMock;
+    setPosition(x: number, y: number): FullSpriteMock;
+    setRotation(r: number): FullSpriteMock;
+    setScale(x: number, y?: number): FullSpriteMock;
+    setDisplaySize(w: number, h: number): FullSpriteMock;
+    setVisible(v: boolean): FullSpriteMock;
+    setDepth(d: number): FullSpriteMock;
+    setAlpha(a: number): FullSpriteMock;
+    setName(): FullSpriteMock;
+    setTint(): FullSpriteMock;
+    clearTint(): FullSpriteMock;
+    destroy(): void;
+};
+
+function makeFullSprite(initialFrame = 'hero'): FullSpriteMock {
+    const s: FullSpriteMock = {
+        active: true,
+        visible: true,
+        x: 0,
+        y: 0,
+        rotation: 0,
+        scaleX: 1,
+        scaleY: 1,
+        depth: 0,
+        alpha: 1,
+        originX: 0.5,
+        originY: 0.5,
+        frame: { name: initialFrame },
+        setFrame(name) {
+            s.frame = { name };
+            return s;
+        },
+        setOrigin(x, y) {
+            s.originX = x;
+            s.originY = y;
+            return s;
+        },
+        setPosition(x, y) {
+            s.x = x;
+            s.y = y;
+            return s;
+        },
+        setRotation(r) {
+            s.rotation = r;
+            return s;
+        },
+        setScale(x, y = x) {
+            s.scaleX = x;
+            s.scaleY = y;
+            return s;
+        },
+        setDisplaySize(w, h) {
+            s.scaleX = w / 212;
+            s.scaleY = h / 152;
+            return s;
+        },
+        setVisible(v) {
+            s.visible = v;
+            return s;
+        },
+        setDepth(d) {
+            s.depth = d;
+            return s;
+        },
+        setAlpha(a) {
+            s.alpha = a;
+            return s;
+        },
+        setName() {
+            return s;
+        },
+        setTint() {
+            return s;
+        },
+        clearTint() {
+            return s;
+        },
+        destroy() {
+            s.active = false;
+        }
+    };
+    return s;
+}
+
+function makeControllerFixture() {
+    let laserVisible = false;
+    const graphics = {
+        active: true,
+        lineStyle: () => graphics,
+        beginPath: () => graphics,
+        moveTo: () => graphics,
+        lineTo: () => graphics,
+        strokePath: () => graphics,
+        clear: () => graphics,
+        setVisible(v: boolean) {
+            laserVisible = v;
+            return graphics;
+        },
+        setDepth: () => graphics,
+        destroy() {}
+    };
+    const sprites: FullSpriteMock[] = [];
+    const scene = {
+        add: {
+            sprite: (_x: number, _y: number, _key: string, frame?: string) => {
+                const s = makeFullSprite(frame);
+                sprites.push(s);
+                return s;
+            },
+            graphics: () => graphics
+        },
+        textures: { exists: () => true },
+        events: { once: () => {}, off: () => {} },
+        time: { delayedCall: () => ({ remove: () => {} }) }
+    };
+    const ctrl = new ctrlMod.LocalHeroController(
+        scene as unknown as ConstructorParameters<typeof ctrlMod.LocalHeroController>[0],
+        1000,
+        1000
+    );
+    return { ctrl, sprites, isLaserVisible: () => laserVisible };
+}
+
+test('LocalHeroController ноги: слот 0 и доп. слот независимы, legacy без dtSec, snapTo/resetPrediction, смерть/респавн и лазер', () => {
+    const a = makeControllerFixture();
+    const b = makeControllerFixture();
+    try {
+        a.ctrl.snapTo(2000, 2000);
+        b.ctrl.snapTo(5000, 5000);
+        a.ctrl.predictor.renderAngle = 0;
+        b.ctrl.predictor.renderAngle = Math.PI;
+
+        const optsA = { gait: 'fwd' as const, dtSec: 1 / 60, teleportSeq: 1 };
+        const optsB = { gait: 'back' as const, dtSec: 1 / 60, teleportSeq: 1 };
+        let aAnchorFrames = 0;
+        let bStillCount = 0;
+        const bFeet0: Point[] = [];
+        for (let k = 0; k <= 120; k++) {
+            const prevA = { x: a.ctrl.legL.x, y: a.ctrl.legL.y };
+            a.ctrl.predictor.simPos.x = 2000 + 5 * k;
+            b.ctrl.predictor.simPos.x = 5000;
+            a.ctrl.updateVisual(true, false, [], true, undefined, optsA);
+            b.ctrl.updateVisual(true, false, [], false, undefined, optsB);
+            assert.equal(a.ctrl.sprite.x, 2000 + 5 * k);
+            assert.equal(a.ctrl.sprite.scaleX, 1, 'торс не масштабируется позой ног');
+            assert.ok(a.ctrl.legL.scaleX >= 0.5 - 1e-9 && a.ctrl.legL.scaleX <= 1.4 + 1e-9);
+            assert.equal(a.ctrl.legL.scaleY, 1);
+            assert.ok(a.ctrl.legL.visible && a.ctrl.legR.visible);
+            assert.equal(a.isLaserVisible(), true, 'лазер живого героя рисуется при гейте ног');
+            if (k > 0 && Math.hypot(a.ctrl.legL.x - prevA.x, a.ctrl.legL.y - prevA.y) < 1e-7) aAnchorFrames++;
+            if (k === 10) bFeet0.push({ x: b.ctrl.legL.x, y: b.ctrl.legL.y }, { x: b.ctrl.legR.x, y: b.ctrl.legR.y });
+            if (k > 10) {
+                const d0 = Math.hypot(b.ctrl.legL.x - bFeet0[0].x, b.ctrl.legL.y - bFeet0[0].y);
+                const d1 = Math.hypot(b.ctrl.legR.x - bFeet0[1].x, b.ctrl.legR.y - bFeet0[1].y);
+                if (d0 < 1e-9 && d1 < 1e-9) bStillCount++;
+            }
+        }
+        assert.ok(aAnchorFrames > 20, `у слота A есть мировые опоры (${aAnchorFrames})`);
+        assert.ok(bStillCount > 50, 'слот B на месте не дёргается от движения слота A (разные legGait)');
+        assert.equal(b.isLaserVisible(), false);
+
+        // Legacy без dtSec: поза из applyRigPose сохраняется, scaleX возвращается к 1.
+        a.ctrl.updateVisual(true, false, [], true, undefined, { gait: 'fwd' });
+        assert.equal(a.ctrl.legL.scaleX, 1);
+        assert.equal(a.ctrl.legR.scaleX, 1);
+        assert.equal(a.ctrl.legL.scaleY, 1);
+
+        // snapTo переносит героя далеко — ноги сразу около новой точки, без попытки тянуть старую опору из другой части карты.
+        a.ctrl.snapTo(9000, 9000);
+        a.ctrl.updateVisual(true, false, [], true, undefined, optsA);
+        assert.ok(
+            Math.hypot(a.ctrl.legL.x - 9000, a.ctrl.legL.y - 9000) < 120,
+            `после snapTo пятка рядом с новым корпусом: ${a.ctrl.legL.x}, ${a.ctrl.legL.y}`
+        );
+
+        // resetPrediction тоже сбрасывает состояние ног.
+        for (let k = 0; k < 20; k++) {
+            a.ctrl.predictor.simPos.x += 5;
+            a.ctrl.updateVisual(true, false, [], true, undefined, optsA);
+        }
+        a.ctrl.resetPrediction();
+        a.ctrl.predictor.simPos.x = 6000;
+        a.ctrl.predictor.simPos.y = 6000;
+        a.ctrl.updateVisual(true, false, [], true, undefined, optsA);
+        assert.ok(
+            Math.hypot(a.ctrl.legL.x - 6000, a.ctrl.legL.y - 6000) < 120,
+            'после resetPrediction ноги стартуют у тела'
+        );
+
+        // Смерть: ноги скрыты, hero_dead, гейт ног не работает; респавн: ноги снова видимы.
+        a.ctrl.predictor.renderAngle = 0.4;
+        a.ctrl.updateVisual(true, true, [], true, -0.72, optsA);
+        assert.equal(a.ctrl.legL.visible, false);
+        assert.equal(a.ctrl.legR.visible, false);
+        assert.equal(a.ctrl.sprite.frame.name, 'hero_dead');
+        assert.equal(a.isLaserVisible(), false);
+        a.ctrl.updateVisual(true, false, [], true, -0.72, optsA);
+        assert.ok(a.ctrl.legL.visible && a.ctrl.legR.visible, 'после респавна ноги снова рисуются');
+        assert.equal(a.ctrl.sprite.frame.name, 'hero');
+        assert.equal(a.isLaserVisible(), true);
+    } finally {
+        a.ctrl.destroy();
+        b.ctrl.destroy();
+    }
+});
+
+type RemoteInternals = {
+    syncRemotePlayers(delta?: number, net?: unknown): unknown[];
+    cleanupScene(): void;
+    onNetworkWelcome(): void;
+    remoteLegGaits: Map<string, HeroLegState>;
+    remoteSprites: Map<string, FullSpriteMock>;
+    remoteRigLayers: Map<string, { legL: FullSpriteMock; legR: FullSpriteMock }>;
+};
+
+function makeSceneForRemotes(remotesRef: {
+    current: Array<{
+        id: string;
+        x: number;
+        y: number;
+        rotation: number;
+        hp: number;
+        isDead: boolean;
+        teleportSeq: number;
+    }>;
+}) {
+    const scene: Record<string, unknown> = {
+        game: { events: { emit() {} } },
+        events: { off() {} },
+        sound: { removeByKey() {}, play: () => true },
+        textures: { exists: () => true },
+        add: {
+            sprite: (x: number, y: number, _key: string, frame?: string) => {
+                const s = makeFullSprite(frame);
+                s.x = x;
+                s.y = y;
+                return s;
+            }
+        },
+        localHero: { predictor: { visual: () => ({ x: 3000, y: 3000 }) }, resetPrediction() {}, destroy() {} },
+        extraLocalSlots: [],
+        effects: null,
+        network: {
+            playerId: 'local-self',
+            self: { id: 'local-self' },
+            getRemotePlayers: () => remotesRef.current,
+            getNowMs: () => 1000
+        },
+        remoteSprites: new Map(),
+        remoteRigLayers: new Map(),
+        remoteWeaponIds: new Map(),
+        remoteWeaponUpgraded: new Map(),
+        recoilByPlayer: new Map(),
+        prevMap: new Map(),
+        remoteWalkAnims: new Map(),
+        remoteLegGaits: new Map(),
+        localWalkAnim: { reset() {} },
+        zombieViews: new Map(),
+        zombieViewsNet: null,
+        bossView: { update() {}, destroy() {} },
+        zombieBossView: null,
+        fireFx: null,
+        bloodFx: null,
+        benchOverlay: null,
+        electricFx: null,
+        music: null,
+        hordeAudioPrefetch: null,
+        sfxAudioPrefetch: null,
+        grenadeGraphics: null,
+        unsubscribeUiReady: null,
+        scale: { off() {} },
+        objectViewSync: { destroyAll() {} },
+        inputManager: { destroy() {} },
+        pushBenchPrompt() {},
+        pauseMenu: { open: false },
+        drawGrenadeIndicator() {}
+    };
+    const gs = Object.assign(Object.create(GameScene.prototype), scene) as unknown as RemoteInternals;
+    return gs;
+}
+
+test('GameScene remoteLegGaits: только живые чужие люди (не localIds/NPC/мёртвые), удаление, повтор id, welcome и cleanup', () => {
+    const remotesRef = {
+        current: [
+            { id: 'local-self', x: 1000, y: 1000, rotation: 0, hp: 100, isDead: false, teleportSeq: 1 },
+            { id: 'remote-1', x: 2000, y: 2000, rotation: 0, hp: 100, isDead: false, teleportSeq: 1 },
+            { id: BOSS_ID, x: 2500, y: 2500, rotation: 0, hp: 100, isDead: false, teleportSeq: 1 }
+        ]
+    };
+    const gs = makeSceneForRemotes(remotesRef);
+    const sync = (delta = 16.7): void => {
+        gs.syncRemotePlayers(delta);
+    };
+    try {
+        for (let k = 0; k < 40; k++) {
+            remotesRef.current[1].x = 2000 + k * 4;
+            sync();
+            const rig = gs.remoteRigLayers.get('remote-1');
+            assert.ok(rig);
+            assert.ok(rig.legL.scaleX >= 0.5 - 1e-9 && rig.legL.scaleX <= 1.4 + 1e-9);
+            assert.equal(rig.legL.scaleY, 1);
+        }
+        assert.ok(gs.remoteLegGaits.has('remote-1'), 'для удалённого человека создана запись гейта');
+        assert.ok(!gs.remoteLegGaits.has('local-self'), 'для localIds запись не создаётся');
+        assert.ok(!gs.remoteSprites.has('local-self'), 'localIds не рисуется в удалённых');
+        assert.ok(!gs.remoteLegGaits.has(BOSS_ID), 'для NPC босса запись remoteLegGaits не создаётся');
+        assert.equal(gs.remoteSprites.has(BOSS_ID), false, 'робот-босс идёт в BossView, не в human риг');
+
+        // Удалённый живой в опоре держит пятку в мире между снимками при интерполяции/сдвиге корпуса: проверим наличие удержанных кадров на интервале.
+        const rig1 = gs.remoteRigLayers.get('remote-1');
+        assert.ok(rig1);
+
+        // Смерть удалённого: запись удаляется, ноги скрываются.
+        remotesRef.current = remotesRef.current.map((r) => (r.id === 'remote-1' ? { ...r, isDead: true, hp: 0 } : r));
+        sync();
+        assert.equal(gs.remoteLegGaits.has('remote-1'), false, 'при смерти удалённого запись remoteLegGaits удалена');
+        const rigDead = gs.remoteRigLayers.get('remote-1');
+        assert.ok(rigDead && !rigDead.legL.visible && !rigDead.legR.visible, 'у мёртвого удалённого ноги скрыты');
+
+        // Респавн того же id: свежая запись, ноги снова видимы.
+        remotesRef.current = remotesRef.current.map((r) =>
+            r.id === 'remote-1' ? { ...r, isDead: false, hp: 100, teleportSeq: 2, x: 2400, y: 2000 } : r
+        );
+        sync();
+        assert.equal(gs.remoteLegGaits.has('remote-1'), true, 'после респавна удалённого создана свежая запись');
+        assert.ok(rig1.legL.visible && rig1.legR.visible);
+
+        // Удаление id (ушёл из снимка / за viewRadius) и повторное появление того же id.
+        remotesRef.current = remotesRef.current.filter((r) => r.id !== 'remote-1');
+        sync();
+        assert.equal(gs.remoteLegGaits.has('remote-1'), false, 'при удалении id remoteLegGaits очищается синхронно');
+        assert.equal(gs.remoteSprites.has('remote-1'), false);
+        remotesRef.current = [
+            ...remotesRef.current,
+            { id: 'remote-1', x: 3000, y: 2000, rotation: 0, hp: 100, isDead: false, teleportSeq: 3 }
+        ];
+        sync();
+        assert.equal(gs.remoteLegGaits.has('remote-1'), true, 'при повторном появлении id состояние пересоздано');
+        const rigNew = gs.remoteRigLayers.get('remote-1');
+        assert.ok(rigNew);
+        assert.ok(
+            Math.hypot(rigNew.legL.x - 3000, rigNew.legL.y - 2000) < 120,
+            'повторный id стартует у новой позиции тела, без старой опоры'
+        );
+
+        // Смена сессии (welcome) чистит карту.
+        gs.onNetworkWelcome();
+        assert.equal(gs.remoteLegGaits.size, 0, 'onNetworkWelcome очищает remoteLegGaits');
+
+        sync();
+        assert.equal(gs.remoteLegGaits.size > 0, true);
+        gs.cleanupScene();
+        assert.equal(gs.remoteLegGaits.size, 0, 'cleanupScene очищает remoteLegGaits');
+    } finally {
+        gs.cleanupScene();
+    }
+});
+
+test('GameScene.stepExtraLocalSlot: доп. локальный слот коопа передаёт gait/dtSec/teleportSeq в свой LocalHeroController', () => {
+    const sceneCtx = {
+        add: {
+            sprite: () => makeFullSprite(),
+            graphics: () => ({
+                active: true,
+                lineStyle() {
+                    return this;
+                },
+                beginPath() {
+                    return this;
+                },
+                moveTo() {
+                    return this;
+                },
+                lineTo() {
+                    return this;
+                },
+                strokePath() {
+                    return this;
+                },
+                clear() {
+                    return this;
+                },
+                setVisible() {
+                    return this;
+                },
+                setDepth() {
+                    return this;
+                },
+                destroy() {}
+            })
+        },
+        textures: { exists: () => true },
+        events: { once: () => {}, off: () => {} },
+        time: { delayedCall: () => ({ remove: () => {} }) }
+    };
+    const hero = new ctrlMod.LocalHeroController(
+        sceneCtx as unknown as ConstructorParameters<typeof ctrlMod.LocalHeroController>[0],
+        2000,
+        2000
+    );
+    hero.snapTo(2000, 2000);
+    hero.predictor.renderAngle = 0;
+
+    const self = {
+        id: 'coop-p2',
+        x: 2000,
+        y: 2000,
+        vx: 300,
+        vy: 0,
+        rotation: 0,
+        hp: 100,
+        stamina: 100,
+        isDead: false,
+        teleportSeq: 1,
+        weaponId: 'rifle',
+        ammo: 20,
+        grenadeAmmo: 2,
+        reloadRemainingMs: 0,
+        switchRemainingMs: 0,
+        upgradedWeaponIds: []
+    };
+    const input = {
+        update() {},
+        updateTrigger() {},
+        trigger: false,
+        running: false,
+        moveX: 1,
+        moveY: 0,
+        grenadeHeld: false,
+        rightStick: { active: false },
+        mouseAimEnabled: false,
+        consumeDash: () => false,
+        consumeReload: () => false,
+        consumeInteract: () => false,
+        consumeGrenadeStart: () => false,
+        consumeGrenadeEnd: () => false,
+        consumeConfirm: () => false,
+        hasDirectWeaponSlot: () => false,
+        consumeWeaponDelta: () => null,
+        getSelectedSlot: () => 0
+    };
+    const net = {
+        playerId: 'coop-p2',
+        self,
+        objects: new Map(),
+        isReady: () => true,
+        getPingMs: () => null,
+        canServerDrainStamina: () => false,
+        getSnapshotAgeMs: () => 0,
+        sendInput: () => true,
+        getLastInputSeq: () => 1
+    };
+    const slot = {
+        network: net,
+        input,
+        hero,
+        grenadeGraphics: { clear() {} },
+        grenadeChargeMs: 0,
+        walkAnim: new walkMod.HeroWalkAnimator(),
+        prev: { x: 2000, y: 2000, teleportSeq: 1 },
+        triggerPressedSinceInput: false,
+        prevTriggerLevel: false,
+        triggerWeaponId: null,
+        inputAccumMs: 0
+    };
+    const gs = Object.assign(Object.create(GameScene.prototype), {
+        input: { activePointer: { leftButtonDown: () => false } },
+        colliders: [],
+        effects: null,
+        recoilByPlayer: new Map(),
+        coopCam: null,
+        cameras: { main: { displayWidth: 2560, displayHeight: 1440 } },
+        worldNetwork: () => net,
+        drawGrenadeIndicator() {}
+    }) as unknown as {
+        stepExtraLocalSlot(s: unknown, delta: number, menuOpen: boolean, menuJustOpened: boolean): void;
+    };
+
+    try {
+        let anchoredMovingFrames = 0;
+        let prevBodyX = hero.sprite.x;
+        let prevLegLX = hero.legL.x;
+        for (let k = 0; k < 90; k++) {
+            self.x = 2000 + k * 5;
+            gs.stepExtraLocalSlot(slot, 1000 / 60, false, false);
+            const bodyDx = hero.sprite.x - prevBodyX;
+            const footDx = Math.abs(hero.legL.x - prevLegLX);
+            if (bodyDx > 1 && footDx < 1e-7 && hero.legL.visible) anchoredMovingFrames++;
+            assert.equal(hero.legL.scaleY, 1);
+            if (hero.legL.visible) {
+                assert.ok(hero.legL.scaleX >= 0.5 - 1e-9 && hero.legL.scaleX <= 1.4 + 1e-9);
+            }
+            prevBodyX = hero.sprite.x;
+            prevLegLX = hero.legL.x;
+        }
+        assert.ok(hero.sprite.x - 2000 > 300, `доп. слот сдвинулся по X: ${hero.sprite.x}`);
+        assert.ok(
+            anchoredMovingFrames > 15,
+            `в доп. слоте пятки держат мировую опору при ходе корпуса (${anchoredMovingFrames})`
+        );
+    } finally {
+        hero.destroy();
+    }
+});

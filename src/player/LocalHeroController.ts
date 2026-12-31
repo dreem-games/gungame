@@ -8,10 +8,13 @@ import type { WeaponId } from '../../shared/weapons.ts';
 import { DEPTHS } from '../view/depths.ts';
 
 import { HERO_ORIGIN } from './heroFrame.ts';
+import { applyHeroLegsPose, createHeroLegGaitState, stepHeroLegGait } from './heroLegGait.ts';
+import type { HeroLegGaitState } from './heroLegGait.ts';
 import { createHeroLegSprites } from './heroLegs.ts';
 import { LocalHeroPredictor } from './predictor.ts';
 import { applyRigPose, IDLE_RIG_POSE } from './rigAnim.ts';
 import type { RigPose } from './rigAnim.ts';
+import type { HeroGait } from './walkAnim.ts';
 
 export type LocalRigFrameOptions = {
     deadVariant?: number;
@@ -19,6 +22,9 @@ export type LocalRigFrameOptions = {
     weaponId?: WeaponId;
     weaponUpgraded?: boolean;
     rigPose?: Readonly<RigPose>;
+    gait?: HeroGait;
+    teleportSeq?: number;
+    dtSec?: number;
 };
 
 export class LocalHeroController {
@@ -36,6 +42,7 @@ export class LocalHeroController {
     private readonly scene: Phaser.Scene;
     private damageTimer: Phaser.Time.TimerEvent | null = null;
     private destroyed = false;
+    private legGait: HeroLegGaitState = createHeroLegGaitState();
 
     constructor(scene: Phaser.Scene, x: number, y: number) {
         this.scene = scene;
@@ -81,6 +88,7 @@ export class LocalHeroController {
         if (p.self.isDead) {
             this.predictor.snapTo(p.self.x, p.self.y);
             this.predictor.localStamina = p.self.stamina;
+            this.legGait = createHeroLegGaitState();
             return;
         }
         // Единая плавная коррекция в predictor.reconcile: visual() в момент снимка не прыгает (ADR 001).
@@ -90,10 +98,12 @@ export class LocalHeroController {
     resetPrediction(): void {
         this.pendingServer = null;
         this.predictor.resetForSession();
+        this.legGait = createHeroLegGaitState();
     }
 
     snapTo(x: number, y: number): void {
         this.predictor.snapTo(x, y);
+        this.legGait = createHeroLegGaitState();
     }
 
     setVisible(visible: boolean): void {
@@ -152,6 +162,24 @@ export class LocalHeroController {
                 pose
             }
         );
+
+        // Только визуальные трансформы ног живого героя; поза рига без dtSec (legacy) и смерть идут прежним путём.
+        this.legGait ??= createHeroLegGaitState();
+        if (!isDead && frameOpts.dtSec !== undefined) {
+            const legPose = stepHeroLegGait(this.legGait, {
+                x: pos.x,
+                y: pos.y,
+                rotation: angle,
+                dtSec: frameOpts.dtSec,
+                teleportSeq: frameOpts.teleportSeq ?? 0,
+                gait: frameOpts.gait ?? 'idle'
+            });
+            applyHeroLegsPose(this.legL, this.legR, legPose.legs);
+        } else {
+            if (isDead) this.legGait = createHeroLegGaitState();
+            this.legL.scaleX = 1;
+            this.legR.scaleX = 1;
+        }
 
         this.laser.clear();
         if (!enabled || isDead || !showLaser || !pose.laserVisible) {
