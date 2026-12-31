@@ -1760,3 +1760,251 @@ test('P1 регрессия heroLegGait: prevReal и hold синхронно с�
     assert.equal(pAfter.teleportedThisFrame, false);
     assert.ok(Math.abs(pAfter.realSpeed - 300) < 1e-6, `после teleportSeq realSpeed = 300 (${pAfter.realSpeed})`);
 });
+
+test('P1 r2 heroLegGait: дрейф 19 px/s 5 с (60/120 Гц) и пила вокруг 19 без скачков пяток и без бэклога', (tc) => {
+    for (const Hz of [60, 120]) {
+        const dt = 1 / Hz;
+        for (const sawMode of [false, true]) {
+            const st = createHeroLegGaitState();
+            let x = 3000;
+            const y = 3000;
+            const pStart = stepHeroLegGait(st, { x, y, rotation: 0, dtSec: dt, teleportSeq: 1, gait: 'idle' });
+            assert.equal(pStart.teleportedThisFrame, true);
+            const sL = makeLegSpriteMock(),
+                sR = makeLegSpriteMock();
+            applyHeroLegsPose(sL, sR, pStart.legs);
+            let prevL = { x: sL.x, y: sL.y },
+                prevR = { x: sR.x, y: sR.y };
+            const totalFrames = 5 * Hz;
+            let maxStepAll = 0,
+                maxPoseSpeed = 0,
+                maxOffsetLastSecond = 0;
+            for (let k = 1; k <= totalFrames; k++) {
+                const bodyStep = sawMode ? (19 + 19 * (2 * (((k * dt) / 0.12) % 1) - 1)) * dt : 19 * dt;
+                x += bodyStep;
+                const p = stepHeroLegGait(st, { x, y, rotation: 0, dtSec: dt, teleportSeq: 1, gait: 'idle' });
+                applyHeroLegsPose(sL, sR, p.legs);
+                assert.equal(p.teleportedThisFrame, false, `19 px/s: нет reset после старта (k=${k})`);
+                assert.equal(p.running, false, '19 px/s: running=false');
+                assert.ok(p.speed < 100, `19 px/s: pose.speed не улетает (${p.speed})`);
+                for (const s of [sL, sR]) {
+                    assert.ok(
+                        Number.isFinite(s.x) && Number.isFinite(s.y) && Number.isFinite(s.rotation),
+                        'конечные координаты и угол ноги'
+                    );
+                    assert.ok(s.scaleX >= 0.5 - 1e-9 && s.scaleX <= 1.4 + 1e-9, `scaleX в [0.5, 1.4]: ${s.scaleX}`);
+                    assert.equal(s.scaleY, 1);
+                    assert.ok(s.visible);
+                }
+                for (const l of p.legs) {
+                    const r = Math.hypot(l.footWorld.x - l.hipWorld.x, l.footWorld.y - l.hipWorld.y);
+                    assert.ok(r <= 1.4 * 57 + 1e-6, `стопа в пределах модельного reach от hipWorld (${r} ≤ 79.8)`);
+                }
+                const dL = Math.hypot(sL.x - prevL.x, sL.y - prevL.y),
+                    dR = Math.hypot(sR.x - prevR.x, sR.y - prevR.y);
+                const stepBound = Math.max(6, bodyStep + 3);
+                assert.ok(
+                    dL <= stepBound && dR <= stepBound,
+                    `шаг пятки ${dL}/${dR} ≤ ${stepBound} (без 16 px рывков)`
+                );
+                maxStepAll = Math.max(maxStepAll, dL, dR);
+                maxPoseSpeed = Math.max(maxPoseSpeed, p.speed);
+                if (k > totalFrames - Hz) {
+                    maxOffsetLastSecond = Math.max(
+                        maxOffsetLastSecond,
+                        Math.hypot(sL.x - x, sL.y - y),
+                        Math.hypot(sR.x - x, sR.y - y)
+                    );
+                }
+                prevL = { x: sL.x, y: sL.y };
+                prevR = { x: sR.x, y: sR.y };
+            }
+            assert.ok(
+                maxOffsetLastSecond < 110,
+                `отклонение пяток от корпуса ограничено, не растёт бесконечно (${maxOffsetLastSecond})`
+            );
+            assert.ok(maxPoseSpeed < 100, `19 px/s: maxPoseSpeed ${maxPoseSpeed} < 100`);
+            tc.diagnostic(
+                `19 ${sawMode ? 'saw' : 'lin'} Hz=${Hz}: maxFootStep=${maxStepAll.toFixed(4)} maxPoseSpeed=${maxPoseSpeed.toFixed(2)} maxFootOffLast1s=${maxOffsetLastSecond.toFixed(2)}`
+            );
+        }
+    }
+});
+
+test('P1 r2 heroLegGait: дрейф 25 px/s 3 с (60/120 Гц) без скачка на кадрах 80–95 и на остановке 1 с', (tc) => {
+    for (const Hz of [60, 120]) {
+        const dt = 1 / Hz,
+            v = 25,
+            y = 3000;
+        const st = createHeroLegGaitState();
+        let x = 3000;
+        const pStart = stepHeroLegGait(st, { x, y, rotation: 0, dtSec: dt, teleportSeq: 1, gait: 'idle' });
+        assert.equal(pStart.teleportedThisFrame, true);
+        const sL = makeLegSpriteMock(),
+            sR = makeLegSpriteMock();
+        applyHeroLegsPose(sL, sR, pStart.legs);
+        let prevL = { x: sL.x, y: sL.y },
+            prevR = { x: sR.x, y: sR.y };
+        let maxStepAll = 0,
+            maxStepWin = 0,
+            maxSpeedWin = 0,
+            maxSpeedAll = 0;
+        const totalFrames = 3 * Hz;
+        for (let k = 1; k <= totalFrames; k++) {
+            const bodyStep = v * dt;
+            x += bodyStep;
+            const p = stepHeroLegGait(st, { x, y, rotation: 0, dtSec: dt, teleportSeq: 1, gait: 'idle' });
+            applyHeroLegsPose(sL, sR, p.legs);
+            assert.equal(p.teleportedThisFrame, false, `25 px/s: teleportedThisFrame=0 после старта (k=${k})`);
+            assert.equal(p.running, false, `25 px/s: running=false (k=${k})`);
+            assert.ok(p.speed < 100, `25 px/s: pose.speed не улетает в dash/бэклог (${p.speed})`);
+            for (const s of [sL, sR]) {
+                assert.ok(Number.isFinite(s.x) && Number.isFinite(s.y) && Number.isFinite(s.rotation));
+                assert.ok(s.scaleX >= 0.5 - 1e-9 && s.scaleX <= 1.4 + 1e-9, `25 px/s scaleX в [0.5, 1.4]: ${s.scaleX}`);
+                assert.equal(s.scaleY, 1);
+            }
+            const dL = Math.hypot(sL.x - prevL.x, sL.y - prevL.y),
+                dR = Math.hypot(sR.x - prevR.x, sR.y - prevR.y);
+            const stepBound = Math.max(6, bodyStep + 3);
+            assert.ok(dL <= stepBound && dR <= stepBound, `25 px/s шаг пятки ${dL}/${dR} ≤ ${stepBound} (k=${k})`);
+            maxStepAll = Math.max(maxStepAll, dL, dR);
+            maxSpeedAll = Math.max(maxSpeedAll, p.speed);
+            const inWin = Hz === 60 ? k >= 80 && k <= 95 : k >= 160 && k <= 190;
+            if (inWin) {
+                maxStepWin = Math.max(maxStepWin, dL, dR);
+                maxSpeedWin = Math.max(maxSpeedWin, p.speed);
+                assert.ok(dL < 2 && dR < 2, `25 px/s окно 80–95: шаг пятки ${dL}/${dR} < 2 px (никакого 16 px)`);
+                assert.ok(p.speed < 60, `25 px/s окно 80–95: pose.speed ${p.speed} < 60`);
+            }
+            prevL = { x: sL.x, y: sL.y };
+            prevR = { x: sR.x, y: sR.y };
+        }
+
+        // Полная остановка на 1 с: пятки стоят и running=false, teleportedThisFrame=0.
+        let stopMaxStep = 0,
+            stopRunTrue = 0,
+            stopTel = 0;
+        for (let k = 1; k <= Hz; k++) {
+            const p = stepHeroLegGait(st, { x, y, rotation: 0, dtSec: dt, teleportSeq: 1, gait: 'idle' });
+            applyHeroLegsPose(sL, sR, p.legs);
+            if (p.running) stopRunTrue++;
+            if (p.teleportedThisFrame) stopTel++;
+            stopMaxStep = Math.max(
+                stopMaxStep,
+                Math.hypot(sL.x - prevL.x, sL.y - prevL.y),
+                Math.hypot(sR.x - prevR.x, sR.y - prevR.y)
+            );
+            prevL = { x: sL.x, y: sL.y };
+            prevR = { x: sR.x, y: sR.y };
+        }
+        assert.equal(stopRunTrue, 0, 'после остановки running=false');
+        assert.equal(stopTel, 0, 'после остановки teleportedThisFrame=0');
+        assert.ok(stopMaxStep < 1e-9, `после остановки пятки стоят (max сдвиг ${stopMaxStep})`);
+        assert.ok(maxStepAll < 3, `25 px/s maxStepAll ${maxStepAll} < 3`);
+        tc.diagnostic(
+            `25 Hz=${Hz}: maxFootStep=${maxStepAll.toFixed(4)} maxFootStepWin=${maxStepWin.toFixed(4)} maxPoseSpeed=${maxSpeedAll.toFixed(2)} maxPoseSpeedWin=${maxSpeedWin.toFixed(2)} stopMaxFootStep=${stopMaxStep}`
+        );
+    }
+});
+
+test('P1 r2 heroLegGait: плавный разгон 0→200→0 в idle (60/120 Гц) — переступание на 200 и плавная остановка без бэклога', (tc) => {
+    for (const Hz of [60, 120]) {
+        const dt = 1 / Hz,
+            y = 3000;
+        const st = createHeroLegGaitState();
+        let x = 3000,
+            dist = 0;
+        const pStart = stepHeroLegGait(st, { x, y, rotation: 0, dtSec: dt, teleportSeq: 1, gait: 'idle' });
+        assert.equal(pStart.teleportedThisFrame, true);
+        const sL = makeLegSpriteMock(),
+            sR = makeLegSpriteMock();
+        applyHeroLegsPose(sL, sR, pStart.legs);
+        let prevL = { x: sL.x, y: sL.y },
+            prevR = { x: sR.x, y: sR.y };
+
+        const totalFrames = Math.round(1.9 * Hz); // 0.2 разгон + 0.5 удержание 200 + 0.2 торможение + 1.0 покой
+        let telCount = 0,
+            runTrueCount = 0,
+            enteredHold200 = 0,
+            maxStepAll = 0,
+            maxStepNear20 = 0,
+            maxPoseSpeed = 0,
+            midFootAtHoldStart = 0,
+            midFootAtHoldEnd = 0,
+            restLastHalfMaxStep = 0;
+        for (let k = 1; k <= totalFrames; k++) {
+            const t = k * dt;
+            let v = 0;
+            if (t <= 0.2 + 1e-9) v = 1000 * t;
+            else if (t <= 0.7 + 1e-9) v = 200;
+            else if (t <= 0.9 + 1e-9) v = 200 * (1 - (t - 0.7) / 0.2);
+            v = Math.max(0, Math.min(200, v));
+            dist += v * dt;
+            x = 3000 + dist;
+            const bodyStep = v * dt;
+            const p = stepHeroLegGait(st, { x, y, rotation: 0, dtSec: dt, teleportSeq: 1, gait: 'idle' });
+            applyHeroLegsPose(sL, sR, p.legs);
+            if (p.teleportedThisFrame) telCount++;
+            if (p.running) runTrueCount++;
+            maxPoseSpeed = Math.max(maxPoseSpeed, p.speed);
+            for (const s of [sL, sR]) {
+                assert.ok(Number.isFinite(s.x) && Number.isFinite(s.y) && Number.isFinite(s.rotation));
+                assert.ok(s.scaleX >= 0.5 - 1e-9 && s.scaleX <= 1.4 + 1e-9, `разгон scaleX в [0.5, 1.4]: ${s.scaleX}`);
+                assert.equal(s.scaleY, 1);
+            }
+            const dL = Math.hypot(sL.x - prevL.x, sL.y - prevL.y),
+                dR = Math.hypot(sR.x - prevR.x, sR.y - prevR.y);
+            maxStepAll = Math.max(maxStepAll, dL, dR);
+            assert.ok(
+                dL < 14 && dR < 14,
+                `разгон: нет однокадрового прыжка бэклога/16 px (${dL}, ${dR}, t=${t.toFixed(3)})`
+            );
+            if (v >= 15 && v <= 50) {
+                const crossBound = Math.max(4, bodyStep * 1.5 + 2);
+                maxStepNear20 = Math.max(maxStepNear20, dL, dR);
+                assert.ok(
+                    dL <= crossBound && dR <= crossBound,
+                    `при пересечении ~20 px/s шаг пятки ${dL}/${dR} ≤ ${crossBound} (шаг корпуса + допуск)`
+                );
+            }
+            if (t > 0.2 + 1e-6 && t <= 0.7 + 1e-6) {
+                enteredHold200 += p.stanceEntered[0] ? 1 : 0;
+                enteredHold200 += p.stanceEntered[1] ? 1 : 0;
+            }
+            if (Math.abs(t - 0.2) < dt * 0.6) {
+                midFootAtHoldStart = (sL.x + sR.x) / 2;
+            }
+            if (Math.abs(t - 0.7) < dt * 0.6) {
+                midFootAtHoldEnd = (sL.x + sR.x) / 2;
+            }
+            if (t > 1.4 + 1e-6) {
+                restLastHalfMaxStep = Math.max(restLastHalfMaxStep, dL, dR);
+            }
+            prevL = { x: sL.x, y: sL.y };
+            prevR = { x: sR.x, y: sR.y };
+        }
+        assert.equal(telCount, 0, 'разгон/торможение/покой: teleportedThisFrame = 0 после стартового reset-кадра');
+        assert.equal(runTrueCount, 0, '200 px/s < 350: running=false на всех кадрах');
+        assert.ok(
+            enteredHold200 > 0,
+            `на удержании 200 px/s ноги реально переступают (stanceEntered=${enteredHold200} > 0)`
+        );
+        const holdMidAdvance = midFootAtHoldEnd - midFootAtHoldStart;
+        assert.ok(
+            holdMidAdvance > 50 && holdMidAdvance < 200,
+            `смещение пяток за 0.5 с на 200 px/s следует за корпусом (тело ~100 px, пятки ${holdMidAdvance.toFixed(2)} px)`
+        );
+        assert.ok(maxPoseSpeed < 300, `pose.speed в разумных пределах шага (${maxPoseSpeed})`);
+        assert.ok(
+            restLastHalfMaxStep < 1e-9,
+            `на последней 0.5 с покоя пятки стоят (max сдвиг ${restLastHalfMaxStep})`
+        );
+        assert.ok(
+            maxStepAll < 12 && maxStepNear20 < 2,
+            `контроль чисел: maxStepAll=${maxStepAll}, maxStepNear20=${maxStepNear20}`
+        );
+        tc.diagnostic(
+            `ramp Hz=${Hz}: maxFootStepAll=${maxStepAll.toFixed(4)} maxFootStepNear20=${maxStepNear20.toFixed(4)} maxPoseSpeed=${maxPoseSpeed.toFixed(2)} stanceEnteredHold200=${enteredHold200} holdMidFootAdvance=${holdMidAdvance.toFixed(2)} restLastHalfMaxStep=${restLastHalfMaxStep}`
+        );
+    }
+});

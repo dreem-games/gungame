@@ -17,13 +17,18 @@ import type { HeroGait } from './walkAnim.ts';
 export const HERO_LEG_RUN_ENTER_SPEED = 400;
 export const HERO_LEG_RUN_EXIT_SPEED = 350;
 export const HERO_LEG_RUN_MAX_SPEED = 900;
-// Мёртвый пояс-леаш удержания позиции в idle: |hold - input| ограничен, пила renderOffset у стены и микродрейф не шевелят пятки.
+// Мёртвый пояс и лимит скорости удерживающего режима в idle: движение hold всегда ниже порога покоя biped (20 px/s).
 export const HERO_LEG_HOLD_BAND_PX = 3.2;
-// Макс. скорость догонки hold в неподтверждённом idle ниже порога покоя движка (20 px/s): любые неконтролируемые поправки
-// идут через ветку покоя biped и не двигают footWorld. Выход из режима удержания в прямой путь — при отрыве input от hold
-// больше HERO_LEG_HOLD_MAX_DEV_PX (реальный быстрый сдвиг/дэш в idle), обратно — при остановке <20 px/s или смене знака хода.
-export const HERO_LEG_HOLD_MAX_RATE_PX_PER_SEC = 15;
-export const HERO_LEG_HOLD_MAX_DEV_PX = 16;
+export const HERO_LEG_HOLD_MAX_RATE_PX_PER_SEC = 18;
+// Вход в активное следование пути из idle — по реальной скорости быстрого шага (дэш/отброс) или по окну реальных позиций
+// с чистым трендом ≥20 px/s и прямолинейностью net/path ≥0.8 (пила у стены ходит туда-сюда: у неё net/path ≤ ~0.56).
+export const HERO_LEG_IDLE_FAST_STEP_PX = 22;
+export const HERO_LEG_IDLE_TREND_WINDOW_SEC = 0.15;
+export const HERO_LEG_IDLE_TREND_MIN_STRAIGHTNESS = 0.8;
+// Плавный добор остатка (input - feed) в активном режиме: feed движется на реальный шаг dReal + экспоненциальный добор ≤2 px/кадр,
+// поэтому никогда не выплёвывает накопленный лаг hold одним кадром.
+export const HERO_LEG_FEED_TAU_SEC = 0.18;
+export const HERO_LEG_MAX_CATCHUP_STEP_PX = 2;
 // Макс. сдвиг пятки за кадр на доводке ног к циклу сразу после idle-покоя (до первой посадки якоря каждой ногой).
 export const HERO_LEG_RESUME_MAX_STEP_PX = 8;
 export const HERO_LEG_RESUME_MAX_FRAMES = 60;
@@ -71,8 +76,9 @@ export type HeroLegGaitState = {
     holdX: number;
     holdY: number;
     idleDirect: boolean;
-    idleDirX: number;
-    idleDirY: number;
+    clockSec: number;
+    realHist: Array<{ t: number; x: number; y: number }>;
+    lastInputGait: HeroGait;
     idleRestHold: boolean;
     alignAfterIdle: boolean;
     alignFrames: number;
@@ -97,8 +103,9 @@ function resetIdleTracking(state: HeroLegGaitState, x: number, y: number): void 
     state.holdX = x;
     state.holdY = y;
     state.idleDirect = false;
-    state.idleDirX = 0;
-    state.idleDirY = 0;
+    state.clockSec = 0;
+    state.realHist = [{ t: 0, x, y }];
+    state.lastInputGait = 'idle';
     state.idleRestHold = false;
     state.alignAfterIdle = false;
     state.alignFrames = 0;
@@ -107,7 +114,7 @@ function resetIdleTracking(state: HeroLegGaitState, x: number, y: number): void 
 }
 
 export function createHeroLegGaitState(): HeroLegGaitState {
-    return {
+    const st: HeroLegGaitState = {
         biped: createBipedState(),
         running: false,
         previousGait: 'idle',
@@ -117,22 +124,53 @@ export function createHeroLegGaitState(): HeroLegGaitState {
         holdX: 0,
         holdY: 0,
         idleDirect: false,
-        idleDirX: 0,
-        idleDirY: 0,
+        clockSec: 0,
+        realHist: [],
+        lastInputGait: 'idle',
         idleRestHold: false,
         alignAfterIdle: false,
         alignFrames: 0,
         alignLanded: [false, false]
     };
+    resetIdleTracking(st, 0, 0);
+    st.hasPrevReal = false;
+    return st;
+}
+
+// Окно реальных координат: оценка скорости чистого тренда и доли пути (прямолинейности) за ~150 мс.
+function computeRealTrend(state: HeroLegGaitState): { speed: number; straightness: number; covered: boolean } {
+    const hist = state.realHist;
+    if (hist.length < 3) return { speed: 0, straightness: 0, covered: false };
+    const newest = hist[hist.length - 1];
+    let refIdx = 0;
+    for (let i = hist.length - 1; i >= 0; i--) {
+        if (newest.t - hist[i].t >= HERO_LEG_IDLE_TREND_WINDOW_SEC - 1e-6) {
+            refIdx = i;
+            break;
+        }
+    }
+    const ref = hist[refIdx];
+    const spanT = newest.t - ref.t;
+    const covered = spanT >= HERO_LEG_IDLE_TREND_WINDOW_SEC * 0.8;
+    let pathDist = 0;
+    for (let i = refIdx + 1; i < hist.length; i++) {
+        pathDist += Math.hypot(hist[i].x - hist[i - 1].x, hist[i].y - hist[i - 1].y);
+    }
+    const netDist = Math.hypot(newest.x - ref.x, newest.y - ref.y);
+    const speed = spanT > 0 ? netDist / spanT : 0;
+    const straightness = pathDist > 1e-6 ? netDist / pathDist : 0;
+    return { speed, straightness, covered };
 }
 
 export function stepHeroLegGait(state: HeroLegGaitState, input: HeroLegGaitInput): HeroLegGaitPose {
     const b = state.biped;
     const dtRaw = input.dtSec;
     const badDt = !Number.isFinite(dtRaw) || dtRaw <= 0;
-    // Реальный сдвиг корпуса за кадр считается только от собственных prevRealX/Y, которые обновляются на каждом вызове.
-    const dxReal = input.x - state.prevRealX;
-    const dyReal = input.y - state.prevRealY;
+    // Реальный сдвиг корпуса за кадр и остаток лага считаются только от собственных prevRealX/Y и hold.
+    const prevRealX = state.prevRealX;
+    const prevRealY = state.prevRealY;
+    const dxReal = input.x - prevRealX;
+    const dyReal = input.y - prevRealY;
     const distReal = Math.hypot(dxReal, dyReal);
     const seqChanged = b.hasLast && input.teleportSeq !== b.lastTeleportSeq;
     const isReset =
@@ -154,49 +192,82 @@ export function stepHeroLegGait(state: HeroLegGaitState, input: HeroLegGaitInput
         // Выше 900 (dash-перенос) и в полосе гистерезиса [350, 400) предыдущий режим сохраняется.
     }
 
-    const prevFeedX = b.hasLast ? b.lastX : input.x;
-    const prevFeedY = b.hasLast ? b.lastY : input.y;
-    let feedX = input.x;
-    let feedY = input.y;
+    const prevFeedX = b.hasLast ? b.lastX : state.holdX;
+    const prevFeedY = b.hasLast ? b.lastY : state.holdY;
+    const wasIdleRestHold = state.idleRestHold;
+    let feedX = state.holdX;
+    let feedY = state.holdY;
     let legGait: HeroGait = input.gait;
     let back = input.gait === 'back';
     let tune: BipedGaitTune = HERO_LEG_GAIT_TUNE;
 
-    if (isReset || badDt) {
+    if (isReset) {
         resetIdleTracking(state, input.x, input.y);
-        if (badDt && !isReset && b.hasLast) {
-            feedX = b.lastX;
-            feedY = b.lastY;
+        feedX = input.x;
+        feedY = input.y;
+    } else if (badDt) {
+        // dt <= 0 / NaN без реального сдвига: окно очищается текущей точкой, feed не двигается, prevReal обновляется ниже.
+        state.realHist = [{ t: state.clockSec, x: input.x, y: input.y }];
+        state.idleDirect = false;
+        state.lastInputGait = input.gait;
+        state.idleRestHold = false;
+        feedX = state.holdX;
+        feedY = state.holdY;
+    } else {
+        state.clockSec += dtRaw;
+        // При смене gait окно начинается заново с текущей точки: старые точки прежнего режима не дают ложного тренда.
+        if (state.lastInputGait !== input.gait) {
+            state.realHist = [{ t: state.clockSec, x: input.x, y: input.y }];
+            state.lastInputGait = input.gait;
+        } else {
+            state.realHist.push({ t: state.clockSec, x: input.x, y: input.y });
         }
-    } else if (input.gait === 'idle') {
-        const hdx = input.x - state.holdX;
-        const hdy = input.y - state.holdY;
-        const hd = Math.hypot(hdx, hdy);
+        const maxAge = 2 * HERO_LEG_IDLE_TREND_WINDOW_SEC;
+        while (state.realHist.length > 2 && state.clockSec - state.realHist[0].t > maxAge) {
+            state.realHist.shift();
+        }
 
-        if (state.idleDirect) {
-            const along = distReal > 1e-9 ? dxReal * state.idleDirX + dyReal * state.idleDirY : 0;
-            if (realSpeed < BIPED_REST_SPEED_PX_PER_SEC || (distReal > 1e-9 && along <= 0)) {
-                // Реальный сдвиг закончился или развернулся — плавно возвращаемся в режим удержания (hold уже на input).
-                state.idleDirect = false;
+        if (input.gait === 'idle') {
+            const trend = computeRealTrend(state);
+            const trendActive =
+                trend.covered &&
+                trend.speed >= BIPED_REST_SPEED_PX_PER_SEC &&
+                trend.straightness >= HERO_LEG_IDLE_TREND_MIN_STRAIGHTNESS;
+            const bigStep = distReal >= HERO_LEG_IDLE_FAST_STEP_PX;
+            if (state.idleDirect) {
+                // Прямой режим держится только пока есть большой шаг кадра (дэш 3000: 25–50 px/кадр ≥ 22) или чистый
+                // тренд окна ≥20 px/s (прямолинейность ≥0.8); пила у стены не включает ни то, ни другое и остаётся в hold.
+                if (!bigStep && !trendActive) {
+                    state.idleDirect = false;
+                    state.realHist = [{ t: state.clockSec, x: input.x, y: input.y }];
+                }
+            } else if (bigStep || trendActive) {
+                state.idleDirect = true;
             }
-        }
-        if (!state.idleDirect && hd > HERO_LEG_HOLD_MAX_DEV_PX && distReal > 1e-6) {
-            // Быстрый сдвиг в idle (дэш предиктора 3000 px/s до self.vx, отброс): переходим на реальный input сразу.
-            state.idleDirect = true;
-            state.idleDirX = dxReal / distReal;
-            state.idleDirY = dyReal / distReal;
+        } else {
+            state.idleDirect = false;
         }
 
-        if (state.idleDirect) {
-            state.holdX = input.x;
-            state.holdY = input.y;
-            feedX = input.x;
-            feedY = input.y;
+        const activeFeed = input.gait !== 'idle' || state.idleDirect;
+        if (activeFeed) {
+            // Непрерывный шаг feed: реальный шаг корпуса (dxReal, dyReal) + маленький добор остатка (input_prev - hold_prev).
+            // Остаток после шага равен prevErr - catchup (модуль только уменьшается), никогда не выплёвывает бэклог разом.
+            const prevErrX = prevRealX - state.holdX;
+            const prevErrY = prevRealY - state.holdY;
+            const errLen = Math.hypot(prevErrX, prevErrY);
+            const alpha = Math.min(1, dtRaw / HERO_LEG_FEED_TAU_SEC);
+            const c = Math.min(errLen * alpha, HERO_LEG_MAX_CATCHUP_STEP_PX);
+            const k = errLen > 1e-12 ? c / errLen : 0;
+            feedX = state.holdX + dxReal + prevErrX * k;
+            feedY = state.holdY + dyReal + prevErrY * k;
+            state.holdX = feedX;
+            state.holdY = feedY;
             state.idleRestHold = false;
         } else {
-            // Неподтверждённый idle: hold догоняет input не быстрее MAX_RATE (<20 px/s порога покоя biped) и с мёртвым поясом BAND.
-            // Любая пила/микродрейф идут в ветку покоя biped (footWorld стоит в мире), а направленный сдвиг ≤15 px/s
-            // сопровождается hold с ограниченным лагом ≤ BAND, без накопленного разрыва.
+            // Удерживающий idle: движение hold всегда ≤18 px/s < 20 px/s порога покоя biped — пятки стоят, пила сглаживается.
+            const hdx = input.x - state.holdX;
+            const hdy = input.y - state.holdY;
+            const hd = Math.hypot(hdx, hdy);
             if (hd > HERO_LEG_HOLD_BAND_PX) {
                 const mv = Math.min(hd - HERO_LEG_HOLD_BAND_PX, HERO_LEG_HOLD_MAX_RATE_PX_PER_SEC * dtRaw);
                 state.holdX += (hdx / hd) * mv;
@@ -204,35 +275,36 @@ export function stepHeroLegGait(state: HeroLegGaitState, input: HeroLegGaitInput
             }
             feedX = state.holdX;
             feedY = state.holdY;
+            state.idleRestHold = true;
         }
 
         const feedSpeed = Math.hypot(feedX - prevFeedX, feedY - prevFeedY) / dtRaw;
-        if (feedSpeed >= BIPED_REST_SPEED_PX_PER_SEC && realSpeed >= BIPED_REST_SPEED_PX_PER_SEC) {
+        if (
+            input.gait === 'idle' &&
+            feedSpeed >= BIPED_REST_SPEED_PX_PER_SEC &&
+            realSpeed >= BIPED_REST_SPEED_PX_PER_SEC
+        ) {
             legGait = classifyMoveGait(input.rotation - Math.atan2(dyReal, dxReal), state.previousGait);
             back = legGait === 'back';
         }
-        state.idleRestHold = !state.idleDirect && feedSpeed < BIPED_REST_SPEED_PX_PER_SEC;
-        state.alignAfterIdle = false;
-        state.alignFrames = 0;
-        state.alignLanded[0] = false;
-        state.alignLanded[1] = false;
-    } else {
-        state.holdX = input.x;
-        state.holdY = input.y;
-        state.idleDirect = false;
-        if (state.idleRestHold) {
-            state.alignAfterIdle = true;
+        if (input.gait !== 'idle') {
+            if (wasIdleRestHold) {
+                state.alignAfterIdle = true;
+                state.alignFrames = 0;
+                state.alignLanded[0] = false;
+                state.alignLanded[1] = false;
+            }
+            state.idleRestHold = false;
+        } else if (!activeFeed) {
+            state.alignAfterIdle = false;
             state.alignFrames = 0;
             state.alignLanded[0] = false;
             state.alignLanded[1] = false;
         }
-        state.idleRestHold = false;
     }
     state.previousGait = legGait;
 
     if (state.alignAfterIdle && !isReset) {
-        // Ноги, стоявшие в idle-покое вне своего текущего goal, доводятся к фазе мягко (≤ HERO_LEG_RESUME_MAX_STEP_PX за кадр),
-        // без одного общего рывка и без включения накопленного микродрейфа в dash-перенос.
         tune = { ...HERO_LEG_GAIT_TUNE, swingMaxStepSpeed: HERO_LEG_RESUME_MAX_STEP_PX / dtRaw };
         state.alignFrames += 1;
     }
@@ -266,6 +338,7 @@ export function stepHeroLegGait(state: HeroLegGaitState, input: HeroLegGaitInput
     state.prevRealX = input.x;
     state.prevRealY = input.y;
     state.hasPrevReal = true;
+    state.lastInputGait = input.gait;
 
     return { ...pose, running: state.running, back, realSpeed };
 }
