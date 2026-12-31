@@ -121,6 +121,59 @@ function makeLegSpriteMock(): MockLegSprite {
     return s;
 }
 
+test('heroLegGait wall renderOffset tail: упор в периметр (simPos и self.x стоят) — остаточный хвост renderOffset не шагает ногами', () => {
+    // Сценарий из E2E упора в левый периметр: серверный self.x = 158 и predictor.simPos.x = 158 неподвижны,
+    // а renderOffset остаточно затухает/подпитывается reconcile в полосе ~1,5..5,5 px, давая тренды 20–45 px/s на 0.15 с.
+    for (const rotation of [0, Math.PI, 0.6]) {
+        const st = createHeroLegGaitState();
+        const dt = 1 / 60;
+        const sL = makeLegSpriteMock(),
+            sR = makeLegSpriteMock();
+        let roX = 4.2;
+        let prevL: Point | null = null,
+            prevR: Point | null = null,
+            maxDriftAfterStab = 0;
+        const totalFrames = Math.round(2.2 * 60);
+        const startFrame = Math.round(0.65 * 60); // 450 мс ожидания + 200 мс стабилизации E2E
+        for (let k = 0; k <= totalFrames; k++) {
+            // Чередуем затухание exp(-dt/0.08) между «снимками» reconcile (раз в 2 кадра) и подброс renderOffset на снимке.
+            const isSnapshotFrame = k % 2 === 0;
+            if (isSnapshotFrame) {
+                // reconcile тянет simPos в стену и возвращает: визуально остаётся небольшой остаточный renderOffset
+                roX = Math.max(1.3, roX * 0.72) + 1.15;
+            } else {
+                roX *= Math.exp(-dt / 0.08);
+            }
+            roX = Math.max(1.2, Math.min(5.6, roX));
+            const x = 158 + roX;
+            const p = stepHeroLegGait(st, { x, y: 1100, rotation, teleportSeq: 1, dtSec: dt, gait: 'idle' });
+            applyHeroLegsPose(sL, sR, p.legs);
+            assert.equal(sL.scaleX, 1);
+            assert.equal(sR.scaleX, 1);
+            if (k >= startFrame) {
+                assert.equal(
+                    st.idleDirect,
+                    false,
+                    `у стены на хвосте renderOffset idleDirect не должен включаться (k=${k})`
+                );
+                if (prevL && prevR) {
+                    const dL = Math.hypot(sL.x - prevL.x, sL.y - prevL.y);
+                    const dR = Math.hypot(sR.x - prevR.x, sR.y - prevR.y);
+                    maxDriftAfterStab = Math.max(maxDriftAfterStab, dL, dR);
+                    assert.ok(dL < 0.05 && dR < 0.05, `дрейф пяток у стены < 0.05 (k=${k}: ${dL}, ${dR})`);
+                }
+            }
+            prevL = { x: sL.x, y: sL.y };
+            prevR = { x: sR.x, y: sR.y };
+        }
+        assert.equal(
+            maxDriftAfterStab,
+            0,
+            `после стабилизации у стены footWorld стоит абсолютно точно (факт ${maxDriftAfterStab})`
+        );
+    }
+});
+
 test('heroLegGait: чистый модуль без Phaser и top-down параметры ног героя', () => {
     const src = fs.readFileSync(new URL('../../../src/player/heroLegGait.ts', import.meta.url), 'utf8');
     assert.ok(!/from\s+['"]phaser['"]/.test(src), 'heroLegGait не импортирует Phaser');

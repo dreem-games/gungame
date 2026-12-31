@@ -25,6 +25,13 @@ export const HERO_LEG_HOLD_MAX_RATE_PX_PER_SEC = 18;
 export const HERO_LEG_IDLE_FAST_STEP_PX = 22;
 export const HERO_LEG_IDLE_TREND_WINDOW_SEC = 0.15;
 export const HERO_LEG_IDLE_TREND_MIN_STRAIGHTNESS = 0.8;
+// Вход в idleDirect из удержания: тренд строго выше 20 px/s покоя biped и реальное отставание |input - hold| за пределами
+// мелкого экспоненциального хвоста renderOffset (1–5 px у стены); удержание активного idleDirect — по trend.speed >= 20.
+export const HERO_LEG_IDLE_TREND_ENTER_SPEED = 24;
+export const HERO_LEG_IDLE_DIRECT_MIN_LAG_PX = 8;
+// Непрерывный (не временно-оконный) потолок скорости маха в idle: мягко ограничивает шаг пятки от feedSpeed без скачка при снятии капа.
+export const HERO_LEG_IDLE_SWING_SPEED_MULT = 2;
+export const HERO_LEG_IDLE_MIN_SWING_SPEED = 50;
 // Плавный добор остатка (input - feed) в активном режиме: feed движется на реальный шаг dReal + экспоненциальный добор ≤2 px/кадр,
 // поэтому никогда не выплёвывает накопленный лаг hold одним кадром.
 export const HERO_LEG_FEED_TAU_SEC = 0.18;
@@ -241,8 +248,16 @@ export function stepHeroLegGait(state: HeroLegGaitState, input: HeroLegGaitInput
                     state.idleDirect = false;
                     state.realHist = [{ t: state.clockSec, x: input.x, y: input.y }];
                 }
-            } else if (bigStep || trendActive) {
-                state.idleDirect = true;
+            } else {
+                const lagPx = Math.hypot(input.x - state.holdX, input.y - state.holdY);
+                if (
+                    bigStep ||
+                    (trendActive &&
+                        trend.speed >= HERO_LEG_IDLE_TREND_ENTER_SPEED &&
+                        lagPx >= HERO_LEG_IDLE_DIRECT_MIN_LAG_PX)
+                ) {
+                    state.idleDirect = true;
+                }
             }
         } else {
             state.idleDirect = false;
@@ -307,6 +322,11 @@ export function stepHeroLegGait(state: HeroLegGaitState, input: HeroLegGaitInput
     if (state.alignAfterIdle && !isReset) {
         tune = { ...HERO_LEG_GAIT_TUNE, swingMaxStepSpeed: HERO_LEG_RESUME_MAX_STEP_PX / dtRaw };
         state.alignFrames += 1;
+    }
+    if (input.gait === 'idle' && !isReset && Number.isFinite(dtRaw) && dtRaw > 0) {
+        const feedSpd = Math.hypot(feedX - prevFeedX, feedY - prevFeedY) / dtRaw;
+        const idleSwingCap = Math.max(HERO_LEG_IDLE_MIN_SWING_SPEED, feedSpd * HERO_LEG_IDLE_SWING_SPEED_MULT);
+        tune = { ...tune, swingMaxStepSpeed: Math.min(tune.swingMaxStepSpeed, idleSwingCap) };
     }
 
     const gait = state.running ? HERO_LEG_RUN_GAIT : HERO_LEG_WALK_GAIT;
