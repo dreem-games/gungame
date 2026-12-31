@@ -2560,6 +2560,7 @@ const runHeroLegIdleMicroDrift = (opts: {
     maxLandStepPostWarm: number;
     maxAnyStepPostWarm: number;
     maxAnchoredSlipPx: number;
+    anchoredSlipMeasurements: number;
     scaleOk: boolean;
     teleportsAfterFirst: number;
 } => {
@@ -2582,6 +2583,7 @@ const runHeroLegIdleMicroDrift = (opts: {
         maxLandStepPostWarm = 0,
         maxAnyStepPostWarm = 0,
         maxAnchoredSlipPx = 0,
+        anchoredSlipMeasurements = 0,
         scaleOk = true,
         teleportsAfterFirst = 0;
 
@@ -2613,7 +2615,8 @@ const runHeroLegIdleMicroDrift = (opts: {
             const curF = legIdx === 0 ? nowL : nowR;
             const stepPx = prevF ? Math.hypot(curF.x - prevF.x, curF.y - prevF.y) : 0;
             const curSt = lp.legs[legIdx].inStance;
-            const isLand = !prevSt[legIdx] && curSt;
+            const isLand = frameIdx > 1 && !prevSt[legIdx] && curSt;
+            if (prevAnch[legIdx] && lp.legs[legIdx].anchored) anchoredSlipMeasurements++;
             if (prevAnch[legIdx] && lp.legs[legIdx].anchored && stepPx > maxAnchoredSlipPx) {
                 maxAnchoredSlipPx = stepPx;
             }
@@ -2642,6 +2645,7 @@ const runHeroLegIdleMicroDrift = (opts: {
         maxLandStepPostWarm,
         maxAnyStepPostWarm,
         maxAnchoredSlipPx,
+        anchoredSlipMeasurements,
         scaleOk,
         teleportsAfterFirst
     };
@@ -2656,7 +2660,9 @@ test('P2c heroLegGait: медленный боковой idle/idleDirect мик�
         globalMaxAnyPost = 0,
         globalMaxAnchSlip = 0,
         minIdleDirectFrames = Infinity,
-        minLandings = Infinity;
+        minLandings = Infinity,
+        minLandingsPostWarm = Infinity,
+        minAnchoredSlipMeasurements = Infinity;
     let caseIdx = 0;
     for (const speed of [25, 28, 32]) {
         for (const dir of [1, -1]) {
@@ -2680,6 +2686,14 @@ test('P2c heroLegGait: медленный боковой idle/idleDirect мик�
                 assert.ok(
                     r.landingsTotal >= 4,
                     `${label}: ноги шагают в режиме idleDirect (посадок ${r.landingsTotal})`
+                );
+                assert.ok(
+                    r.landingsPostWarm >= 1,
+                    `${label}: переходов !prevInStance → inStance после 2 с прогрева >= 1 (факт ${r.landingsPostWarm}, без стартовой стойки)`
+                );
+                assert.ok(
+                    r.anchoredSlipMeasurements > 0,
+                    `${label}: non-slip якорей измерялся на ненулевом числе удержанных пар (измерений ${r.anchoredSlipMeasurements} > 0)`
                 );
                 assert.ok(
                     r.maxAnchoredSlipPx < 1e-7,
@@ -2706,11 +2720,13 @@ test('P2c heroLegGait: медленный боковой idle/idleDirect мик�
                 globalMaxAnchSlip = Math.max(globalMaxAnchSlip, r.maxAnchoredSlipPx);
                 minIdleDirectFrames = Math.min(minIdleDirectFrames, r.idleDirectPostWarmFrames);
                 minLandings = Math.min(minLandings, r.landingsTotal);
+                minLandingsPostWarm = Math.min(minLandingsPostWarm, r.landingsPostWarm);
+                minAnchoredSlipMeasurements = Math.min(minAnchoredSlipMeasurements, r.anchoredSlipMeasurements);
             }
         }
     }
     t.diagnostic(
-        `P2c микродрейф: 24 случая, minIdleDirectFrames(>2с)=${minIdleDirectFrames}, minLandings=${minLandings}, maxLandStepAll=${globalMaxLandAll.toFixed(3)} (после 2с ${globalMaxLandPost.toFixed(3)}), maxAnyStepPostWarm=${globalMaxAnyPost.toFixed(3)} (пороги ${LANDING_STEP_MAX_PX}/${ANY_STEP_POSTWARM_MAX_PX}), maxAnchoredSlip=${globalMaxAnchSlip}`
+        `P2c микродрейф: 24 случая, minIdleDirectFrames(>2с)=${minIdleDirectFrames}, minLandings(без стартовой)=${minLandings}, minLandingsPostWarm=${minLandingsPostWarm}, minAnchoredSlipMeasurements=${minAnchoredSlipMeasurements}, maxLandStepAll=${globalMaxLandAll.toFixed(3)} (после 2с ${globalMaxLandPost.toFixed(3)}), maxAnyStepPostWarm=${globalMaxAnyPost.toFixed(3)} (пороги ${LANDING_STEP_MAX_PX}/${ANY_STEP_POSTWARM_MAX_PX}), maxAnchoredSlip=${globalMaxAnchSlip}`
     );
 });
 
@@ -2734,12 +2750,17 @@ test('P2c heroLegGait: длительный покой → стрейф сраз
         alignFalseAtKey: boolean;
         alignFalseAtEnd: boolean;
         alignMaxRunAfterKey: number;
+        alignFramesTotalAfterKey: number;
         scaleOkAll: boolean;
         nonSlipWin: boolean;
         corr: number;
         stdOK: boolean;
         rows: number;
         maxWinLand: number;
+        winLandingsCount: number;
+        winAnchoredSlipChecks: number;
+        winMaxAnchoredSlipPx: number;
+        winNonSlipChecks: number;
         maxExcessFromKey: number;
         firstStrafeGaitMs: number | null;
     } => {
@@ -2893,7 +2914,13 @@ test('P2c heroLegGait: длительный покой → стрейф сраз
             maxWinLand = 0,
             maxExcessFromKey = 0,
             alignMaxRunAfterKey = 0,
-            alignCur = 0;
+            alignFramesTotalAfterKey = 0,
+            alignCur = 0,
+            winLandingsCount = 0,
+            winAnchoredSlipChecks = 0,
+            winMaxAnchoredSlipPx = 0,
+            winNonSlipChecks = 0;
+        let prevAnchWin: boolean[] = [false, false];
         let firstStrafeGaitMs: number | null = null;
         const pL: number[] = [],
             pR: number[] = [],
@@ -2912,6 +2939,7 @@ test('P2c heroLegGait: длительный покой → стрейф сраз
                 firstStrafeGaitMs = tKey;
             }
             if (legState.alignAfterIdle) {
+                alignFramesTotalAfterKey++;
                 alignCur++;
                 if (alignCur > alignMaxRunAfterKey) alignMaxRunAfterKey = alignCur;
             } else {
@@ -2925,10 +2953,17 @@ test('P2c heroLegGait: длительный покой → стрейф сраз
                 const isLand = !prevInStance[legIdx] && r.lp.legs[legIdx].inStance;
                 maxExcessFromKey = Math.max(maxExcessFromKey, stepPx - Math.max(30, 1800 * (d / 1000)));
                 if (tKey >= 350) {
+                    if (isLand) winLandingsCount++;
                     if (isLand && stepPx > maxWinLand) maxWinLand = stepPx;
+                    if (prevInStance[legIdx] && r.lp.legs[legIdx].inStance) winNonSlipChecks++;
                     if (prevInStance[legIdx] && r.lp.legs[legIdx].inStance && stepPx >= 1e-7) nonSlipWin = false;
+                    if (prevAnchWin[legIdx] && r.lp.legs[legIdx].anchored) {
+                        winAnchoredSlipChecks++;
+                        if (stepPx > winMaxAnchoredSlipPx) winMaxAnchoredSlipPx = stepPx;
+                    }
                 }
             }
+            prevAnchWin = r.lp.legs.map((l) => l.anchored);
             if (tKey >= 350) {
                 const rel0 = sub2(r.lp.legs[0].footWorld, r.body),
                     rel1 = sub2(r.lp.legs[1].footWorld, r.body);
@@ -2946,12 +2981,17 @@ test('P2c heroLegGait: длительный покой → стрейф сраз
             alignFalseAtKey,
             alignFalseAtEnd: !legState.alignAfterIdle,
             alignMaxRunAfterKey,
+            alignFramesTotalAfterKey,
             scaleOkAll,
             nonSlipWin,
             corr: corrOf(pL, pR),
             stdOK: stdDevOfNumbers(pL) > stdDevOfNumbers(qL) + 1.5 && stdDevOfNumbers(pR) > stdDevOfNumbers(qR) + 1.5,
             rows: pL.length,
             maxWinLand,
+            winLandingsCount,
+            winAnchoredSlipChecks,
+            winMaxAnchoredSlipPx,
+            winNonSlipChecks,
             maxExcessFromKey,
             firstStrafeGaitMs
         };
@@ -2993,12 +3033,28 @@ test('P2c heroLegGait: длительный покой → стрейф сраз
                     `${label}: scaleX === scaleY === 1 на всех кадрах с первого кадра стрейфа`
                 );
                 assert.equal(r.nonSlipWin, true, `${label}: non-slip стойки < 1e-7 в окне 350..1600 мс`);
+                assert.ok(
+                    r.winNonSlipChecks >= 1,
+                    `${label}: non-slip стойки проверялся на ненулевом числе пар в окне (проверок ${r.winNonSlipChecks} >= 1)`
+                );
+                assert.ok(
+                    r.winAnchoredSlipChecks >= 1,
+                    `${label}: удержанных пар якоря в окне >= 1 (факт ${r.winAnchoredSlipChecks}) — измерение non-slip якорей невакуумно`
+                );
+                assert.ok(
+                    r.winMaxAnchoredSlipPx < 1e-7,
+                    `${label}: non-slip удержанного якоря в окне < 1e-7 (факт ${r.winMaxAnchoredSlipPx})`
+                );
                 assert.ok(r.rows >= 20, `${label}: строк окна >= 20 (факт ${r.rows})`);
                 assert.ok(
                     r.corr < -0.85,
                     `${label}: corrOf(pL, pR) < -0.85 в окне 350..1600 мс (факт ${r.corr.toFixed(4)})`
                 );
                 assert.ok(r.stdOK, `${label}: std(p) > std(q) + 1.5 в окне (стопы шагают вдоль пути)`);
+                assert.ok(
+                    r.winLandingsCount >= 1,
+                    `${label}: посадок (переходов в стойку) в измерительном окне >= 1 (факт ${r.winLandingsCount}) — maxWinLand не вакуумный`
+                );
                 assert.ok(
                     r.maxWinLand <= 30 + 1e-9,
                     `${label}: макс. шаг посадки в окне <= 30 px (факт ${r.maxWinLand.toFixed(3)} px)`
@@ -3011,16 +3067,33 @@ test('P2c heroLegGait: длительный покой → стрейф сраз
                     r.alignMaxRunAfterKey <= resumeMaxFrames,
                     `${label}: alignAfterIdle не держится дольше HERO_LEG_RESUME_MAX_FRAMES=${resumeMaxFrames} (макс подряд ${r.alignMaxRunAfterKey})`
                 );
+                assert.equal(
+                    r.alignMaxRunAfterKey,
+                    0,
+                    `${label}: на стрейфе за весь прогон 0..1600 мс alignAfterIdle не включается ни разу (макс. подряд ${r.alignMaxRunAfterKey})`
+                );
+                assert.equal(
+                    r.alignFramesTotalAfterKey,
+                    0,
+                    `${label}: суммарно кадров alignAfterIdle на стрейфе 0..1600 мс === 0 (факт ${r.alignFramesTotalAfterKey})`
+                );
                 assert.equal(r.alignFalseAtEnd, true, `${label}: alignAfterIdle завершён к концу окна`);
+                const firstGaitMs = r.firstStrafeGaitMs;
+                assert.ok(
+                    firstGaitMs !== null,
+                    `${label}: feedGait стрейфа (strafeUp/strafeDown) реально пришёл за окно (firstStrafeGaitMs !== null)`
+                );
+                assert.ok(
+                    firstGaitMs > 0 && firstGaitMs < 1600 && firstGaitMs >= v.gaitDelayMs,
+                    `${label}: firstStrafeGaitMs=${firstGaitMs.toFixed(1)} мс > 0, < 1600 мс и >= gaitDelayMs=${v.gaitDelayMs} мс`
+                );
 
                 globalWorstCorr = Math.max(globalWorstCorr, r.corr);
                 globalMaxWinLand = Math.max(globalMaxWinLand, r.maxWinLand);
                 globalMaxAlignRun = Math.max(globalMaxAlignRun, r.alignMaxRunAfterKey);
                 globalMaxExcess = Math.max(globalMaxExcess, r.maxExcessFromKey);
-                if (r.firstStrafeGaitMs !== null) {
-                    minGaitArrive = Math.min(minGaitArrive, r.firstStrafeGaitMs);
-                    maxGaitArrive = Math.max(maxGaitArrive, r.firstStrafeGaitMs);
-                }
+                minGaitArrive = Math.min(minGaitArrive, firstGaitMs);
+                maxGaitArrive = Math.max(maxGaitArrive, firstGaitMs);
             }
         }
     }
@@ -3038,6 +3111,7 @@ test('P2c heroLegGait: длительный покой → стрейф сраз
             }
             assert.equal(st.idleRestHold, true, `fwd из покоя (${dtMode}): idleRestHold=true перед стартом`);
             let alignRun = 0,
+                alignTotalFramesRun = 0,
                 sawAlign = false;
             for (let i = 0; i < 180; i++) {
                 const dtSec = dtSecOf();
@@ -3045,6 +3119,7 @@ test('P2c heroLegGait: длительный покой → стрейф сраз
                 stepHeroLegGait(st, { x, y: 3000, rotation: 0, dtSec, teleportSeq: 1, gait: 'fwd' });
                 if (st.alignAfterIdle) {
                     alignRun++;
+                    alignTotalFramesRun++;
                     sawAlign = true;
                     if (alignRun > bestMaxRun) bestMaxRun = alignRun;
                 } else {
@@ -3052,6 +3127,10 @@ test('P2c heroLegGait: длительный покой → стрейф сраз
                 }
             }
             assert.equal(sawAlign, true, `fwd из покоя (${dtMode} #${runIdx}): alignAfterIdle реально включался`);
+            assert.ok(
+                alignTotalFramesRun > 0 && alignTotalFramesRun <= resumeMaxFrames,
+                `fwd из покоя (${dtMode} #${runIdx}): суммарно кадров alignAfterIdle ${alignTotalFramesRun} в (0, ${resumeMaxFrames}]`
+            );
             assert.equal(st.alignAfterIdle, false, `fwd из покоя (${dtMode} #${runIdx}): alignAfterIdle завершён`);
         }
         assert.ok(
