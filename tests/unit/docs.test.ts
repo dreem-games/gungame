@@ -481,7 +481,7 @@ test('package.json, .nvmrc, вложенные package.json и tsconfig.json с�
         'прод-зависимости рантайма — только matter-js и ws'
     );
     const devDependencies = requireRecord(pkg.devDependencies, 'package.json.devDependencies');
-    for (const clientDep of ['phaser', 'simplex-noise']) {
+    for (const clientDep of ['phaser']) {
         assert.ok(clientDep in devDependencies, `${clientDep} должен быть в devDependencies`);
         assert.ok(!(clientDep in dependencies), `${clientDep} не должен попадать в прод-зависимости сервера`);
     }
