@@ -24,6 +24,7 @@ import {
     ZB_DEATH_BURN_MS,
     ZOMBIE_BOSS_MAX_HP
 } from '../../../shared/constants.ts';
+import { bossArmMuzzlePosition } from '../../../shared/geometry.ts';
 import { parseServerMessage } from '../../../shared/validators.ts';
 
 import {
@@ -112,7 +113,7 @@ test('World босс: бесконечный боезапас без перез�
     placeBoss(world, 2300, 3000, 0);
     Matter.Body.setPosition(player.body, { x: 3000, y: 3000 });
 
-    const localLats: number[] = [];
+    const barrelSigns: number[] = [];
     let nowMs = STEP_MS;
     let deathAtMs = -1;
     let firstShotAtMs = -1;
@@ -130,6 +131,11 @@ test('World босс: бесконечный боезапас без перез�
         }
         player.hp = 100;
         player.input.trigger = false;
+        const bossBefore = world.boss;
+        assert.ok(bossBefore);
+        const preBx = bossBefore.body.position.x;
+        const preBy = bossBefore.body.position.y;
+        const preAngle = bossBefore.body.angle;
         world.step(STEP_SECONDS, nowMs);
 
         for (const ev of world.drainEvents()) {
@@ -139,21 +145,21 @@ test('World босс: бесконечный боезапас без перез�
             shotsInSixSec += 1;
             const boss = world.boss;
             assert.ok(boss);
-            const ang = boss.body.angle;
-            localLats.push(
-                -(ev.x - boss.body.position.x) * Math.sin(ang) + (ev.y - boss.body.position.y) * Math.cos(ang)
-            );
+            // Угол корпуса и ai.armAngles после шага — те, с которыми создавалась пуля (тело круглое не крутится),
+            // а позицию до Engine.update сохраняем в preBx/preBy.
+            const m0 = bossArmMuzzlePosition(preBx, preBy, preAngle, boss.ai.armAngles[0], -1);
+            const m1 = bossArmMuzzlePosition(preBx, preBy, preAngle, boss.ai.armAngles[1], 1);
+            const d0 = Math.hypot(ev.x - m0.x, ev.y - m0.y);
+            const d1 = Math.hypot(ev.x - m1.x, ev.y - m1.y);
+            assert.ok(Math.min(d0, d1) < 0.2, `выстрел из дула ствола (отклонение ${Math.min(d0, d1).toFixed(3)})`);
+            barrelSigns.push(d0 < d1 ? -1 : 1);
         }
     }
     assert.ok(shotsInSixSec > 40, `за 6 с без перезарядки много выстрелов: ${shotsInSixSec}`);
     assert.ok(maxShotGapMs < 1000, `максимальный интервал ${maxShotGapMs} мс — без 2700 мс перезарядки`);
-    assert.ok(localLats.length >= 4);
-    for (let i = 1; i < Math.min(localLats.length, 30); i++) {
-        assert.notEqual(
-            Math.sign(localLats[i]),
-            Math.sign(localLats[i - 1]),
-            'стрельба чередует верхний и нижний стволы'
-        );
+    assert.ok(barrelSigns.length >= 4);
+    for (let i = 1; i < Math.min(barrelSigns.length, 30); i++) {
+        assert.notEqual(barrelSigns[i], barrelSigns[i - 1], 'стрельба чередует верхний и нижний стволы');
     }
 
     // Чистый бой без подкрутки HP: смерть за 4 попадания быстро после начала очереди.

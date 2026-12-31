@@ -1,7 +1,8 @@
 // Чистая анимация робот-босса: общий biped-шаг ног, повороты головы/торса, подвеска корпуса и планировщик robot_step.
 // Без импорта Phaser — работает в Node на чистых данных PlayerState.
 
-import { BOSS_MUZZLE_LOCAL_X, BOSS_MUZZLE_LOCAL_Y, BOSS_TURN_RAD_PER_SEC } from '../../shared/constants.ts';
+import { BOSS_TURN_RAD_PER_SEC } from '../../shared/constants.ts';
+import { bossArmMuzzlePosition, bossMuzzlePosition } from '../../shared/geometry.ts';
 
 import {
     angleDiffRad,
@@ -32,7 +33,7 @@ export {
     RB_TORSO_LAYER
 } from './robotBossArt.ts';
 
-export { angleDiffRad, canonicalAngle, placeLocalOnBody };
+export { angleDiffRad, bossArmMuzzlePosition, bossMuzzlePosition, canonicalAngle, placeLocalOnBody };
 
 export interface RobotBossAnimInput {
     x: number;
@@ -41,6 +42,7 @@ export interface RobotBossAnimInput {
     teleportSeq: number;
     dtSec: number;
     back?: boolean;
+    headAngle?: number;
 }
 
 export interface RobotBossAnimState {
@@ -76,12 +78,6 @@ export interface RobotBossAnimPose {
     landed: boolean;
     forcedRelease: boolean;
 }
-
-export const ROBOT_HEAD_TAU_SEC = 0.025;
-export const ROBOT_HEAD_MAX_RATE = 14;
-export const ROBOT_TORSO_TAU_SEC = 0.12;
-export const ROBOT_TORSO_MAX_RATE = 4.5;
-export const ROBOT_TORSO_MAX_LAG_RAD = 0.2;
 
 const SUSPENSION_DURATION_MS = 110;
 const SUSPENSION_AMPLITUDE_PX = -1.5;
@@ -150,28 +146,11 @@ export function createRobotBossAnimState(): RobotBossAnimState {
     };
 }
 
-export function approachAngle(current: number, target: number, dt: number, tau: number, maxRate: number): number {
-    const diff = angleDiffRad(current, target);
-    if (dt <= 0 || diff === 0) return current;
-    const step = diff * (1 - Math.exp(-dt / tau));
-    const maxStep = maxRate * dt;
-    const clamped = Math.min(maxStep, Math.max(-maxStep, step));
-    return canonicalAngle(current + clamped);
-}
-
 // Отрицательное смещение по локальному +X торса после касания стопы: короткий весовой откат корпуса на 1.5 px за 110 мс.
 export function computeRobotSuspensionOffsetPx(ageMs: number): number {
     if (ageMs < 0 || ageMs >= SUSPENSION_DURATION_MS) return 0;
     const v = SUSPENSION_AMPLITUDE_PX * Math.sin((Math.PI * ageMs) / SUSPENSION_DURATION_MS);
     return v === 0 ? 0 : v;
-}
-
-// Мировая позиция дула серверной оси sign (-1 = верхний/-Y = левая armL, +1 = нижний/+Y = правая armR).
-export function bossMuzzlePosition(x: number, y: number, angle: number, sign: -1 | 1): { x: number; y: number } {
-    const ly = sign * BOSS_MUZZLE_LOCAL_Y;
-    const c = Math.cos(angle);
-    const s = Math.sin(angle);
-    return { x: x + c * BOSS_MUZZLE_LOCAL_X - ly * s, y: y + s * BOSS_MUZZLE_LOCAL_X + ly * c };
 }
 
 export function stepRobotBossAnim(state: RobotBossAnimState, input: RobotBossAnimInput): RobotBossAnimPose {
@@ -194,8 +173,10 @@ export function stepRobotBossAnim(state: RobotBossAnimState, input: RobotBossAni
     );
 
     const dt = Number.isFinite(input.dtSec) && input.dtSec > 0 ? input.dtSec : 0;
-    const aim = input.rotation;
-    const aimDelta = state.hasPrevAim ? Math.abs(angleDiffRad(state.prevAim, aim)) : 0;
+    // Торс рисуется ровно по серверному rotation без второго фильтра; aimJump и omega серво — только от корпуса.
+    const bodyAngle = input.rotation;
+    const headAngle = input.headAngle ?? input.rotation;
+    const aimDelta = state.hasPrevAim ? Math.abs(angleDiffRad(state.prevAim, bodyAngle)) : 0;
     const aimJump =
         gait.teleportedThisFrame ||
         !state.hasPrevAim ||
@@ -204,26 +185,13 @@ export function stepRobotBossAnim(state: RobotBossAnimState, input: RobotBossAni
         (dt <= 1e-4 && aimDelta > 0);
 
     const prevTorsoAngleBefore = state.torsoAngle;
-    let torsoAngle: number;
-    let headAngle: number;
-    let torsoOmegaRadPerSec: number;
-
-    if (aimJump) {
-        // Телепорт/ретаргет-скачок/первый кадр: синхронно без кручения и без звука сервопривода.
-        torsoAngle = aim;
-        headAngle = aim;
-        torsoOmegaRadPerSec = 0;
-    } else {
-        headAngle = approachAngle(state.headAngle, aim, dt, ROBOT_HEAD_TAU_SEC, ROBOT_HEAD_MAX_RATE);
-        const nt = approachAngle(state.torsoAngle, aim, dt, ROBOT_TORSO_TAU_SEC, ROBOT_TORSO_MAX_RATE);
-        const lag = Math.min(ROBOT_TORSO_MAX_LAG_RAD, Math.max(-ROBOT_TORSO_MAX_LAG_RAD, angleDiffRad(nt, aim)));
-        torsoAngle = canonicalAngle(aim - lag);
-        torsoOmegaRadPerSec = dt > 1e-4 ? Math.abs(angleDiffRad(prevTorsoAngleBefore, torsoAngle)) / dt : 0;
-    }
+    const torsoAngle = bodyAngle;
+    const torsoOmegaRadPerSec =
+        aimJump || dt <= 1e-4 ? 0 : Math.abs(angleDiffRad(prevTorsoAngleBefore, torsoAngle)) / dt;
 
     state.torsoAngle = torsoAngle;
     state.headAngle = headAngle;
-    state.prevAim = aim;
+    state.prevAim = bodyAngle;
     state.hasPrevAim = true;
 
     if (gait.teleportedThisFrame) {

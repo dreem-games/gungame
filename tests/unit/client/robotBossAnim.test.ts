@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { BOSS_MUZZLE_LOCAL_X, BOSS_MUZZLE_LOCAL_Y, BOSS_TURN_RAD_PER_SEC } from '../../../shared/constants.ts';
+import { BOSS_MUZZLE_LOCAL_X, BOSS_MUZZLE_LOCAL_Y } from '../../../shared/constants.ts';
 import { RemoteInterpolator } from '../../../shared/interpolator.ts';
 import type { BipedGaitParams, BipedGaitTune } from '../../../src/view/bipedGait.ts';
 import { readPngRgba } from '../pngRgba.ts';
@@ -38,7 +38,6 @@ const {
     createRobotStepSoundState,
     stepRobotBossSounds,
     computeRobotSuspensionOffsetPx,
-    approachAngle,
     bossMuzzlePosition,
     angleDiffRad,
     canonicalAngle,
@@ -1036,60 +1035,90 @@ test('bipedGait краевые случаи: вращение на месте б
 
 // ---------- Повороты торса/головы, подвеска и скачки цели (II.4) ----------
 
-test('stepRobotBossAnim: голова быстрее торса, лаг ≤0.2, сходимость <1e−5 к кадру 120, короткий путь через ±π и aimJump без звука', () => {
+test('stepRobotBossAnim: торс ровно по серверному rotation, голова мгновенно по headAngle, скачок головы не даёт aimJump', () => {
     const state = createRobotBossAnimState();
     const dt = 1 / 60;
     for (let k = 0; k <= 120; k++) {
-        const aim = Math.min(Math.PI / 2, BOSS_TURN_RAD_PER_SEC * (k * dt));
-        const pose = stepRobotBossAnim(state, { x: 0, y: 0, rotation: aim, teleportSeq: 1, dtSec: dt });
-        if (k === 0) {
-            assert.equal(pose.torsoAngle, aim);
-            assert.equal(pose.headAngle, aim);
+        const rot = k * 0.004; // медленный плавный поворот корпуса
+        const headInput = k < 60 ? 0.2 : 1.4; // посередине скачок headAngle на +1.2 рад при плавном корпусе
+        const pose = stepRobotBossAnim(state, {
+            x: 0,
+            y: 0,
+            rotation: rot,
+            headAngle: headInput,
+            teleportSeq: 1,
+            dtSec: dt
+        });
+        assert.equal(pose.torsoAngle, rot, `торс до бита равен input.rotation на кадре ${k}`);
+        assert.equal(pose.headAngle, headInput, `голова сразу равна headAngle на кадре ${k}`);
+        if (k > 0) {
+            assert.equal(pose.aimJump, false, `скачок головы/плавный корпус не даёт aimJump на кадре ${k}`);
+        } else {
             assert.equal(pose.torsoOmegaRadPerSec, 0);
-        } else if (aim < Math.PI / 2) {
-            assert.ok(
-                Math.abs(pose.headAngle - aim) <= Math.abs(pose.torsoAngle - aim) + 1e-12,
-                `голова не дальше от цели на кадре ${k}`
-            );
-            assert.ok(
-                bipedAngleDiff(pose.torsoAngle, pose.headAngle) > 0,
-                'голова строго опережает торс на монотонном участке нарастания'
-            );
         }
-        if (k === 12) {
+        if (k > 1) {
+            const expectedOmega = Math.abs(angleDiffRad((k - 1) * 0.004, rot)) / dt;
             assert.ok(
-                pose.torsoAngle > 0 && pose.torsoAngle < pose.headAngle && pose.headAngle < aim,
-                `0 < torso < head < aim (${pose.torsoAngle}, ${pose.headAngle}, ${aim})`
-            );
-            assert.ok(pose.torsoAngle >= 0.48 && pose.torsoAngle <= 0.55, `torso ≈0.52 (факт ${pose.torsoAngle})`);
-            assert.ok(pose.headAngle >= 0.62 && pose.headAngle <= 0.69, `head ≈0.6567 (факт ${pose.headAngle})`);
-        }
-        if (k === 120) {
-            // aim уже зажат на π/2 (достигается на k≈26.2): обе ошибки < 1e−5 рад.
-            assert.ok(
-                Math.abs(pose.headAngle - Math.PI / 2) < 1e-5,
-                `ошибка головы на k=120 <1e−5 (факт ${Math.abs(pose.headAngle - Math.PI / 2)})`
-            );
-            assert.ok(
-                Math.abs(pose.torsoAngle - Math.PI / 2) < 1e-5,
-                `ошибка торса на k=120 <1e−5 (факт ${Math.abs(pose.torsoAngle - Math.PI / 2)})`
+                Math.abs(pose.torsoOmegaRadPerSec - expectedOmega) < 1e-9,
+                `torsoOmegaRadPerSec считается только по корпусу (${pose.torsoOmegaRadPerSec})`
             );
         }
     }
 
-    // Кратчайший переход через ±π: маленький реальный поворот 0.2 рад не делает полного оборота 2π.
+    // Скачок headAngle на +1.2 рад не обнуляет omega вращающегося корпуса.
+    {
+        const s = createRobotBossAnimState();
+        let omegaBefore = 0;
+        for (let k = 0; k < 20; k++) {
+            const p = stepRobotBossAnim(s, {
+                x: 0,
+                y: 0,
+                rotation: k * 0.03,
+                headAngle: -1.5,
+                teleportSeq: 1,
+                dtSec: dt
+            });
+            if (k === 19) omegaBefore = p.torsoOmegaRadPerSec;
+        }
+        const p = stepRobotBossAnim(s, { x: 0, y: 0, rotation: 20 * 0.03, headAngle: 1.8, teleportSeq: 1, dtSec: dt });
+        assert.equal(p.aimJump, false);
+        assert.equal(p.headAngle, 1.8);
+        assert.equal(p.torsoAngle, 20 * 0.03);
+        assert.ok(Math.abs(p.torsoOmegaRadPerSec - omegaBefore) < 1e-9 && p.torsoOmegaRadPerSec > 1);
+    }
+
+    // Кратчайший переход через ±π: голова и корпус идут плавно без оборота на 2π.
     {
         const s3 = createRobotBossAnimState();
-        stepRobotBossAnim(s3, { x: 0, y: 0, rotation: Math.PI - 0.1, teleportSeq: 1, dtSec: dt });
+        stepRobotBossAnim(s3, {
+            x: 0,
+            y: 0,
+            rotation: Math.PI - 0.1,
+            headAngle: Math.PI - 0.1,
+            teleportSeq: 1,
+            dtSec: dt
+        });
         let totalHeadTravel = 0;
         let totalTorsoTravel = 0;
         let prevH = Math.PI - 0.1;
         let prevT = Math.PI - 0.1;
         for (let k = 1; k <= 90; k++) {
             const aim = canonicalAngle(Math.PI - 0.1 + (0.2 * k) / 90); // переходит через +π → −π+δ
-            const p = stepRobotBossAnim(s3, { x: 0, y: 0, rotation: aim, teleportSeq: 1, dtSec: dt });
-            totalHeadTravel += Math.abs(angleDiffRad(prevH, p.headAngle));
+            const headTarget = canonicalAngle(Math.PI - 0.1 + (0.25 * k) / 90);
+            const p = stepRobotBossAnim(s3, {
+                x: 0,
+                y: 0,
+                rotation: aim,
+                headAngle: headTarget,
+                teleportSeq: 1,
+                dtSec: dt
+            });
+            const stepH = Math.abs(angleDiffRad(prevH, p.headAngle));
+            assert.ok(stepH < 0.1, `между кадрами нет скачка 2π на шве π (шаг ${stepH} < 0.1 рад)`);
+            totalHeadTravel += stepH;
             totalTorsoTravel += Math.abs(angleDiffRad(prevT, p.torsoAngle));
+            assert.equal(p.torsoAngle, aim);
+            assert.equal(p.headAngle, headTarget);
             prevH = p.headAngle;
             prevT = p.torsoAngle;
         }
@@ -1097,7 +1126,7 @@ test('stepRobotBossAnim: голова быстрее торса, лаг ≤0.2, 
         assert.ok(totalTorsoTravel < 1.2 * Math.PI, `торс прошёл короткую сторону (${totalTorsoTravel} рад < 1.2π)`);
     }
 
-    // Резкий скачок aim на 2 рад за 1 кадр: aimJump, мгновенная синхронизация и omega=0 (сервопривод молчит).
+    // Резкий скачок корпуса на 2 рад за 1 кадр: aimJump, мгновенная синхронизация и omega=0 (сервопривод молчит).
     {
         const s4 = createRobotBossAnimState();
         stepRobotBossAnim(s4, { x: 0, y: 0, rotation: 0.1, teleportSeq: 1, dtSec: dt });
@@ -1141,11 +1170,6 @@ test('stepRobotBossAnim: голова быстрее торса, лаг ≤0.2, 
         }
         assert.ok(landedAgeReset);
     }
-
-    // approachAngle: базовые свойства (dt<=0 и diff=0 → current; maxRate ограничивает шаг).
-    assert.equal(approachAngle(1, 1, 0.1, 0.1, 10), 1);
-    assert.equal(approachAngle(1, 2, 0, 0.1, 10), 1);
-    assert.ok(Math.abs(approachAngle(0, 2, 1, 0.01, 0.5) - 0.5) < 1e-12, 'шаг ограничен maxRate*dt');
 });
 
 // ---------- Звук шагов на постановку (II.6.1) ----------
@@ -1352,12 +1376,13 @@ test('stepRobotBossSounds: на прямой 200 и 155 (60 и 30 Гц) cue = ф
 
 // ---------- Чистый планировщик петли robot_turn (II.6.2 и V.2) ----------
 
-test('robotServo: гистерезис 0.9–1.5, непрерывные 10 с = 1 голос, слайдер SFX 1→0.5→0→1, гейты unlocked/keyReady/teleport/dead/aimJump', () => {
+test('robotServo: гистерезис 0.2–0.35, непрерывные 10 с = 1 голос, слайдер SFX 1→0.5→0→1, гейты unlocked/keyReady/teleport/dead/aimJump', () => {
     // 1. Гистерезис.
     {
         const { mgr, handles } = makeFakeServoManager('ok');
         const st = createRobotTurnServoState();
-        for (let i = 0; i < 60; i++) stepRobotTurnServo(mgr, st, servoInput({ torsoOmegaRadPerSec: 1.3 })); // зона 0.9..1.5 из false
+        for (let i = 0; i < 60; i++)
+            stepRobotTurnServo(mgr, st, servoInput({ torsoOmegaRadPerSec: ROBOT_TURN_ENTER_OMEGA - 0.2 })); // ниже входа из false
         assert.equal(
             handles.length,
             0,
@@ -1367,14 +1392,14 @@ test('robotServo: гистерезис 0.9–1.5, непрерывные 10 с =
         assert.equal(handles.length, 1, 'разгон до 1.6 включает петлю');
         const h = handles[0];
         assert.ok(st.voice === h && h.isPlaying);
-        for (let i = 0; i < 30; i++) stepRobotTurnServo(mgr, st, servoInput({ torsoOmegaRadPerSec: 1.0 })); // между 0.9 и 1.5 держит
-        assert.equal(st.voice, h, 'в полосе 0.9–1.5 держит прошлое состояние (1.0 продолжает звучать)');
+        for (let i = 0; i < 30; i++) stepRobotTurnServo(mgr, st, servoInput({ torsoOmegaRadPerSec: 0.28 })); // между 0.2 и 0.35 держит
+        assert.equal(st.voice, h, 'в полосе 0.2–0.35 держит прошлое состояние (0.28 продолжает звучать)');
         assert.ok(h.isPlaying && h.stopCalls === 0);
 
-        // Падение <0.9 → затухание и остановка за <0.8 с, ровно 1 stop и 1 destroy, без повторных касаний handle.
+        // Падение <EXIT → затухание и остановка за <0.8 с, ровно 1 stop и 1 destroy, без повторных касаний handle.
         let stopFrame = -1;
         for (let i = 1; i <= 60; i++) {
-            stepRobotTurnServo(mgr, st, servoInput({ torsoOmegaRadPerSec: ROBOT_TURN_EXIT_OMEGA - 0.4 }));
+            stepRobotTurnServo(mgr, st, servoInput({ torsoOmegaRadPerSec: ROBOT_TURN_EXIT_OMEGA * 0.5 }));
             if (st.voice === null) {
                 stopFrame = i;
                 break;
@@ -1382,7 +1407,7 @@ test('robotServo: гистерезис 0.9–1.5, непрерывные 10 с =
         }
         assert.ok(
             stopFrame >= 1 && stopFrame / 60 < 0.8,
-            `остановка после omega<0.9 заняла ${(stopFrame / 60).toFixed(3)} с (<0.8 с)`
+            `остановка после omega<${ROBOT_TURN_EXIT_OMEGA} заняла ${(stopFrame / 60).toFixed(3)} с (<0.8 с)`
         );
         assert.equal(h.stopCalls, 1);
         assert.equal(h.destroyCalls, 1);

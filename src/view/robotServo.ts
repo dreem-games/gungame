@@ -1,8 +1,6 @@
 // Чистый управляемый планировщик петли сервопривода поворота робота (`robot_turn`).
 // Без импорта Phaser: работает через узкий адаптер менеджера звука, детерминирован на накопленном dtSec.
 
-import { BOSS_TURN_RAD_PER_SEC } from '../../shared/constants.ts';
-
 import { MIN_PLAY_VOLUME, computeAdaptiveVolume } from './effects.ts';
 
 export interface ServoLoopSoundLike {
@@ -39,8 +37,9 @@ export interface RobotTurnServoInput {
 }
 
 export const ROBOT_TURN_AUDIO_KEY = 'robot_turn';
-export const ROBOT_TURN_ENTER_OMEGA = 1.5;
-export const ROBOT_TURN_EXIT_OMEGA = 0.9;
+export const ROBOT_TURN_ENTER_OMEGA = 0.35;
+export const ROBOT_TURN_EXIT_OMEGA = 0.2;
+export const ROBOT_TURN_GAIN_REF_OMEGA = 3.6;
 export const ROBOT_TURN_BASE_GAIN = 0.8;
 export const ROBOT_TURN_SOUND_MAX_DIST = 2400;
 export const ROBOT_TURN_SOUND_FAR_RATIO = 0.2;
@@ -127,7 +126,7 @@ export function stepRobotTurnServo(
         state.nextStartMs = state.elapsedMs + ROBOT_TURN_FAILURE_RETRY_DELAY_MS;
     }
 
-    // Гистерезис вращения 0.9..1.5 рад/с.
+    // Гистерезис вращения ROBOT_TURN_EXIT_OMEGA..ROBOT_TURN_ENTER_OMEGA рад/с (нормировка громкости — прежняя REF).
     if (omega >= ROBOT_TURN_ENTER_OMEGA) state.turning = true;
     else if (omega < ROBOT_TURN_EXIT_OMEGA) state.turning = false;
 
@@ -136,7 +135,7 @@ export function stepRobotTurnServo(
               1,
               ROBOT_TURN_BASE_GAIN *
                   computeAdaptiveVolume(input.distPx, ROBOT_TURN_SOUND_MAX_DIST, ROBOT_TURN_SOUND_FAR_RATIO) *
-                  Math.min(1, omega / BOSS_TURN_RAD_PER_SEC)
+                  Math.min(1, omega / ROBOT_TURN_GAIN_REF_OMEGA)
           )
         : 0;
 

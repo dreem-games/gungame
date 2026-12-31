@@ -428,6 +428,10 @@ function r1(value: number): number {
     return Math.round(value * 10) / 10;
 }
 
+function r3Angle(a: number): number {
+    return Math.round(canonicalAngle(a) * 1000) / 1000 || 0;
+}
+
 export interface WorldOptions {
     seed?: number;
     mapSeed?: number;
@@ -1672,7 +1676,12 @@ export class World {
             hp: dying ? 0 : Math.min(100, Math.max(1, Math.ceil((boss.hp * 100) / this.currentBossMaxHp()))),
             isDead: dying,
             teleportSeq: boss.teleportSeq,
-            ...(boss.kind === 'zombie' ? { bossKind: 'zombie' as const } : {})
+            ...(boss.kind === 'zombie'
+                ? { bossKind: 'zombie' as const }
+                : {
+                      bossAimAngle: r3Angle(boss.ai.headAngle),
+                      bossArmAngles: [r3Angle(boss.ai.armAngles[0]), r3Angle(boss.ai.armAngles[1])] as [number, number]
+                  })
         };
     }
 

@@ -28,6 +28,7 @@ import {
     ROBOT_SMOKE_INTERVAL_SEC,
     ROBOT_SMOKE_MAX_PER_FRAME,
     ROBOT_SMOKE_VEL_INHERIT,
+    bossArmMuzzlePosition,
     bossMuzzlePosition,
     createRobotBossAnimState,
     createRobotStepSoundState,
@@ -52,6 +53,8 @@ export interface BossRenderState {
     hp: number; // нормализованный HP 0..100 из PlayerState
     teleportSeq?: number;
     isDead?: boolean;
+    bossAimAngle?: number;
+    bossArmAngles?: [number, number];
 }
 
 export interface BossViewDeps {
@@ -66,7 +69,7 @@ export interface BossViewDeps {
     isAudioUnlocked?: () => boolean;
 }
 
-export { bossMuzzlePosition };
+export { bossArmMuzzlePosition, bossMuzzlePosition };
 
 export function bossDamageStage(hpPct: number): { cracks: boolean; sparks: boolean; critical: boolean } {
     return {
@@ -520,7 +523,8 @@ export class BossView {
             y: r.y,
             rotation: r.rotation,
             teleportSeq: r.teleportSeq ?? 0,
-            dtSec: frameDtSec
+            dtSec: frameDtSec,
+            ...(r.bossAimAngle !== undefined ? { headAngle: r.bossAimAngle } : {})
         });
 
         if (pose.lifeReset && this.hasRenderedOnce) {
@@ -577,8 +581,8 @@ export class BossView {
             RB_ARM_R_LAYER.shoulderLocalX,
             RB_ARM_R_LAYER.shoulderLocalY
         );
-        this.armL.setPosition(armLPos.x, armLPos.y).setRotation(r.rotation);
-        this.armR.setPosition(armRPos.x, armRPos.y).setRotation(r.rotation);
+        this.armL.setPosition(armLPos.x, armLPos.y).setRotation(r.bossArmAngles ? r.bossArmAngles[0] : r.rotation);
+        this.armR.setPosition(armRPos.x, armRPos.y).setRotation(r.bossArmAngles ? r.bossArmAngles[1] : r.rotation);
 
         const eyePos = placeLocalOnBody(this.head.x, this.head.y, pose.headAngle, RB_EYE_LOCAL.x, RB_EYE_LOCAL.y);
         this.eyeGlow

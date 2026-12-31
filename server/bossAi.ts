@@ -1,5 +1,20 @@
 import {
     BOSS_AGGRO_RANGE,
+    BOSS_ARM_MAX_FIRE_OMEGA,
+    BOSS_ARM_MAX_OMEGA,
+    BOSS_ARM_SPRING_C,
+    BOSS_ARM_SPRING_K,
+    BOSS_ARM_SWEEP_AMP_TAU_SEC,
+    BOSS_ARM_SWEEP_ERR_GAIN,
+    BOSS_ARM_SWEEP_IDLE_AMP,
+    BOSS_ARM_SWEEP_MAX_AMP,
+    BOSS_ARM_SWEEP_PHASE_OFFSET,
+    BOSS_ARM_SWEEP_RATE,
+    BOSS_ARM_YAW_MAX_RAD,
+    BOSS_BODY_AIM_TAU_SEC,
+    BOSS_BODY_COURSE_MIN_SPEED,
+    BOSS_BODY_TURN_ENTER_RAD,
+    BOSS_BODY_TURN_EXIT_RAD,
     BOSS_BULLET_SPEED,
     BOSS_ZOMBIE_AGGRO_RANGE,
     BOSS_BURST_PAUSE_MS,
@@ -15,8 +30,6 @@ import {
     BOSS_MAX_DISTANCE,
     BOSS_MIN_DISTANCE,
     BOSS_MOVE_SPEED,
-    BOSS_MUZZLE_LOCAL_X,
-    BOSS_MUZZLE_LOCAL_Y,
     BOSS_NAV_CELL,
     BOSS_NAV_CLEARANCE,
     BOSS_PATH_GOAL_SHIFT,
@@ -40,10 +53,20 @@ import {
     BOSS_WAYPOINT_RADIUS,
     BULLET_RADIUS,
     RUN_SPEED,
+    TICK_HZ,
     WALL_THICKNESS,
     isZombieId
 } from '../shared/constants.ts';
-import { segmentShapeT, type ColliderShape, type Point } from '../shared/geometry.ts';
+import {
+    bossArmMuzzlePosition,
+    bossMuzzlePosition,
+    bossShoulderPosition,
+    segmentShapeT,
+    type ColliderShape,
+    type Point
+} from '../shared/geometry.ts';
+
+export { bossMuzzlePosition };
 import { canonicalAngle, turnTowards } from '../shared/movement.ts';
 
 const EPS_MS = 1e-4;
@@ -83,6 +106,16 @@ export interface BossAiState {
     commitVx: number;
     commitVy: number;
     commitUntilMs: number;
+    headAngle: number;
+    bodyAimAngle: number;
+    hasAngles: boolean;
+    /** Мировые углы стволов: [0] — sign=-1 (armL), [1] — sign=+1 (armR). */
+    armAngles: [number, number];
+    /** Знаковые мировые угловые скорости стволов (рад/с). */
+    armOmegas: [number, number];
+    bodyTurning: boolean;
+    sweepPhase: number;
+    sweepAmp: number;
 }
 
 export interface BossAiInput {
@@ -104,12 +137,16 @@ export interface BossShotIntent {
     angle: number;
     dirX: number;
     dirY: number;
+    /** Внутреннее поле сервера (каким стволом выстрел); в playerShot не сериализуется. */
+    barrelSign?: -1 | 1;
 }
 
 export interface BossAiDecision {
     vx: number; // px/s желаемая скорость корпуса без отброса
     vy: number; // px/s
     rotation: number; // новый угол корпуса
+    headAngle: number; // мгновенный азимут головы на текущую цель
+    armAngles: [number, number]; // мировые углы стволов [armL(-1), armR(+1)]
     mode: BossMode;
     shot: BossShotIntent | null;
 }
@@ -139,18 +176,15 @@ export function createBossAiState(nowMs = 0): BossAiState {
         commitKind: 'none',
         commitVx: 0,
         commitVy: 0,
-        commitUntilMs: 0
-    };
-}
-
-// sign = -1 — верхний на экране при rotation = 0 ствол (локальный y < 0), sign = +1 — нижний.
-export function bossMuzzlePosition(x: number, y: number, rotation: number, sign: -1 | 1): Point {
-    const ly = sign * BOSS_MUZZLE_LOCAL_Y;
-    const c = Math.cos(rotation);
-    const s = Math.sin(rotation);
-    return {
-        x: x + c * BOSS_MUZZLE_LOCAL_X - s * ly,
-        y: y + s * BOSS_MUZZLE_LOCAL_X + c * ly
+        commitUntilMs: 0,
+        headAngle: 0,
+        bodyAimAngle: 0,
+        hasAngles: false,
+        armAngles: [0, 0],
+        armOmegas: [0, 0],
+        bodyTurning: false,
+        sweepPhase: 0,
+        sweepAmp: BOSS_ARM_SWEEP_IDLE_AMP
     };
 }
 
@@ -733,6 +767,14 @@ function steerVelocity(
 
 export function stepBossAi(ai: BossAiState, input: BossAiInput): BossAiDecision {
     const { x, y, nowMs, dtSeconds, obstacles, targets } = input;
+    const dtSec = Number.isFinite(dtSeconds) && dtSeconds > 0 ? dtSeconds : 0;
+    if (!ai.hasAngles) {
+        ai.headAngle = input.rotation;
+        ai.bodyAimAngle = input.rotation;
+        ai.armAngles = [input.rotation, input.rotation];
+        ai.armOmegas = [0, 0];
+        ai.hasAngles = true;
+    }
     if (nowMs + EPS_MS >= ai.strafeSwitchAtMs) {
         ai.strafeSign = ai.strafeSign === 1 ? -1 : 1;
         ai.strafeSwitchAtMs = nowMs + BOSS_STRAFE_SWITCH_MS;
@@ -786,7 +828,20 @@ export function stepBossAi(ai: BossAiState, input: BossAiInput): BossAiDecision 
         ai.progressX = x;
         ai.progressY = y;
         ai.progressAtMs = nowMs;
-        return { vx: 0, vy: 0, rotation: input.rotation, mode: 'idle', shot: null };
+        ai.bodyTurning = false;
+        ai.armOmegas = [0, 0];
+        if (dtSec > 0) {
+            ai.sweepAmp += (0 - ai.sweepAmp) * (1 - Math.exp(-dtSec / BOSS_ARM_SWEEP_AMP_TAU_SEC));
+        }
+        return {
+            vx: 0,
+            vy: 0,
+            rotation: input.rotation,
+            headAngle: ai.headAngle,
+            armAngles: [ai.armAngles[0], ai.armAngles[1]],
+            mode: 'idle',
+            shot: null
+        };
     }
 
     const dx = target.x - x;
@@ -970,40 +1025,120 @@ export function stepBossAi(ai: BossAiState, input: BossAiInput): BossAiDecision 
         ai.progressAtMs = nowMs;
     }
 
-    const aimBody = computeLeadPoint(x, y, target);
-    const angleToAim = Math.atan2(aimBody.y - y, aimBody.x - x);
-    let desiredAngle = angleToAim;
-    if (!canSee && Math.hypot(vx, vy) > 1 && ai.path.length > 1) {
-        desiredAngle = Math.atan2(vy, vx);
-    }
-    const rotation = turnTowards(input.rotation, desiredAngle, BOSS_TURN_RAD_PER_SEC * dtSeconds);
+    // Голова смотрит мгновенно на текущую цель без упреждения и лимита скорости.
+    const angleToTarget = Math.atan2(dy, dx);
+    ai.headAngle = canonicalAngle(angleToTarget);
 
-    // Условие прострела хотя бы одного ствола для реакционной паузы при выходе из-за укрытия.
-    const aimTop = barrelClearForTarget(x, y, rotation, -1, target, obstacles);
-    const aimBot = barrelClearForTarget(x, y, rotation, 1, target, obstacles);
-    const hasFireLos = aimTop !== null || aimBot !== null;
+    // Корпус — инерция курса (tau) + гистерезис мёртвой зоны, ограничение BOSS_TURN_RAD_PER_SEC.
+    const courseTarget =
+        !canSee && Math.hypot(vx, vy) > BOSS_BODY_COURSE_MIN_SPEED ? Math.atan2(vy, vx) : angleToTarget;
+    if (dtSec > 0) {
+        ai.bodyAimAngle = canonicalAngle(
+            ai.bodyAimAngle + angleDiff(ai.bodyAimAngle, courseTarget) * (1 - Math.exp(-dtSec / BOSS_BODY_AIM_TAU_SEC))
+        );
+    }
+    const bodyErr = angleDiff(input.rotation, ai.bodyAimAngle);
+    if (Math.abs(bodyErr) > BOSS_BODY_TURN_ENTER_RAD) ai.bodyTurning = true;
+    else if (Math.abs(bodyErr) < BOSS_BODY_TURN_EXIT_RAD) ai.bodyTurning = false;
+    const rotation =
+        ai.bodyTurning && dtSec > 0
+            ? turnTowards(input.rotation, ai.bodyAimAngle, BOSS_TURN_RAD_PER_SEC * dtSec)
+            : input.rotation;
+
+    // Руки — независимые угловые пружины с перелётом, сканированием и конусом ±BOSS_ARM_YAW_MAX_RAD вокруг корпуса.
+    if (dtSec > 0) ai.sweepPhase = (ai.sweepPhase + BOSS_ARM_SWEEP_RATE * dtSec) % (Math.PI * 2);
+    const wantWorld: [number, number] = [0, 0];
+    const leadPts: [Point, Point] = [
+        { x: 0, y: 0 },
+        { x: 0, y: 0 }
+    ];
+    for (let idx = 0; idx < 2; idx++) {
+        const sign: -1 | 1 = idx === 0 ? -1 : 1;
+        const sh = bossShoulderPosition(x, y, rotation, sign);
+        const leadSh = computeLeadPoint(sh.x, sh.y, target);
+        leadPts[idx] = leadSh;
+        wantWorld[idx] = Math.atan2(leadSh.y - sh.y, leadSh.x - sh.x);
+    }
+    const maxErr = Math.max(
+        Math.abs(angleDiff(ai.armAngles[0], wantWorld[0])),
+        Math.abs(angleDiff(ai.armAngles[1], wantWorld[1]))
+    );
+    const ampTarget = Math.min(BOSS_ARM_SWEEP_MAX_AMP, BOSS_ARM_SWEEP_IDLE_AMP + BOSS_ARM_SWEEP_ERR_GAIN * maxErr);
+    if (dtSec > 0) {
+        ai.sweepAmp += (ampTarget - ai.sweepAmp) * (1 - Math.exp(-dtSec / BOSS_ARM_SWEEP_AMP_TAU_SEC));
+    }
+
+    const steps = Math.max(1, Math.ceil(dtSec * TICK_HZ));
+    const subDt = dtSec / steps;
+    for (let idx = 0; idx < 2; idx++) {
+        const phaseShift = idx === 0 ? 0 : BOSS_ARM_SWEEP_PHASE_OFFSET;
+        const sweepOffset = ai.sweepAmp * Math.sin(ai.sweepPhase + phaseShift);
+        const relTarget = Math.max(
+            -BOSS_ARM_YAW_MAX_RAD,
+            Math.min(BOSS_ARM_YAW_MAX_RAD, angleDiff(rotation, wantWorld[idx]) + sweepOffset)
+        );
+        const servoTarget = rotation + relTarget;
+        for (let s = 0; s < steps; s++) {
+            const e = angleDiff(ai.armAngles[idx], servoTarget);
+            let w = ai.armOmegas[idx] + (BOSS_ARM_SPRING_K * e - BOSS_ARM_SPRING_C * ai.armOmegas[idx]) * subDt;
+            w = Math.max(-BOSS_ARM_MAX_OMEGA, Math.min(BOSS_ARM_MAX_OMEGA, w));
+            let nextAngle = ai.armAngles[idx] + w * subDt;
+            const rel = angleDiff(rotation, nextAngle);
+            // Конус шарнира ±BOSS_ARM_YAW_MAX_RAD от корпуса (ограничиваем угол, упругий момент продолжает качать руку).
+            if (rel > BOSS_ARM_YAW_MAX_RAD) nextAngle = rotation + BOSS_ARM_YAW_MAX_RAD;
+            else if (rel < -BOSS_ARM_YAW_MAX_RAD) nextAngle = rotation - BOSS_ARM_YAW_MAX_RAD;
+            ai.armAngles[idx] = canonicalAngle(nextAngle);
+            ai.armOmegas[idx] = w;
+        }
+    }
 
     let shot: BossShotIntent | null = null;
     if (ai.burstLeft <= 0 && nowMs + EPS_MS >= ai.burstResumeAtMs) {
         ai.burstLeft = BOSS_BURST_SHOTS;
     }
 
-    const angleOk = Math.abs(angleDiff(rotation, angleToAim)) <= BOSS_FIRE_ANGLE_TOLERANCE;
-    if (angleOk && nowMs + EPS_MS >= ai.nextShotAtMs && ai.burstLeft > 0 && hasFireLos) {
-        const preferred = ai.nextBarrelSign;
-        const other: -1 | 1 = preferred === 1 ? -1 : 1;
-        const chosenSign = (preferred === -1 ? aimTop : aimBot) !== null ? preferred : other;
-        const m = bossMuzzlePosition(x, y, rotation, chosenSign);
-        const lead = computeLeadPoint(m.x, m.y, target);
-        const shotAngle = Math.atan2(lead.y - m.y, lead.x - m.x);
-        const spread = (input.rng() + input.rng() - 1) * BOSS_SPREAD_RAD;
-        const angle = canonicalAngle(shotAngle + spread);
-        ai.nextBarrelSign = chosenSign === 1 ? -1 : 1;
-        ai.burstLeft -= 1;
-        if (ai.burstLeft <= 0) ai.burstResumeAtMs = nowMs + BOSS_BURST_PAUSE_MS;
-        ai.nextShotAtMs = nowMs + BOSS_FIRE_INTERVAL_MS;
-        shot = { x: m.x, y: m.y, angle, dirX: Math.cos(angle), dirY: Math.sin(angle) };
+    if (nowMs + EPS_MS >= ai.nextShotAtMs && ai.burstLeft > 0 && canSee) {
+        // Стреляет только очередной ствол nextBarrelSign — это гарантирует строгое чередование стволов.
+        const sign = ai.nextBarrelSign;
+        const idx = sign === -1 ? 0 : 1;
+        const armAngle = ai.armAngles[idx];
+        const m = bossArmMuzzlePosition(x, y, rotation, armAngle, sign);
+        const leadSh = leadPts[idx];
+        const dxA = leadSh.x - m.x;
+        const dyA = leadSh.y - m.y;
+        const fwd = dxA * Math.cos(armAngle) + dyA * Math.sin(armAngle);
+        const angleOk = Math.abs(angleDiff(wantWorld[idx], armAngle)) <= BOSS_FIRE_ANGLE_TOLERANCE;
+        const omegaOk = Math.abs(ai.armOmegas[idx]) <= BOSS_ARM_MAX_FIRE_OMEGA;
+        const losOk =
+            !isSegmentBlocked(x, y, m.x, m.y, obstacles, BULLET_RADIUS) &&
+            !isSegmentBlocked(m.x, m.y, leadSh.x, leadSh.y, obstacles, BULLET_RADIUS) &&
+            fwd > 0 &&
+            !isSegmentBlocked(
+                m.x,
+                m.y,
+                m.x + Math.cos(armAngle) * fwd,
+                m.y + Math.sin(armAngle) * fwd,
+                obstacles,
+                BULLET_RADIUS
+            );
+        if (angleOk && omegaOk && fwd > 0 && Math.hypot(dxA, dyA) <= BOSS_FIRE_RANGE && losOk) {
+            const spread = (input.rng() + input.rng() - 1) * BOSS_SPREAD_RAD;
+            const angle = canonicalAngle(armAngle + spread);
+            shot = { x: m.x, y: m.y, angle, dirX: Math.cos(angle), dirY: Math.sin(angle), barrelSign: sign };
+            ai.nextBarrelSign = sign === 1 ? -1 : 1;
+            ai.burstLeft -= 1;
+            if (ai.burstLeft <= 0) ai.burstResumeAtMs = nowMs + BOSS_BURST_PAUSE_MS;
+            ai.nextShotAtMs = nowMs + BOSS_FIRE_INTERVAL_MS;
+        }
     }
 
-    return { vx, vy, rotation, mode, shot };
+    return {
+        vx,
+        vy,
+        rotation,
+        headAngle: ai.headAngle,
+        armAngles: [ai.armAngles[0], ai.armAngles[1]],
+        mode,
+        shot
+    };
 }

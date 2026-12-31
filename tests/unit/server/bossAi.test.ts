@@ -19,6 +19,7 @@ import {
 import {
     BOSS_BURST_PAUSE_MS,
     BOSS_BURST_SHOTS,
+    BOSS_FIRE_INTERVAL_MS,
     BOSS_FIRE_RANGE,
     BOSS_FLUSH_DISTANCE,
     BOSS_MAX_DISTANCE,
@@ -28,6 +29,7 @@ import {
     BOSS_MUZZLE_LOCAL_Y,
     BOSS_RADIUS,
     BOSS_RETARGET_COOLDOWN_MS,
+    BOSS_SPREAD_RAD,
     BOSS_STEER_SAMPLE_STEP,
     BOSS_ZOMBIE_AGGRO_RANGE,
     STEP_MS,
@@ -35,6 +37,7 @@ import {
     WORLD_SIZE
 } from '../../../shared/constants.ts';
 import {
+    bossArmMuzzlePosition,
     borderWallShapes,
     makeBoxShape,
     resolveCircle,
@@ -53,6 +56,8 @@ interface RecordedShot {
     bodyX: number;
     bodyY: number;
     bodyRotation: number;
+    barrelSign: -1 | 1;
+    armAngle: number;
 }
 
 interface SimOutcome {
@@ -121,7 +126,19 @@ function runSim(opts: {
         y = resolved.y;
         travelled += Math.hypot(x - prevX, y - prevY);
         rotation = d.rotation;
-        if (d.shot) shots.push({ ...d.shot, atMs: nowMs, bodyX: x, bodyY: y, bodyRotation: rotation });
+        if (d.shot) {
+            const barrelSign = d.shot.barrelSign;
+            assert.ok(barrelSign === -1 || barrelSign === 1, 'ИИ возвращает barrelSign выстрелившего ствола');
+            shots.push({
+                ...d.shot,
+                barrelSign,
+                armAngle: d.armAngles[barrelSign === -1 ? 0 : 1],
+                atMs: nowMs,
+                bodyX: prevX,
+                bodyY: prevY,
+                bodyRotation: rotation
+            });
+        }
 
         for (const s of nonBorder) {
             const reach = s.kind === 'box' ? Math.hypot(s.halfW, s.halfH) : s.r;
@@ -364,7 +381,7 @@ test('bossAi: геометрия двух дул при 0, π/2, π и схож�
     const leftBot = bossMuzzlePosition(1000, 2000, Math.PI, 1);
     assert.ok(Math.abs(leftBot.x - (1000 - lx)) < 1e-6 && Math.abs(leftBot.y - (2000 - ly)) < 1e-6);
 
-    // Неподвижная цель в открытом поле: оба ствола попадают в радиус игрока (сведение, а не параллельный стрельба).
+    // Неподвижная цель в открытом поле: каждый выстрел идёт из фактического дула своего ствола по фактическому углу руки.
     const targetX = 1000 + 800;
     const targetY = 2000;
     const sim = runSim({
@@ -376,27 +393,43 @@ test('bossAi: геометрия двух дул при 0, π/2, π и схож�
     });
     assert.ok(sim.shots.length >= 10, `ожидались очереди из двух автоматов, получено ${sim.shots.length}`);
 
-    const offsets: number[] = [];
+    const barrelSigns: number[] = [];
     let maxMiss = 0;
+    let sumMiss = 0;
     for (const s of sim.shots) {
-        // Локальное поперечное смещение точки рождения относительно оси корпуса в момент выстрела.
-        const localLat = -(s.x - s.bodyX) * Math.sin(s.bodyRotation) + (s.y - s.bodyY) * Math.cos(s.bodyRotation);
-        offsets.push(Math.sign(localLat));
-        // Ближайшая точка луча пули (на малом разбросе) к центру цели.
+        barrelSigns.push(s.barrelSign);
+        const m = bossArmMuzzlePosition(s.bodyX, s.bodyY, s.bodyRotation, s.armAngle, s.barrelSign);
+        assert.ok(
+            Math.hypot(s.x - m.x, s.y - m.y) < 1e-6,
+            'выстрел рождается ровно в bossArmMuzzlePosition фактического ствола'
+        );
+        const armErr = Math.abs(Math.atan2(Math.sin(s.angle - s.armAngle), Math.cos(s.angle - s.armAngle)));
+        assert.ok(armErr <= BOSS_SPREAD_RAD + 1e-9, `угол пули в пределах разброса от ствола (${armErr})`);
+        // Ближайшая точка луча пули к центру цели.
         const rx = targetX - s.x;
         const ry = targetY - s.y;
         const proj = rx * s.dirX + ry * s.dirY;
         const closestX = s.x + s.dirX * proj;
         const closestY = s.y + s.dirY * proj;
-        maxMiss = Math.max(maxMiss, Math.hypot(targetX - closestX, targetY - closestY));
+        const miss = Math.hypot(targetX - closestX, targetY - closestY);
+        maxMiss = Math.max(maxMiss, miss);
+        sumMiss += miss;
     }
-    for (let i = 1; i < offsets.length; i++) {
-        assert.notEqual(offsets[i], offsets[i - 1], `стволы должны чередоваться: ${offsets.join(',')}`);
+    for (let i = 1; i < barrelSigns.length; i++) {
+        assert.notEqual(barrelSigns[i], barrelSigns[i - 1], `стволы должны чередоваться: ${barrelSigns.join(',')}`);
     }
-    assert.ok(maxMiss < 14, `разброс слишком широкий для убийства 4 попаданиями: maxMiss=${maxMiss.toFixed(2)}`);
+    // Замер на seed 99: maxMiss ≈ 75.5 px, meanMiss ≈ 38.0 px (раньше maxMiss = 10.79 < 14 — снайперский).
+    const meanMiss = sumMiss / sim.shots.length;
+    assert.ok(maxMiss > 14, `разброс должен быть шире прежнего снайперского (<14 px): maxMiss=${maxMiss.toFixed(2)}`);
+    assert.ok(maxMiss < 110, `разброс остаётся боевым, а не в пустоту: maxMiss=${maxMiss.toFixed(2)}`);
+    assert.ok(meanMiss < 48, `средний промах по стоячей цели остаётся умеренным: meanMiss=${meanMiss.toFixed(2)}`);
 
     // Очереди ограничены BURST_SHOTS с паузой BURST_PAUSE_MS — окно для ответного огня/укрытия есть.
-    const firstBurstCount = sim.shots.filter((s) => s.atMs <= sim.shots[0].atMs + 7 * 100 + 10).length;
+    // Пружина рук может задержать отдельный выстрел очереди на ~0.1 с — окно 8-го выстрела расширено до +120 мс.
+    const firstBurstCount = sim.shots.filter(
+        (s) => s.atMs <= sim.shots[0].atMs + 7 * BOSS_FIRE_INTERVAL_MS + 120
+    ).length;
+    assert.ok(firstBurstCount <= BOSS_BURST_SHOTS, `в окне первой очереди не больше BURST_SHOTS: ${firstBurstCount}`);
     assert.equal(firstBurstCount, BOSS_BURST_SHOTS);
     const gapAfterBurst = sim.shots[BOSS_BURST_SHOTS].atMs - sim.shots[BOSS_BURST_SHOTS - 1].atMs;
     assert.ok(gapAfterBurst >= BOSS_BURST_PAUSE_MS - 1, `пауза после очереди ${gapAfterBurst} мс`);

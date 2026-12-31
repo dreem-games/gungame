@@ -587,16 +587,34 @@ test('BossView: многослойный робот (ноги/торс/голо�
     assert.equal(view.body.texture, 'robot-boss-torso-ok');
     assert.equal(eyeGlow.visible, true);
 
-    // При монотонном повороте прицела голова доворачивается быстрее торса (|head - aim| < |torso - aim|).
+    // Торс ровно по серверному rotation, голова мгновенно по bossAimAngle, руки по bossArmAngles.
     const dtTurn = 1 / 60;
+    const armAnglesTurn: [number, number] = [0.95, 1.05];
     for (let k = 1; k <= 12; k++) {
         const rotT = k * dtTurn;
-        const aim = Math.min(Math.PI / 2, 3.6 * rotT);
-        view.update({ x: 3250, y: 2950, rotation: aim, hp: 90, teleportSeq: 1 }, 50_100 + rotT * 1000, dtTurn);
+        const bodyAngle = 0.2 + k * 0.002;
+        view.update(
+            {
+                x: 3250,
+                y: 2950,
+                rotation: bodyAngle,
+                bossAimAngle: 1.1,
+                bossArmAngles: armAnglesTurn,
+                hp: 90,
+                teleportSeq: 1
+            },
+            50_100 + rotT * 1000,
+            dtTurn
+        );
         const bodyRot = (view.body as unknown as MockImage).rotation;
         const headRot = (view.head as unknown as MockImage).rotation;
-        assert.ok(Math.abs(headRot - aim) < Math.abs(bodyRot - aim), `голова ближе к цели чем торс на кадре ${k}`);
-        assert.ok(bodyRot > 0 && headRot > bodyRot, `0 < торс < голова на кадре ${k}`);
+        assert.equal(bodyRot, bodyAngle, `торс равен серверному r.rotation на кадре ${k}`);
+        assert.ok(Math.abs(headRot - 1.1) < 1e-9, `голова сразу по bossAimAngle на кадре ${k}`);
+        assert.ok(
+            Math.abs((view.armL as unknown as MockImage).rotation - armAnglesTurn[0]) < 1e-9 &&
+                Math.abs((view.armR as unknown as MockImage).rotation - armAnglesTurn[1]) < 1e-9,
+            `руки по bossArmAngles на кадре ${k}`
+        );
     }
     const headNow = view.head as unknown as MockImage;
     const eyeFromHead = worldPointFromImg(headNow, RB_EYE_LOCAL.x, RB_EYE_LOCAL.y);

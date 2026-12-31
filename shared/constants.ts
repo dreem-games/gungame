@@ -114,17 +114,37 @@ export const BOSS_MUZZLE_LOCAL_Y = 458 * BOSS_SOURCE_SCALE;
 
 export const BOSS_MOVE_SPEED = 200;
 export const BOSS_STRAFE_SPEED = 155;
-export const BOSS_TURN_RAD_PER_SEC = 3.6;
+// Корпус поворачивается медленно и с инерцией курса/мёртвой зоной, не привязан к мгновенному рывку игрока.
+export const BOSS_TURN_RAD_PER_SEC = 1.5;
 export const BOSS_KNOCKBACK_FACTOR = 0.35;
+
+export const BOSS_SHOULDER_LOCAL_X = -13.95;
+export const BOSS_ARM_MUZZLE_DIST = BOSS_MUZZLE_LOCAL_X - BOSS_SHOULDER_LOCAL_X;
+export const BOSS_BODY_AIM_TAU_SEC = 1.1;
+export const BOSS_BODY_TURN_ENTER_RAD = 0.5;
+export const BOSS_BODY_TURN_EXIT_RAD = 0.15;
+export const BOSS_BODY_COURSE_MIN_SPEED = 20;
+export const BOSS_ARM_YAW_MAX_RAD = 0.8;
+export const BOSS_ARM_SPRING_K = 144;
+export const BOSS_ARM_SPRING_C = 5.4;
+export const BOSS_ARM_MAX_OMEGA = 5;
+export const BOSS_ARM_MAX_FIRE_OMEGA = 3;
+export const BOSS_ARM_SWEEP_IDLE_AMP = 0.05;
+export const BOSS_ARM_SWEEP_MAX_AMP = 0.22;
+export const BOSS_ARM_SWEEP_RATE = 3.2;
+export const BOSS_ARM_SWEEP_AMP_TAU_SEC = 0.15;
+export const BOSS_ARM_SWEEP_ERR_GAIN = 0.35;
+export const BOSS_ARM_SWEEP_PHASE_OFFSET = 0.7;
 
 export const BOSS_BULLET_DAMAGE = 26;
 export const BOSS_BULLET_SPEED = 2400;
 export const BOSS_FIRE_INTERVAL_MS = 100;
-export const BOSS_SPREAD_RAD = 0.018;
+export const BOSS_SPREAD_RAD = 0.045;
 export const BOSS_FIRE_RANGE = 1250;
 export const BOSS_BULLET_RANGE = 1600;
-export const BOSS_FIRE_ANGLE_TOLERANCE = 0.12;
-export const BOSS_MAX_LEAD_SEC = 0.55;
+// Допуск угла фактического ствола к линии прицела (не угла корпуса).
+export const BOSS_FIRE_ANGLE_TOLERANCE = 0.08;
+export const BOSS_MAX_LEAD_SEC = 0.28;
 export const BOSS_BURST_SHOTS = 8;
 export const BOSS_BURST_PAUSE_MS = 350;
 export const BOSS_REACTION_MS = 220;

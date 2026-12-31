@@ -1,13 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import {
-    bossMuzzlePosition,
-    createBossAiState,
-    hasBossLineOfSight,
-    retargetBossOnHit,
-    stepBossAi
-} from '../../../server/bossAi.ts';
+import { createBossAiState, hasBossLineOfSight, retargetBossOnHit, stepBossAi } from '../../../server/bossAi.ts';
 import type { BossTargetState } from '../../../server/bossAi.ts';
 import {
     BOSS_FIRE_RANGE,
@@ -16,7 +10,7 @@ import {
     WORLD_SIZE,
     isZombieId
 } from '../../../shared/constants.ts';
-import { borderWallShapes, makeBoxShape } from '../../../shared/geometry.ts';
+import { bossArmMuzzlePosition, borderWallShapes, makeBoxShape } from '../../../shared/geometry.ts';
 import type { ColliderShape } from '../../../shared/geometry.ts';
 import { mulberry32 } from '../../../shared/rng.ts';
 
@@ -81,8 +75,8 @@ test('bossAi против зомби: близкий видимый зомби �
     for (const d of movingShots) {
         const s = d.shot;
         assert.ok(s);
-        const mt = bossMuzzlePosition(bx, by, d.rotation, -1);
-        const mb = bossMuzzlePosition(bx, by, d.rotation, 1);
+        const mt = bossArmMuzzlePosition(bx, by, d.rotation, d.armAngles[0], -1);
+        const mb = bossArmMuzzlePosition(bx, by, d.rotation, d.armAngles[1], 1);
         const nearMuzzle = Math.min(Math.hypot(s.x - mt.x, s.y - mt.y), Math.hypot(s.x - mb.x, s.y - mb.y));
         assert.ok(nearMuzzle < 1e-6, `выстрел рождается строго в дуле (отклонение ${nearMuzzle})`);
         assert.ok(Math.abs(Math.hypot(s.dirX, s.dirY) - 1) < 1e-9, 'направление выстрела нормализовано');
@@ -99,7 +93,7 @@ test('bossAi против зомби: близкий видимый зомби �
     const meanMoving = meanDirY(movingShots);
     const meanStill = meanDirY(still.decisions);
     assert.ok(
-        Math.abs(meanStill) < 0.02,
+        Math.abs(meanStill) < 0.06,
         `по неподвижному зомби средний вертикальный угол близок к нулю: ${meanStill}`
     );
     assert.ok(

@@ -220,7 +220,24 @@ export function parsePlayerState(v: unknown): PlayerState | null {
         if (v.bossKind !== 'zombie' || v.id !== BOSS_ID) return null;
         return { ...base, bossKind: 'zombie' };
     }
-    return base;
+    if (v.id !== BOSS_ID) return base;
+    const out: PlayerState = { ...base };
+    if (v.bossAimAngle !== undefined) {
+        if (!isRotation(v.bossAimAngle)) return null;
+        out.bossAimAngle = v.bossAimAngle;
+    }
+    if (v.bossArmAngles !== undefined) {
+        if (
+            !Array.isArray(v.bossArmAngles) ||
+            v.bossArmAngles.length !== 2 ||
+            !isRotation(v.bossArmAngles[0]) ||
+            !isRotation(v.bossArmAngles[1])
+        ) {
+            return null;
+        }
+        out.bossArmAngles = [v.bossArmAngles[0], v.bossArmAngles[1]];
+    }
+    return out;
 }
 
 function parseWeaponIdList(raw: unknown): WeaponId[] | null {

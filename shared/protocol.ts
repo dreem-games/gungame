@@ -15,6 +15,9 @@ export interface PlayerState {
     teleportSeq: number;
     /** У записи зомби-босса в players (живой или горящий мёртвый до взрыва): вид зомби-босса; у робота и у self ключа нет. */
     bossKind?: 'zombie';
+    /** Только живой робот-босс (id === BOSS_ID без bossKind): мировой угол головы и мировые углы [armL, armR]. */
+    bossAimAngle?: number;
+    bossArmAngles?: [number, number];
 }
 
 export interface SelfDashState {
