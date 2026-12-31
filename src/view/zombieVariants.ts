@@ -34,23 +34,26 @@ export const ZOMBIE_LEG_SPEC = {
 } as const;
 
 export const ZOMBIE_LEG_GAIT: BipedGaitParams = {
-    strideHalf: 32,
-    fxOffset: -64,
-    fyStance: 32,
+    strideHalf: 18,
+    fxOffset: 50,
+    fyStance: 12,
     footLength: 66,
-    splayBoost: 5,
-    liftScaleAmp: 0.04
+    splayBoost: 2,
+    liftScaleAmp: 0.03
 };
 
 export const ZOMBIE_LEG_TUNE: BipedGaitTune = {
-    hipX: 4,
-    hipAbsY: 20,
-    minScale: 0.6,
-    maxScale: 1.6,
+    hipX: -40,
+    hipAbsY: 14,
+    minScale: 0.45,
+    maxScale: 1.3,
     headingTurnRate: 10,
     swingMaxStepSpeed: 2100,
     maxAnchorSpeed: Number.POSITIVE_INFINITY
 };
+
+// Постоянный единый масштаб спрайта ноги зомби (scaleX = scaleY, без пульсации размера).
+export const ZOMBIE_LEG_DRAW_SCALE = 0.62;
 
 export const ZOMBIE_HELMET_SPEC = {
     textureKey: 'zombie-helmet',

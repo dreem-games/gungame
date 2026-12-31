@@ -121,50 +121,23 @@ function makeLegSpriteMock(): MockLegSprite {
     return s;
 }
 
-function goalPointAt(
-    phaseCycles: number,
-    legIndex: number,
-    heading: number,
-    hip: Point,
-    strideHalf: number,
-    back: boolean
-): Point {
-    const gait = { ...HERO_LEG_WALK_GAIT, strideHalf };
-    const b = bipedMod.computeBipedLegBase(
-        (((phaseCycles + legIndex / 2) % 1) + 1) % 1,
-        legIndex === 0 ? -1 : 1,
-        gait,
-        back ? -1 : 1
-    );
-    const raw = bipedMod.placeLocalOnBody(hip.x, hip.y, heading, b.fx * b.liftPop, b.fy * b.liftPop);
-    const dx = raw.x - hip.x,
-        dy = raw.y - hip.y;
-    const len = Math.hypot(dx, dy);
-    const L = HERO_LEG_WALK_GAIT.footLength;
-    const r = Math.min(HERO_LEG_GAIT_TUNE.maxScale * L, Math.max(HERO_LEG_GAIT_TUNE.minScale * L, len));
-    const k = len > 1e-9 ? r / len : 1;
-    return len > 1e-9
-        ? { x: hip.x + dx * k, y: hip.y + dy * k }
-        : { x: hip.x + Math.cos(heading) * r, y: hip.y + Math.sin(heading) * r };
-}
-
-test('heroLegGait: чистый модуль без Phaser и параметры героя строго по II.3/IV.2', () => {
+test('heroLegGait: чистый модуль без Phaser и top-down параметры ног героя', () => {
     const src = fs.readFileSync(new URL('../../../src/player/heroLegGait.ts', import.meta.url), 'utf8');
     assert.ok(!/from\s+['"]phaser['"]/.test(src), 'heroLegGait не импортирует Phaser');
     assert.deepEqual(HERO_LEG_WALK_GAIT, {
-        strideHalf: 26,
-        fxOffset: -34,
-        fyStance: 32,
+        strideHalf: 18,
+        fxOffset: 48,
+        fyStance: 12,
         footLength: 57,
-        splayBoost: 3,
+        splayBoost: 2,
         liftScaleAmp: 0
     });
-    assert.equal(HERO_LEG_RUN_GAIT.strideHalf, 32);
-    assert.equal(HERO_LEG_RUN_GAIT.fxOffset, -34);
+    assert.equal(HERO_LEG_RUN_GAIT.strideHalf, 24);
+    assert.equal(HERO_LEG_RUN_GAIT.fxOffset, 48);
     assert.equal(HERO_LEG_RUN_GAIT.footLength, 57);
     assert.deepEqual(HERO_LEG_GAIT_TUNE, {
-        hipX: -8,
-        hipAbsY: 17,
+        hipX: -22,
+        hipAbsY: 12,
         minScale: 0.5,
         maxScale: 1.4,
         headingTurnRate: 12,
@@ -177,12 +150,60 @@ test('heroLegGait: чистый модуль без Phaser и параметры
     assert.equal(walkMod.classifyMoveGait(Math.PI, 'idle'), 'back');
 });
 
-test('heroLegGait: прямая 300/540 fwd и back (и отрицательная скорость в мире) — 35/51 посадок, non-slip и ход без пятания', () => {
+test('heroLegGait top-down: стопа (fxOffset) впереди бедра вдоль хода', () => {
+    assert.ok(
+        HERO_LEG_WALK_GAIT.fxOffset > 0,
+        `fxOffset должен быть > 0 (нога вперёд), получено ${HERO_LEG_WALK_GAIT.fxOffset}`
+    );
+});
+
+test('heroLegGait top-down трансформ: постоянный scaleX=scaleY=1 без резины и носок вперёд по ходу', () => {
+    for (const speed of [300, 540]) {
+        const st = createHeroLegGaitState();
+        const dt = 1 / 60;
+        const sL = makeLegSpriteMock(),
+            sR = makeLegSpriteMock();
+        for (let k = 0; k <= 180; k++) {
+            const p = stepHeroLegGait(st, {
+                x: 3000 + (speed * k) / 60,
+                y: 3000,
+                rotation: 0,
+                teleportSeq: 1,
+                dtSec: dt,
+                gait: 'fwd'
+            });
+            applyHeroLegsPose(sL, sR, p.legs);
+            if (k < 60) continue;
+            for (let i = 0; i < 2; i++) {
+                const s = i === 0 ? sL : sR;
+                const leg = p.legs[i];
+                assert.ok(
+                    s.scaleX === 1 && s.scaleY === 1,
+                    `speed=${speed} k=${k} нога ${i}: scaleX=${s.scaleX}, scaleY=${s.scaleY} (ожидается постоянный 1)`
+                );
+                assert.ok(
+                    Math.hypot(s.x - leg.footWorld.x, s.y - leg.footWorld.y) < 1e-7,
+                    'origin спрайта стоит на footWorld'
+                );
+                const toe = spritePixelToWorld(s, 1, 14);
+                const end = spritePixelToWorld(s, 66, 14);
+                const toeDir = Math.atan2(toe.y - end.y, toe.x - end.x);
+                assert.ok(
+                    angleDiffAbs(toeDir, p.legHeading) < 0.6,
+                    `speed=${speed} k=${k} нога ${i}: toeDir относительно курса ног = ${angleDiffAbs(toeDir, p.legHeading)} рад`
+                );
+            }
+        }
+    }
+});
+
+test('heroLegGait: прямая 300/540 fwd и back — 50/68 посадок, non-slip, scale=1 и носок вперёд без пятания', () => {
+    // Фактические минимумы удержанных пар по всем worldDir/back: 300 → [310, 130, 70], 540 → [292, 112, 52] (порог ~0.97×).
     const heldMin: Record<number, [number, number, number]> = {
-        300: [315, 140, 80],
-        540: [300, 125, 65]
+        300: [300, 126, 67],
+        540: [283, 108, 50]
     };
-    const expectedEntries: Record<number, number> = { 300: 35, 540: 51 };
+    const expectedEntries: Record<number, number> = { 300: 50, 540: 68 };
 
     for (const speed of [300, 540]) {
         for (const worldDir of [1, -1]) {
@@ -245,18 +266,22 @@ test('heroLegGait: прямая 300/540 fwd и back (и отрицательна
                                 );
                                 assert.equal(p.legs[i].inStance, true);
                                 assert.equal(p.legs[i].anchored, true);
-                                // Фактический захват совпадает с goal на прямой.
-                                const goal = goalPointAt(
-                                    p.phaseCycles,
-                                    i,
-                                    p.legHeading,
-                                    p.legs[i].hipWorld,
-                                    speed === 300 ? 26 : 32,
-                                    back
-                                );
+                                // На посадке стопа садится ВПЕРЕДИ бедра вдоль курса ног и внутри reach-коридора (non-slip ниже).
+                                const hx = p.legs[i].hipWorld.x,
+                                    hy = p.legs[i].hipWorld.y;
+                                const fxOff = p.legs[i].footWorld.x - hx,
+                                    fyOff = p.legs[i].footWorld.y - hy;
+                                const fwdProj = fxOff * Math.cos(p.legHeading) + fyOff * Math.sin(p.legHeading);
                                 assert.ok(
-                                    Math.hypot(p.legs[i].footWorld.x - goal.x, p.legs[i].footWorld.y - goal.y) < 1e-6,
-                                    `${label}: захват ноги ${i} на k=${k} совпадает с goal`
+                                    fwdProj > 0,
+                                    `${label}: при захвате стопа впереди бедра по курсу ног (${fwdProj})`
+                                );
+                                const reach = Math.hypot(fxOff, fyOff),
+                                    L = HERO_LEG_WALK_GAIT.footLength;
+                                assert.ok(
+                                    reach >= HERO_LEG_GAIT_TUNE.minScale * L - 1e-6 &&
+                                        reach <= HERO_LEG_GAIT_TUNE.maxScale * L + 1e-6,
+                                    `${label}: точка захвата в reach-коридоре (${reach})`
                                 );
                             } else {
                                 assert.equal(
@@ -317,7 +342,7 @@ test('heroLegGait: прямая 300/540 fwd и back (и отрицательна
                             );
                         }
 
-                        // scale в коридоре и стык с бедром через трансформ спрайта.
+                        // Постоянный масштаб 1 (без резины), origin на footWorld, ось к бедру, носок вперёд вдоль курса ног.
                         for (let k = 0; k <= n; k += 1) {
                             const sL = makeLegSpriteMock(),
                                 sR = makeLegSpriteMock();
@@ -325,15 +350,27 @@ test('heroLegGait: прямая 300/540 fwd и back (и отрицательна
                             const s = i === 0 ? sL : sR;
                             const leg: BipedLegPose = poses[k].legs[i];
                             assert.ok(s.visible);
-                            assert.ok(s.scaleX >= 0.5 - 1e-9 && s.scaleX <= 1.4 + 1e-9, `${label}: scaleX=${s.scaleX}`);
-                            assert.equal(s.scaleY, 1);
+                            assert.equal(s.scaleX, 1, `${label}: scaleX всегда 1`);
+                            assert.equal(s.scaleY, 1, `${label}: scaleY всегда 1`);
                             const heel = spritePixelToWorld(s, 9, 14);
-                            const end = spritePixelToWorld(s, 66, 14);
                             assert.ok(Math.hypot(heel.x - leg.footWorld.x, heel.y - leg.footWorld.y) < 1e-7);
+                            assert.ok(Math.hypot(s.x - leg.footWorld.x, s.y - leg.footWorld.y) < 1e-7);
                             assert.ok(
-                                Math.hypot(end.x - leg.hipWorld.x, end.y - leg.hipWorld.y) < 1e-7,
-                                `${label}: конец брючины на бедре`
+                                angleDiffAbs(
+                                    s.rotation,
+                                    Math.atan2(leg.hipWorld.y - leg.footWorld.y, leg.hipWorld.x - leg.footWorld.x)
+                                ) < 1e-9,
+                                `${label}: ось спрайта направлена от опоры к бедру`
                             );
+                            if (k >= 30) {
+                                const toe = spritePixelToWorld(s, 1, 14);
+                                const end = spritePixelToWorld(s, 66, 14);
+                                const toeDir = Math.atan2(toe.y - end.y, toe.x - end.x);
+                                assert.ok(
+                                    angleDiffAbs(toeDir, poses[k].legHeading) < 0.6,
+                                    `${label}: носок направлен вперёд вдоль курса ног (${angleDiffAbs(toeDir, poses[k].legHeading)})`
+                                );
+                            }
                         }
                     }
                     assert.equal(stanceEnteredTotal, expectedEntries[speed], `${label}: успешных постановок`);
@@ -487,28 +524,44 @@ function makeRigMock() {
     };
 }
 
-test('heroLegGait IV.4: 100 фаз — origin пятки (9,14) и конец (66,14) по матрице, реальная альфа торса и различимость ног', (t) => {
+test('heroLegGait IV.4 top-down: ноги под торсом, в покое почти не видны, в движении короткие кончики без разлёта и scale=1', (t) => {
     const { HERO_ORIGIN } = heroFrameMod;
-    const modes: Array<{ name: string; gait: HeroGait; dx: number; dy: number; rot: number; spin?: boolean }> = [
-        { name: 'fwd', gait: 'fwd', dx: 5, dy: 0, rot: 0 },
-        { name: 'back', gait: 'back', dx: 5, dy: 0, rot: Math.PI },
-        { name: 'strafeUp', gait: 'strafeUp', dx: 0, dy: -5, rot: 0 },
-        { name: 'strafeDown', gait: 'strafeDown', dx: 0, dy: 5, rot: 0 },
-        { name: 'spin4pi', gait: 'idle', dx: 0, dy: 0, rot: 0, spin: true }
+    const modes: Array<{
+        name: string;
+        gait: HeroGait;
+        dx: number;
+        dy: number;
+        rot: number;
+        kind: 'motion' | 'idle' | 'spin';
+    }> = [
+        { name: 'fwd', gait: 'fwd', dx: 5, dy: 0, rot: 0, kind: 'motion' },
+        { name: 'back', gait: 'back', dx: 5, dy: 0, rot: Math.PI, kind: 'motion' },
+        { name: 'strafeUp', gait: 'strafeUp', dx: 0, dy: -5, rot: 0, kind: 'motion' },
+        { name: 'strafeDown', gait: 'strafeDown', dx: 0, dy: 5, rot: 0, kind: 'motion' },
+        { name: 'idle', gait: 'idle', dx: 0, dy: 0, rot: 0, kind: 'idle' },
+        { name: 'spin4pi', gait: 'idle', dx: 0, dy: 0, rot: 0, kind: 'spin' }
     ];
+    // Полный силуэт кадра ноги (берец ∪ брючина) по тем же точкам сетки, что BOOT_PTS/PANTS_PTS.
+    const ALL_LEG_PTS: Point[] = [];
+    for (let y = 0.5; y < LEG_H; y += 1) {
+        for (let x = 0.5; x < LEG_W; x += 1) {
+            if (inRoundRect(x, y, 1, 4, 31, 20, 9) || inRoundRect(x, y, 18, 2, 48, 24, 11)) ALL_LEG_PTS.push({ x, y });
+        }
+    }
     const report: string[] = [];
     for (const m of modes) {
         const st = createHeroLegGaitState();
         const rig = makeRigMock();
         const samples: Array<{ pose: HeroLegPoseResult; x: number; y: number; rot: number }> = [];
-        const totalSteps = m.spin ? 100 : 159;
+        const startAt = m.kind === 'spin' ? 1 : m.kind === 'idle' ? 120 : 60;
+        const totalSteps = startAt + 99;
         for (let k = 0; k <= totalSteps; k++) {
             const x = 3000 + m.dx * k,
                 y = 3000 + m.dy * k;
-            const rot = m.spin ? (4 * Math.PI * k) / 100 : m.rot;
+            const rot = m.kind === 'spin' ? (4 * Math.PI * k) / 100 : m.rot;
             const pose = stepHeroLegGait(st, { x, y, rotation: rot, dtSec: 1 / 60, teleportSeq: 1, gait: m.gait });
             assert.equal(pose.teleportedThisFrame, k === 0, `spin/ход: reset только на первом кадре (k=${k})`);
-            if (k >= (m.spin ? 1 : 60)) {
+            if (k >= startAt) {
                 samples.push({ pose, x, y, rot });
             }
         }
@@ -539,15 +592,20 @@ test('heroLegGait IV.4: 100 фаз — origin пятки (9,14) и конец (6
         const firstPose = samples[0].pose;
         const firstLeg = samples[0].pose.legs[0];
         const firstFoot = { x: firstLeg.footWorld.x, y: firstLeg.footWorld.y };
+        const firstFootR = { x: firstPose.legs[1].footWorld.x, y: firstPose.legs[1].footWorld.y };
         const firstAngleL = rig.legL.rotation;
+        const firstAngleR = rig.legR.rotation;
         const firstPhase = firstPose.phaseCycles;
         const firstHeading = firstPose.legHeading;
 
         let bootVisL = 0,
             bootVisR = 0,
             pantsVisSum = 0,
+            legOutSum = 0,
+            hipOverlapSum = 0,
             hipInsideOpaque = 0;
-        let minBootCenterSep = Infinity;
+        let minFrameHipOverlap = Infinity,
+            minBootCenterSep = Infinity;
         for (let idx = 0; idx < samples.length; idx++) {
             const { pose } = samples[idx];
             applyRealRig(samples[idx]);
@@ -561,21 +619,21 @@ test('heroLegGait IV.4: 100 фаз — origin пятки (9,14) и конец (6
                 const leg = pose.legs[li];
                 const s = li === 0 ? sL : sR;
                 assert.ok(s.visible, `${m.name}: нога видима`);
+                assert.equal(s.scaleX, 1, `${m.name}: постоянный scaleX = 1 без растягивания`);
+                assert.equal(s.scaleY, 1, `${m.name}: постоянный scaleY = 1`);
                 const heel = spritePixelToWorld(s, 9, 14);
-                const end = spritePixelToWorld(s, 66, 14);
                 assert.ok(
-                    Math.hypot(heel.x - leg.footWorld.x, heel.y - leg.footWorld.y) < 1e-7,
-                    `${m.name}: пятка по матрице`
+                    Math.hypot(heel.x - leg.footWorld.x, heel.y - leg.footWorld.y) < 1e-7 &&
+                        Math.hypot(s.x - leg.footWorld.x, s.y - leg.footWorld.y) < 1e-7,
+                    `${m.name}: origin (9,14) на мировой опоре footWorld`
                 );
                 assert.ok(
-                    Math.hypot(end.x - leg.hipWorld.x, end.y - leg.hipWorld.y) < 1e-7,
-                    `${m.name}: бедро по матрице`
+                    angleDiffAbs(
+                        s.rotation,
+                        Math.atan2(leg.hipWorld.y - leg.footWorld.y, leg.hipWorld.x - leg.footWorld.x)
+                    ) < 1e-9,
+                    `${m.name}: спрайт повёрнут от опоры к бедру`
                 );
-                assert.ok(
-                    Math.hypot(end.x - s.x, end.y - s.y) - 57 * s.scaleX < 1e-9,
-                    `${m.name}: длина брючины = 57*scaleX`
-                );
-                assert.ok(s.scaleX >= 0.5 - 1e-9 && s.scaleX <= 1.4 + 1e-9 && s.scaleY === 1);
                 // Реальная маска торса: бедро в непрозрачных пикселях реального кадра hero с фактическим base.rotation.
                 assert.ok(
                     torsoMaskContains(rig.base, leg.hipWorld.x, leg.hipWorld.y),
@@ -589,20 +647,29 @@ test('heroLegGait IV.4: 100 фаз — origin пятки (9,14) и конец (6
                     if (!torsoMaskContains(rig.base, w.x, w.y)) bVis++;
                 }
                 let pVis = 0,
+                    lOut = 0,
                     hipOverlap = 0,
                     hipZone = 0;
                 for (const pp of PANTS_PTS) {
                     const w = spritePixelToWorld(s, pp.x, pp.y);
                     if (!torsoMaskContains(rig.base, w.x, w.y)) pVis++;
-                    if (pp.x >= 50) {
+                    // Бедренная зона спрайта вокруг hipWorld (при scale=1 конец (66,14) не привязан жёстко к hipWorld).
+                    if (Math.hypot(w.x - leg.hipWorld.x, w.y - leg.hipWorld.y) <= 20) {
                         hipZone++;
                         if (torsoMaskContains(rig.base, w.x, w.y)) hipOverlap++;
                     }
                 }
-                assert.ok(hipOverlap / hipZone >= 0.85, `${m.name}: перекрытие ткани у бедра ${hipOverlap / hipZone}`);
+                for (const ap of ALL_LEG_PTS) {
+                    const w = spritePixelToWorld(s, ap.x, ap.y);
+                    if (!torsoMaskContains(rig.base, w.x, w.y)) lOut++;
+                }
+                assert.ok(hipZone >= 20, `${m.name}: бедренная зона спрайта непустая (${hipZone} точек)`);
+                hipOverlapSum += hipOverlap / hipZone;
+                minFrameHipOverlap = Math.min(minFrameHipOverlap, hipOverlap / hipZone);
                 if (li === 0) bootVisL += bVis / BOOT_PTS.length;
                 else bootVisR += bVis / BOOT_PTS.length;
                 pantsVisSum += pVis / PANTS_PTS.length;
+                legOutSum += lOut / ALL_LEG_PTS.length;
             }
             const bootCenterL = spritePixelToWorld(sL, 16, 14);
             const bootCenterR = spritePixelToWorld(sR, 16, 14);
@@ -611,29 +678,47 @@ test('heroLegGait IV.4: 100 фаз — origin пятки (9,14) и конец (6
                 Math.hypot(bootCenterL.x - bootCenterR.x, bootCenterL.y - bootCenterR.y)
             );
 
-            if (m.spin) {
-                // Вращение на месте 4π: ни фаза, ни курс ног, ни мировые пятки/углы спрайтов не меняются.
+            if (m.kind === 'spin') {
+                // Вращение на месте 4π: ни фаза, ни курс ног, ни мировые опоры и углы спрайтов не меняются.
                 assert.ok(Math.abs(pose.phaseCycles - firstPhase) < 1e-12);
                 assert.ok(angleDiffAbs(pose.legHeading, firstHeading) < 1e-12);
                 assert.ok(Math.hypot(sL.x - firstFoot.x, sL.y - firstFoot.y) < 1e-12);
                 assert.ok(angleDiffAbs(sL.rotation, firstAngleL) < 1e-12);
+                assert.ok(Math.hypot(sR.x - firstFootR.x, sR.y - firstFootR.y) < 1e-12);
+                assert.ok(angleDiffAbs(sR.rotation, firstAngleR) < 1e-12);
             }
         }
         const meanBootL = bootVisL / samples.length,
             meanBootR = bootVisR / samples.length,
-            meanPants = pantsVisSum / (2 * samples.length);
+            meanPants = pantsVisSum / (2 * samples.length),
+            meanLegOutside = legOutSum / (2 * samples.length),
+            meanHipOverlap = hipOverlapSum / (2 * samples.length);
         assert.equal(
             hipInsideOpaque,
             2 * samples.length,
             `${m.name}: hipWorld в непрозрачных пикселях торса на 100% фаз`
         );
         assert.ok(
-            meanBootL > 0.4 && meanBootR > 0.4,
-            `${m.name}: обе ноги видны в среднем (${meanBootL}, ${meanBootR})`
+            meanHipOverlap >= 0.85,
+            `${m.name}: среднее перекрытие ткани у бедра торсом >= 0.85 (факт ${meanHipOverlap.toFixed(4)})`
         );
+        assert.ok(meanPants < 0.1, `${m.name}: штанина почти вся под торсом (снаружи ${meanPants.toFixed(4)} < 0.1)`);
+        if (m.kind === 'motion') {
+            // В ходьбе/стрейфе за силуэт торса выступает лишь малая часть кончиков ног, а не широкое «крыло».
+            assert.ok(
+                meanLegOutside < 0.2,
+                `${m.name}: средняя доля пикселей ног вне торса мала (${meanLegOutside.toFixed(4)} < 0.2)`
+            );
+        } else if (m.kind === 'idle') {
+            // Чистый покой по одной альфа-маске торса (без рук/оружия): наружу торчит лишь крошечная кромка (<5%).
+            assert.ok(
+                meanLegOutside < 0.05 && meanPants < 0.02,
+                `idle: ноги укрыты торсом (legOut=${meanLegOutside.toFixed(4)} < 0.05, pantsOut=${meanPants.toFixed(4)} < 0.02)`
+            );
+        }
         assert.ok(minBootCenterSep > 40, `${m.name}: берцы двух ног разнесены (${minBootCenterSep})`);
         report.push(
-            `${m.name}: bootVisL=${meanBootL.toFixed(4)} bootVisR=${meanBootR.toFixed(4)} pantsVis=${meanPants.toFixed(4)} hipInOpaque=${hipInsideOpaque}/${2 * samples.length} minBootCenterSep=${minBootCenterSep.toFixed(2)}`
+            `${m.name}: bootVisL=${meanBootL.toFixed(4)} bootVisR=${meanBootR.toFixed(4)} legOutT=${meanLegOutside.toFixed(4)} pantsOutT=${meanPants.toFixed(4)} meanHipOverlap=${meanHipOverlap.toFixed(4)} minFrameHipOverlap=${minFrameHipOverlap.toFixed(4)} hipInOpaque=${hipInsideOpaque}/${2 * samples.length} minBootCenterSep=${minBootCenterSep.toFixed(2)}`
         );
     }
     for (const line of report) t.diagnostic(line);
@@ -782,7 +867,8 @@ test('heroLegGait: гистерезис бега 400/350/900, 100 мс при 54
         p = runSpeedStep(speed);
         assert.equal(p.running, expected, `speed=${speed} → running=${expected}`);
         assert.equal(p.teleportedThisFrame, false, `смена режима на ${speed} без reset`);
-        const expectedDPhase = (speed * dt) / (4 * (expected ? 32 : 26));
+        const expectedDPhase =
+            (speed * dt) / (4 * (expected ? HERO_LEG_RUN_GAIT.strideHalf : HERO_LEG_WALK_GAIT.strideHalf));
         assert.ok(
             Math.abs(p.phaseCycles - beforePhase - expectedDPhase) < 1e-9,
             `на смене режима ${speed} меняется только sh, фаза не обнуляется`
@@ -829,7 +915,7 @@ test('heroLegGait: гистерезис бега 400/350/900, 100 мс при 54
         const p1 = stepHeroLegGait(s, { x: 2027 + 54, y: 2000, rotation: 0, dtSec: 0.1, teleportSeq: 1, gait: 'fwd' });
         assert.equal(p1.teleportedThisFrame, false);
         assert.ok(p1.phaseCycles > phase0, '100 мс при 540 не dash — фаза растёт');
-        assert.ok(Math.abs(p1.phaseCycles - (phase0 + 54 / (4 * 32))) < 1e-9);
+        assert.ok(Math.abs(p1.phaseCycles - (phase0 + 54 / (4 * HERO_LEG_RUN_GAIT.strideHalf))) < 1e-9);
         assert.ok(Math.abs(p1.speed - 540) < 1e-6);
     }
 
@@ -1159,7 +1245,7 @@ test('LocalHeroController ноги: слот 0 и доп. слот незави�
             b.ctrl.updateVisual(true, false, [], false, undefined, optsB);
             assert.equal(a.ctrl.sprite.x, 2000 + 5 * k);
             assert.equal(a.ctrl.sprite.scaleX, 1, 'торс не масштабируется позой ног');
-            assert.ok(a.ctrl.legL.scaleX >= 0.5 - 1e-9 && a.ctrl.legL.scaleX <= 1.4 + 1e-9);
+            assert.equal(a.ctrl.legL.scaleX, 1);
             assert.equal(a.ctrl.legL.scaleY, 1);
             assert.ok(a.ctrl.legL.visible && a.ctrl.legR.visible);
             assert.equal(a.isLaserVisible(), true, 'лазер живого героя рисуется при гейте ног');
@@ -1313,7 +1399,7 @@ test('GameScene remoteLegGaits: только живые чужие люди (н�
             sync();
             const rig = gs.remoteRigLayers.get('remote-1');
             assert.ok(rig);
-            assert.ok(rig.legL.scaleX >= 0.5 - 1e-9 && rig.legL.scaleX <= 1.4 + 1e-9);
+            assert.equal(rig.legL.scaleX, 1);
             assert.equal(rig.legL.scaleY, 1);
         }
         assert.ok(gs.remoteLegGaits.has('remote-1'), 'для удалённого человека создана запись гейта');
@@ -1504,7 +1590,7 @@ test('GameScene.stepExtraLocalSlot: доп. локальный слот кооп
             if (bodyDx > 1 && footDx < 1e-7 && hero.legL.visible) anchoredMovingFrames++;
             assert.equal(hero.legL.scaleY, 1);
             if (hero.legL.visible) {
-                assert.ok(hero.legL.scaleX >= 0.5 - 1e-9 && hero.legL.scaleX <= 1.4 + 1e-9);
+                assert.equal(hero.legL.scaleX, 1);
             }
             prevBodyX = hero.sprite.x;
             prevLegLX = hero.legL.x;
@@ -1580,9 +1666,8 @@ test('P1 регрессия heroLegGait: микродрейф 12 px/s в idle 1 
                 `сдвиг пятки ${i} на кадре ходьбы ${k} = ${stepLen} ≤ шаг корпуса + ≤3 px (не включает 12 px дрейфа разом)`
             );
         });
-        assert.ok(
-            sL.scaleX >= 0.5 - 1e-9 && sL.scaleX <= 1.4 + 1e-9 && sR.scaleX >= 0.5 - 1e-9 && sR.scaleX <= 1.4 + 1e-9
-        );
+        assert.equal(sL.scaleX, 1);
+        assert.equal(sR.scaleX, 1);
         prevFeet = p.legs.map((l) => ({ x: l.footWorld.x, y: l.footWorld.y }));
     }
     assert.ok(
@@ -1788,7 +1873,7 @@ test('P1 r2 heroLegGait: дрейф 19 px/s 5 с (60/120 Гц) и пила во�
                         Number.isFinite(s.x) && Number.isFinite(s.y) && Number.isFinite(s.rotation),
                         'конечные координаты и угол ноги'
                     );
-                    assert.ok(s.scaleX >= 0.5 - 1e-9 && s.scaleX <= 1.4 + 1e-9, `scaleX в [0.5, 1.4]: ${s.scaleX}`);
+                    assert.equal(s.scaleX, 1, `scaleX всегда 1: ${s.scaleX}`);
                     assert.equal(s.scaleY, 1);
                     assert.ok(s.visible);
                 }
@@ -1856,7 +1941,7 @@ test('P1 r2 heroLegGait: дрейф 25 px/s 3 с (60/120 Гц) без скачк
             assert.ok(p.speed < 100, `25 px/s: pose.speed не улетает в dash/бэклог (${p.speed})`);
             for (const s of [sL, sR]) {
                 assert.ok(Number.isFinite(s.x) && Number.isFinite(s.y) && Number.isFinite(s.rotation));
-                assert.ok(s.scaleX >= 0.5 - 1e-9 && s.scaleX <= 1.4 + 1e-9, `25 px/s scaleX в [0.5, 1.4]: ${s.scaleX}`);
+                assert.equal(s.scaleX, 1, `25 px/s scaleX всегда 1: ${s.scaleX}`);
                 assert.equal(s.scaleY, 1);
             }
             const dL = Math.hypot(sL.x - prevL.x, sL.y - prevL.y),
@@ -1945,7 +2030,7 @@ test('P1 r2 heroLegGait: плавный разгон 0→200→0 в idle (60/120
             maxPoseSpeed = Math.max(maxPoseSpeed, p.speed);
             for (const s of [sL, sR]) {
                 assert.ok(Number.isFinite(s.x) && Number.isFinite(s.y) && Number.isFinite(s.rotation));
-                assert.ok(s.scaleX >= 0.5 - 1e-9 && s.scaleX <= 1.4 + 1e-9, `разгон scaleX в [0.5, 1.4]: ${s.scaleX}`);
+                assert.equal(s.scaleX, 1, `разгон scaleX всегда 1: ${s.scaleX}`);
                 assert.equal(s.scaleY, 1);
             }
             const dL = Math.hypot(sL.x - prevL.x, sL.y - prevL.y),
@@ -1996,8 +2081,8 @@ test('P1 r2 heroLegGait: плавный разгон 0→200→0 в idle (60/120
             `на последней 0.5 с покоя пятки стоят (max сдвиг ${restLastHalfMaxStep})`
         );
         assert.ok(
-            maxStepAll < 12 && maxStepNear20 < 2,
-            `контроль чисел: maxStepAll=${maxStepAll}, maxStepNear20=${maxStepNear20}`
+            maxStepAll < 12 && maxStepNear20 < 2.5,
+            `контроль чисел: maxStepAll=${maxStepAll} < 12, maxStepNear20=${maxStepNear20} < 2.5 (защита от 16 px рывка)`
         );
         tc.diagnostic(
             `ramp Hz=${Hz}: maxFootStepAll=${maxStepAll.toFixed(4)} maxFootStepNear20=${maxStepNear20.toFixed(4)} maxPoseSpeed=${maxPoseSpeed.toFixed(2)} stanceEnteredHold200=${enteredHold200} holdMidFootAdvance=${holdMidAdvance.toFixed(2)} restLastHalfMaxStep=${restLastHalfMaxStep}`

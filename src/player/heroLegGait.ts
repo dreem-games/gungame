@@ -34,22 +34,22 @@ export const HERO_LEG_RESUME_MAX_STEP_PX = 8;
 export const HERO_LEG_RESUME_MAX_FRAMES = 60;
 
 export const HERO_LEG_WALK_GAIT: BipedGaitParams = {
-    strideHalf: 26,
-    fxOffset: -34,
-    fyStance: 32,
+    strideHalf: 18,
+    fxOffset: 48,
+    fyStance: 12,
     footLength: 57,
-    splayBoost: 3,
+    splayBoost: 2,
     liftScaleAmp: 0
 };
 
 export const HERO_LEG_RUN_GAIT: BipedGaitParams = {
     ...HERO_LEG_WALK_GAIT,
-    strideHalf: 32
+    strideHalf: 24
 };
 
 export const HERO_LEG_GAIT_TUNE: BipedGaitTune = {
-    hipX: -8,
-    hipAbsY: 17,
+    hipX: -22,
+    hipAbsY: 12,
     minScale: 0.5,
     maxScale: 1.4,
     headingTurnRate: 12,
@@ -343,8 +343,7 @@ export function stepHeroLegGait(state: HeroLegGaitState, input: HeroLegGaitInput
     return { ...pose, running: state.running, back, realSpeed };
 }
 
-// Пятка — origin спрайта (9, 14), конец брючины (66, 14) в 57 px от пятки: спрайт идёт от пятки к бедру.
-// Продольный scaleX растягивает длину ровно до hipWorld, поперечный scaleY всегда 1.
+// Origin (9, 14) у мыска ставится в мировую опору footWorld, ось +X повёрнута к бедру, масштаб всегда 1 (вид сверху, без резины).
 export function applyHeroLegsPose(
     legL: HeroLegSpriteLike,
     legR: HeroLegSpriteLike,
@@ -356,7 +355,7 @@ export function applyHeroLegsPose(
         sprite.setVisible(true);
         sprite.setPosition(f.x, f.y);
         sprite.setRotation(Math.atan2(h.y - f.y, h.x - f.x));
-        sprite.scaleX = Math.hypot(h.x - f.x, h.y - f.y) / HERO_LEG_WALK_GAIT.footLength;
+        sprite.scaleX = 1;
         sprite.scaleY = 1;
     };
     applyOne(legL, legs[0]);

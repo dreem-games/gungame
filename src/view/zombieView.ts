@@ -31,6 +31,7 @@ import {
     ZOMBIE_HELMET_SPEC,
     ZOMBIE_HELMET_TOTAL_MS,
     ZOMBIE_LEG_SPEC,
+    ZOMBIE_LEG_DRAW_SCALE,
     ZOMBIE_LEG_GAIT,
     ZOMBIE_LEG_TUNE,
     computeZombieHelmetPose,
@@ -583,12 +584,14 @@ export class ZombieView {
             ZOMBIE_LEG_TUNE
         );
         const images = [this.legL, this.legR];
+        const off = ZOMBIE_LEG_SPEC.footLength * ZOMBIE_LEG_DRAW_SCALE;
         for (let i = 0; i < 2; i++) {
             const leg = pose.legs[i];
+            const ang = Math.atan2(leg.footWorld.y - leg.hipWorld.y, leg.footWorld.x - leg.hipWorld.x);
             images[i]
-                .setPosition(leg.hipWorld.x, leg.hipWorld.y)
-                .setRotation(pose.legHeading + leg.angle)
-                .setScale(leg.scale)
+                .setPosition(leg.footWorld.x - off * Math.cos(ang), leg.footWorld.y - off * Math.sin(ang))
+                .setRotation(ang)
+                .setScale(ZOMBIE_LEG_DRAW_SCALE)
                 .setAlpha(1)
                 .setVisible(true);
         }

@@ -787,22 +787,96 @@ function runBipedScenario(label: string, v: number, Hz: number, interpolator: bo
     return poses;
 }
 
+test('Zombie ноги top-down: ZOMBIE_LEG_DRAW_SCALE=0.62, fxOffset вперёд и постоянный scale спрайта 0.62', () => {
+    assert.equal((variants as Record<string, unknown>).ZOMBIE_LEG_DRAW_SCALE, 0.62);
+    assert.ok(variants.ZOMBIE_LEG_GAIT.fxOffset > 0, `fxOffset > 0, получено ${variants.ZOMBIE_LEG_GAIT.fxOffset}`);
+    const { view, images } = makeView('zombie-1');
+    try {
+        let x = 3000;
+        for (let k = 0; k < 120; k++) {
+            if (k > 30) x += 315 / 60;
+            view.update(
+                { id: 'zombie-1', x, y: 3000, rotation: 0, hp: 100, isDead: false, teleportSeq: 1 },
+                1 / 60,
+                1000 + k * (1000 / 60)
+            );
+            for (const leg of [images[5], images[6]]) {
+                assert.ok(
+                    leg.scaleX === 0.62 && leg.scaleY === 0.62,
+                    `scale спрайта ноги постоянный 0.62, получено ${leg.scaleX}/${leg.scaleY}`
+                );
+            }
+        }
+    } finally {
+        view.destroy();
+    }
+});
+
+test('Zombie ноги top-down: toeDir вперёд в покое и ходе, центр берца (82,20) на footWorld без скольжения', () => {
+    const { view, images } = makeView('zombie-1');
+    try {
+        const bipedSt = biped.createBipedState();
+        const prevAnch = [false, false];
+        const prevBootPx: Point[] = [
+            { x: 0, y: 0 },
+            { x: 0, y: 0 }
+        ];
+        let heldPairs = 0;
+        for (let k = 0; k < 240; k++) {
+            const moving = k >= 120;
+            const x = 3000 + (moving ? ((k - 120) * 315) / 60 : 0);
+            view.update(
+                { id: 'zombie-1', x, y: 3000, rotation: 0, hp: 100, isDead: false, teleportSeq: 1 },
+                1 / 60,
+                1000 + k * (1000 / 60)
+            );
+            const bp = biped.stepBipedGait(
+                bipedSt,
+                { x, y: 3000, rotation: 0, teleportSeq: 1, dtSec: 1 / 60 },
+                variants.ZOMBIE_LEG_GAIT,
+                variants.ZOMBIE_LEG_TUNE
+            );
+            for (let i = 0; i < 2; i++) {
+                const legImg = i === 0 ? images[5] : images[6];
+                const toeDirDeg = (biped.angleDiffRad(0, legImg.rotation) * 180) / Math.PI;
+                assert.ok(Math.abs(toeDirDeg) < 35, `k=${k} toeDir=${toeDirDeg.toFixed(1)}° должен быть вперёд (<35°)`);
+                const bootPx = footPixelOfImage(legImg);
+                assert.ok(
+                    Math.hypot(bootPx.x - bp.legs[i].footWorld.x, bootPx.y - bp.legs[i].footWorld.y) < 1e-7,
+                    `k=${k} нога ${i}: мировой центр берца (82,20) совпадает с footWorld`
+                );
+                if (bp.legs[i].anchored && prevAnch[i]) {
+                    const slip = Math.hypot(bootPx.x - prevBootPx[i].x, bootPx.y - prevBootPx[i].y);
+                    assert.ok(slip < 1e-7, `k=${k} нога ${i}: берец не скользит на опоре (${slip})`);
+                    heldPairs++;
+                }
+                prevBootPx[i] = bootPx;
+                prevAnch[i] = bp.legs[i].anchored;
+            }
+        }
+        assert.ok(heldPairs > 20, `есть удержанные опоры (${heldPairs})`);
+    } finally {
+        view.destroy();
+    }
+});
+
 test('Zombie ноги: прогоны II.3 и RemoteInterpolator (315/500/630), пиксель (82,20) non-slip <1e-7, scale, maxMove и пороги прямой 630', () => {
     assert.deepEqual(variants.ZOMBIE_LEG_GAIT, {
-        strideHalf: 32,
-        fxOffset: -64,
-        fyStance: 32,
+        strideHalf: 18,
+        fxOffset: 50,
+        fyStance: 12,
         footLength: 66,
-        splayBoost: 5,
-        liftScaleAmp: 0.04
+        splayBoost: 2,
+        liftScaleAmp: 0.03
     });
-    assert.equal(variants.ZOMBIE_LEG_TUNE.hipX, 4);
-    assert.equal(variants.ZOMBIE_LEG_TUNE.hipAbsY, 20);
-    assert.equal(variants.ZOMBIE_LEG_TUNE.minScale, 0.6);
-    assert.equal(variants.ZOMBIE_LEG_TUNE.maxScale, 1.6);
+    assert.equal(variants.ZOMBIE_LEG_TUNE.hipX, -40);
+    assert.equal(variants.ZOMBIE_LEG_TUNE.hipAbsY, 14);
+    assert.equal(variants.ZOMBIE_LEG_TUNE.minScale, 0.45);
+    assert.equal(variants.ZOMBIE_LEG_TUNE.maxScale, 1.3);
     assert.equal(variants.ZOMBIE_LEG_TUNE.headingTurnRate, 10);
     assert.equal(variants.ZOMBIE_LEG_TUNE.swingMaxStepSpeed, 2100);
     assert.equal(variants.ZOMBIE_LEG_TUNE.maxAnchorSpeed, Number.POSITIVE_INFINITY);
+    assert.equal(variants.ZOMBIE_LEG_DRAW_SCALE, 0.62);
 
     const table: Array<[string, number]> = [
         ['straight', 315],
@@ -824,7 +898,11 @@ test('Zombie ноги: прогоны II.3 и RemoteInterpolator (315/500/630), 
                 const p = poses[k];
                 if (p.forcedRelease) forced++;
                 p.legs.forEach((leg, i) => {
-                    assert.ok(leg.scale >= 0.6 - 1e-9 && leg.scale <= 1.6 + 1e-9, `scale ${leg.scale} в [0.6, 1.6]`);
+                    assert.ok(
+                        leg.scale >= variants.ZOMBIE_LEG_TUNE.minScale - 1e-9 &&
+                            leg.scale <= variants.ZOMBIE_LEG_TUNE.maxScale + 1e-9,
+                        `scale ${leg.scale} в [${variants.ZOMBIE_LEG_TUNE.minScale}, ${variants.ZOMBIE_LEG_TUNE.maxScale}]`
+                    );
                     if (p.stanceEntered[i]) entered++;
                     const foot = footOfLegPose(leg, p.legHeading);
                     // Контроль пикселя (82,20) от origin (16,20): совпадает с footWorld < 1e-9.
@@ -847,8 +925,9 @@ test('Zombie ноги: прогоны II.3 и RemoteInterpolator (315/500/630), 
             assert.equal(forced, 0, `${mode} ${speed} Hz=${Hz}: ни одного forcedRelease`);
 
             if (mode === 'straight' && speed === 630) {
-                assert.equal(entered, 59, `прямая 630 Hz=${Hz}: все 59 входов`);
-                const minPairs = [290, 115, 55][hzIdx];
+                assert.equal(entered, 105, `прямая 630 Hz=${Hz}: все 105 входов`);
+                // Фактические пары 253 / 74 / 15 на 60/30/20 Гц — пороги с запасом.
+                const minPairs = [245, 70, 13][hzIdx];
                 assert.ok(pairs >= minPairs, `прямая 630 Hz=${Hz}: пар ${pairs} >= ${minPairs}`);
             }
         }
@@ -861,7 +940,10 @@ test('Zombie ноги: прогоны II.3 и RemoteInterpolator (315/500/630), 
             let pairs = 0;
             for (let k = 0; k < poses.length; k++) {
                 poses[k].legs.forEach((leg, i) => {
-                    assert.ok(leg.scale >= 0.6 - 1e-9 && leg.scale <= 1.6 + 1e-9);
+                    assert.ok(
+                        leg.scale >= variants.ZOMBIE_LEG_TUNE.minScale - 1e-9 &&
+                            leg.scale <= variants.ZOMBIE_LEG_TUNE.maxScale + 1e-9
+                    );
                     if (k > 0) {
                         const foot = footOfLegPose(leg, poses[k].legHeading);
                         const prev = footOfLegPose(poses[k - 1].legs[i], poses[k - 1].legHeading);
@@ -876,7 +958,12 @@ test('Zombie ноги: прогоны II.3 и RemoteInterpolator (315/500/630), 
             }
             assert.ok(maxMove <= 2100 / Hz + 1e-6, `interp ${speed} Hz=${Hz}: maxMove ${maxMove} <= 2100/Hz`);
             assert.ok(worstSlip < 1e-7, `interp ${speed} Hz=${Hz}: slip ${worstSlip} < 1e-7`);
-            assert.ok(pairs >= 40, `interp ${speed} Hz=${Hz}: удержанные пары непустые (${pairs})`);
+            // Фактические минимумы по скоростям 315/500/630: 250 / 74 / 15 на 60/30/20 Гц — пороги с запасом.
+            const minInterpPairs = [240, 70, 12][hzIdx];
+            assert.ok(
+                pairs >= minInterpPairs,
+                `interp ${speed} Hz=${Hz}: удержанные пары ${pairs} >= ${minInterpPairs}`
+            );
         }
     }
 
@@ -927,7 +1014,7 @@ test('Zombie ноги: прогоны II.3 и RemoteInterpolator (315/500/630), 
                 );
             });
         }
-        // Быстрый перезапуск 630 px/s: все ноги в [0.6,1.6], ход стопы ограничен, без срыва на прямой.
+        // Быстрый перезапуск 630 px/s: внутренний reach-scale в [0.45,1.3], ход стопы ограничен, без срыва на прямой.
         for (let k = 0; k < 120; k++) {
             const prevX = x;
             x += 630 * dt;
@@ -938,15 +1025,22 @@ test('Zombie ноги: прогоны II.3 и RemoteInterpolator (315/500/630), 
                 variants.ZOMBIE_LEG_TUNE
             );
             assert.ok(x > prevX);
-            for (const l of pose.legs) assert.ok(l.scale >= 0.6 - 1e-9 && l.scale <= 1.6 + 1e-9);
+            for (const l of pose.legs) {
+                assert.ok(
+                    l.scale >= variants.ZOMBIE_LEG_TUNE.minScale - 1e-9 &&
+                        l.scale <= variants.ZOMBIE_LEG_TUNE.maxScale + 1e-9
+                );
+            }
             assert.equal(pose.forcedRelease, false);
         }
     }
 
-    // Интеграция ног в ZombieView: реальный пиксель спрайта non-slip на опоре и скрытие вместе с торсом на трупе.
+    // Интеграция ног в ZombieView: реальный пиксель берца (82,20) сидит на footWorld и non-slip на опоре, scale = 0.62.
     {
         const { view, images } = makeView('zombie-1'); // seq 1 → b
         const legImgs = [images[5], images[6]];
+        const bipedSt = biped.createBipedState();
+        const prevAnch = [false, false];
         let heldChecked = 0;
         let prevFeet: Point[] | null = null;
         let x = 3000;
@@ -957,23 +1051,42 @@ test('Zombie ноги: прогоны II.3 и RemoteInterpolator (315/500/630), 
                 1 / 60,
                 1000 + k * (1000 / 60)
             );
+            const bp = biped.stepBipedGait(
+                bipedSt,
+                { x, y: 3000, rotation: 0, teleportSeq: 1, dtSec: 1 / 60 },
+                variants.ZOMBIE_LEG_GAIT,
+                variants.ZOMBIE_LEG_TUNE
+            );
             assert.equal(legImgs[0].visible, true);
             assert.equal(legImgs[1].visible, true);
             assert.equal(legImgs[0].texture, 'zombie-leg');
             assert.equal(legImgs[0].originX, 0.125);
             assert.equal(legImgs[0].originY, 0.5);
             const feet = legImgs.map(footPixelOfImage);
-            // Нога, стоящая на месте от кадра к кадру (< 1e-7), действительно держит точку в мире и scale корректен.
+            for (let i = 0; i < 2; i++) {
+                assert.equal(legImgs[i].scaleX, variants.ZOMBIE_LEG_DRAW_SCALE);
+                assert.equal(legImgs[i].scaleY, variants.ZOMBIE_LEG_DRAW_SCALE);
+                assert.ok(
+                    Math.hypot(feet[i].x - bp.legs[i].footWorld.x, feet[i].y - bp.legs[i].footWorld.y) < 1e-7,
+                    `k=${k} нога ${i}: пиксель (82,20) на мировом footWorld`
+                );
+                if (bp.legs[i].anchored && prevAnch[i]) {
+                    assert.ok(
+                        Math.hypot(feet[i].x - (prevFeet?.[i].x ?? 0), feet[i].y - (prevFeet?.[i].y ?? 0)) < 1e-7,
+                        `k=${k} нога ${i}: берец не скользит на опоре`
+                    );
+                }
+            }
+            // Нога, стоящая на месте от кадра к кадру (< 1e-7), действительно держит точку в мире.
             if (prevFeet) {
                 for (let i = 0; i < 2; i++) {
                     const d = Math.hypot(feet[i].x - prevFeet[i].x, feet[i].y - prevFeet[i].y);
-                    if (d < 1e-7) {
-                        heldChecked++;
-                        assert.ok(legImgs[i].scaleX >= 0.6 && legImgs[i].scaleX <= 1.6);
-                    }
+                    if (d < 1e-7) heldChecked++;
                 }
             }
             prevFeet = feet;
+            prevAnch[0] = bp.legs[0].anchored;
+            prevAnch[1] = bp.legs[1].anchored;
         }
         assert.ok(heldChecked > 20, `у ZombieView есть настоящие удержанные опоры (${heldChecked})`);
         view.update({ id: 'zombie-1', x, y: 3000, rotation: 0, hp: 0, isDead: true, teleportSeq: 1 }, 1 / 60, 4000);
