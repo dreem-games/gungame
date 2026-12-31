@@ -135,6 +135,16 @@ export const BOSS_ARM_SWEEP_RATE = 3.2;
 export const BOSS_ARM_SWEEP_AMP_TAU_SEC = 0.15;
 export const BOSS_ARM_SWEEP_ERR_GAIN = 0.35;
 export const BOSS_ARM_SWEEP_PHASE_OFFSET = 0.7;
+// Непрерывная LOS-блокировка очередного ствола при canSee: сначала принудительный выход к другой огневой точке,
+// при ещё не решённой блокировке — страховочный выстрел готовым другим стволом на тех же таймерах огня.
+export const BOSS_BARREL_BLOCK_REPOSITION_MS = 800;
+export const BOSS_BARREL_BLOCK_FALLBACK_MS = 1500;
+export const BOSS_BARREL_DEBT_DECAY_RATIO = 0.5;
+export const BOSS_BARREL_ESCAPE_GOAL_COMMIT_MS = 2500;
+export const BOSS_BARREL_REPOSITION_RADII_PX = [192, 288, 384, 512, 640] as const;
+export const BOSS_BARREL_REPOSITION_DIRECTIONS = 16;
+export const BOSS_BARREL_ESCAPE_INDIRECT_SCORE_MULT = 2.5;
+export const BOSS_BARREL_REPOSITION_STILL_SPEED = 1;
 
 export const BOSS_BULLET_DAMAGE = 26;
 export const BOSS_BULLET_SPEED = 2400;

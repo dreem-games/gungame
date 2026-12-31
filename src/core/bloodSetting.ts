@@ -13,8 +13,18 @@ export function loadBloodEnabled(storage?: TokenStorage, search?: string): boole
     const param = query ? new URLSearchParams(query).get('blood') : null;
     if (param === '0' || param === 'off') return false;
     if (param === '1' || param === 'on') return true;
+    if (storage !== undefined) {
+        try {
+            return storage.getItem(BLOOD_STORAGE_KEY) !== '0';
+        } catch {
+            return true;
+        }
+    }
+    // Чтение напрямую из localStorage без пробной setItem-записи defaultLocalStorage: при переполненной квоте
+    // пробная запись бросает, а уже сохранённое значение '0' валидно и должно быть прочитано.
     try {
-        return (storage ?? defaultLocalStorage()).getItem(BLOOD_STORAGE_KEY) !== '0';
+        const ls = (globalThis as { localStorage?: { getItem(key: string): string | null } }).localStorage;
+        return ls ? ls.getItem(BLOOD_STORAGE_KEY) !== '0' : true;
     } catch {
         return true;
     }

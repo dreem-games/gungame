@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import Matter from 'matter-js';
+
 import { createBossAiState, hasBossLineOfSight, retargetBossOnHit, stepBossAi } from '../../../server/bossAi.ts';
 import type { BossTargetState } from '../../../server/bossAi.ts';
+import { World } from '../../../server/World.ts';
 import {
     BOSS_FIRE_RANGE,
+    BOSS_ID,
     BOSS_ZOMBIE_AGGRO_RANGE,
+    STEP_MS,
     STEP_SECONDS,
     WORLD_SIZE,
     isZombieId
@@ -13,6 +18,8 @@ import {
 import { bossArmMuzzlePosition, borderWallShapes, makeBoxShape } from '../../../shared/geometry.ts';
 import type { ColliderShape } from '../../../shared/geometry.ts';
 import { mulberry32 } from '../../../shared/rng.ts';
+
+import { placePlayerWithViewRadius } from './worldTestUtils.ts';
 
 const baseTargets = () => borderWallShapes(WORLD_SIZE);
 
@@ -93,13 +100,57 @@ test('bossAi против зомби: близкий видимый зомби �
     const meanMoving = meanDirY(movingShots);
     const meanStill = meanDirY(still.decisions);
     assert.ok(
-        Math.abs(meanStill) < 0.06,
+        Math.abs(meanStill) < 0.02,
         `по неподвижному зомби средний вертикальный угол близок к нулю: ${meanStill}`
     );
     assert.ok(
         meanMoving > meanStill + 0.02,
         `упреждение скорости зомби смещает средний угол вперёд: ${meanMoving} > ${meanStill}`
     );
+
+    // Честное доказательство попаданий: в реальном World с настоящими телами и пулями зомби получает урон от огня босса.
+    {
+        const world = new World({ seed: 5, mapSeed: 42, bossCount: 1, zombieCount: 2 });
+        for (const id of world.worldObjects.keys()) world.removeWorldObjectNow(id);
+        world.respawning.clear();
+        world.drainEvents();
+        placePlayerWithViewRadius(world, 'p1', 500, 500);
+        let nowMs = 0;
+        for (let i = 0; i < 2; i++) {
+            nowMs += STEP_MS;
+            world.step(STEP_SECONDS, nowMs);
+            world.drainEvents();
+        }
+        const boss = world.boss;
+        assert.ok(boss && boss.inWorld);
+        Matter.Body.setPosition(boss.body, { x: bx, y: by });
+        Matter.Body.setVelocity(boss.body, { x: 0, y: 0 });
+        Matter.Body.setAngle(boss.body, 0);
+        const zb = world.zombies.find((z) => z.inWorld);
+        assert.ok(zb && zb.inWorld, 'живой зомби в физическом мире для проверки урона');
+        Matter.Body.setPosition(zb.body, { x: bx + dist, y: by });
+        Matter.Body.setVelocity(zb.body, { x: 0, y: 0 });
+        for (const z of world.zombies) {
+            if (z !== zb && z.inWorld) Matter.Body.setPosition(z.body, { x: 5000, y: 5000 });
+        }
+        world.drainEvents();
+        const hpStart = zb.hp;
+        let hurtAtMs = -1;
+        let worldShots = 0;
+        for (let t = 1; t <= 360; t++) {
+            nowMs += STEP_MS;
+            world.step(STEP_SECONDS, nowMs);
+            for (const ev of world.drainEvents()) {
+                if (ev.type === 'playerShot' && ev.playerId === BOSS_ID) worldShots += 1;
+            }
+            if (zb.hp < hpStart && hurtAtMs < 0) hurtAtMs = t * STEP_MS;
+        }
+        assert.ok(worldShots > 0, `в World босс стреляет по зомби (playerShot=${worldShots})`);
+        assert.ok(
+            hurtAtMs > 0 && hurtAtMs <= 3000,
+            `пули босса реально наносят урон зомби в World: первый урон на ${hurtAtMs.toFixed(1)} мс (≤ 3000), hp ${hpStart} → ${zb.hp}`
+        );
+    }
 });
 
 test('bossAi против зомби: далёкий (> BOSS_ZOMBIE_AGGRO_RANGE) или скрытый укрытием зомби игнорируется без охоты и выстрелов', () => {

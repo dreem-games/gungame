@@ -474,3 +474,35 @@ test('EffectsManager: playerDamaged красные искры 0xff3350 глуш�
         setBloodEnabled(true, undefined, false);
     }
 });
+
+test('bloodSetting: чтение gungame.blood при переполненной квоте localStorage (setItem бросает) видит сохранённое "0" без пробной записи', () => {
+    const prevDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    let setItemCalls = 0;
+    const quotaFullStorage = {
+        getItem(key: string): string | null {
+            return key === BLOOD_STORAGE_KEY ? '0' : null;
+        },
+        setItem(): void {
+            setItemCalls += 1;
+            throw new Error('QuotaExceededError');
+        },
+        removeItem(): void {}
+    };
+    try {
+        Object.defineProperty(globalThis, 'localStorage', {
+            configurable: true,
+            enumerable: prevDesc?.enumerable ?? false,
+            value: quotaFullStorage
+        });
+        assert.equal(
+            loadBloodEnabled(undefined, ''),
+            false,
+            'при полной квоте localStorage значение "0" всё равно читается напрямую без пробы setItem'
+        );
+        assert.equal(setItemCalls, 0, 'чтение не вызывает setItem (ни пробного ключа, ни записи)');
+    } finally {
+        if (prevDesc) Object.defineProperty(globalThis, 'localStorage', prevDesc);
+        else Reflect.deleteProperty(globalThis, 'localStorage');
+        setBloodEnabled(true, undefined, false);
+    }
+});
