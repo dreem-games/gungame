@@ -11,7 +11,7 @@ import {
     ZOMBIE_SCREAM_VOLUME,
     ZOMBIE_WINDUP_MS
 } from '../../shared/constants.ts';
-import type { ColliderShape } from '../../shared/geometry.ts';
+import type { ColliderShape, Point } from '../../shared/geometry.ts';
 import type { GameEvent, ImpactEvent, PlayerState } from '../../shared/protocol.ts';
 
 import { createBipedState, stepBipedGait, type BipedGaitState } from './bipedGait.ts';
@@ -39,9 +39,11 @@ import {
     computeZombieVariantCorpse,
     computeZombieVariantLivingParts,
     isZombieHelmetLandingClear,
+    isZombieHelmetRouteClear,
     pickZombieVariantId,
     zombieHelmetFallbackAngle,
     type ZombieHelmetImpact,
+    type ZombieHelmetPose,
     type ZombieHelmetSpec,
     type ZombieHelmetSpecInput,
     type ZombieVariantCorpse,
@@ -82,7 +84,7 @@ interface BiteClip {
     strikePlayed: boolean;
 }
 
-// 8 плоских Image: 4 живых слоя + труп + 2 ноги + отлетевшая каска. Видимость только через setVisible, без Container и flipX.
+// 8 плоских Image: 4 живых слоя + труп + 2 ноги + отлетевшая каска. Видимость только через setVisible, без Container.
 export class ZombieView {
     readonly id: string;
     readonly armU: Phaser.GameObjects.Image;
@@ -123,6 +125,7 @@ export class ZombieView {
     private helmetLandedDone = false;
     private helmetFlightEnabled = false;
     private helmetStartAtMs = 0;
+    private helmetShownPos: Point | null = null;
     private destroyed = false;
 
     constructor(scene: Phaser.Scene, id: string, deps: ZombieViewDeps) {
@@ -262,6 +265,7 @@ export class ZombieView {
         this.lastImpact = null;
         this.helmetSpec = null;
         this.helmetSearchBase = null;
+        this.helmetShownPos = null;
         this.armU.destroy();
         this.armL.destroy();
         this.torso.destroy();
@@ -314,6 +318,7 @@ export class ZombieView {
         this.helmetLandedDone = false;
         this.helmetFlightEnabled = false;
         this.helmetStartAtMs = 0;
+        this.helmetShownPos = null;
         this.helmet
             .setVisible(false)
             .setDepth(DEPTHS.zombieHelmet)
@@ -342,7 +347,8 @@ export class ZombieView {
         this.helmetSpec = null;
         this.helmetLandedDone = !transitionFromAlive;
         this.helmetFlightEnabled = transitionFromAlive;
-        this.helmetStartAtMs = nowMs;
+        this.helmetStartAtMs = Number.isFinite(nowMs) ? nowMs : 0;
+        this.helmetShownPos = null;
         this.helmet.setVisible(false);
 
         if (this.variantId === 'cHelmet') {
@@ -397,30 +403,54 @@ export class ZombieView {
             return;
         }
 
-        let ageMs = ZOMBIE_HELMET_TOTAL_MS;
-        if (this.helmetLandedDone) {
-            ageMs = ZOMBIE_HELMET_TOTAL_MS;
-        } else if (this.helmetFlightEnabled) {
-            ageMs = Math.max(0, nowMs - this.helmetStartAtMs);
-            if (ageMs >= ZOMBIE_HELMET_TOTAL_MS) this.helmetLandedDone = true;
-        } else {
+        const safeNowMs = Number.isFinite(nowMs) ? nowMs : this.helmetStartAtMs;
+        const colliders = this.deps.getColliders?.() ?? [];
+
+        if (this.helmetLandedDone || !this.helmetFlightEnabled) {
+            // Устоявшаяся земля: прежняя проверка только land, без перезапуска полёта (стабильный land без доскальзывания).
             this.helmetLandedDone = true;
+            if (this.helmetSpec !== null && !isZombieHelmetLandingClear(this.helmetSpec.land, colliders)) {
+                this.helmetSpec = null;
+            }
+            if (this.helmetSpec === null && this.helmetSearchBase !== null) {
+                this.helmetSpec = computeZombieHelmetSpec({ ...this.helmetSearchBase, colliders });
+            }
+            if (this.helmetSpec === null) {
+                this.helmet.setVisible(false);
+                return;
+            }
+            this.applyHelmetPose(computeZombieHelmetPose(this.helmetSpec, ZOMBIE_HELMET_TOTAL_MS));
+            return;
         }
 
-        const colliders = this.deps.getColliders?.() ?? [];
-        // Перед показом/на земле точка посадки обязана оставаться свободной (динамические бочки и т.п.).
-        if (this.helmetSpec !== null && !isZombieHelmetLandingClear(this.helmetSpec.land, colliders)) {
+        // Полёт/скольжение: проверяем весь маршрут посадки (land, touch и отрезок touch→land).
+        if (this.helmetSpec !== null && !isZombieHelmetRouteClear(this.helmetSpec, colliders)) {
             this.helmetSpec = null;
         }
         if (this.helmetSpec === null && this.helmetSearchBase !== null) {
-            this.helmetSpec = computeZombieHelmetSpec({ ...this.helmetSearchBase, colliders });
+            const candidate = computeZombieHelmetSpec({ ...this.helmetSearchBase, colliders });
+            if (candidate !== null && this.helmetShownPos !== null) {
+                // Дугу перезапускаем от текущей показанной точки и с нулевого возраста фазы — без скачка на старом ageMs.
+                this.helmetSpec = { ...candidate, start: { x: this.helmetShownPos.x, y: this.helmetShownPos.y } };
+                this.helmetStartAtMs = safeNowMs;
+            } else {
+                this.helmetSpec = candidate;
+            }
         }
         if (this.helmetSpec === null) {
             this.helmet.setVisible(false);
             return;
         }
 
-        const pose = computeZombieHelmetPose(this.helmetSpec, ageMs);
+        const rawAge = safeNowMs - this.helmetStartAtMs;
+        const ageMs = Number.isFinite(rawAge) ? Math.max(0, rawAge) : 0;
+        if (ageMs >= ZOMBIE_HELMET_TOTAL_MS) {
+            this.helmetLandedDone = true;
+        }
+        this.applyHelmetPose(computeZombieHelmetPose(this.helmetSpec, ageMs));
+    }
+
+    private applyHelmetPose(pose: ZombieHelmetPose): void {
         this.helmet
             .setPosition(pose.x, pose.y)
             .setRotation(pose.rotation)
@@ -428,6 +458,7 @@ export class ZombieView {
             .setDepth(pose.depth)
             .setAlpha(1)
             .setVisible(true);
+        this.helmetShownPos = { x: pose.x, y: pose.y };
     }
 
     private exitCorpseToAlive(r: ZombieRenderState): void {
@@ -442,6 +473,7 @@ export class ZombieView {
         this.helmetSearchBase = null;
         this.helmetLandedDone = false;
         this.helmetFlightEnabled = false;
+        this.helmetShownPos = null;
         this.lastImpact = null;
         this.helmet.setVisible(false);
         // Свежий аниматор и история ног: походка/ноги не тянут фазу и позицию из старой точки смерти.

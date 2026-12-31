@@ -293,6 +293,20 @@ function isHelmetSlideSegmentClear(a: Point, b: Point, all: readonly ColliderSha
     return all.every((s) => segmentShapeT(s, a.x, a.y, b.x, b.y, pad) === null);
 }
 
+// Маршрут посадки в полёте/скольжении: те же критерии, что и при выборе кандидата (land, touch и отрезок touch→land).
+export function isZombieHelmetRouteClear(
+    route: { land: Point; touch: Point },
+    colliders: readonly ColliderShape[],
+    worldSize: number = WORLD_SIZE
+): boolean {
+    const all = zombieHelmetCheckShapes(colliders, worldSize);
+    return (
+        isZombieHelmetPointClear(route.land, all, worldSize) &&
+        isZombieHelmetPointClear(route.touch, all, worldSize) &&
+        isHelmetSlideSegmentClear(route.touch, route.land, all)
+    );
+}
+
 export function computeZombieHelmetSpec(input: ZombieHelmetSpecInput): ZombieHelmetSpec | null {
     const worldSize = input.worldSize ?? WORLD_SIZE;
     const r = ZOMBIE_HELMET_CLEAR_RADIUS;

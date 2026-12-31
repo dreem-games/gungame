@@ -1,4 +1,5 @@
 // oxlint-disable no-await-in-loop -- rAF-окна ходьбы снимаются последовательно по одному зомби, без наложения окон.
+import { WORLD_SIZE } from '../../shared/constants.ts';
 import { borderWallShapes, collidersOverlap, makeCircleShape } from '../../shared/geometry.ts';
 import type { ColliderShape } from '../../shared/geometry.ts';
 import type { GameEvent, PlayerState } from '../../shared/protocol.ts';
@@ -316,6 +317,8 @@ test('Обычные зомби в браузере: варианты b/cBare/cH
                 'zombie-3': [240, 60],
                 'zombie-4': [240, 180]
             };
+            // Направление от внешней стены к центру арены, зафиксированное один раз на весь маршрут до замеров.
+            let routeDirX: number | null = null;
 
             server.onMessage((message) => {
                 const text = typeof message === 'string' ? message : message.toString('utf8');
@@ -333,6 +336,8 @@ test('Обычные зомби в браузере: варианты b/cBare/cH
                 }
 
                 const self = rec.self as { x: number; y: number };
+                if (routeDirX === null) routeDirX = self.x > WORLD_SIZE / 2 ? -1 : 1;
+                const dirX = routeDirX;
                 const serverTimeMs = Number(rec.serverTimeMs);
                 const outPlayers = (rec.players as PlayerState[]).filter(
                     (p) => typeof p.id !== 'string' || !p.id.startsWith('zombie-')
@@ -345,13 +350,13 @@ test('Обычные зомби в браузере: варианты b/cBare/cH
                     const tr = tracks[id];
                     const [ox, oy] = offsets[id];
                     if (!tr.init) {
-                        tr.posX = self.x + ox;
+                        tr.posX = self.x + dirX * Math.abs(ox);
                         tr.posY = self.y + oy;
                         tr.init = true;
                     }
                     if (tr.lastT !== null && Number.isFinite(serverTimeMs) && serverTimeMs > tr.lastT) {
                         const dt = Math.min(0.25, (serverTimeMs - tr.lastT) / 1000);
-                        tr.posX += ctl.speed * dt;
+                        tr.posX += dirX * ctl.speed * dt;
                     }
                     tr.lastT = Number.isFinite(serverTimeMs) ? serverTimeMs : tr.lastT;
 
@@ -366,9 +371,9 @@ test('Обычные зомби в браузере: варианты b/cBare/cH
                         id,
                         x: Math.round(tr.posX * 100) / 100,
                         y: Math.round(tr.posY * 100) / 100,
-                        vx: isDead ? 0 : ctl.speed,
+                        vx: isDead ? 0 : dirX * ctl.speed,
                         vy: 0,
-                        rotation: 0,
+                        rotation: dirX === 1 ? 0 : Math.PI,
                         hp: isDead ? 0 : 100,
                         isDead,
                         teleportSeq: seq
@@ -380,7 +385,7 @@ test('Обычные зомби в браузере: варианты b/cBare/cH
                     extraEvents.push({
                         type: 'impact',
                         id: 'zombie-3',
-                        x: tracks['zombie-3'].posX - 30,
+                        x: tracks['zombie-3'].posX - dirX * 30,
                         y: tracks['zombie-3'].posY,
                         surface: 'flesh'
                     });
@@ -498,7 +503,7 @@ test('Обычные зомби в браузере: варианты b/cBare/cH
             expect(anchorPairs, `${id} нога ${side}: непустая выборка удержанного якоря`).toBeGreaterThan(20);
             expect(maxAnchorSlip, `${id} нога ${side}: скольжение пикселя стопы на якоре < 1e-7`).toBeLessThan(1e-7);
         }
-        const bodyAdvance = frames.at(-1)!.bodyX - frames[0].bodyX;
+        const bodyAdvance = Math.abs(frames.at(-1)!.bodyX - frames[0].bodyX);
         expect(bodyAdvance, `${id}: корпус реально прошёл вперёд на ходе 315`).toBeGreaterThan(300);
         for (const f of frames) {
             expect(f.scaleL).toBeGreaterThanOrEqual(0.6 - 1e-6);

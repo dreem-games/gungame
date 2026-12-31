@@ -12,7 +12,7 @@ import {
     ZOMBIE_WINDUP_MS
 } from '../../../shared/constants.ts';
 import type { ColliderShape } from '../../../shared/geometry.ts';
-import type { GameEvent } from '../../../shared/protocol.ts';
+import type { GameEvent, PlayerState } from '../../../shared/protocol.ts';
 import { DEPTHS } from '../../../src/view/depths.ts';
 import type { EffectsManager } from '../../../src/view/effectsManager.ts';
 import { computeZombieCorpsePose } from '../../../src/view/zombieAnim.ts';
@@ -561,6 +561,156 @@ test('ZombieView destroy() уничтожает все 8 Image и идемпот
     deadView.view.queueBite(2001);
     assert.equal(deadView.images[7].visible, helmetVisibleAfterDestroy);
     assert.equal(deadView.sounds.filter((s) => s.key === 'zombie_scream').length, 1, 'новых звуков после destroy нет');
+});
+
+function makeCircleBarrel(id: string, x: number, y: number): ColliderShape {
+    return { id, kind: 'circle', x, y, halfW: 0, halfH: 0, angle: 0, r: 64 };
+}
+
+function makeZombiePlayer(x: number, y: number, seq: number, isDead: boolean): PlayerState {
+    return { id: 'zombie-1', x, y, vx: 0, vy: 0, rotation: 0, hp: isDead ? 0 : 50, isDead, teleportSeq: seq };
+}
+
+test('ZombieView каска: бочка перекрывает touch/сегмент маршрута в полёте (но не land) — перепроверка маршрута без скачка позиции', () => {
+    const startSpec = variantsMod.computeZombieHelmetSpec({
+        start: { x: 3000, y: 3000 },
+        center: { x: 3000, y: 3000 },
+        dirAngle: 0,
+        startRot: 0,
+        colliders: []
+    });
+    assert.ok(startSpec);
+    assert.ok(Math.hypot(startSpec.land.x - 3165, startSpec.land.y - 3000) < 1e-5);
+    assert.ok(Math.hypot(startSpec.touch.x - 3132, startSpec.touch.y - 3000) < 1e-5);
+
+    // Бочка близ touch: перекрывает touch (и отрезок touch→land), но НЕ перекрывает land.
+    const touchBarrel = makeCircleBarrel('barrel-touch', 3120, 2912);
+    assert.equal(variantsMod.isZombieHelmetLandingClear(startSpec.land, [touchBarrel]), true, 'land свободна');
+    assert.equal(
+        variantsMod.isZombieHelmetRouteClear(startSpec, [touchBarrel]),
+        false,
+        'маршрут (touch/сегмент) перекрыт — старая проверка только по land его пропускала бы'
+    );
+
+    // Случай перекрытия именно отрезка touch→land при свободных land и touch (предикат общего маршрута).
+    const longRoute = { touch: { x: 3000, y: 3000 }, land: { x: 3165, y: 3000 } };
+    const segBarrel = makeCircleBarrel('barrel-seg', 3075, 2920);
+    assert.equal(variantsMod.isZombieHelmetLandingClear(longRoute.land, [segBarrel]), true);
+    assert.equal(variantsMod.isZombieHelmetLandingClear(longRoute.touch, [segBarrel]), true);
+    assert.equal(
+        variantsMod.isZombieHelmetRouteClear(longRoute, [segBarrel]),
+        false,
+        'отрезок touch→land перекрыт при свободных концах → маршрут нечист'
+    );
+
+    // Живая перепроверка в полёте: бочка ставится на 9-м кадре после смерти (полёт ещё идёт).
+    const colliders: ColliderShape[] = [];
+    const { view, bloodBatches, sounds } = setup({ x: 3000, y: 3000 }, colliders);
+    try {
+        const r = { id: 'zombie-1', x: 3000, y: 3000, rotation: 0, hp: 100, isDead: false, teleportSeq: 3 }; // cHelmet
+        view.update(r, 1 / 60, 990);
+        view.noteImpact(
+            { type: 'impact', id: 'zombie-1', x: 2970, y: 3000, surface: 'flesh' },
+            [makeZombiePlayer(3000, 3000, 3, false)],
+            1000
+        );
+        const dead = { ...r, hp: 0, isDead: true };
+        view.update(dead, 1 / 60, 1000);
+        assert.equal(view.helmet.depth, DEPTHS.fxDebris, 'полёт начался');
+
+        let prevX = view.helmet.x;
+        let prevY = view.helmet.y;
+        let maxFrameStep = 0;
+        let retargetStep = Number.NaN;
+        for (let k = 1; k <= 70; k++) {
+            if (k === 9) colliders.push(touchBarrel); // t = 1000 + 150 мс — середина полёта
+            const t = 1000 + (k * 1000) / 60;
+            view.update(dead, 1 / 60, t);
+            assert.ok(
+                Number.isFinite(view.helmet.x) &&
+                    Number.isFinite(view.helmet.y) &&
+                    Number.isFinite(view.helmet.rotation),
+                `конечные координаты на кадре ${k}`
+            );
+            const step = Math.hypot(view.helmet.x - prevX, view.helmet.y - prevY);
+            if (k === 9) retargetStep = step;
+            maxFrameStep = Math.max(maxFrameStep, step);
+            prevX = view.helmet.x;
+            prevY = view.helmet.y;
+        }
+        assert.ok(Number.isFinite(retargetStep));
+        assert.ok(retargetStep < 1e-6, `на кадре пересчёта дуги нет скачка позиции (шаг ${retargetStep})`);
+        assert.ok(
+            maxFrameStep < 60,
+            `максимальный шаг позиции за кадр полёта умеренный без телепортов: ${maxFrameStep}`
+        );
+        assert.equal(view.helmet.visible, true);
+        assert.equal(view.helmet.depth, DEPTHS.zombieHelmet, 'после пересчёта каска долетела и легла на землю');
+        assert.equal(view.helmet.scaleX, 0.5);
+        assert.equal(variantsMod.isZombieHelmetLandingClear({ x: view.helmet.x, y: view.helmet.y }, colliders), true);
+        assert.ok(
+            Math.hypot(view.helmet.x - 3165, view.helmet.y - 3000) > 1,
+            'посадка пересчитана на новый маршрут, а не старый land'
+        );
+        assert.equal(sounds.filter((s) => s.key === 'zombie_scream').length, 1, 'повторного крика при пересчёте нет');
+        assert.equal(bloodBatches.length, 1, 'повторной крови при пересчёте нет');
+
+        // Защита от NaN/Infinity в таймерах/часах каски.
+        view.update(dead, 1 / 60, Number.NaN);
+        view.update(dead, 1 / 60, Number.POSITIVE_INFINITY);
+        assert.ok(Number.isFinite(view.helmet.x) && Number.isFinite(view.helmet.y));
+    } finally {
+        view.destroy();
+    }
+});
+
+test('ZombieView каска на земле после helmetLandedDone: стабильный land, переезд только при наезде на land и без повторного полёта', () => {
+    const colliders: ColliderShape[] = [];
+    const { view, bloodBatches, sounds } = setup({ x: 3000, y: 3000 }, colliders);
+    try {
+        const r = { id: 'zombie-1', x: 3000, y: 3000, rotation: 0, hp: 100, isDead: false, teleportSeq: 3 };
+        view.update(r, 1 / 60, 990);
+        view.noteImpact(
+            { type: 'impact', id: 'zombie-1', x: 2970, y: 3000, surface: 'flesh' },
+            [makeZombiePlayer(3000, 3000, 3, false)],
+            1000
+        );
+        const dead = { ...r, hp: 0, isDead: true };
+        view.update(dead, 1 / 60, 1000);
+        view.update(dead, 1 / 60, 1000 + 800); // полёт завершён, helmetLandedDone = true
+        assert.equal(view.helmet.depth, DEPTHS.zombieHelmet);
+        const land0 = { x: view.helmet.x, y: view.helmet.y };
+        assert.ok(Math.hypot(land0.x - 3165, land0.y - 3000) < 1e-5);
+
+        // Бочка накрывает только touch (маршрут уже пройден) — на устоявшейся земле каска стоит на прежнем land.
+        colliders.push(makeCircleBarrel('barrel-touch-only', 3120, 2912));
+        view.update(dead, 1 / 60, 1850);
+        assert.equal(view.helmet.x, land0.x, 'land не перекрыт — лежащая каска не сдвигается по пересчёту touch');
+        assert.equal(view.helmet.y, land0.y);
+        assert.equal(view.helmet.depth, DEPTHS.zombieHelmet);
+
+        // Бочка наезжает прямо на land — каска сразу занимает новый свободный land без перезапуска полёта.
+        colliders.push(makeCircleBarrel('barrel-on-land', land0.x, land0.y));
+        view.update(dead, 1 / 60, 1900);
+        assert.equal(view.helmet.visible, true);
+        assert.equal(view.helmet.depth, DEPTHS.zombieHelmet, 'глубина остаётся наземной, без возврата в fxDebris');
+        assert.equal(view.helmet.scaleX, 0.5);
+        const land1 = { x: view.helmet.x, y: view.helmet.y };
+        assert.equal(variantsMod.isZombieHelmetLandingClear(land1, colliders), true, 'новый land свободен от бочек');
+
+        // Следующие кадры (в т.ч. внутри бывшего окна полёта 480 мс) каска уже лежит неподвижно на land1.
+        for (const t of [1900 + 16, 1900 + 100, 1900 + 300, 1900 + 1000, 1900 + 60_000]) {
+            view.update(dead, 1 / 60, t);
+            assert.equal(view.helmet.x, land1.x);
+            assert.equal(view.helmet.y, land1.y);
+            assert.equal(view.helmet.depth, DEPTHS.zombieHelmet);
+            assert.equal(view.helmet.scaleX, 0.5);
+        }
+        assert.equal(sounds.filter((s) => s.key === 'zombie_scream').length, 1);
+        assert.equal(bloodBatches.length, 1);
+    } finally {
+        view.destroy();
+    }
 });
 
 test('128 C: зомби шагает и оставляет каску у трупа', () => {

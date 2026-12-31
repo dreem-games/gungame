@@ -38,6 +38,8 @@ const variants = await loadSrcModule<typeof ZombieVariantsModule>('src/view/zomb
 const animMod = await loadSrcModule<typeof ZombieAnimModule>('src/view/zombieAnim.ts');
 const { ZombieView: ZombieViewClass } =
     await loadSrcModule<typeof import('../../../src/view/zombieView.ts')>('src/view/zombieView.ts');
+const { GameScene: GameSceneClass } =
+    await loadSrcModule<typeof import('../../../src/scenes/GameScene.ts')>('src/scenes/GameScene.ts');
 const biped = await loadSrcModule<typeof BipedGaitModule>('src/view/bipedGait.ts');
 
 const rootDir = fileURLToPath(new URL('../../../', import.meta.url));
@@ -444,6 +446,178 @@ test('ZombieView матрица alive/dead (same/diff/decreasing seq), позд�
         );
         view.destroy();
         assert.ok(images.every((i) => i.destroyed));
+    }
+
+    // Реальный сценарий смены источника мира net по пути GameScene (syncRemotePlayers → syncZombieViewsSource):
+    // на netA зомби накопил lastImpact и летящую каску; при смене на netB старый view получает destroy(),
+    // новый ZombieView с теми же (id, teleportSeq) стартует с чистыми lastImpact и таймерами на мёртвом зомби.
+    {
+        const sceneImages: MockImage[] = [];
+        const gameSounds: string[] = [];
+        const deadZombieState = { id: 'zombie-1', x: 3000, y: 3000, rotation: 0, hp: 0, isDead: true, teleportSeq: 3 };
+        const aliveZombieState = { ...deadZombieState, hp: 100, isDead: false };
+        const netAPlayers: Array<typeof deadZombieState> = [aliveZombieState];
+        const netBPlayers: Array<typeof deadZombieState> = [deadZombieState];
+        const makeNetSource = (playerId: string, playersRef: Array<typeof deadZombieState>) => ({
+            playerId,
+            self: { id: playerId, x: 2800, y: 3000 },
+            isReady: () => true,
+            getSnapshotAgeMs: () => 10,
+            getNowMs: () => 10_000,
+            objects: new Map(),
+            getRemotePlayers: () => playersRef
+        });
+        const netA = makeNetSource('p1', netAPlayers);
+        const netB = makeNetSource('p2', netBPlayers);
+
+        const gs = Object.assign(Object.create(GameSceneClass.prototype), {
+            network: netA,
+            extraLocalSlots: [],
+            localHero: { predictor: { visual: () => ({ x: 3000, y: 3000 }) } },
+            effects: null,
+            sound: { removeByKey() {}, play: () => true },
+            playSfx: (key: string) => {
+                gameSounds.push(key);
+                return true;
+            },
+            add: {
+                image: (_x: number, _y: number, texture: string) => {
+                    const img = makeImage(texture);
+                    sceneImages.push(img);
+                    return img;
+                }
+            },
+            zombieViews: new Map<string, ZombieView>(),
+            zombieViewsNet: null,
+            bossView: null,
+            zombieBossView: null,
+            remoteSprites: new Map(),
+            prevMap: new Map(),
+            colliders: [] as ColliderShape[]
+        });
+        const syncRemote = (
+            GameSceneClass.prototype as unknown as {
+                syncRemotePlayers(delta?: number, net?: unknown): unknown[];
+            }
+        ).syncRemotePlayers;
+        type HelmetInternals = {
+            lastImpact: unknown;
+            helmetFlightEnabled: boolean;
+            helmetLandedDone: boolean;
+            helmetStartAtMs: number;
+            helmetSearchBase: { dirAngle: number } | null;
+        };
+        const internals = (v: ZombieView): HelmetInternals => v as unknown as HelmetInternals;
+        const viewImages = (v: ZombieView): MockImage[] =>
+            [v.armU, v.armL, v.torso, v.head, v.corpse, v.legL, v.legR, v.helmet] as unknown as MockImage[];
+
+        try {
+            // netA: живой зомби виден, получает свежий impact (+X), затем умирает на глазах — полёт и таймеры активны.
+            syncRemote.call(gs, 16, netA);
+            const viewA = gs.zombieViews.get('zombie-1');
+            assert.ok(viewA, 'на netA создан ZombieView для zombie-1');
+            const nowA = performance.now();
+            viewA.noteImpact(
+                { type: 'impact', id: 'zombie-1', x: 2970, y: 3000, surface: 'flesh' },
+                [makePlayerState('zombie-1', 3000, 3000, 3)],
+                nowA
+            );
+            assert.notEqual(internals(viewA).lastImpact, null, 'на netA сохранён lastImpact');
+            netAPlayers[0] = deadZombieState;
+            syncRemote.call(gs, 16, netA);
+
+            assert.equal(viewA.helmet.visible, true);
+            assert.equal(viewA.helmet.depth, DEPTHS.fxDebris, 'на netA каска реально летит');
+            assert.equal(internals(viewA).helmetFlightEnabled, true);
+            assert.equal(internals(viewA).helmetLandedDone, false);
+            assert.ok(internals(viewA).helmetStartAtMs > 0, 'таймер полёта старого источника идёт');
+            assert.ok(
+                Math.abs(internals(viewA).helmetSearchBase?.dirAngle ?? -1) < 1e-9,
+                'на netA использован dir impact (+X)'
+            );
+            const screamsOnNetA = gameSounds.filter((k) => k === 'zombie_scream').length;
+            assert.equal(screamsOnNetA, 1, 'на виденной смерти netA прозвучал один scream');
+
+            // Смена источника мира на netB: GameScene уничтожает viewA и создаёт новый view для того же (id, teleportSeq).
+            gs.network = netB;
+            const tBeforeSwitch = performance.now();
+            syncRemote.call(gs, 16, netB);
+            const tAfterSwitch = performance.now();
+            const viewB = gs.zombieViews.get('zombie-1');
+            assert.ok(viewB && viewB !== viewA, 'на netB создан новый экземпляр ZombieView');
+            assert.ok(
+                viewImages(viewA).every((im) => im.destroyed && im.destroyCalls === 1),
+                'все 8 Image старого view от netA уничтожены ровно по одному разу'
+            );
+            assert.equal(viewA.helmet.visible, true, 'старый view после destroy() не получает новых изменений');
+
+            // Запоздалый impact от старого источника в уже уничтоженный view игнорируется.
+            viewA.noteImpact(
+                { type: 'impact', id: 'zombie-1', x: 2970, y: 3000, surface: 'flesh' },
+                [makePlayerState('zombie-1', 3000, 3000, 3)],
+                performance.now()
+            );
+            viewA.update(deadZombieState, 1 / 60, performance.now());
+            assert.equal(
+                internals(viewA).lastImpact,
+                null,
+                'уничтоженный view от старого источника не принимает impact'
+            );
+
+            // Новый view от netB: lastImpact и таймеры прошлого источника отсутствуют, полёт не запущен.
+            assert.equal(internals(viewB).lastImpact, null, 'у нового view нет lastImpact прошлого источника');
+            assert.equal(
+                internals(viewB).helmetFlightEnabled,
+                false,
+                'helmetFlightEnabled сброшен (полёт не повторяется)'
+            );
+            assert.equal(internals(viewB).helmetLandedDone, true, 'каска сразу считается устоявшейся на земле');
+            // Таймер полёта неактивен (helmetLandedDone=true при helmetFlightEnabled=false — age всегда финальный),
+            // а метка helmetStartAtMs принадлежит свежему кадру netB, а не времени старого полёта netA.
+            assert.ok(
+                internals(viewB).helmetStartAtMs >= tBeforeSwitch && internals(viewB).helmetStartAtMs <= tAfterSwitch,
+                'метка времени каски — от текущего кадра netB, старый таймер полёта не перенесён'
+            );
+
+            assert.equal(viewB.corpse.visible, true);
+            assert.equal(viewB.helmet.visible, true);
+            assert.equal(
+                viewB.helmet.depth,
+                DEPTHS.zombieHelmet,
+                'мёртвый cHelmet сразу показывает каску на DEPTHS.zombieHelmet'
+            );
+            assert.equal(viewB.helmet.scaleX, 0.5);
+            assert.equal(viewB.helmet.scaleY, 0.5);
+            assert.equal(
+                gameSounds.filter((k) => k === 'zombie_scream').length,
+                screamsOnNetA,
+                'на netB крик смерти не повторяется'
+            );
+
+            // Каска лежит по запасному углу новой жизни (2.6656 рад — влево), а не по lastImpact +X источника netA.
+            const fbAngle = variants.zombieHelmetFallbackAngle('zombie-1', 3, 0);
+            const expectedNetB = variants.computeZombieHelmetSpec({
+                start: { x: 3000, y: 3000 },
+                center: { x: 3000, y: 3000 },
+                dirAngle: fbAngle,
+                startRot: 0,
+                colliders: []
+            });
+            assert.ok(expectedNetB);
+            assert.ok(Math.hypot(viewB.helmet.x - expectedNetB.land.x, viewB.helmet.y - expectedNetB.land.y) < 1e-6);
+            assert.ok(viewB.helmet.x < 3000 - 100, 'каска от netB лежит не в стороне старого impact +X');
+
+            // Дальнейшие кадры нового источника не перезапускают полёт и не двигают лежащую каску.
+            for (let i = 0; i < 5; i++) syncRemote.call(gs, 16, netB);
+            assert.equal(viewB.helmet.x, expectedNetB.land.x);
+            assert.equal(viewB.helmet.y, expectedNetB.land.y);
+            assert.equal(viewB.helmet.depth, DEPTHS.zombieHelmet);
+
+            viewB.destroy();
+            assert.equal(sceneImages.length, 16, 'на два источника последовательно создано ровно 2 × 8 Image');
+        } finally {
+            for (const v of (gs.zombieViews as Map<string, ZombieView>).values()) v.destroy();
+        }
     }
 
     // Систематическая матрица переходов на вариантах a/b/cBare/cHelmet.
