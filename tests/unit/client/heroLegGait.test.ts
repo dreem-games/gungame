@@ -3,11 +3,15 @@ import fs from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { BOSS_ID } from '../../../shared/constants.ts';
+import { BOSS_ID, MAX_FRAME_MS, STEP_MS, STEP_SECONDS, WORLD_SIZE } from '../../../shared/constants.ts';
+import { LocalHeroPredictor } from '../../../shared/predictor.ts';
+import type { SelfState } from '../../../shared/protocol.ts';
+import { mulberry32 } from '../../../shared/rng.ts';
 import type { HeroLegSpriteLike } from '../../../src/player/heroLegGait.ts';
 import type { HeroGait } from '../../../src/player/walkAnim.ts';
 import type { BipedLegPose } from '../../../src/view/bipedGait.ts';
 import { readPngRgba } from '../pngRgba.ts';
+import { baseInput, makeCleanWorld, placePlayer } from '../server/worldTestUtils.ts';
 
 import { loadSrcModule } from './srcModuleLoader.ts';
 
@@ -2140,5 +2144,232 @@ test('P1 r2 heroLegGait: плавный разгон 0→200→0 в idle (60/120
         tc.diagnostic(
             `ramp Hz=${Hz}: maxFootStepAll=${maxStepAll.toFixed(4)} maxFootStepNear20=${maxStepNear20.toFixed(4)} maxPoseSpeed=${maxPoseSpeed.toFixed(2)} stanceEnteredHold200=${enteredHold200} holdMidFootAdvance=${holdMidAdvance.toFixed(2)} restLastHalfMaxStep=${restLastHalfMaxStep}`
         );
+    }
+});
+
+function stdDevOfNumbers(xs: readonly number[]): number {
+    const m = xs.reduce((s, v) => s + v, 0) / xs.length;
+    return Math.sqrt(xs.reduce((s, v) => s + (v - m) * (v - m), 0) / xs.length);
+}
+
+// Регрессия антифазы стрейфа (E2E тест 13 corrOf(pL, pR) < -0.8): гоняем реальную цепочку клиента
+// (сервер World 60 Гц, снимки 30 Гц с транзитом, predictor.reconcile(ageMs)/advance, slideVelocity(simPos) и HeroWalkAnimator)
+// по предыстории теста 13 fwd (KeyD, aim 0) → пауза → back (KeyD, aim π) → пауза → прицел вправо (0) → стрейф (KeyS/KeyW),
+// и проверяем окно 1250 мс после 350 мс перехода на 32 стартовых фазах k/32 и 4 профилях dt с запасом до -0.85.
+test('heroLegGait регрессия: стрейф в противофазе на фазах k/32 и профилях dt — corrOf(pL, pR) < -0.85', () => {
+    const dtProfiles: ReadonlyArray<{ name: string; nextDtMs: (rng: () => number) => number }> = [
+        { name: 'steady60', nextDtMs: () => 1000 / 60 },
+        { name: 'jitter14-20', nextDtMs: (rng) => 14 + 6 * rng() },
+        { name: 'jitter14-20-hitches', nextDtMs: (rng) => (rng() < 0.04 ? 32 + 20 * rng() : 14 + 6 * rng()) },
+        {
+            name: 'mixed30-60',
+            nextDtMs: (rng) => (rng() < 0.25 ? 28 + 6 * rng() : 13 + 5 * rng())
+        }
+    ];
+
+    const runWindow = (
+        profileIdx: number,
+        k: number,
+        strafeDown: boolean,
+        corridorMoveMs: number
+    ): { corr: number; stdOK: boolean; rows: number; nonSlip: boolean } => {
+        const profile = dtProfiles[profileIdx];
+        const seed = 9109 + profileIdx * 100003 + k * 997 + (strafeDown ? 7 : 17);
+        const rng = mulberry32(seed);
+        const dtNextMs = (): number => profile.nextDtMs(rng);
+        const transitMs = (): number => 8 + (k % 8) + 16 * rng();
+        // 32 фазы покрывают полный период цикла шага на 300 px/s (4*strideHalf = 72 px → 240 мс).
+        const phaseOffsetMs = (k / 32) * 240;
+
+        const world = makeCleanWorld(7, 42);
+        const serverP = placePlayer(world, 'p1', 3000, 3000);
+        const pred = new LocalHeroPredictor({ x: 3000, y: 3000 }, 0);
+        pred.snapTo(3000, 3000);
+        const legState = createHeroLegGaitState();
+        const walkAnim = new walkMod.HeroWalkAnimator();
+
+        let simNowMs = 0,
+            serverAccMs = 0,
+            snapAccMs = 0,
+            sendAccMs = 0,
+            nextSeq = 0;
+        const inputQueue: Array<{ at: number; input: ReturnType<typeof baseInput> }> = [];
+        const snapQueue: Array<{
+            at: number;
+            serverT: number;
+            self: SelfState;
+            ack: number;
+        }> = [];
+        let lastInput = baseInput({ seq: 0 });
+        let curMove: Point = { x: 0, y: 0 };
+        let aimAngle = 0;
+        const netState: { pendingSnap: (typeof snapQueue)[number] | null; lastSelf: SelfState | null } = {
+            pendingSnap: null,
+            lastSelf: null
+        };
+
+        const deliverWorld = (ms: number): void => {
+            let rem = ms;
+            while (rem > 1e-9) {
+                const h = Math.min(rem, 1);
+                simNowMs += h;
+                sendAccMs += h;
+                if (sendAccMs >= 33) {
+                    sendAccMs -= 33;
+                    inputQueue.push({
+                        at: simNowMs + transitMs(),
+                        input: baseInput({
+                            ...lastInput,
+                            seq: nextSeq++,
+                            moveX: curMove.x,
+                            moveY: curMove.y,
+                            aimAngle: pred.renderAngle
+                        })
+                    });
+                }
+                while (inputQueue.length > 0 && inputQueue[0].at <= simNowMs) {
+                    const item = inputQueue.shift();
+                    if (item) {
+                        lastInput = item.input;
+                        world.applyInput(serverP, item.input);
+                    }
+                }
+                while (snapQueue.length > 0 && snapQueue[0].at <= simNowMs) {
+                    const s = snapQueue.shift();
+                    if (s) {
+                        netState.pendingSnap = s;
+                        netState.lastSelf = s.self;
+                    }
+                }
+                serverAccMs += h;
+                while (serverAccMs >= STEP_MS - 1e-9) {
+                    serverAccMs -= STEP_MS;
+                    world.step(STEP_SECONDS, simNowMs);
+                }
+                snapAccMs += h;
+                while (snapAccMs >= 1000 / 30 - 1e-9) {
+                    snapAccMs -= 1000 / 30;
+                    snapQueue.push({
+                        at: simNowMs + transitMs(),
+                        serverT: simNowMs,
+                        self: world.buildSelfState(serverP, simNowMs),
+                        ack: serverP.tickAckInputSeq
+                    });
+                }
+                rem -= h;
+            }
+        };
+
+        const stepFrame = (dtMs: number): { lp: HeroLegPoseResult; body: Point } => {
+            deliverWorld(dtMs);
+            if (netState.pendingSnap) {
+                const ageMs = Math.min(MAX_FRAME_MS, Math.max(0, simNowMs - netState.pendingSnap.serverT));
+                pred.reconcile(netState.pendingSnap.self, ageMs, netState.pendingSnap.ack);
+                netState.pendingSnap = null;
+            }
+            const dtSec = dtMs / 1000;
+            pred.advance(dtSec, curMove, false, aimAngle, [], WORLD_SIZE, true, false, 1, true);
+            const v = pred.visual();
+            const selfNow = netState.lastSelf;
+            const vx = selfNow ? selfNow.vx : 0,
+                vy = selfNow ? selfNow.vy : 0;
+            const moveVel = walkMod.slideVelocity(pred.simPos.x, pred.simPos.y, vx, vy, dtSec, []);
+            const sw = walkAnim.update(pred.renderAngle, moveVel.vx, moveVel.vy, dtSec, false, serverP.teleportSeq);
+            const lp = stepHeroLegGait(legState, {
+                x: v.x,
+                y: v.y,
+                rotation: pred.renderAngle,
+                dtSec,
+                teleportSeq: serverP.teleportSeq,
+                gait: sw.gait
+            });
+            return { lp, body: { x: v.x, y: v.y } };
+        };
+
+        const runSpan = (ms: number, move: Point, aim: number): void => {
+            curMove = move;
+            aimAngle = aim;
+            let t = 0;
+            while (t < ms - 1e-9) {
+                const d = dtNextMs();
+                stepFrame(d);
+                t += d;
+            }
+        };
+
+        runSpan(350 + 1250, { x: 1, y: 0 }, 0);
+        runSpan(200, { x: 0, y: 0 }, 0);
+        runSpan(280, { x: 0, y: 0 }, Math.PI);
+        runSpan(350 + 1250, { x: 1, y: 0 }, Math.PI);
+        runSpan(200, { x: 0, y: 0 }, Math.PI);
+        if (corridorMoveMs > 0) {
+            const ang = k * 1.1;
+            runSpan(corridorMoveMs, { x: Math.cos(ang), y: Math.sin(ang) }, 0);
+            runSpan(200, { x: 0, y: 0 }, 0);
+        }
+        runSpan(200 + phaseOffsetMs + 280, { x: 0, y: 0 }, 0);
+
+        const dirY = strafeDown ? 1 : -1;
+        curMove = { x: 0, y: dirY };
+        aimAngle = 0;
+        let elapsed = 0;
+        while (elapsed < 3000) {
+            const d = dtNextMs();
+            stepFrame(d);
+            elapsed += d;
+            if (netState.lastSelf && Math.hypot(netState.lastSelf.vx, netState.lastSelf.vy) > 50) break;
+        }
+        runSpan(350, curMove, 0);
+
+        const pL: number[] = [],
+            pR: number[] = [],
+            qL: number[] = [],
+            qR: number[] = [];
+        const stD = { x: 0, y: dirY },
+            stN = { x: -dirY, y: 0 };
+        let nonSlip = true;
+        let prevFeet: Point[] | null = null,
+            prevInStance: boolean[] = [false, false];
+        elapsed = 0;
+        while (elapsed < 1250) {
+            const d = dtNextMs();
+            const r = stepFrame(d);
+            const rel = (i: number): Point => sub2(r.lp.legs[i].footWorld, r.body);
+            pL.push(dot2(rel(0), stD));
+            pR.push(dot2(rel(1), stD));
+            qL.push(dot2(rel(0), stN));
+            qR.push(dot2(rel(1), stN));
+            for (let i = 0; i < 2; i++) {
+                if (prevFeet && r.lp.legs[i].inStance && prevInStance[i]) {
+                    if (norm2(sub2(r.lp.legs[i].footWorld, prevFeet[i])) >= 1e-7) nonSlip = false;
+                }
+            }
+            prevFeet = r.lp.legs.map((l) => ({ x: l.footWorld.x, y: l.footWorld.y }));
+            prevInStance = r.lp.legs.map((l) => l.inStance);
+            elapsed += d;
+        }
+        return {
+            corr: corrOf(pL, pR),
+            stdOK: stdDevOfNumbers(pL) > stdDevOfNumbers(qL) + 1.5 && stdDevOfNumbers(pR) > stdDevOfNumbers(qR) + 1.5,
+            rows: pL.length,
+            nonSlip
+        };
+    };
+
+    for (let profileIdx = 0; profileIdx < dtProfiles.length; profileIdx++) {
+        for (const corridorMoveMs of [0, 260]) {
+            let worstCorr = -1;
+            let fails = 0;
+            for (let k = 0; k < 32; k++) {
+                const r = runWindow(profileIdx, k, k % 2 === 0, corridorMoveMs);
+                worstCorr = Math.max(worstCorr, r.corr);
+                if (!(r.corr < -0.85 && r.stdOK && r.nonSlip && r.rows >= 20)) fails++;
+            }
+            assert.equal(
+                fails,
+                0,
+                `${dtProfiles[profileIdx].name} corridorMoveMs=${corridorMoveMs}: окон вне нормы ${fails}/32, худший corrOf=${worstCorr.toFixed(4)} (нужно < -0.85 с запасом к -0.8)`
+            );
+        }
     }
 });

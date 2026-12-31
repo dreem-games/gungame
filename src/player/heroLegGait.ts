@@ -64,6 +64,13 @@ export const HERO_LEG_GAIT_TUNE: BipedGaitTune = {
     maxAnchorSpeed: 900
 };
 
+// Выше этой реальной скорости корпуса в input.gait:idle (задержка серверного vx/vy) idle-кап маха снимается:
+// при обычном ходе 300 px/s цель маха wp в мире движется быстрее max(50, 2*feedSpeed), и мах не успевает до enteredPhase.
+export const HERO_LEG_IDLE_CAP_MAX_REAL_SPEED = 220;
+// На посадке стрейфа maxStepPx заведомо больше дистанции до goal: freeStep движка берёт ветку direct (gd <= maxStepPx → goal),
+// минуя guard |p-prev| > maxStepPx, который иначе замораживает стопу на хорде через minR и сажает её позади корпуса.
+export const HERO_LEG_STRAFE_LANDING_SWING_SPEED = 20000;
+
 export type HeroLegGaitInput = {
     x: number;
     y: number;
@@ -206,7 +213,6 @@ export function stepHeroLegGait(state: HeroLegGaitState, input: HeroLegGaitInput
     let feedY = state.holdY;
     let legGait: HeroGait = input.gait;
     let back = input.gait === 'back';
-    let tune: BipedGaitTune = HERO_LEG_GAIT_TUNE;
 
     if (isReset) {
         resetIdleTracking(state, input.x, input.y);
@@ -303,7 +309,9 @@ export function stepHeroLegGait(state: HeroLegGaitState, input: HeroLegGaitInput
             back = legGait === 'back';
         }
         if (input.gait !== 'idle') {
-            if (wasIdleRestHold) {
+            // На стрейфе legHeading доворачивается к пути на 90–180°: кап 8 px/кадр медленнее цели маха на дуге поворота,
+            // из-за чего стопа садится позади корпуса и ломает антифазу далеко за 350 мс перехода.
+            if (wasIdleRestHold && input.gait !== 'strafeUp' && input.gait !== 'strafeDown') {
                 state.alignAfterIdle = true;
                 state.alignFrames = 0;
                 state.alignLanded[0] = false;
@@ -319,17 +327,38 @@ export function stepHeroLegGait(state: HeroLegGaitState, input: HeroLegGaitInput
     }
     state.previousGait = legGait;
 
+    const gait = state.running ? HERO_LEG_RUN_GAIT : HERO_LEG_WALK_GAIT;
+    // Кадр содержит фазовый вход мах→стойку хотя бы одной ноги (u пересекает границу 1→0 за сдвиг feed за кадр).
+    let landingThisFrame = false;
+    if (!isReset && !badDt) {
+        const distFeed = Math.hypot(feedX - prevFeedX, feedY - prevFeedY);
+        const feedSpeed = distFeed / dtRaw;
+        if (feedSpeed >= BIPED_REST_SPEED_PX_PER_SEC && feedSpeed <= HERO_LEG_GAIT_TUNE.maxAnchorSpeed) {
+            const dPhase = distFeed / (4 * gait.strideHalf);
+            for (let i = 0; i < 2; i++) {
+                const u0 = (((b.phaseCycles + i / 2) % 1) + 1) % 1;
+                if (u0 >= 0.5 - 1e-9 && u0 + dPhase >= 1 - 1e-9) landingThisFrame = true;
+            }
+        }
+    }
+    let tune: BipedGaitTune = HERO_LEG_GAIT_TUNE;
+
     if (state.alignAfterIdle && !isReset) {
-        tune = { ...HERO_LEG_GAIT_TUNE, swingMaxStepSpeed: HERO_LEG_RESUME_MAX_STEP_PX / dtRaw };
+        tune = { ...tune, swingMaxStepSpeed: HERO_LEG_RESUME_MAX_STEP_PX / dtRaw };
         state.alignFrames += 1;
     }
     if (input.gait === 'idle' && !isReset && Number.isFinite(dtRaw) && dtRaw > 0) {
         const feedSpd = Math.hypot(feedX - prevFeedX, feedY - prevFeedY) / dtRaw;
-        const idleSwingCap = Math.max(HERO_LEG_IDLE_MIN_SWING_SPEED, feedSpd * HERO_LEG_IDLE_SWING_SPEED_MULT);
+        const idleSwingCap =
+            realSpeed >= HERO_LEG_IDLE_CAP_MAX_REAL_SPEED
+                ? HERO_LEG_GAIT_TUNE.swingMaxStepSpeed
+                : Math.max(HERO_LEG_IDLE_MIN_SWING_SPEED, feedSpd * HERO_LEG_IDLE_SWING_SPEED_MULT);
         tune = { ...tune, swingMaxStepSpeed: Math.min(tune.swingMaxStepSpeed, idleSwingCap) };
     }
+    if ((input.gait === 'strafeUp' || input.gait === 'strafeDown') && landingThisFrame && !state.alignAfterIdle) {
+        tune = { ...tune, swingMaxStepSpeed: HERO_LEG_STRAFE_LANDING_SWING_SPEED };
+    }
 
-    const gait = state.running ? HERO_LEG_RUN_GAIT : HERO_LEG_WALK_GAIT;
     const pose = stepBipedGait(
         b,
         {
