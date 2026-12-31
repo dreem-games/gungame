@@ -5,7 +5,7 @@ import {
     WEAPON_BENCH_INTERACT_RANGE,
     WEAPON_BENCH_UPGRADE_MS
 } from '../../shared/constants.ts';
-import type { ObjectState, SelfState } from '../../shared/protocol.ts';
+import type { ObjectState } from '../../shared/protocol.ts';
 import { WEAPON_IDS, type WeaponId } from '../../shared/weapons.ts';
 
 export interface BenchPromptInput {
@@ -97,32 +97,6 @@ export function pickInteractionPrompt(
     if (!box.prompt.visible) return { prompt: bench.prompt, source: 'bench' };
     if (box.dist < bench.dist) return { prompt: box.prompt, source: 'grenadeBox' };
     return { prompt: bench.prompt, source: 'bench' };
-}
-
-export interface GrenadeSupplySoundState {
-    playerId: string;
-    teleportSeq: number;
-    grenadeAmmo: number;
-    isDead: boolean;
-}
-
-// Звук пополнения — только фактический рост self.grenadeAmmo у живого без смены жизни/teleportSeq и не на baseline/первом снапшоте.
-export function stepGrenadeSupplySound(
-    prev: GrenadeSupplySoundState | null,
-    self: SelfState,
-    ready: boolean,
-    baseline: boolean
-): { state: GrenadeSupplySoundState; play: boolean } {
-    const state: GrenadeSupplySoundState = {
-        playerId: self.id,
-        teleportSeq: self.teleportSeq,
-        grenadeAmmo: self.grenadeAmmo,
-        isDead: self.isDead
-    };
-    if (!prev || prev.playerId !== self.id || baseline || !ready) return { state, play: false };
-    const play =
-        !self.isDead && !prev.isDead && self.teleportSeq === prev.teleportSeq && self.grenadeAmmo > prev.grenadeAmmo;
-    return { state, play };
 }
 
 // Выбор слота с учётом сданных на станок: прямой слот на заблокированный не отправляет, шаг по кругу пропускает занятые слоты.

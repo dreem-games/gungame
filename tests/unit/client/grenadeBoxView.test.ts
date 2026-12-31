@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import type Phaser from 'phaser';
@@ -16,7 +17,7 @@ import { loadSrcModule } from './srcModuleLoader.ts';
 const { OBJECT_VIEW, ObjectViewSync: ObjectViewSyncClass } =
     await loadSrcModule<typeof import('../../../src/view/objectView.ts')>('src/view/objectView.ts');
 const { DEPTHS } = await loadSrcModule<typeof import('../../../src/view/depths.ts')>('src/view/depths.ts');
-const { computeGrenadeBoxPrompt, pickInteractionPrompt, stepGrenadeSupplySound } =
+const { computeGrenadeBoxPrompt, pickInteractionPrompt } =
     await loadSrcModule<typeof import('../../../src/view/benchPrompt.ts')>('src/view/benchPrompt.ts');
 const { GameScene: GameSceneClass } =
     await loadSrcModule<typeof import('../../../src/scenes/GameScene.ts')>('src/scenes/GameScene.ts');
@@ -308,52 +309,6 @@ test('pickInteractionPrompt: зарядка станка выше всего, и
     );
 });
 
-test('stepGrenadeSupplySound: рост гранат только у живого без смены жизни/teleportSeq и не на baseline/первом/не-ready снапшоте', () => {
-    const first = stepGrenadeSupplySound(null, makeSelf({ grenadeAmmo: 2 }), true, false);
-    assert.equal(first.play, false, 'первый снапшот молчит');
-
-    const drop = stepGrenadeSupplySound(first.state, makeSelf({ grenadeAmmo: 0 }), true, false);
-    assert.equal(drop.play, false, 'трата гранаты молчит');
-
-    const grown = stepGrenadeSupplySound(drop.state, makeSelf({ grenadeAmmo: 2 }), true, false);
-    assert.equal(grown.play, true, '0 → 2 у живого в той же жизни звучит');
-
-    assert.equal(
-        stepGrenadeSupplySound(drop.state, makeSelf({ grenadeAmmo: 2 }), true, true).play,
-        false,
-        'baseline молчит'
-    );
-    assert.equal(
-        stepGrenadeSupplySound(drop.state, makeSelf({ grenadeAmmo: 2 }), false, false).play,
-        false,
-        'не ready молчит'
-    );
-
-    // Респавн: гранаты 0 → 2, но сменился teleportSeq и предыдущий снимок был мёртвым — звука ящика НЕТ.
-    const deadState = { ...drop.state, grenadeAmmo: 0, isDead: true };
-    const respawn = stepGrenadeSupplySound(
-        deadState,
-        makeSelf({ grenadeAmmo: 2, isDead: false, teleportSeq: 1 }),
-        true,
-        false
-    );
-    assert.equal(respawn.play, false, 'респавн с teleportSeq+1 не играет звук ящика');
-    // Даже при гипотетически неизменном teleportSeq переход isDead true → false звук не даёт.
-    const respawnSameSeq = stepGrenadeSupplySound(
-        { ...deadState, isDead: true },
-        makeSelf({ grenadeAmmo: 2, isDead: false, teleportSeq: deadState.teleportSeq }),
-        true,
-        false
-    );
-    assert.equal(respawnSameSeq.play, false, 'выход из смерти без изменения телепорта тоже молчит');
-
-    assert.equal(
-        stepGrenadeSupplySound(drop.state, makeSelf({ id: 'other', grenadeAmmo: 2 }), true, false).play,
-        false,
-        'смена playerId молчит'
-    );
-});
-
 test('NetworkManager сохраняет supply у grenadeBox из parseServerMessage и заменяет запись целиком при снятии кулдауна', () => {
     const fakeSocket = {
         readyState: 1,
@@ -487,4 +442,137 @@ test('GameScene.pushBenchPrompt: подсказка grenadeBox в hudAction (б�
         visible: true,
         progressRatio: 0.5
     });
+});
+
+test('grenadeBox refill plays no sound (no reload or other sfx on ammo refill)', () => {
+    const box = makeBox({ x: 1100, y: 1000, supply: { readyAtMs: 21_000 } });
+    const sfxCalls: Array<{ key: string; opts?: { volume?: number; rate?: number } }> = [];
+    const soundPlayCalls: Array<{ key: string; opts?: { volume?: number; rate?: number } }> = [];
+    const removedKeys: string[] = [];
+    const appliedAmmo: number[] = [];
+    let currentSelf = makeSelf({ x: 1000, y: 1000, grenadeAmmo: 0 });
+
+    const network = {
+        self: currentSelf,
+        objects: new Map<string, ObjectState>([[box.id, box]]),
+        playerId: 'p1',
+        connectionState: 'ready',
+        isReady: () => true,
+        getSnapshotServerAgeMs: () => 10,
+        getSnapshotAgeMs: () => 10,
+        getEstimatedServerNowMs: () => 1000,
+        getVisibleObjects: () => [box]
+    };
+
+    const scene = Object.assign(Object.create(GameSceneClass.prototype), {
+        network,
+        localHero: {
+            snapTo() {},
+            applyServerState(s: SelfState) {
+                appliedAmmo.push(s.grenadeAmmo);
+            },
+            flashDamage() {},
+            predictor: { visual: () => ({ x: currentSelf.x, y: currentSelf.y }) }
+        },
+        inputManager: { syncWeaponId() {} },
+        recoilByPlayer: new Map(),
+        remoteWeaponIds: new Map(),
+        remoteWeaponUpgraded: new Map(),
+        zombieViews: new Map(),
+        bossView: null,
+        extraLocalSlots: [],
+        coopCloseHint: false,
+        lastActionKey: '',
+        game: { events: { emit() {} } },
+        cameras: { main: { shake() {}, worldView: { contains: () => false } } },
+        flashManager: { createShotFlash() {} },
+        add: { sprite: () => ({}) },
+        volumes: { sfx: 100, music: 100 },
+        sound: {
+            play(key: string, opts?: { volume?: number; rate?: number }) {
+                soundPlayCalls.push(opts === undefined ? { key } : { key, opts });
+                return true;
+            },
+            removeByKey(key: string) {
+                removedKeys.push(key);
+                return 0;
+            }
+        },
+        time: { now: 1000 },
+        lastDamageSoundAtMs: Number.NEGATIVE_INFINITY,
+        lastPlayerId: 'p1',
+        lastAmmoKey: '',
+        lastOverlay: { text: '', visible: false },
+        deathSoundState: null,
+        reloadSoundState: null
+    }) as GameScene;
+
+    const protoPlaySfx = (
+        GameSceneClass.prototype as unknown as {
+            playSfx(key: string, opts?: { volume?: number; rate?: number }): void;
+        }
+    ).playSfx;
+    (scene as unknown as { playSfx(key: string, opts?: { volume?: number; rate?: number }): void }).playSfx = (
+        key,
+        opts
+    ) => {
+        sfxCalls.push(opts === undefined ? { key } : { key, opts });
+        protoPlaySfx.call(scene, key, opts);
+    };
+
+    const runSnapshot = (grenadeAmmo: number, tick: number, baseline = false): void => {
+        currentSelf = makeSelf({ x: 1000, y: 1000, grenadeAmmo });
+        network.self = currentSelf;
+        const msg: SnapshotMessage = {
+            v: PROTOCOL_VERSION,
+            type: 'snapshot',
+            baseline,
+            tick,
+            serverTimeMs: 1000 + tick * 16,
+            self: currentSelf,
+            players: [],
+            objects: [],
+            removedObjects: [],
+            removedPlayers: [],
+            events: []
+        };
+        (scene as unknown as { handleSnapshot(m: SnapshotMessage): void }).handleSnapshot(msg);
+    };
+
+    runSnapshot(0, 1);
+    assert.equal(appliedAmmo.at(-1), 0);
+    assert.equal(sfxCalls.length, 0, 'первый снимок без гранат не даёт SFX');
+    assert.equal(soundPlayCalls.length, 0, 'первый снимок без гранат не вызывает sound.play');
+
+    // Пополнение 0 → 2 при живом герое вне baseline: меняется только grenadeAmmo в self, события пустые.
+    const ammoBeforeRefill = currentSelf.grenadeAmmo;
+    sfxCalls.length = 0;
+    soundPlayCalls.length = 0;
+    removedKeys.length = 0;
+    runSnapshot(2, 2);
+
+    assert.ok(currentSelf.grenadeAmmo > ammoBeforeRefill, 'self.grenadeAmmo вырос 0 → 2');
+    assert.equal(appliedAmmo.at(-1), 2, 'пополнение дошло до localHero.applyServerState');
+    assert.deepEqual(sfxCalls, [], 'при пополнении гранат ни один playSfx не вызывается');
+    assert.deepEqual(soundPlayCalls, [], 'при пополнении гранат ни один sound.play не вызывается');
+    assert.ok(!removedKeys.includes('reload'), 'пополнение гранат не обрывает канал reload');
+
+    // И рост 1 → 2 вне baseline тоже беззвучен.
+    runSnapshot(1, 3);
+    sfxCalls.length = 0;
+    soundPlayCalls.length = 0;
+    runSnapshot(2, 4);
+    assert.equal(appliedAmmo.at(-1), 2, 'self.grenadeAmmo вырос 1 → 2');
+    assert.deepEqual(sfxCalls, [], 'рост 1 → 2 тоже без playSfx');
+    assert.deepEqual(soundPlayCalls, [], 'рост 1 → 2 тоже без sound.play');
+});
+
+test('grenadeBox refill has no supply-sound scheduler in sources', () => {
+    const benchSource = readFileSync(new URL('../../../src/view/benchPrompt.ts', import.meta.url), 'utf8');
+    const sceneSource = readFileSync(new URL('../../../src/scenes/GameScene.ts', import.meta.url), 'utf8');
+    const fnNeedle = ['stepGrenade', 'SupplySound'].join('');
+    const stateNeedle = ['grenadeSupply', 'SoundState'].join('');
+    assert.ok(!benchSource.includes(fnNeedle), 'benchPrompt.ts больше не содержит планировщик звука пополнения');
+    assert.ok(!sceneSource.includes(fnNeedle), 'GameScene.ts больше не вызывает планировщик звука пополнения');
+    assert.ok(!sceneSource.includes(stateNeedle), 'GameScene.ts больше не хранит состояние звука пополнения');
 });

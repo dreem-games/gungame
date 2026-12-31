@@ -106,9 +106,7 @@ import {
     computeBenchPrompt,
     computeGrenadeBoxPrompt,
     nextAvailableWeaponId,
-    pickInteractionPrompt,
-    stepGrenadeSupplySound,
-    type GrenadeSupplySoundState
+    pickInteractionPrompt
 } from '../view/benchPrompt.ts';
 import { BloodFxManager, type BloodEntityState } from '../view/bloodFx.ts';
 import { BossView } from '../view/bossView.ts';
@@ -187,7 +185,6 @@ export class GameScene extends Phaser.Scene {
     private lastOverlay = { text: '', visible: false };
     private lastAmmoKey = '';
     private reloadSoundState: ReloadSoundState | null = null;
-    private grenadeSupplySoundState: GrenadeSupplySoundState | null = null;
     private deathSoundState: DeathSoundState | null = null;
     private lastDamageSoundAtMs = Number.NEGATIVE_INFINITY;
     private impactSoundState: ImpactSoundState = initialImpactSoundState();
@@ -249,7 +246,6 @@ export class GameScene extends Phaser.Scene {
         this.lastPlayerId = null;
         this.lastAmmoKey = '';
         this.reloadSoundState = null;
-        this.grenadeSupplySoundState = null;
         this.deathSoundState = null;
         this.lastDamageSoundAtMs = Number.NEGATIVE_INFINITY;
         this.impactSoundState = initialImpactSoundState();
@@ -894,14 +890,6 @@ export class GameScene extends Phaser.Scene {
         this.reloadSoundState = reloadSound.state;
         if (reloadSound.stop || reloadSound.play) this.sound.removeByKey('reload');
         if (reloadSound.play) this.playSfx('reload');
-        const supplySound = stepGrenadeSupplySound(
-            this.grenadeSupplySoundState,
-            self,
-            this.network.isReady(),
-            msg.baseline
-        );
-        this.grenadeSupplySoundState = supplySound.state;
-        if (supplySound.play) this.playSfx('reload', { volume: 0.8 });
         const ammoKey = `${self.weaponId}:${self.ammo}:${self.grenadeAmmo}:${selfUpgraded}`;
         if (ammoKey !== this.lastAmmoKey) {
             this.lastAmmoKey = ammoKey;
@@ -1465,7 +1453,6 @@ export class GameScene extends Phaser.Scene {
     private onNetworkWelcome(): void {
         this.localHero.resetPrediction();
         this.remoteLegGaits?.clear();
-        this.grenadeSupplySoundState = null;
         // Сервер сбрасывает читы на смене сокета/сессии (setConnected) — UI переключателей синхронизирован с ним.
         this.cheatFlags = createDefaultCheatFlags();
         if (this.pauseMenu.open) this.pushMenu();
@@ -1523,7 +1510,6 @@ export class GameScene extends Phaser.Scene {
         this.lastStatusKey = '["","","",""]';
         if (this.reloadSoundState?.playing) this.sound.removeByKey('reload');
         this.reloadSoundState = null;
-        this.grenadeSupplySoundState = null;
         this.deathSoundState = null;
         this.grenadeGraphics?.clear();
         this.grenadeChargeMs = 0;
@@ -2196,7 +2182,6 @@ export class GameScene extends Phaser.Scene {
         this.zombieViewsNet = null;
         if (this.reloadSoundState?.playing) this.sound.removeByKey('reload');
         this.reloadSoundState = null;
-        this.grenadeSupplySoundState = null;
         this.deathSoundState = null;
         this.impactSoundState = initialImpactSoundState();
         this.zombieAggroSoundState = initialZombieAggroSoundState();
