@@ -425,9 +425,17 @@ test('Дула двух рук совпадают с bossMuzzlePosition <0.1 px 
         const legL = view.legL as unknown as MockImg;
         const legR = view.legR as unknown as MockImg;
         const angles = [0, 0.7, 1.3, 2.2, -1.9, Math.PI];
+        const pureStill = createRobotBossAnimState();
 
         for (const rotation of angles) {
             view.update({ x: 3100, y: 3000, rotation, hp: 100, teleportSeq: 1 }, rotation * 1000, 1 / 60);
+            const purePose = stepRobotBossAnim(pureStill, {
+                x: 3100,
+                y: 3000,
+                rotation,
+                teleportSeq: 1,
+                dtSec: 1 / 60
+            });
             for (const [arm, spec, sign] of [
                 [armL, specByKey(RB_ARM_L_LAYER.textureKey), -1],
                 [armR, specByKey(RB_ARM_R_LAYER.textureKey), 1]
@@ -449,53 +457,103 @@ test('Дула двух рук совпадают с bossMuzzlePosition <0.1 px 
                 [legL, 0],
                 [legR, 1]
             ] as const) {
+                const expectedLeg = purePose.legs[i];
                 const foot = uvToWorld(leg, RB_LEG_LAYER.width, RB_LEG_LAYER.height, 104, 36);
                 const hip = uvToWorld(leg, RB_LEG_LAYER.width, RB_LEG_LAYER.height, 16, 36);
                 assert.equal(leg.scaleX, leg.scaleY, 'нога использует единый setScale');
-                assert.ok(Number.isFinite(leg.x) && Number.isFinite(leg.y));
-                // На неподвижной позе сверяем относительно hipWorld самого движка: hip + R(rot)*(88*scale,0)
-                const fx = hip.x + Math.cos(leg.rotation) * RB_LEG_LAYER.footLength * leg.scaleX;
-                const fy = hip.y + Math.sin(leg.rotation) * RB_LEG_LAYER.footLength * leg.scaleX;
-                assert.ok(Math.hypot(fx - foot.x, fy - foot.y) < 1e-7, `нога ${i} стопа строго вдоль оси спрайта`);
+                assert.ok(
+                    Math.hypot(leg.x - expectedLeg.hipWorld.x, leg.y - expectedLeg.hipWorld.y) < 1e-7,
+                    `Image ноги ${i} позиционируется на hipWorld движка`
+                );
+                assert.ok(
+                    Math.hypot(hip.x - expectedLeg.hipWorld.x, hip.y - expectedLeg.hipWorld.y) < 1e-7,
+                    `рендеренный пиксель бедра (16,36) ноги ${i} совпадает с hipWorld`
+                );
+                assert.ok(
+                    Math.hypot(foot.x - expectedLeg.footWorld.x, foot.y - expectedLeg.footWorld.y) < 1e-7,
+                    `рендеренный пиксель стопы (104,36) ноги ${i} совпадает с footWorld (${Math.hypot(foot.x - expectedLeg.footWorld.x, foot.y - expectedLeg.footWorld.y)})`
+                );
             }
         }
 
         // С активной подвеской корпуса (сразу после постановки стопы в движении) руки и дула НЕ сдвигаются подвеской.
-        let nowMs = 50_000;
-        let sawSuspension = false;
-        const dt = 1 / 60;
-        for (let k = 0; k < 120; k++) {
-            nowMs += dt * 1000;
-            const x = 3100 + 200 * (k * dt);
-            const r = { x, y: 3000, rotation: 0.35, hp: 100, teleportSeq: 1 };
-            view.update(r, nowMs, dt);
-            const bodyX = (view.body as unknown as MockImg).x;
-            const susp = Math.hypot(bodyX - r.x, (view.body as unknown as MockImg).y - r.y);
-            if (susp > 0.2) sawSuspension = true;
-            for (const [arm, spec, sign] of [
-                [armL, specByKey(RB_ARM_L_LAYER.textureKey), -1],
-                [armR, specByKey(RB_ARM_R_LAYER.textureKey), 1]
-            ] as const) {
-                const [cx, cy, cw, ch] = spec.sourceCrop!;
-                const muzzlePxX = ((1888.5 - cx) / cw) * spec.width;
-                const muzzlePxY = ((1020.5 + sign * 458 - cy) / ch) * spec.height;
-                const got = uvToWorld(arm, spec.width, spec.height, muzzlePxX, muzzlePxY);
-                const expected = bossMuzzlePosition(r.x, r.y, r.rotation, sign);
-                assert.ok(
-                    Math.hypot(got.x - expected.x, got.y - expected.y) < 0.1,
-                    'дуло не затронуто подвеской (<0.1 px)'
-                );
-            }
-            // Нога: мировой пиксель стопы (104,36) по трансформу Image лежит ровно на расстоянии L*scale по оси спрайта от бедра.
-            for (const legImg of [legL, legR]) {
-                const foot = uvToWorld(legImg, RB_LEG_LAYER.width, RB_LEG_LAYER.height, 104, 36);
-                const hip = uvToWorld(legImg, RB_LEG_LAYER.width, RB_LEG_LAYER.height, 16, 36);
-                const expFx = hip.x + Math.cos(legImg.rotation) * RB_LEG_LAYER.footLength * legImg.scaleX;
-                const expFy = hip.y + Math.sin(legImg.rotation) * RB_LEG_LAYER.footLength * legImg.scaleX;
-                assert.ok(Math.hypot(expFx - foot.x, expFy - foot.y) < 1e-7, 'мировой пиксель стопы (104,36) точен');
+        // Отдельный свежий инстанс BossView, чтобы история gait/legHeading с k=0 совпадала с чистой параллельной моделью шаг в шаг.
+        {
+            const movingScene = makeRobotScene();
+            const viewMove = new bossViewMod.BossView(movingScene.scene as never, {
+                flashManager: { createShotFlash() {} } as never,
+                getHeroPos: () => ({ x: 3000, y: 3000 }),
+                getSelfId: () => 'p1'
+            });
+            try {
+                const mArmL = viewMove.armL as unknown as MockImg;
+                const mArmR = viewMove.armR as unknown as MockImg;
+                const mLegL = viewMove.legL as unknown as MockImg;
+                const mLegR = viewMove.legR as unknown as MockImg;
+                let nowMs = 50_000;
+                let sawSuspension = false;
+                const dt = 1 / 60;
+                const pureMove = createRobotBossAnimState();
+                for (let k = 0; k < 120; k++) {
+                    nowMs += dt * 1000;
+                    const x = 3100 + 200 * (k * dt);
+                    const r = { x, y: 3000, rotation: 0.35, hp: 100, teleportSeq: 1 };
+                    viewMove.update(r, nowMs, dt);
+                    const purePose = stepRobotBossAnim(pureMove, {
+                        x,
+                        y: 3000,
+                        rotation: 0.35,
+                        teleportSeq: 1,
+                        dtSec: dt
+                    });
+                    const bodyX = (viewMove.body as unknown as MockImg).x;
+                    const susp = Math.hypot(bodyX - r.x, (viewMove.body as unknown as MockImg).y - r.y);
+                    if (susp > 0.2) sawSuspension = true;
+                    for (const [arm, spec, sign] of [
+                        [mArmL, specByKey(RB_ARM_L_LAYER.textureKey), -1],
+                        [mArmR, specByKey(RB_ARM_R_LAYER.textureKey), 1]
+                    ] as const) {
+                        const [cx, cy, cw, ch] = spec.sourceCrop!;
+                        const muzzlePxX = ((1888.5 - cx) / cw) * spec.width;
+                        const muzzlePxY = ((1020.5 + sign * 458 - cy) / ch) * spec.height;
+                        const got = uvToWorld(arm, spec.width, spec.height, muzzlePxX, muzzlePxY);
+                        const expected = bossMuzzlePosition(r.x, r.y, r.rotation, sign);
+                        assert.ok(
+                            Math.hypot(got.x - expected.x, got.y - expected.y) < 0.1,
+                            'дуло не затронуто подвеской (<0.1 px)'
+                        );
+                    }
+                    // Пиксель стопы (104,36) реального трансформа Image в BossView сверяется с footWorld чистой позы движка.
+                    for (const [legImg, i] of [
+                        [mLegL, 0],
+                        [mLegR, 1]
+                    ] as const) {
+                        const expectedLeg = purePose.legs[i];
+                        const foot = uvToWorld(legImg, RB_LEG_LAYER.width, RB_LEG_LAYER.height, 104, 36);
+                        const hip = uvToWorld(legImg, RB_LEG_LAYER.width, RB_LEG_LAYER.height, 16, 36);
+                        assert.ok(
+                            Math.hypot(legImg.x - expectedLeg.hipWorld.x, legImg.y - expectedLeg.hipWorld.y) < 1e-7,
+                            'позиция Image ноги совпадает с hipWorld чистой позы'
+                        );
+                        assert.ok(
+                            Math.hypot(hip.x - expectedLeg.hipWorld.x, hip.y - expectedLeg.hipWorld.y) < 1e-7,
+                            'пиксель бедра (16,36) в мире совпадает с hipWorld'
+                        );
+                        assert.ok(
+                            Math.hypot(foot.x - expectedLeg.footWorld.x, foot.y - expectedLeg.footWorld.y) < 1e-7,
+                            `рендеренный пиксель стопы (104,36) совпадает с footWorld чистой позы (ошибка ${Math.hypot(foot.x - expectedLeg.footWorld.x, foot.y - expectedLeg.footWorld.y)})`
+                        );
+                        assert.ok(
+                            Math.abs(bipedAngleDiff(legImg.rotation, purePose.legHeading + expectedLeg.angle)) < 1e-12,
+                            'rotation Image ноги равен legHeading + leg.angle'
+                        );
+                    }
+                }
+                assert.ok(sawSuspension, 'на движении корпус реально получает ненулевую подвеску');
+            } finally {
+                viewMove.destroy();
             }
         }
-        assert.ok(sawSuspension, 'на движении корпус реально получает ненулевую подвеску');
     } finally {
         view.destroy();
     }
@@ -1947,4 +2005,254 @@ test('II.5 видимость ботинка ноги робота (x≥84, α�
 test('упоминания базовых констант дула совпадают с manifest origin расчётом (самопроверка без магических расхождений)', () => {
     assert.equal(BOSS_MUZZLE_LOCAL_X, 1275 * 0.18);
     assert.equal(BOSS_MUZZLE_LOCAL_Y, 458 * 0.18);
+});
+
+function findAnchoredRobotStep() {
+    const st = createBipedState();
+    let prevAnch = [false, false];
+    for (let k = 0; k < 120; k++) {
+        const x = (200 * k) / 60;
+        const pose = stepBipedGait(
+            st,
+            { x, y: 0, rotation: 0, teleportSeq: 1, dtSec: k === 0 ? 0 : 1 / 60 },
+            RB_GAIT,
+            RB_GAIT_TUNE
+        );
+        for (let i = 0; i < 2; i++) {
+            if (pose.legs[i].anchored && prevAnch[i] && pose.legs[i].inStance) {
+                return { st, pose, legIndex: i, xNow: x };
+            }
+        }
+        prevAnch = pose.legs.map((l) => l.anchored);
+    }
+    throw new Error('не найден кадр с активным якорем в середине стойки');
+}
+
+test('P1-1 регрессия bipedGait: кадр dtSec=0 / <0 / NaN без сдвига сохраняет активный якорь стойки, а dtSec<=0 со сдвигом идёт в reset', () => {
+    for (const dtZero of [0, -1 / 60, -0.5, Number.NaN]) {
+        const { st, legIndex, xNow } = findAnchoredRobotStep();
+        const footBefore = { x: st.footWorld[legIndex].x, y: st.footWorld[legIndex].y };
+        const anchorFlagsBefore = [...st.anchorActive];
+        const zeroFrame = stepBipedGait(
+            st,
+            { x: xNow, y: 0, rotation: 0, teleportSeq: 1, dtSec: dtZero },
+            RB_GAIT,
+            RB_GAIT_TUNE
+        );
+        assert.equal(zeroFrame.teleportedThisFrame, false, `dtSec=${String(dtZero)} без сдвига не должен быть reset`);
+        assert.equal(zeroFrame.landed, false);
+        assert.deepEqual(zeroFrame.stanceEntered, [false, false]);
+        assert.equal(zeroFrame.speed, 0);
+        assert.equal(st.anchorActive[legIndex], true, 'state.anchorActive стойки сохранён');
+        assert.equal(zeroFrame.legs[legIndex].anchored, true, 'leg.anchored активного якоря сохранён после dt=0');
+        assert.ok(
+            Math.hypot(
+                zeroFrame.legs[legIndex].footWorld.x - footBefore.x,
+                zeroFrame.legs[legIndex].footWorld.y - footBefore.y
+            ) < 1e-7,
+            'footWorld на кадре dt=0 не сдвинулся'
+        );
+        for (let j = 0; j < 2; j++) {
+            assert.equal(
+                zeroFrame.legs[j].anchored,
+                anchorFlagsBefore[j] && st.wasInStance[j],
+                'anchored ноги j соответствует её якорю (не blanket true)'
+            );
+        }
+
+        // Следующий обычный кадр движения: нога продолжает стоять на своём якоре.
+        const nextPose = stepBipedGait(
+            st,
+            { x: xNow + 200 / 60, y: 0, rotation: 0, teleportSeq: 1, dtSec: 1 / 60 },
+            RB_GAIT,
+            RB_GAIT_TUNE
+        );
+        assert.equal(nextPose.legs[legIndex].anchored, true, 'на следующем кадре движения нога остаётся anchored');
+        assert.ok(
+            Math.hypot(
+                nextPose.legs[legIndex].footWorld.x - footBefore.x,
+                nextPose.legs[legIndex].footWorld.y - footBefore.y
+            ) < 1e-7,
+            `footWorld после кадра dt=0 и кадра движения сдвинулся <1e-7 от исходной точки (факт ${Math.hypot(nextPose.legs[legIndex].footWorld.x - footBefore.x, nextPose.legs[legIndex].footWorld.y - footBefore.y)})`
+        );
+    }
+
+    // dtSec <= 0 / NaN СО сдвигом обязан идти в reset-ветку, а не в ветку сохранения позы.
+    for (const dtBad of [0, -1 / 60, Number.NaN]) {
+        const { st, xNow } = findAnchoredRobotStep();
+        const shifted = stepBipedGait(
+            st,
+            { x: xNow + 5, y: 0, rotation: 0, teleportSeq: 1, dtSec: dtBad },
+            RB_GAIT,
+            RB_GAIT_TUNE
+        );
+        assert.equal(
+            shifted.teleportedThisFrame,
+            true,
+            `dtSec=${String(dtBad)} со сдвигом 5 px — reset (teleportedThisFrame)`
+        );
+        assert.equal(shifted.landed, false, 'на сбросе нет звукового фронта');
+        assert.deepEqual(shifted.stanceEntered, [false, false]);
+    }
+});
+
+test('P2-4 регрессия robotServo: исключение setVolume при старте и в ходе игры гасит и уничтожает голос, сбрасывает lastVolume и взводит retry 500 мс', () => {
+    // Случай 1: исключение setVolume на стартовом вызове после успешного play().
+    {
+        let throwSetVolume = true;
+        let addCalls = 0;
+        const handles: Array<{
+            volume: number;
+            setCalls: number;
+            stopCalls: number;
+            destroyCalls: number;
+            playCalls: number;
+        }> = [];
+        const mgr = {
+            add() {
+                addCalls += 1;
+                const h = {
+                    volume: 0,
+                    setCalls: 0,
+                    stopCalls: 0,
+                    destroyCalls: 0,
+                    playCalls: 0,
+                    play() {
+                        h.playCalls += 1;
+                        return true;
+                    },
+                    stop() {
+                        h.stopCalls += 1;
+                        return true;
+                    },
+                    setVolume(v: number) {
+                        h.setCalls += 1;
+                        if (throwSetVolume) throw new Error('synthetic setVolume failure on start');
+                        h.volume = v;
+                    },
+                    destroy() {
+                        h.destroyCalls += 1;
+                    }
+                };
+                handles.push(h);
+                return h;
+            }
+        };
+        const st = createRobotTurnServoState();
+        stepRobotTurnServo(mgr, st, servoInput({ torsoOmegaRadPerSec: 3, dtSec: 1 / 60 }));
+        assert.equal(addCalls, 1);
+        assert.equal(handles[0].playCalls, 1);
+        assert.ok(handles[0].setCalls >= 1, 'setVolume реально вызывался на старте');
+        assert.equal(st.voice, null, 'после исключения setVolume голос не остаётся висеть в state.voice');
+        assert.equal(st.gain, 0);
+        assert.equal(st.lastVolume, 0, 'lastVolume не остаётся выставленным на упавшее значение');
+        assert.equal(handles[0].stopCalls, 1, 'упавший handle остановлен ровно 1 раз');
+        assert.equal(handles[0].destroyCalls, 1, 'упавший handle уничтожен ровно 1 раз');
+        assert.ok(Math.abs(st.nextStartMs - (st.elapsedMs + 500)) < 1e-6, 'retry назначен через 500 мс');
+
+        // В первые 500 мс запрета повторов add не вызывается; после истечения при исправном setVolume — стартует чистый новый голос.
+        stepRobotTurnServo(mgr, st, servoInput({ torsoOmegaRadPerSec: 3, dtSec: 0.2 }));
+        assert.equal(addCalls, 1, 'в период запрета 500 мс повторного add нет');
+        throwSetVolume = false;
+        for (let i = 0; i < 10; i++) stepRobotTurnServo(mgr, st, servoInput({ torsoOmegaRadPerSec: 3, dtSec: 0.05 }));
+        assert.ok(st.voice !== null, 'после истечения retry стартует новый голос');
+        assert.equal(handles.length, 2);
+        assert.ok(
+            Math.abs(st.lastVolume - handles[1].volume) < 1e-12,
+            'lastVolume соответствует реально выставленному volume'
+        );
+        assert.ok(handles[1].volume > 0);
+    }
+
+    // Случай 2: исключение setVolume в уже звучащем голосе (при изменении слайдера SFX) — остановка по тому же правилу.
+    {
+        let throwSetVolume = false;
+        const live: Array<{ volume: number; stopCalls: number; destroyCalls: number }> = [];
+        const wrappedMgr = {
+            add() {
+                const h = {
+                    volume: 0,
+                    stopCalls: 0,
+                    destroyCalls: 0,
+                    setVolume(v: number) {
+                        if (throwSetVolume) throw new Error('setVolume fail mid-play');
+                        h.volume = v;
+                    },
+                    play() {
+                        return true;
+                    },
+                    stop() {
+                        h.stopCalls += 1;
+                        return true;
+                    },
+                    destroy() {
+                        h.destroyCalls += 1;
+                    }
+                };
+                live.push(h);
+                return h;
+            }
+        };
+        const st = createRobotTurnServoState();
+        for (let i = 0; i < 60; i++) stepRobotTurnServo(wrappedMgr, st, servoInput({ torsoOmegaRadPerSec: 3 }));
+        assert.ok(st.voice !== null);
+        assert.ok(live[0].volume > 0);
+        throwSetVolume = true;
+        stepRobotTurnServo(wrappedMgr, st, servoInput({ torsoOmegaRadPerSec: 3, sfxVolumeScale: 0.5 }));
+        assert.equal(st.voice, null);
+        assert.equal(st.gain, 0);
+        assert.equal(st.lastVolume, 0);
+        assert.equal(live[0].stopCalls, 1);
+        assert.equal(live[0].destroyCalls, 1);
+        assert.ok(Math.abs(st.nextStartMs - (st.elapsedMs + 500)) < 1e-6);
+    }
+});
+
+test('P2-5 регрессия подвески: suspensionAgeMs растёт ровно на dt*1000 без звукового клампа 0.1 с (звуковые часы сохраняют кламп 0.1 с)', () => {
+    const st = createRobotBossAnimState();
+    let tSec = 0;
+    let checkedBigDtFrames = 0;
+    for (let k = 0; k < 240; k++) {
+        const dt = k % 3 === 0 ? 0.15 : k % 3 === 1 ? 0.12 : 1 / 60; // все dt <= 0.25 — без сброса по dt
+        const prevAge = st.suspensionAgeMs;
+        const hadLast = st.biped.hasLast;
+        tSec += dt;
+        const pose = stepRobotBossAnim(st, { x: 200 * tSec, y: 0, rotation: 0, teleportSeq: 1, dtSec: dt });
+        if (!hadLast) {
+            assert.equal(pose.teleportedThisFrame, true);
+            continue;
+        }
+        assert.equal(pose.teleportedThisFrame, false);
+        if (pose.landed) {
+            assert.equal(pose.suspensionAgeMs, 0, 'фронт landed сбрасывает suspensionAgeMs в 0');
+        } else {
+            const expected = prevAge + dt * 1000;
+            assert.ok(
+                Math.abs(pose.suspensionAgeMs - expected) < 1e-5,
+                `suspensionAgeMs прибавляет dt*1000=${dt * 1000} мс без клампа (ожид ${expected}, факт ${pose.suspensionAgeMs})`
+            );
+            if (dt > 0.1) checkedBigDtFrames++;
+        }
+    }
+    assert.ok(
+        checkedBigDtFrames > 0,
+        'проверены кадры с dt > 0.1 с (0.12/0.15 с), которые раньше ошибочно клампились до 100 мс'
+    );
+
+    // Звуковые часы по-прежнему используют потолок клампа 0.1 с из II.6.1.
+    const sst = createRobotStepSoundState();
+    stepRobotBossSounds(sst, {
+        dtSec: 0.5,
+        landed: false,
+        teleportedThisFrame: false,
+        isDead: false,
+        speed: 0,
+        distToHero: 100,
+        stepReady: true,
+        teleportSeq: 1
+    });
+    assert.ok(
+        Math.abs(sst.soundElapsedMs - 100) < 1e-9,
+        `звуковой кламп dtSec до 0.1 с сохранён (факт ${sst.soundElapsedMs} мс)`
+    );
 });

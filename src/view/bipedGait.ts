@@ -289,12 +289,11 @@ export function stepBipedGait(
     }
 
     if (badDt) {
-        // dt = 0 (или нечисловой) без сдвига: сохраняет позу и обнуляет скорость, без событий.
+        // dt = 0 / < 0 / нечисловой без сдвига: сохраняет позу и активный якорь стойки, обнуляет скорость, без событий.
         const legs: BipedLegPose[] = [];
         for (let i = 0; i < 2; i++) {
             const q = i === 0 ? -1 : 1;
             const hip = placeLocalOnBody(x0, y0, state.legHeading, tune.hipX, q * tune.hipAbsY);
-            state.anchorActive[i] = false;
             legs.push(
                 buildLeg(
                     state.footWorld[i],
@@ -303,7 +302,7 @@ export function stepBipedGait(
                     q * tune.hipAbsY,
                     state.legHeading,
                     state.wasInStance[i],
-                    false,
+                    state.anchorActive[i] && state.wasInStance[i],
                     state.stanceReleased[i],
                     gait.footLength
                 )

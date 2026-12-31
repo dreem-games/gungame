@@ -182,12 +182,16 @@ export function stepRobotTurnServo(
     }
 
     if (started && handle) {
-        state.voice = handle;
-        state.lastVolume = targetFinal;
         try {
             handle.setVolume(targetFinal);
+            state.voice = handle;
+            state.lastVolume = targetFinal;
         } catch {
-            // Громкость выставится на следующем кадре планировщика, если не сработает порог VOLUME_EPS.
+            // Исключение setVolume на старте: останавливаем и уничтожаем handle, ограничиваем повтор 500 мс.
+            state.voice = handle;
+            stopRobotTurnServo(state);
+            state.gain = 0;
+            state.nextStartMs = state.elapsedMs + ROBOT_TURN_FAILURE_RETRY_DELAY_MS;
         }
         return;
     }

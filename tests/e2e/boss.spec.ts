@@ -538,11 +538,34 @@ test('Босс в браузере: многослойный робот, ног�
         const game = window.__GAME__;
         if (!game) return;
         const gs = game.scene.getScene('GameScene') as unknown as { bossView: unknown };
-        const w = window as unknown as { bossBeforeRestart?: unknown; servoBeforeRestart?: { isPlaying?: boolean } };
+        const w = window as unknown as {
+            bossBeforeRestart?: unknown;
+            servoBeforeRestart?: { isPlaying?: boolean };
+            servoOldLifeCycle?: { stopCalls: number; destroyCalls: number };
+        };
         w.bossBeforeRestart = gs.bossView;
-        w.servoBeforeRestart = game.sound.getAll('robot_turn').find((s) => s.isPlaying);
+        const oldLoop = game.sound.getAll('robot_turn').find((s) => s.isPlaying);
+        w.servoBeforeRestart = oldLoop;
+        const lifeCycle = { stopCalls: 0, destroyCalls: 0 };
+        w.servoOldLifeCycle = lifeCycle;
+        if (oldLoop) {
+            const origStop = oldLoop.stop.bind(oldLoop);
+            const origDestroy = oldLoop.destroy.bind(oldLoop);
+            oldLoop.stop = () => {
+                const wasPlaying = oldLoop.isPlaying;
+                const result = origStop();
+                if (wasPlaying) lifeCycle.stopCalls += 1;
+                return result;
+            };
+            oldLoop.destroy = () => {
+                lifeCycle.destroyCalls += 1;
+                origDestroy();
+            };
+        }
         game.scene.getScene('GameScene').scene.restart();
     });
+    // Сразу после вызова restart() переводим босса в покой, чтобы в новой сцене rotation не продолжала вращаться.
+    ctl.moveMode = 'stationary';
     await expect
         .poll(
             async () => {
@@ -559,18 +582,23 @@ test('Босс в браузере: многослойный робот, ног�
             { message: 'После рестарта сцены создан новый ненулевой экземпляр BossView без дублей тела' }
         )
         .toBe(true);
-    const restartServoState = await page.evaluate(() => {
-        const game = window.__GAME__;
-        if (!game) return { oldPlaying: true, nowPlaying: 1 };
-        const w = window as unknown as { servoBeforeRestart?: { isPlaying?: boolean } };
-        const old = w.servoBeforeRestart;
+    await expect.poll(countServoPlaying, { message: 'после рестарта в покое не играет лишняя петля' }).toBe(0);
+    const oldServoState = await page.evaluate(() => {
+        const w = window as unknown as {
+            servoBeforeRestart?: { isPlaying?: boolean };
+            servoOldLifeCycle?: { stopCalls: number; destroyCalls: number };
+        };
         return {
-            oldPlaying: old ? Boolean(old.isPlaying) : false,
-            nowPlaying: game.sound.getAll('robot_turn').filter((s) => s.isPlaying).length
+            hasOldRef: Boolean(w.servoBeforeRestart),
+            oldPlaying: w.servoBeforeRestart ? Boolean(w.servoBeforeRestart.isPlaying) : true,
+            stopCalls: w.servoOldLifeCycle?.stopCalls ?? -1,
+            destroyCalls: w.servoOldLifeCycle?.destroyCalls ?? -1
         };
     });
-    expect(restartServoState.oldPlaying, 'рестарт сцены остановил прежнюю петлю сервопривода').toBe(false);
-    expect(restartServoState.nowPlaying, 'после рестарта в покое не играет лишняя петля').toBe(0);
+    expect(oldServoState.hasOldRef, 'ссылка на старую петлю до рестарта была сохранена').toBe(true);
+    expect(oldServoState.oldPlaying, 'рестарт сцены остановил прежнюю петлю сервопривода').toBe(false);
+    expect(oldServoState.stopCalls, 'прежняя петля остановлена ровно 1 раз').toBe(1);
+    expect(oldServoState.destroyCalls, 'прежняя петля уничтожена ровно 1 раз').toBe(1);
 
     const afterRestart = await probe();
     expect(afterRestart.barCount, 'после рестарта сцены HP-полоска не создаётся').toBe(0);

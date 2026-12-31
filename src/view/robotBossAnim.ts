@@ -229,7 +229,7 @@ export function stepRobotBossAnim(state: RobotBossAnimState, input: RobotBossAni
     if (gait.teleportedThisFrame) {
         state.suspensionAgeMs = REST_SUSPENSION_AGE_MS;
     } else {
-        state.suspensionAgeMs += Math.min(MAX_SOUND_DT_SEC, dt) * 1000;
+        state.suspensionAgeMs += dt * 1000;
         if (gait.landed) state.suspensionAgeMs = 0;
     }
     const suspOffset = computeRobotSuspensionOffsetPx(state.suspensionAgeMs);

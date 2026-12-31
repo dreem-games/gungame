@@ -1136,6 +1136,13 @@ async function startRobotTurningScenario() {
     assert.ok(!m.removedKeys.includes('robot_turn'), 'петля не снимается через removeByKey');
 
     // applyVolumesToPlaying при смене слайдера SFX пропускает robot_turn — сам планировщик серво пересчитает gain*sfxScale сам.
+    const volBefore = loop.volume;
+    let setVolumeCallsOnLoop = 0;
+    const origLoopSetVolume = loop.setVolume.bind(loop);
+    loop.setVolume = (v: number) => {
+        setVolumeCallsOnLoop += 1;
+        return origLoopSetVolume(v);
+    };
     (gs.sound as unknown as Record<string, unknown>).getAllPlaying = () => [
         { key: 'robot_turn', volume: loop.volume, setVolume: (v: number) => loop.setVolume(v) }
     ];
@@ -1144,9 +1151,10 @@ async function startRobotTurningScenario() {
         GameScene.prototype as unknown as { applyVolumesToPlaying(a: number, b: number): void }
     ).applyVolumesToPlaying.call(gs, 1, 1);
     assert.ok(
-        Math.abs(loop.volume - servoLoops[0].volume) < 1e-9,
-        'applyVolumesToPlaying не перезаписывает volume петли robot_turn'
+        loop.volume === volBefore,
+        `applyVolumesToPlaying не меняет volume петли (${loop.volume} === ${volBefore})`
     );
+    assert.equal(setVolumeCallsOnLoop, 0, 'applyVolumesToPlaying ни разу не вызывает setVolume у петли robot_turn');
     // Следующий кадр планировщика подхватывает новый SFX-масштаб (0.2): громкость падает пропорционально.
     const prevVol = loop.volume;
     rot = (rot + 2.4 * 0.0167) % (Math.PI * 2);
@@ -1168,7 +1176,7 @@ async function startRobotTurningScenario() {
     return { gs, m, remotesRef, loop, rot, callSync };
 }
 
-test('GameScene: петля robot_turn живёт в BossView, не перезаписывается applyVolumesToPlaying и останавливается при смене вида/удалении/SHUTDOWN/лобби', async () => {
+test('GameScene: петля robot_turn живёт в BossView, не перезаписывается applyVolumesToPlaying и останавливается при смене вида/удалении/SHUTDOWN/смене net на пустой', async () => {
     const startRobotTurning = startRobotTurningScenario;
 
     // 1. Смена вида на зомби-босса: BossView уничтожен, петля остановлена и уничтожена по 1 разу.
@@ -1220,11 +1228,11 @@ test('GameScene: петля robot_turn живёт в BossView, не переза
         assert.ok(m.loops.every((l) => l.stopCalls === 1 && l.destroyCalls === 1));
     }
 
-    // 4. Возврат в лобби: свежий пустой NetworkManager сбрасывает syncRemotePlayers(0) и уничтожает BossView вместе с петлёй.
+    // 4. Смена источника мира на свежий пустой net: syncRemotePlayers(0, freshNet) уничтожает BossView вместе с петлёй
+    // (тот же вызов syncRemotePlayers(0, this.network) с пустым network используется в конце returnToLobby).
     {
         const { gs, remotesRef, loop } = await startRobotTurning();
         remotesRef.current = [];
-        // returnToLobby вызывает syncRemotePlayers(0, this.network) с новым пустым network:
         const freshNet = {
             playerId: null,
             getRemotePlayers: () => [],
@@ -1236,8 +1244,8 @@ test('GameScene: петля robot_turn живёт в BossView, не переза
             0,
             freshNet
         );
-        assert.equal(gs.bossView, null, 'при возврате в лобби BossView робота очищен');
-        assert.equal(loop.stopCalls, 1, 'при возврате в лобби петля серво остановлена ровно 1 раз');
+        assert.equal(gs.bossView, null, 'при syncRemotePlayers с новым пустым net BossView робота очищен');
+        assert.equal(loop.stopCalls, 1, 'при syncRemotePlayers с новым пустым net петля серво остановлена ровно 1 раз');
         assert.equal(loop.destroyCalls, 1);
     }
 });

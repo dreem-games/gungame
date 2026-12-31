@@ -635,6 +635,29 @@ test('BossView: многослойный робот (ноги/торс/голо�
     assert.equal(flashes[0][1], shot.y);
     assert.ok(playedSounds.includes(WEAPONS.assaultRifle.sound));
 
+    // Перед destroy явно создаём активную петлю серво (монотонный поворот без скачка цели на слушателе в 100 px).
+    const startRotForServo = (view.body as unknown as MockImage).rotation;
+    const servoDt = 1 / 60;
+    const nowBeforeDestroyBase = baseMs + INTERP_DELAY_MS + 1000;
+    const loopsBeforeServoCheck = loops.length;
+    for (let k = 1; k <= 60; k++) {
+        const rotation = startRotForServo + 2.4 * k * servoDt;
+        view.update(
+            { x: 3100, y: 3000, rotation, hp: 100, teleportSeq: 1 },
+            nowBeforeDestroyBase + k * servoDt * 1000,
+            servoDt
+        );
+    }
+    const servoLoopsBeforeDestroy = loops.slice(loopsBeforeServoCheck).filter((l) => l.key === 'robot_turn');
+    assert.equal(
+        servoLoopsBeforeDestroy.length,
+        1,
+        'перед destroy в этом тесте реально создана ровно 1 петля robot_turn'
+    );
+    assert.equal(servoLoopsBeforeDestroy[0].isPlaying, true, 'созданная петля перед destroy играет');
+    assert.equal(servoLoopsBeforeDestroy[0].stopCalls, 0);
+    assert.equal(servoLoopsBeforeDestroy[0].destroyCalls, 0);
+
     // Смерть/выход из видимости/SHUTDOWN: destroy идемпотентен, уничтожает все 30 Image ровно по разу и снимает robot_step.
     view.queueShots([shot], baseMs + INTERP_DELAY_MS);
     view.destroy();
@@ -646,14 +669,17 @@ test('BossView: многослойный робот (ноги/торс/голо�
     assert.equal(images.length, 30);
     assert.ok(removedKeys.includes('robot_step'), 'destroy вызвал removeSound для robot_step');
     assert.ok(!removedKeys.includes('robot_turn'), 'removeByKey для петли robot_turn НЕ вызывается');
-    assert.equal(
-        loops.filter((l) => l.key === 'robot_turn').every((l) => l.stopCalls <= 1 && l.destroyCalls <= 1),
-        true
+    assert.equal(servoLoopsBeforeDestroy.length, 1, 'непустой список петель этого теста — проверка не вакуумна');
+    assert.ok(
+        servoLoopsBeforeDestroy.every((l) => l.stopCalls === 1 && l.destroyCalls === 1),
+        'активная петля robot_turn остановлена и уничтожена ровно по одному разу в destroy'
     );
     assert.equal(getGraphicsCreated(), 0);
     const flashCountAtDestroy = flashes.length;
+    const loopsCountAtDestroy = loops.length;
     view.update({ x: 3100, y: 3000, rotation: 0, hp: 100 }, baseMs + 10_000);
     assert.equal(flashes.length, flashCountAtDestroy, 'после destroy очередные выстрелы не всплывают');
+    assert.equal(loops.length, loopsCountAtDestroy, 'после destroy петля серво не перезапускается');
 });
 
 test('BossView: eyeGlow и 6 FX CanvasTexture запекаются по 1 разу между инстансами, синхронизируют visible/active и не текут', () => {
