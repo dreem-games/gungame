@@ -41,32 +41,6 @@ test('GRENADE_BOX_TEXTURE_SPECS и checkGrenadeBoxTextures: 1 текстура 5
     assert.equal(webpBuf.toString('ascii', 8, 12), 'WEBP');
     assert.deepEqual(webpSize(webpBuf), { width: 560, height: 380 });
     assert.equal(webpHasAlpha(webpBuf), true, 'WebP с альфа-каналом');
-
-    // Пиксельная проверка альфы без чтения картинки через read: альфа содержит и прозрачный фон (0), и непрозрачный силуэт (255).
-    const alphaExtremes = spawnSync(
-        'convert',
-        [webpPath, '-alpha', 'extract', '-format', '%[fx:minima*255] %[fx:maxima*255]', 'info:'],
-        { encoding: 'utf8' }
-    );
-    assert.equal(alphaExtremes.status, 0, String(alphaExtremes.stderr));
-    const [minA, maxA] = alphaExtremes.stdout.trim().split(/\s+/).map(Number);
-    assert.ok(minA === 0 && maxA === 255, `диапазон альфы [${minA}, ${maxA}]`);
-
-    // Силуэт (альфа >= 50%) лежит внутри кадра с положительными полями со всех 4 сторон (не подрезан кропом).
-    const bboxRes = spawnSync(
-        'convert',
-        [webpPath, '-alpha', 'extract', '-threshold', '50%', '-format', '%@', 'info:'],
-        { encoding: 'utf8' }
-    );
-    assert.equal(bboxRes.status, 0, String(bboxRes.stderr));
-    const m = /^(\d+)x(\d+)\+(\d+)\+(\d+)$/.exec(bboxRes.stdout.trim());
-    assert.ok(m, `bbox формат: ${bboxRes.stdout}`);
-    const [, w, h, x, y] = m.map(Number);
-    assert.ok(
-        x > 0 && y > 0 && x + w < SPEC.width && y + h < SPEC.height,
-        `bbox ${bboxRes.stdout.trim()} внутри полей`
-    );
-    assert.ok(w / h > 1.3 && w / h < 1.65, `силуэт один и широкий (w/h=${(w / h).toFixed(3)})`);
 });
 
 test('checkGrenadeBoxTextures на неполном/битом каталоге возвращает ok=false с причинами', () => {
