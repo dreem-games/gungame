@@ -17,6 +17,9 @@ import {
     COOP_RESPAWN_SHOOTER_RANGE,
     COOP_RESPAWN_ZOMBIE_CROWD_RADIUS,
     DEFAULT_VIEW_RADIUS,
+    GRENADE_BOX_COUNT,
+    GRENADE_BOX_HEIGHT,
+    GRENADE_BOX_WIDTH,
     OIL_TANK_RADIUS,
     PLAYER_RADIUS,
     SPAWN_UNSEEN_MARGIN_PX,
@@ -50,7 +53,7 @@ import { computeClampedWorldViewRect } from '../shared/viewRadius.ts';
 
 import { isSegmentBlocked } from './bossAi.ts';
 
-export type PhysicalObjectType = 'box' | 'bunker' | 'barrel' | 'oilTank' | 'thinWall' | 'weaponBench';
+export type PhysicalObjectType = 'box' | 'bunker' | 'barrel' | 'oilTank' | 'thinWall' | 'weaponBench' | 'grenadeBox';
 
 export interface SpawnTemplate {
     id: string;
@@ -73,7 +76,8 @@ const DEFAULT_RESPAWN_MS: Record<PhysicalObjectType, number> = {
     barrel: BARREL_RESPAWN_MS,
     oilTank: 60_000,
     thinWall: 45_000,
-    weaponBench: 0
+    weaponBench: 0,
+    grenadeBox: 0
 };
 
 const FIXED_OIL_TANK: Point2D & { angle: number } = { x: 1680, y: 3950, angle: 0 };
@@ -211,6 +215,9 @@ function footprintShapes(spec: { type: PhysicalObjectType; x: number; y: number;
     }
     if (spec.type === 'weaponBench') {
         return [makeBoxShape('fp', spec.x, spec.y, WEAPON_BENCH_WIDTH / 2, WEAPON_BENCH_HEIGHT / 2, spec.angle)];
+    }
+    if (spec.type === 'grenadeBox') {
+        return [makeBoxShape('fp', spec.x, spec.y, GRENADE_BOX_WIDTH / 2, GRENADE_BOX_HEIGHT / 2, spec.angle)];
     }
     if (spec.type === 'barrel') {
         return [makeCircleShape('fp', spec.x, spec.y, BARREL_RADIUS)];
@@ -396,6 +403,42 @@ export function generateMap(seed: number, worldSize: number = WORLD_SIZE): Gener
         ...randomPoint(Math.hypot(WEAPON_BENCH_WIDTH, WEAPON_BENCH_HEIGHT) / 2),
         angle: 0
     }));
+
+    // Ящик гранат ставится последним (после 129 прежних шаблонов): фиксированные 64*2 + 1 = 129 вызовов rng при любом seed.
+    const grenadeBoxBenchMinDist = 600;
+    for (let n = 0; n < GRENADE_BOX_COUNT; n++) {
+        const bench = templates.find((t) => t.type === 'weaponBench');
+        const radius = Math.hypot(GRENADE_BOX_WIDTH, GRENADE_BOX_HEIGHT) / 2;
+        const candidates: Point2D[] = [];
+        for (let i = 0; i < 64; i++) candidates.push(randomPoint(radius));
+        const pickIndex = Math.floor(rng() * 64);
+        const isSpotFree = (x: number, y: number, minBenchDist: number): boolean => {
+            if (bench && Math.hypot(x - bench.x, y - bench.y) < minBenchDist) return false;
+            return isFootprintClear(
+                footprintShapes({ type: 'grenadeBox', x, y, angle: 0 }),
+                accepted,
+                worldSize,
+                'grenadeBox'
+            );
+        };
+        const valid = candidates.filter((c) => isSpotFree(c.x, c.y, grenadeBoxBenchMinDist));
+        let chosen = valid.length > 0 ? valid[pickIndex % valid.length] : undefined;
+        if (!chosen) {
+            // Детерминированный скан сетки без rng: сначала с разносом от станка >= 600, затем любой свободный футпринт.
+            const step = 128;
+            for (const minBenchDist of [grenadeBoxBenchMinDist, 0]) {
+                for (let y = WALL_THICKNESS + 160; y <= worldSize - WALL_THICKNESS - 160 && !chosen; y += step) {
+                    for (let x = WALL_THICKNESS + 160; x <= worldSize - WALL_THICKNESS - 160; x += step) {
+                        if (isSpotFree(x, y, minBenchDist)) {
+                            chosen = { x, y };
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if (chosen) pushTemplate('grenadeBox', chosen.x, chosen.y, 0, null);
+    }
 
     return { templates, nextObjectSeq: seq };
 }

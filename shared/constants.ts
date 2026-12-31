@@ -530,6 +530,13 @@ export const WEAPON_BENCH_COUNT = 1;
 export const WEAPON_BENCH_UPGRADE_MS = 7000;
 export const WEAPON_BENCH_INTERACT_RANGE = 200;
 
+// Ящик пополнения запаса гранат grenadeBox: размер коллайдера совпадает со спрайтом 560×380 (пропорция 28:19).
+export const GRENADE_BOX_WIDTH = 112;
+export const GRENADE_BOX_HEIGHT = 76;
+export const GRENADE_BOX_COUNT = 1;
+export const GRENADE_BOX_COOLDOWN_MS = 20_000;
+export const GRENADE_BOX_INTERACT_RANGE = 200;
+
 // Читы сессии (только сервер, не сериализуются в self/PlayerState): флаги хранятся per-player и применяются в World.
 export const CHEAT_IDS = ['infiniteAmmo', 'oneShot', 'infiniteStamina', 'invincible'] as const;
 export type CheatId = (typeof CHEAT_IDS)[number];

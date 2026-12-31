@@ -11,6 +11,8 @@ import {
     BUNKER_SIZE,
     BOX_SIZE,
     BOSS_RADIUS,
+    GRENADE_BOX_HEIGHT,
+    GRENADE_BOX_WIDTH,
     OIL_TANK_RADIUS,
     PLAYER_RADIUS,
     ZOMBIE_RADIUS,
@@ -49,6 +51,8 @@ function refObjectT(x0: number, y0: number, x1: number, y1: number, type: string
         return segmentBoxT(x0, y0, x1, y1, 0, 0, BUNKER_SIZE / 2, BUNKER_SIZE / 2, BULLET_RADIUS, angle);
     if (type === 'weaponBench')
         return segmentBoxT(x0, y0, x1, y1, 0, 0, WEAPON_BENCH_WIDTH / 2, WEAPON_BENCH_HEIGHT / 2, BULLET_RADIUS, angle);
+    if (type === 'grenadeBox')
+        return segmentBoxT(x0, y0, x1, y1, 0, 0, GRENADE_BOX_WIDTH / 2, GRENADE_BOX_HEIGHT / 2, BULLET_RADIUS, angle);
     if (type === 'thinWall')
         return segmentBoxT(
             x0,

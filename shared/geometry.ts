@@ -6,6 +6,8 @@ import {
     BORDER_CUT_LEG,
     BOX_HALF,
     BUNKER_SIZE,
+    GRENADE_BOX_HEIGHT,
+    GRENADE_BOX_WIDTH,
     MUZZLE_IGNORE_RADIUS,
     OIL_TANK_RADIUS,
     PLAYER_RADIUS,
@@ -490,6 +492,8 @@ export function colliderFromState(o: {
             return boxShape(o.id, o.x, o.y, BUNKER_SIZE / 2, BUNKER_SIZE / 2, o.rotation);
         case 'weaponBench':
             return boxShape(o.id, o.x, o.y, WEAPON_BENCH_WIDTH / 2, WEAPON_BENCH_HEIGHT / 2, o.rotation);
+        case 'grenadeBox':
+            return boxShape(o.id, o.x, o.y, GRENADE_BOX_WIDTH / 2, GRENADE_BOX_HEIGHT / 2, o.rotation);
         case 'thinWall':
             return boxShape(o.id, o.x, o.y, THIN_WALL_SEGMENT_SIZE / 2, THIN_WALL_SEGMENT_SIZE / 2, o.rotation);
         case 'barrel':

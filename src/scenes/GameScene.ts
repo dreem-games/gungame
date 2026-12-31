@@ -10,6 +10,7 @@ import {
     DASH_STAMINA_COST,
     DEFAULT_VIEW_RADIUS,
     GRENADE_BLAST_RADIUS,
+    GRENADE_BOX_INTERACT_RANGE,
     GRENADE_CHARGE_FULL_MS,
     HORDE_AUDIO_RETRY_MS,
     HORDE_ROAR_VOLUME,
@@ -101,7 +102,14 @@ import { LocalHeroController } from '../player/LocalHeroController.ts';
 import { applyRigPose, computeRigPose } from '../player/rigAnim.ts';
 import { HeroWalkAnimator, slideVelocity } from '../player/walkAnim.ts';
 import { WeaponBenchOverlay } from '../view/benchOverlay.ts';
-import { computeBenchPrompt, nextAvailableWeaponId } from '../view/benchPrompt.ts';
+import {
+    computeBenchPrompt,
+    computeGrenadeBoxPrompt,
+    nextAvailableWeaponId,
+    pickInteractionPrompt,
+    stepGrenadeSupplySound,
+    type GrenadeSupplySoundState
+} from '../view/benchPrompt.ts';
 import { BloodFxManager, type BloodEntityState } from '../view/bloodFx.ts';
 import { BossView } from '../view/bossView.ts';
 import { DEPTHS } from '../view/depths.ts';
@@ -179,6 +187,7 @@ export class GameScene extends Phaser.Scene {
     private lastOverlay = { text: '', visible: false };
     private lastAmmoKey = '';
     private reloadSoundState: ReloadSoundState | null = null;
+    private grenadeSupplySoundState: GrenadeSupplySoundState | null = null;
     private deathSoundState: DeathSoundState | null = null;
     private lastDamageSoundAtMs = Number.NEGATIVE_INFINITY;
     private impactSoundState: ImpactSoundState = initialImpactSoundState();
@@ -240,6 +249,7 @@ export class GameScene extends Phaser.Scene {
         this.lastPlayerId = null;
         this.lastAmmoKey = '';
         this.reloadSoundState = null;
+        this.grenadeSupplySoundState = null;
         this.deathSoundState = null;
         this.lastDamageSoundAtMs = Number.NEGATIVE_INFINITY;
         this.impactSoundState = initialImpactSoundState();
@@ -884,6 +894,14 @@ export class GameScene extends Phaser.Scene {
         this.reloadSoundState = reloadSound.state;
         if (reloadSound.stop || reloadSound.play) this.sound.removeByKey('reload');
         if (reloadSound.play) this.playSfx('reload');
+        const supplySound = stepGrenadeSupplySound(
+            this.grenadeSupplySoundState,
+            self,
+            this.network.isReady(),
+            msg.baseline
+        );
+        this.grenadeSupplySoundState = supplySound.state;
+        if (supplySound.play) this.playSfx('reload', { volume: 0.8 });
         const ammoKey = `${self.weaponId}:${self.ammo}:${self.grenadeAmmo}:${selfUpgraded}`;
         if (ammoKey !== this.lastAmmoKey) {
             this.lastAmmoKey = ammoKey;
@@ -1325,10 +1343,6 @@ export class GameScene extends Phaser.Scene {
         const objects =
             objectsParam ??
             (typeof this.network.getVisibleObjects === 'function' ? this.network.getVisibleObjects() : []);
-        let chosen = { label: '', net: this.network, self, x: self?.x ?? 0, y: self?.y ?? 0 };
-        let nearest: ObjectState | null = null;
-        let bestDist = Number.POSITIVE_INFINITY;
-        // Только живые и подключённые кандидаты: мёртвый/отключённый напарник у станка не должен скрывать подсказку живому.
         const candidates = [
             { label: '', net: this.network, self, x: self?.x ?? 0, y: self?.y ?? 0 },
             ...extras.flatMap((s) => {
@@ -1338,26 +1352,55 @@ export class GameScene extends Phaser.Scene {
                 return [{ label: `Игрок ${s.slotNumber}: `, net: s.network, self: es, x: p.x, y: p.y }];
             })
         ].filter((c) => c.net.isReady() && c.self !== null && !c.self.isDead);
+        const firstCandidate = { label: '', net: this.network, self, x: self?.x ?? 0, y: self?.y ?? 0 };
+        let chosenBench = firstCandidate;
+        let nearestBench: ObjectState | null = null;
+        let bestBenchDist = Number.POSITIVE_INFINITY;
+        let chosenBox = firstCandidate;
+        let nearestBox: ObjectState | null = null;
+        let bestBoxDist = Number.POSITIVE_INFINITY;
+        // Только живые и подключённые кандидаты: мёртвый/отключённый напарник у объекта не должен скрывать подсказку живому.
         for (const c of candidates) {
             for (const o of objects) {
-                if (o.type !== 'weaponBench') continue;
                 const d = Math.hypot(o.x - c.x, o.y - c.y);
-                if (d <= WEAPON_BENCH_INTERACT_RANGE && d < bestDist) {
-                    bestDist = d;
-                    nearest = o;
-                    chosen = c;
+                if (o.type === 'weaponBench' && d <= WEAPON_BENCH_INTERACT_RANGE && d < bestBenchDist) {
+                    bestBenchDist = d;
+                    nearestBench = o;
+                    chosenBench = c;
+                } else if (o.type === 'grenadeBox' && d <= GRENADE_BOX_INTERACT_RANGE && d < bestBoxDist) {
+                    bestBoxDist = d;
+                    nearestBox = o;
+                    chosenBox = c;
                 }
             }
         }
-        const prompt = computeBenchPrompt({
-            ready: chosen.net.isReady() && chosen.self !== null,
-            isDead: Boolean(chosen.self?.isDead),
-            bench: nearest,
-            playerX: chosen.x,
-            playerY: chosen.y,
-            serverNowMs: this.getServerNowMs(),
-            ...(chosen.self ? { weaponId: chosen.self.weaponId, upgradedWeaponIds: chosen.self.upgradedWeaponIds } : {})
+        const serverNowMs = this.getServerNowMs();
+        const benchPrompt = computeBenchPrompt({
+            ready: chosenBench.net.isReady() && chosenBench.self !== null,
+            isDead: Boolean(chosenBench.self?.isDead),
+            bench: nearestBench,
+            playerX: chosenBench.x,
+            playerY: chosenBench.y,
+            serverNowMs,
+            ...(chosenBench.self
+                ? { weaponId: chosenBench.self.weaponId, upgradedWeaponIds: chosenBench.self.upgradedWeaponIds }
+                : {})
         });
+        const boxPrompt = computeGrenadeBoxPrompt({
+            ready: chosenBox.net.isReady() && chosenBox.self !== null,
+            isDead: Boolean(chosenBox.self?.isDead),
+            box: nearestBox,
+            grenadeAmmo: chosenBox.self?.grenadeAmmo ?? 0,
+            playerX: chosenBox.x,
+            playerY: chosenBox.y,
+            serverNowMs
+        });
+        const picked = pickInteractionPrompt(
+            { prompt: benchPrompt, dist: bestBenchDist },
+            { prompt: boxPrompt, dist: bestBoxDist }
+        );
+        const prompt = picked.prompt;
+        const chosen = picked.source === 'grenadeBox' ? chosenBox : chosenBench;
         const closeHint = this.coopCloseHint === true;
         const finalVisible = Boolean(prompt.visible) || closeHint;
         const finalText =
@@ -1422,6 +1465,7 @@ export class GameScene extends Phaser.Scene {
     private onNetworkWelcome(): void {
         this.localHero.resetPrediction();
         this.remoteLegGaits?.clear();
+        this.grenadeSupplySoundState = null;
         // Сервер сбрасывает читы на смене сокета/сессии (setConnected) — UI переключателей синхронизирован с ним.
         this.cheatFlags = createDefaultCheatFlags();
         if (this.pauseMenu.open) this.pushMenu();
@@ -1479,6 +1523,7 @@ export class GameScene extends Phaser.Scene {
         this.lastStatusKey = '["","","",""]';
         if (this.reloadSoundState?.playing) this.sound.removeByKey('reload');
         this.reloadSoundState = null;
+        this.grenadeSupplySoundState = null;
         this.deathSoundState = null;
         this.grenadeGraphics?.clear();
         this.grenadeChargeMs = 0;
@@ -2151,6 +2196,7 @@ export class GameScene extends Phaser.Scene {
         this.zombieViewsNet = null;
         if (this.reloadSoundState?.playing) this.sound.removeByKey('reload');
         this.reloadSoundState = null;
+        this.grenadeSupplySoundState = null;
         this.deathSoundState = null;
         this.impactSoundState = initialImpactSoundState();
         this.zombieAggroSoundState = initialZombieAggroSoundState();

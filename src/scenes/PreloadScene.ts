@@ -60,6 +60,7 @@ export class PreloadScene extends Phaser.Scene {
         ] as const) {
             this.load.image(key, `${base}assets/texture/${key}.webp${v}`);
         }
+        this.load.image('grenade-box', `${base}assets/texture/grenade-box.webp${v}`);
         for (const key of CRITICAL_AUDIO_KEYS) {
             this.load.audio(key, `${base}assets/sound/${key}.ogg${v}`);
         }

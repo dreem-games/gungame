@@ -5,6 +5,7 @@ import {
     BOX_SIZE,
     BULLET_RADIUS,
     BUNKER_SIZE,
+    GRENADE_BOX_HEIGHT,
     GRENADE_DISPLAY_HEIGHT,
     OIL_TANK_RADIUS,
     SCORCH_RADIUS,
@@ -90,6 +91,12 @@ export const OBJECT_VIEW: Record<ObjectState['type'], ObjectViewSpec> = {
         texture: 'level1',
         frame: 'upgrade_station',
         height: WEAPON_BENCH_HEIGHT,
+        depth: DEPTHS.worldObject
+    },
+    grenadeBox: {
+        texture: 'grenade-box',
+        frame: '__BASE',
+        height: GRENADE_BOX_HEIGHT,
         depth: DEPTHS.worldObject
     },
     barrel: {

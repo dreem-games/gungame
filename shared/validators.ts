@@ -313,7 +313,8 @@ const OBJECT_TYPES = new Set<string>([
     'scorch',
     'grenade',
     'weaponBench',
-    'fire'
+    'fire',
+    'grenadeBox'
 ]);
 
 const BOSS_ATTACK_KINDS = new Set<string>(['jabL', 'jabR', 'hookL', 'hookR', 'lunge', 'bull']);
@@ -368,6 +369,11 @@ export function parseObjectState(v: unknown): ObjectState | null {
         base.weaponId = v.weaponId;
     }
     if (v.type === 'weaponBench' && upgrade) base.upgrade = upgrade;
+    if (v.type === 'grenadeBox' && v.supply !== undefined) {
+        const s = v.supply;
+        if (!isRecord(s) || !isNonNegFinite(s.readyAtMs)) return null;
+        base.supply = { readyAtMs: s.readyAtMs };
+    }
     return base;
 }
 

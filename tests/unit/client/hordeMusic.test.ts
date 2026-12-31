@@ -35,7 +35,7 @@ const rootDir = fileURLToPath(new URL('../../../', import.meta.url));
 const MUSIC_KEY = 'horde_music';
 const ROAR_KEY = 'horde_roar';
 
-test('PreloadScene.preload: грузит только 3 критических выстрела и 35 текстур; остальные 22 SFX — фоном', () => {
+test('PreloadScene.preload: грузит только 3 критических выстрела и 36 текстур; остальные 22 SFX — фоном', () => {
     const { PreloadScene, AUDIO_KEYS, CRITICAL_AUDIO_KEYS } = preloadModule;
     assert.equal(AUDIO_KEYS.length, 25, 'AUDIO_KEYS содержит 25 ключей SFX (23 прежних + 2 робота)');
     assert.equal(CRITICAL_AUDIO_KEYS.length, 3);
@@ -118,7 +118,7 @@ test('PreloadScene.preload: грузит только 3 критических �
         )
     );
     assert.deepEqual(atlasCalls, ['hero', 'level1', 'explosion', 'projectiles', 'guns']);
-    assert.equal(imageCalls.length, 35);
+    assert.equal(imageCalls.length, 36);
     assert.deepEqual(imageCalls, [
         'zombie-torso',
         'zombie-arm-u',
@@ -154,7 +154,8 @@ test('PreloadScene.preload: грузит только 3 критических �
         'zombie-c-corpse-1',
         'zombie-c-corpse-2',
         'zombie-leg',
-        'zombie-helmet'
+        'zombie-helmet',
+        'grenade-box'
     ]);
 });
 
