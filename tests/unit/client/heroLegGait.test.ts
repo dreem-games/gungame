@@ -2152,11 +2152,30 @@ function stdDevOfNumbers(xs: readonly number[]): number {
     return Math.sqrt(xs.reduce((s, v) => s + (v - m) * (v - m), 0) / xs.length);
 }
 
+function fract01(v: number): number {
+    return ((v % 1) + 1) % 1;
+}
+
+function circularDistAbs(a: number, b: number): number {
+    return Math.abs(fract01(a - b + 0.5) - 0.5);
+}
+
+function minCircularPairwise(xs: readonly number[]): number {
+    let best = Infinity;
+    for (let i = 0; i < xs.length; i++) {
+        for (let j = i + 1; j < xs.length; j++) {
+            const d = circularDistAbs(xs[i], xs[j]);
+            if (d < best) best = d;
+        }
+    }
+    return best;
+}
+
 // Регрессия антифазы стрейфа (E2E тест 13 corrOf(pL, pR) < -0.8): гоняем реальную цепочку клиента
 // (сервер World 60 Гц, снимки 30 Гц с транзитом, predictor.reconcile(ageMs)/advance, slideVelocity(simPos) и HeroWalkAnimator)
 // по предыстории теста 13 fwd (KeyD, aim 0) → пауза → back (KeyD, aim π) → пауза → прицел вправо (0) → стрейф (KeyS/KeyW),
 // и проверяем окно 1250 мс после 350 мс перехода на 32 стартовых фазах k/32 и 4 профилях dt с запасом до -0.85.
-test('heroLegGait регрессия: стрейф в противофазе на фазах k/32 и профилях dt — corrOf(pL, pR) < -0.85', () => {
+test('heroLegGait регрессия: стрейф в противофазе на фазах k/32 и профилях dt — corrOf(pL, pR) < -0.85', (t) => {
     const dtProfiles: ReadonlyArray<{ name: string; nextDtMs: (rng: () => number) => number }> = [
         { name: 'steady60', nextDtMs: () => 1000 / 60 },
         { name: 'jitter14-20', nextDtMs: (rng) => 14 + 6 * rng() },
@@ -2172,7 +2191,18 @@ test('heroLegGait регрессия: стрейф в противофазе н�
         k: number,
         strafeDown: boolean,
         corridorMoveMs: number
-    ): { corr: number; stdOK: boolean; rows: number; nonSlip: boolean } => {
+    ): {
+        corr: number;
+        stdOK: boolean;
+        rows: number;
+        nonSlip: boolean;
+        scaleOk: boolean;
+        startPhase: number;
+        maxLandingStepPx: number;
+        maxAnyStepPx: number;
+        maxAnyStepExcess: number;
+        maxEarly600LandingPx: number;
+    } => {
         const profile = dtProfiles[profileIdx];
         const seed = 9109 + profileIdx * 100003 + k * 997 + (strafeDown ? 7 : 17);
         const rng = mulberry32(seed);
@@ -2289,11 +2319,11 @@ test('heroLegGait регрессия: стрейф в противофазе н�
         const runSpan = (ms: number, move: Point, aim: number): void => {
             curMove = move;
             aimAngle = aim;
-            let t = 0;
-            while (t < ms - 1e-9) {
+            let spentMs = 0;
+            while (spentMs < ms - 1e-9) {
                 const d = dtNextMs();
                 stepFrame(d);
-                t += d;
+                spentMs += d;
             }
         };
 
@@ -2307,19 +2337,90 @@ test('heroLegGait регрессия: стрейф в противофазе н�
             runSpan(corridorMoveMs, { x: Math.cos(ang), y: Math.sin(ang) }, 0);
             runSpan(200, { x: 0, y: 0 }, 0);
         }
-        runSpan(200 + phaseOffsetMs + 280, { x: 0, y: 0 }, 0);
+        // 200 + 280 мс покоя как в runGait, затем калибровка РЕАЛЬНОЙ фазы phaseCycles коротким движением вдоль коридора
+        // (на стоянке <20 px/s biped замораживает фазу — поэтому фазовый сдвиг накапливается только в движении).
+        runSpan(200 + 280, { x: 0, y: 0 }, 0);
+        const sh = heroLegMod.HERO_LEG_WALK_GAIT.strideHalf;
+        const targetPhase = k / 32;
+        const calMove: Point = { x: k % 4 < 2 ? 1 : -1, y: 0 };
+        curMove = calMove;
+        aimAngle = 0;
+        let calSpeed = 300;
+        let warmT = 0;
+        const warmMs = 260 + phaseOffsetMs;
+        while (warmT < warmMs) {
+            const d = dtNextMs();
+            calSpeed = stepFrame(d).lp.speed;
+            warmT += d;
+        }
+        // Грубый подход с жёстким лимитом 80 кадров (никакого бесконечного цикла).
+        for (let it = 0; it < 80; it++) {
+            const rem = fract01(targetPhase - fract01(legState.biped.phaseCycles));
+            if (rem <= 0.12) break;
+            calSpeed = stepFrame(dtNextMs()).lp.speed;
+        }
+        // Точный пропорциональный добор по фактической phaseCycles и фактической скорости feed — до 40 микрошагов.
+        for (let it = 0; it < 40; it++) {
+            const rem = fract01(targetPhase - fract01(legState.biped.phaseCycles));
+            if (rem <= 0.002 || rem >= 1 - 0.001) break;
+            const dtMs = Math.min(6, ((rem * 4 * sh * 1000) / Math.max(150, calSpeed)) * 0.85);
+            calSpeed = stepFrame(Math.max(0.5, dtMs)).lp.speed;
+        }
+        const startPhase = fract01(legState.biped.phaseCycles);
 
         const dirY = strafeDown ? 1 : -1;
         curMove = { x: 0, y: dirY };
         aimAngle = 0;
+
+        const sL = makeLegSpriteMock(),
+            sR = makeLegSpriteMock();
+        const landingLimitPx = heroLegMod.HERO_LEG_STRAFE_LANDING_MAX_STEP_PX;
+        let maxLandingStepPx = 0,
+            maxAnyStepPx = 0,
+            maxAnyStepExcess = 0,
+            maxEarly600LandingPx = 0;
+        let tSinceKey = 0,
+            nonSlip = true,
+            scaleOk = true;
+        let prevFeet: Point[] | null = legState.biped.footWorld.map((f) => ({ x: f.x, y: f.y }));
+        let prevInStance: boolean[] = legState.biped.wasInStance.map((v) => v);
+
+        const recordStep = (dtMs: number, r: { lp: HeroLegPoseResult }, inWin: boolean): void => {
+            tSinceKey += dtMs;
+            applyHeroLegsPose(sL, sR, r.lp.legs);
+            if (sL.scaleX !== 1 || sL.scaleY !== 1 || sR.scaleX !== 1 || sR.scaleY !== 1) scaleOk = false;
+            for (let i = 0; i < 2; i++) {
+                const f = r.lp.legs[i].footWorld;
+                const stepPx = prevFeet ? norm2(sub2(f, prevFeet[i])) : 0;
+                const isLand = prevInStance !== null && r.lp.legs[i].inStance && !prevInStance[i];
+                if (stepPx > maxAnyStepPx) maxAnyStepPx = stepPx;
+                const boundPx = Math.max(landingLimitPx, 1800 * (dtMs / 1000));
+                if (stepPx - boundPx > maxAnyStepExcess) maxAnyStepExcess = stepPx - boundPx;
+                if (isLand) {
+                    if (stepPx > maxLandingStepPx) maxLandingStepPx = stepPx;
+                    if (tSinceKey <= 600 && stepPx > maxEarly600LandingPx) maxEarly600LandingPx = stepPx;
+                }
+                if (inWin && prevFeet && prevInStance[i] && r.lp.legs[i].inStance && stepPx >= 1e-7) {
+                    nonSlip = false;
+                }
+            }
+            prevFeet = r.lp.legs.map((l) => ({ x: l.footWorld.x, y: l.footWorld.y }));
+            prevInStance = r.lp.legs.map((l) => l.inStance);
+        };
+
         let elapsed = 0;
         while (elapsed < 3000) {
             const d = dtNextMs();
-            stepFrame(d);
+            recordStep(d, stepFrame(d), false);
             elapsed += d;
             if (netState.lastSelf && Math.hypot(netState.lastSelf.vx, netState.lastSelf.vy) > 50) break;
         }
-        runSpan(350, curMove, 0);
+        elapsed = 0;
+        while (elapsed < 350) {
+            const d = dtNextMs();
+            recordStep(d, stepFrame(d), false);
+            elapsed += d;
+        }
 
         const pL: number[] = [],
             pR: number[] = [],
@@ -2327,49 +2428,113 @@ test('heroLegGait регрессия: стрейф в противофазе н�
             qR: number[] = [];
         const stD = { x: 0, y: dirY },
             stN = { x: -dirY, y: 0 };
-        let nonSlip = true;
-        let prevFeet: Point[] | null = null,
-            prevInStance: boolean[] = [false, false];
         elapsed = 0;
         while (elapsed < 1250) {
             const d = dtNextMs();
             const r = stepFrame(d);
+            recordStep(d, r, true);
             const rel = (i: number): Point => sub2(r.lp.legs[i].footWorld, r.body);
             pL.push(dot2(rel(0), stD));
             pR.push(dot2(rel(1), stD));
             qL.push(dot2(rel(0), stN));
             qR.push(dot2(rel(1), stN));
-            for (let i = 0; i < 2; i++) {
-                if (prevFeet && r.lp.legs[i].inStance && prevInStance[i]) {
-                    if (norm2(sub2(r.lp.legs[i].footWorld, prevFeet[i])) >= 1e-7) nonSlip = false;
-                }
-            }
-            prevFeet = r.lp.legs.map((l) => ({ x: l.footWorld.x, y: l.footWorld.y }));
-            prevInStance = r.lp.legs.map((l) => l.inStance);
             elapsed += d;
         }
         return {
             corr: corrOf(pL, pR),
             stdOK: stdDevOfNumbers(pL) > stdDevOfNumbers(qL) + 1.5 && stdDevOfNumbers(pR) > stdDevOfNumbers(qR) + 1.5,
             rows: pL.length,
-            nonSlip
+            nonSlip,
+            scaleOk,
+            startPhase,
+            maxLandingStepPx,
+            maxAnyStepPx,
+            maxAnyStepExcess,
+            maxEarly600LandingPx
         };
     };
+
+    const LANDING_STEP_ASSERT_PX = 30;
+    let globalMaxLand = 0,
+        globalMaxAny = 0,
+        globalMaxExcess = 0,
+        globalMaxEarly600Land = 0,
+        globalMaxPhaseDev = 0,
+        globalMinPair = Infinity,
+        globalMinBuckets = 32;
 
     for (let profileIdx = 0; profileIdx < dtProfiles.length; profileIdx++) {
         for (const corridorMoveMs of [0, 260]) {
             let worstCorr = -1;
             let fails = 0;
+            const startPhases: number[] = [];
+            let setMaxLand = 0,
+                setMaxAny = 0,
+                setMaxExcess = 0,
+                setScaleOk = true,
+                setMaxPhaseDev = 0,
+                setMaxEarly600Land = 0;
             for (let k = 0; k < 32; k++) {
                 const r = runWindow(profileIdx, k, k % 2 === 0, corridorMoveMs);
                 worstCorr = Math.max(worstCorr, r.corr);
                 if (!(r.corr < -0.85 && r.stdOK && r.nonSlip && r.rows >= 20)) fails++;
+                startPhases.push(r.startPhase);
+                setMaxLand = Math.max(setMaxLand, r.maxLandingStepPx);
+                setMaxEarly600Land = Math.max(setMaxEarly600Land, r.maxEarly600LandingPx);
+                setMaxAny = Math.max(setMaxAny, r.maxAnyStepPx);
+                setMaxExcess = Math.max(setMaxExcess, r.maxAnyStepExcess);
+                setScaleOk = setScaleOk && r.scaleOk;
+                setMaxPhaseDev = Math.max(setMaxPhaseDev, circularDistAbs(r.startPhase, k / 32));
             }
             assert.equal(
                 fails,
                 0,
                 `${dtProfiles[profileIdx].name} corridorMoveMs=${corridorMoveMs}: окон вне нормы ${fails}/32, худший corrOf=${worstCorr.toFixed(4)} (нужно < -0.85 с запасом к -0.8)`
             );
+
+            const buckets = new Set(startPhases.map((p) => Math.round(fract01(p) * 32) % 32)).size;
+            const minPair = minCircularPairwise(startPhases);
+            assert.equal(
+                buckets,
+                32,
+                `${dtProfiles[profileIdx].name} cm=${corridorMoveMs}: 32 уникальные корзины round(phase*32)%32`
+            );
+            assert.ok(
+                setMaxPhaseDev < 1 / 64,
+                `${dtProfiles[profileIdx].name} cm=${corridorMoveMs}: |startPhase - k/32| < 1/64 на каждом k (макс ${setMaxPhaseDev.toFixed(5)})`
+            );
+            assert.ok(
+                minPair >= 1 / 64,
+                `${dtProfiles[profileIdx].name} cm=${corridorMoveMs}: мин. попарное расстояние фаз по кругу >= 1/64 (факт ${minPair.toFixed(5)})`
+            );
+            assert.equal(
+                setScaleOk,
+                true,
+                `${dtProfiles[profileIdx].name} cm=${corridorMoveMs}: scaleX === scaleY === 1 на всех кадрах включая переход`
+            );
+            assert.ok(
+                setMaxLand <= LANDING_STEP_ASSERT_PX + 1e-9,
+                `${dtProfiles[profileIdx].name} cm=${corridorMoveMs}: макс. шаг стопы на посадке <= ${LANDING_STEP_ASSERT_PX} px (факт ${setMaxLand.toFixed(3)} px)`
+            );
+            assert.ok(
+                setMaxEarly600Land <= LANDING_STEP_ASSERT_PX + 1e-9,
+                `${dtProfiles[profileIdx].name} cm=${corridorMoveMs}: макс. шаг стопы на посадке за 0..600 мс <= ${LANDING_STEP_ASSERT_PX} px (факт ${setMaxEarly600Land.toFixed(3)} px)`
+            );
+            assert.ok(
+                setMaxExcess <= 1e-9,
+                `${dtProfiles[profileIdx].name} cm=${corridorMoveMs}: шаг стопы <= max(${LANDING_STEP_ASSERT_PX}, 1800*dt) на каждом кадре (превышение ${setMaxExcess.toFixed(4)} px)`
+            );
+
+            globalMaxLand = Math.max(globalMaxLand, setMaxLand);
+            globalMaxAny = Math.max(globalMaxAny, setMaxAny);
+            globalMaxExcess = Math.max(globalMaxExcess, setMaxExcess);
+            globalMaxEarly600Land = Math.max(globalMaxEarly600Land, setMaxEarly600Land);
+            globalMaxPhaseDev = Math.max(globalMaxPhaseDev, setMaxPhaseDev);
+            globalMinPair = Math.min(globalMinPair, minPair);
+            globalMinBuckets = Math.min(globalMinBuckets, buckets);
         }
     }
+    t.diagnostic(
+        `P2b метрики теста: minBuckets=${globalMinBuckets}/32, max|startPhase-k/32|=${globalMaxPhaseDev.toFixed(5)}, minPairwiseCircular=${globalMinPair.toFixed(5)}, maxLandingStepPx=${globalMaxLand.toFixed(3)} (за 0..600 мс ${globalMaxEarly600Land.toFixed(3)}), maxAnyStepPx=${globalMaxAny.toFixed(3)}, maxAnyStepExcess=${globalMaxExcess.toFixed(4)}`
+    );
 });
