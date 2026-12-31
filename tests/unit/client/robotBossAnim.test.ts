@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -7,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { BOSS_MUZZLE_LOCAL_X, BOSS_MUZZLE_LOCAL_Y, BOSS_TURN_RAD_PER_SEC } from '../../../shared/constants.ts';
 import { RemoteInterpolator } from '../../../shared/interpolator.ts';
 import type { BipedGaitParams, BipedGaitTune } from '../../../src/view/bipedGait.ts';
+import { readPngRgba } from '../pngRgba.ts';
 
 import { loadSrcModule } from './srcModuleLoader.ts';
 
@@ -1873,25 +1873,27 @@ const covers = (
     return isOpaque(buf, w, h, Math.floor(lx + spec.originX * w), Math.floor(ly + spec.originY * h));
 };
 
-function readWebpRgba(relPath: string, w: number, h: number): Uint8Array {
-    const abs = fileURLToPath(new URL(`../../../${relPath}`, import.meta.url));
-    const res = spawnSync('convert', [abs, '-depth', '8', 'rgba:-'], { maxBuffer: w * h * 4 + 4096 });
-    assert.equal(res.status, 0, `convert читает ${relPath}: ${String(res.stderr)}`);
-    assert.ok(
-        res.stdout.length >= w * h * 4,
-        `${relPath} вернул ${res.stdout.length} байт RGBA (ожидалось ${w * h * 4})`
+// Читаем исходные RGBA PNG tools/robot-boss-src/<name>.png (уже целевого размера w×h, см. pack_robot_boss_textures.mjs):
+// альфа-канал WebP (alpha_q 100) совпадает с ними побайтово, поэтому маски α≥128 идентичны без внешних утилит.
+function readRobotPartRgba(name: string, w: number, h: number): Uint8Array {
+    const abs = fileURLToPath(new URL(`../../../tools/robot-boss-src/${name}.png`, import.meta.url));
+    const png = readPngRgba(abs);
+    assert.deepEqual(
+        [png.width, png.height, png.rgba.length],
+        [w, h, w * h * 4],
+        `${name}.png должен быть ${w}×${h} RGBA`
     );
-    return new Uint8Array(res.stdout.buffer, res.stdout.byteOffset, w * h * 4);
+    return png.rgba;
 }
 
 test('II.5 видимость ботинка ноги робота (x≥84, α≥128) и нахлёст бедра на 100 фазах вперёд/боком/назад при ok и dmg масках', (t) => {
-    const leg = readWebpRgba('public/assets/texture/robot-boss-leg.webp', 128, 72);
-    const torsoOk = readWebpRgba('public/assets/texture/robot-boss-torso-ok.webp', 159, 170);
-    const torsoDmg = readWebpRgba('public/assets/texture/robot-boss-torso-dmg.webp', 159, 170);
-    const armLOk = readWebpRgba('public/assets/texture/robot-boss-arm-l-ok.webp', 278, 70);
-    const armLDmg = readWebpRgba('public/assets/texture/robot-boss-arm-l-dmg.webp', 278, 70);
-    const armROk = readWebpRgba('public/assets/texture/robot-boss-arm-r-ok.webp', 278, 76);
-    const armRDmg = readWebpRgba('public/assets/texture/robot-boss-arm-r-dmg.webp', 278, 76);
+    const leg = readRobotPartRgba('leg', 128, 72);
+    const torsoOk = readRobotPartRgba('torso-ok', 159, 170);
+    const torsoDmg = readRobotPartRgba('torso-dmg', 159, 170);
+    const armLOk = readRobotPartRgba('arm-l-ok', 278, 70);
+    const armLDmg = readRobotPartRgba('arm-l-dmg', 278, 70);
+    const armROk = readRobotPartRgba('arm-r-ok', 278, 76);
+    const armRDmg = readRobotPartRgba('arm-r-dmg', 278, 76);
 
     const bootPixels: Array<[number, number]> = [];
     const hipPixels: Array<[number, number]> = [];

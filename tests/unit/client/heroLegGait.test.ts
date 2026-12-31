@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -8,6 +7,7 @@ import { BOSS_ID } from '../../../shared/constants.ts';
 import type { HeroLegSpriteLike } from '../../../src/player/heroLegGait.ts';
 import type { HeroGait } from '../../../src/player/walkAnim.ts';
 import type { BipedLegPose } from '../../../src/view/bipedGait.ts';
+import { readPngRgba } from '../pngRgba.ts';
 
 import { loadSrcModule } from './srcModuleLoader.ts';
 
@@ -349,8 +349,8 @@ test('heroLegGait: прямая 300/540 fwd и back (и отрицательна
     }
 });
 
-// Реальная альфа-маска кадра 'hero': lossless WebP страницы атласа (scripts/reencode_assets.sh), координаты кадра из hero.atlas
-// (сверены с hero.json). convert вызывается один раз, только stdout в Buffer — изображение не читается через read.
+// Реальная альфа-маска кадра 'hero': lossless PNG-фикстура точного кропа кадра (см. fixtures/README.md), координаты кадра из
+// hero.atlas (сверены с hero.json). Пиксели читаются чистым JS (readPngRgba на node:zlib) без внешних утилит.
 const HERO_ALPHA = (() => {
     const atlasPath = fileURLToPath(new URL('../../../tools/atlases/texture/hero.atlas', import.meta.url));
     const atlasText = fs.readFileSync(atlasPath, 'utf8');
@@ -378,15 +378,11 @@ const HERO_ALPHA = (() => {
         'прямоугольник hero в hero.atlas и hero.json совпадает'
     );
 
-    const webpPath = fileURLToPath(new URL('../../../public/assets/texture/hero.webp', import.meta.url));
-    const res = spawnSync(
-        'convert',
-        [webpPath, '-crop', `${fw}x${fh}+${fx}+${fy}`, '+repage', '-alpha', 'on', '-depth', '8', 'rgba:-'],
-        { maxBuffer: 64 * 1024 * 1024 }
-    );
-    assert.equal(res.status, 0, `convert завершился с 0 (stderr: ${String(res.stderr).slice(0, 200)})`);
-    assert.ok(Buffer.isBuffer(res.stdout) && res.stdout.length === fw * fh * 4, 'RGBA буфер ровно 212×152×4');
-    return { rgba: res.stdout, w: fw, h: fh };
+    const fixturePath = fileURLToPath(new URL('./fixtures/hero-torso-frame.png', import.meta.url));
+    const png = readPngRgba(fixturePath);
+    assert.deepEqual([png.width, png.height], [fw, fh], 'размер PNG-фикстуры кадра hero совпадает с кропом атласа');
+    assert.ok(Buffer.isBuffer(png.rgba) && png.rgba.length === fw * fh * 4, 'RGBA буфер ровно 212×152×4');
+    return { rgba: png.rgba, w: fw, h: fh };
 })();
 
 type TorsoTransform = {
