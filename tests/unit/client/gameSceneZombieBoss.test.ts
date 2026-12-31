@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import type Phaser from 'phaser';
 
 import { BOSS_ID } from '../../../shared/constants.ts';
-import type { GameEvent, PlayerState, SelfState, SnapshotMessage } from '../../../shared/protocol.ts';
+import type { GameEvent, ImpactEvent, PlayerState, SelfState, SnapshotMessage } from '../../../shared/protocol.ts';
 import { createMemoryStorage } from '../../../shared/sessionEnv.ts';
 import type { RemotePlayerViewState, WebSocketLike } from '../../../src/core/NetworkManager.ts';
 
@@ -601,6 +601,7 @@ test('GameScene.handleSnapshot: explosion kind:blood → spawnBossBurst(angle) +
     const burstColliders: Array<readonly unknown[] | undefined> = [];
     const windups: Array<{ angle: number; kind: string | undefined }> = [];
     const bites: number[] = [];
+    const impacts: Array<readonly unknown[]> = [];
     const soundPlayed: Array<{ key: string; volume?: number; rate?: number }> = [];
     const fxHandled: GameEvent[][] = [];
     let explosionSprites = 0;
@@ -672,7 +673,16 @@ test('GameScene.handleSnapshot: explosion kind:blood → spawnBossBurst(angle) +
                 windups.push({ angle, kind: attackKind });
             }
         },
-        zombieViews: new Map([['zombie-1', { queueBite: () => bites.push(1) }]]),
+        zombieViews: new Map([
+            [
+                'zombie-1',
+                {
+                    queueBite: () => bites.push(1),
+                    noteImpact: (...args: readonly unknown[]) => impacts.push(args),
+                    destroy() {}
+                }
+            ]
+        ]),
         bossView: null,
         time: { now: 777 },
         lastDamageSoundAtMs: Number.NEGATIVE_INFINITY,
@@ -758,6 +768,165 @@ test('GameScene.handleSnapshot: explosion kind:blood → spawnBossBurst(angle) +
         'без angle в событии в spawnBossBurst передаётся undefined (дефолт 0)'
     );
     assert.ok(shakes > shakesBeforeMute, 'тряска камеры не зависит от громкости');
+    assert.equal(impacts.length, 0, 'во взрывах и zombieAttack нет impact — noteImpact не вызывается');
+});
+
+test('GameScene.handleWorldEvents: impact flesh обычного зомби идёт в noteImpact только текущего источника, без босса/чужих поверхностей, со сбросом views при смене net', () => {
+    const self: SelfState = {
+        id: 'p1',
+        x: 3000,
+        y: 3000,
+        vx: 0,
+        vy: 0,
+        rotation: 0,
+        hp: 100,
+        isDead: false,
+        teleportSeq: 0,
+        stamina: 100,
+        weaponId: 'rifle',
+        ammo: 5,
+        reloadRemainingMs: 0,
+        switchRemainingMs: 0,
+        respawnRemainingMs: 0,
+        grenadeAmmo: 2
+    };
+    const zombiePlayer: PlayerState = {
+        id: 'zombie-1',
+        x: 3100,
+        y: 3000,
+        vx: 0,
+        vy: 0,
+        rotation: 0,
+        hp: 50,
+        isDead: false,
+        teleportSeq: 1
+    };
+    const noteCalls: Array<{ zombieId: string; evId: string; seq: number }> = [];
+    const bloodHandled: GameEvent[][] = [];
+    let destroyedMockViews = 0;
+
+    const makeNet = (playerId: string) => ({
+        playerId,
+        objects: new Map(),
+        self,
+        isReady: () => true,
+        getSnapshotAgeMs: () => 10,
+        getRemotePlayers: () => []
+    });
+    const netA = makeNet('p1');
+    const netB = makeNet('p2');
+
+    const scene = Object.assign(Object.create(GameScene.prototype), {
+        volumes: { sfx: 100, music: 100 },
+        network: netA,
+        extraLocalSlots: [],
+        localHero: {
+            predictor: { visual: () => ({ x: 3000, y: 3000 }) },
+            flashDamage() {}
+        },
+        game: { events: { emit() {} } },
+        flashManager: { createShotFlash() {} },
+        music: null,
+        bloodFx: {
+            handleEvents(evs: readonly GameEvent[]) {
+                bloodHandled.push(evs.map((e) => ({ ...e })));
+            }
+        },
+        effects: null,
+        electricFx: null,
+        bossView: null,
+        zombieBossView: null,
+        zombieViews: new Map([
+            [
+                'zombie-1',
+                {
+                    queueBite() {},
+                    noteImpact(ev: ImpactEvent, players: readonly PlayerState[], _nowMs: number) {
+                        const p = players.find((pl) => pl.id === ev.id);
+                        noteCalls.push({ zombieId: 'zombie-1', evId: ev.id, seq: p?.teleportSeq ?? -1 });
+                    },
+                    destroy() {
+                        destroyedMockViews += 1;
+                    }
+                }
+            ],
+            [
+                'zombie-2',
+                {
+                    queueBite() {},
+                    noteImpact(ev: ImpactEvent) {
+                        noteCalls.push({ zombieId: 'zombie-2', evId: ev.id, seq: -1 });
+                    },
+                    destroy() {
+                        destroyedMockViews += 1;
+                    }
+                }
+            ]
+        ]),
+        time: { now: 777 },
+        deathSoundState: null,
+        impactSoundState: null,
+        zombieAggroSoundState: null,
+        lastDamageSoundAtMs: Number.NEGATIVE_INFINITY,
+        recoilByPlayer: new Map(),
+        remoteWeaponIds: new Map(),
+        sound: { play: () => true, removeByKey() {} }
+    });
+
+    const events: GameEvent[] = [
+        { type: 'impact', id: 'zombie-1', x: 3070, y: 3000, surface: 'flesh' },
+        { type: 'impact', id: 'zombie-2', x: 3070, y: 3010, surface: 'flesh', pierce: true, angle: 0.3 },
+        { type: 'impact', id: 'zombie-1', x: 3070, y: 3000, surface: 'metal' },
+        { type: 'impact', id: BOSS_ID, x: 3000, y: 3000, surface: 'flesh' },
+        { type: 'impact', id: 'zombie-99', x: 3000, y: 3000, surface: 'flesh' }
+    ];
+    const makeMsg = (evs: GameEvent[]): SnapshotMessage => ({
+        v: 3,
+        type: 'snapshot',
+        baseline: false,
+        tick: 1,
+        serverTimeMs: 10_000,
+        self,
+        players: [zombiePlayer],
+        objects: [],
+        removedPlayers: [],
+        removedObjects: [],
+        events: evs
+    });
+
+    const worldEvents = (
+        scene as unknown as {
+            handleWorldEvents(m: SnapshotMessage, n: unknown): void;
+        }
+    ).handleWorldEvents;
+
+    // 1. Текущий источник (netA): noteImpact получают только impact flesh обычных зомби с существующим view.
+    worldEvents.call(scene, makeMsg(events), netA);
+    assert.deepEqual(noteCalls, [
+        { zombieId: 'zombie-1', evId: 'zombie-1', seq: 1 },
+        { zombieId: 'zombie-2', evId: 'zombie-2', seq: -1 }
+    ]);
+    assert.equal(bloodHandled.length, 1, 'bloodFx.handleEvents по-прежнему получает полный массив событий');
+    assert.equal(bloodHandled[0].length, events.length);
+
+    // 2. Чужой (не текущий источник мира) netB напрямую — доставки noteImpact нет, views текущего источника не трогаются.
+    noteCalls.length = 0;
+    worldEvents.call(scene, makeMsg(events), netB);
+    assert.deepEqual(noteCalls, [], 'чужой источник не вызывает доставку noteImpact');
+    assert.equal(destroyedMockViews, 0);
+
+    // 3. Смена активного источника на netB (например netA перестал быть worldNetwork): старые views уничтожены ДО событий.
+    (scene.network as unknown) = netB;
+    netA.isReady = () => false; // теперь worldNetwork() выбирает netB (fallback по isReady)
+    noteCalls.length = 0;
+    worldEvents.call(scene, makeMsg(events), netB);
+    assert.equal(destroyedMockViews, 2, 'при смене источника старые ZombieView обоих зомби уничтожены');
+    assert.equal(noteCalls.length, 0, 'старые views не получают impact нового источника');
+    assert.equal(
+        (scene.zombieViews as Map<string, unknown>).size,
+        0,
+        'карта zombieViews очищена от старых экземпляров'
+    );
 });
 
 class FakeWs implements WebSocketLike {

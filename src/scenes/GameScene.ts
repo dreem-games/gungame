@@ -186,6 +186,7 @@ export class GameScene extends Phaser.Scene {
     private bossView: BossView | null = null;
     private zombieBossView: ZombieBossView | null = null;
     private readonly zombieViews = new Map<string, ZombieView>();
+    private zombieViewsNet: NetworkManager | null = null;
     private music: MusicSynth | null = null;
     private hordeMusicState: HordeMusicState = initialHordeMusicState();
     private hordeAudioPrefetch: HordeAudioPrefetch | null = null;
@@ -271,6 +272,7 @@ export class GameScene extends Phaser.Scene {
         this.lastMenuKey = '';
         this.lastMenuDiagnosticsMs = Number.NEGATIVE_INFINITY;
         this.zombieViews.clear();
+        this.zombieViewsNet = null;
         this.lastOverlay = { text: '', visible: false };
         this.remoteSprites.clear();
         this.remoteRigLayers.clear();
@@ -834,6 +836,16 @@ export class GameScene extends Phaser.Scene {
         return this.network;
     }
 
+    private syncZombieViewsSource(net: NetworkManager): void {
+        const prev = this.zombieViewsNet ?? null;
+        if (prev === net) return;
+        if (prev !== null) {
+            for (const view of this.zombieViews.values()) view.destroy();
+            this.zombieViews.clear();
+        }
+        this.zombieViewsNet = net;
+    }
+
     private rebuildColliders(net: NetworkManager): void {
         const nextColliders: ColliderShape[] = [];
         for (const o of net.objects.values()) {
@@ -877,6 +889,8 @@ export class GameScene extends Phaser.Scene {
 
     /** Общие для экрана объекты/коллайдеры/события/FX/звуки от одного активного сетевого источника net. */
     private handleWorldEvents(msg: SnapshotMessage, net: NetworkManager): void {
+        const isWorldSource = this.worldNetwork() === net;
+        if (isWorldSource) this.syncZombieViewsSource(net);
         const self = msg.self;
         for (const ev of msg.events) {
             if (ev.type === 'playerShot' && ev.playerId !== BOSS_ID) {
@@ -978,6 +992,12 @@ export class GameScene extends Phaser.Scene {
             if (ev.id === BOSS_ID) this.zombieBossView?.queueWindup(ev.angle, nowPerfMs, ev.attackKind);
             else this.zombieViews.get(ev.id)?.queueBite(nowPerfMs);
         }
+        if (isWorldSource) {
+            for (const ev of msg.events) {
+                if (ev.type !== 'impact' || ev.surface !== 'flesh' || !isZombieId(ev.id)) continue;
+                this.zombieViews.get(ev.id)?.noteImpact(ev, msg.players, nowPerfMs);
+            }
+        }
         this.electricFx?.handleShotEvents(msg.events, performance.now(), heroVisual, net.playerId);
         const onSelfDamaged = (): void => {
             if (net === this.network) this.localHero.flashDamage();
@@ -1049,6 +1069,7 @@ export class GameScene extends Phaser.Scene {
         const remotes = localIds.size > 0 ? allRemotes.filter((r) => !localIds.has(r.id)) : allRemotes;
         const dtSec = delta > 0 && delta <= 250 ? delta / 1000 : 0;
         const nowMs = performance.now();
+        this.syncZombieViewsSource(net);
         const bossState = remotes.find((r) => r.id === BOSS_ID);
         if (bossState && bossState.bossKind === 'zombie') {
             if (this.bossView) {
@@ -1113,7 +1134,8 @@ export class GameScene extends Phaser.Scene {
                             this.playSfx(key, rate !== undefined ? { volume, rate } : { volume });
                         },
                         getHeroPos: () => this.localHero.predictor.visual(),
-                        getSelfId: () => this.network.playerId
+                        getSelfId: () => this.network.playerId,
+                        getColliders: () => this.colliders
                     });
                     this.zombieViews.set(r.id, view);
                 }
@@ -2095,6 +2117,7 @@ export class GameScene extends Phaser.Scene {
         this.triggerWeaponId = null;
         for (const view of this.zombieViews.values()) view.destroy();
         this.zombieViews.clear();
+        this.zombieViewsNet = null;
         if (this.reloadSoundState?.playing) this.sound.removeByKey('reload');
         this.reloadSoundState = null;
         this.deathSoundState = null;

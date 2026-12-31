@@ -4,7 +4,6 @@ import {
     ZOMBIE_BITE_ANIM_MS,
     ZOMBIE_BITE_STRIKE_MS,
     ZOMBIE_CORPSE_SCALE,
-    ZOMBIE_CORPSE_TEXTURE_KEYS,
     ZOMBIE_MELEE_SOUND_FAR_RATIO,
     ZOMBIE_MELEE_SOUND_MAX_DIST,
     ZOMBIE_SCREAM_FAR_RATIO,
@@ -12,20 +11,42 @@ import {
     ZOMBIE_SCREAM_VOLUME,
     ZOMBIE_WINDUP_MS
 } from '../../shared/constants.ts';
-import type { GameEvent } from '../../shared/protocol.ts';
+import type { ColliderShape } from '../../shared/geometry.ts';
+import type { GameEvent, ImpactEvent, PlayerState } from '../../shared/protocol.ts';
 
+import { createBipedState, stepBipedGait, type BipedGaitState } from './bipedGait.ts';
 import { DEPTHS } from './depths.ts';
 import { MIN_PLAY_VOLUME, computeAdaptiveVolume } from './effects.ts';
 import type { EffectsManager } from './effectsManager.ts';
 import {
     ZombieAnimator,
     ZOMBIE_PART_LAYOUT,
-    computeZombieCorpsePose,
     computeZombieLayers,
-    type ZombieCorpsePose,
     type ZombieLayersPose,
     type ZombiePartSpec
 } from './zombieAnim.ts';
+import {
+    ZOMBIE_HELMET_IMPACT_FRESH_MS,
+    ZOMBIE_HELMET_SPEC,
+    ZOMBIE_HELMET_TOTAL_MS,
+    ZOMBIE_LEG_SPEC,
+    ZOMBIE_LEG_GAIT,
+    ZOMBIE_LEG_TUNE,
+    computeZombieHelmetPose,
+    computeZombieHelmetSpec,
+    computeZombieHelmetStart,
+    computeZombieImpactDirection,
+    computeZombieVariantCorpse,
+    computeZombieVariantLivingParts,
+    isZombieHelmetLandingClear,
+    pickZombieVariantId,
+    zombieHelmetFallbackAngle,
+    type ZombieHelmetImpact,
+    type ZombieHelmetSpec,
+    type ZombieHelmetSpecInput,
+    type ZombieVariantCorpse,
+    type ZombieVariantId
+} from './zombieVariants.ts';
 
 export interface ZombieRenderState {
     id: string;
@@ -43,6 +64,7 @@ export interface ZombieViewDeps {
     playSound: (key: string, volume: number, rate?: number) => void;
     getHeroPos: () => { x: number; y: number };
     getSelfId: () => string | null;
+    getColliders?: () => readonly ColliderShape[];
 }
 
 const MAX_PENDING_BITES = 4;
@@ -60,7 +82,7 @@ interface BiteClip {
     strikePlayed: boolean;
 }
 
-// Явный режим отображения: 'alive' — 4 живых слоя, 'dead' — один статичный лежащий труп (alpha=1, без таймера исчезновения).
+// 8 плоских Image: 4 живых слоя + труп + 2 ноги + отлетевшая каска. Видимость только через setVisible, без Container и flipX.
 export class ZombieView {
     readonly id: string;
     readonly armU: Phaser.GameObjects.Image;
@@ -68,13 +90,19 @@ export class ZombieView {
     readonly torso: Phaser.GameObjects.Image;
     readonly head: Phaser.GameObjects.Image;
     readonly corpse: Phaser.GameObjects.Image;
+    readonly legL: Phaser.GameObjects.Image;
+    readonly legR: Phaser.GameObjects.Image;
+    readonly helmet: Phaser.GameObjects.Image;
 
     private readonly deps: ZombieViewDeps;
     private animator: ZombieAnimator;
     private readonly biteQueue: BiteClip[] = [];
     private lifeState: 'alive' | 'dead' = 'alive';
     private everUpdated = false;
-    private corpsePose: ZombieCorpsePose | null = null;
+    private lastLifeId: string | null = null;
+    private lastLifeSeq: number | null = null;
+    private variantId: ZombieVariantId = 'a';
+    private corpsePose: ZombieVariantCorpse | null = null;
     private corpseAngle = 0;
     private lastHp: number | null = null;
     private nextBiteVariant = 0;
@@ -86,6 +114,15 @@ export class ZombieView {
         idleSec: number;
         speedNorm: number;
     } | null = null;
+    private lastHeadPose: { x: number; y: number; rotation: number } | null = null;
+    private lastBodyPose: { x: number; y: number; rotation: number } | null = null;
+    private gaitState: BipedGaitState = createBipedState();
+    private lastImpact: ZombieHelmetImpact | null = null;
+    private helmetSpec: ZombieHelmetSpec | null = null;
+    private helmetSearchBase: Omit<ZombieHelmetSpecInput, 'colliders' | 'worldSize'> | null = null;
+    private helmetLandedDone = false;
+    private helmetFlightEnabled = false;
+    private helmetStartAtMs = 0;
     private destroyed = false;
 
     constructor(scene: Phaser.Scene, id: string, deps: ZombieViewDeps) {
@@ -104,14 +141,32 @@ export class ZombieView {
         this.armL = makePart(ZOMBIE_PART_LAYOUT.armL, DEPTHS.zombieArms, 'zombieArmL');
         this.torso = makePart(ZOMBIE_PART_LAYOUT.torso, DEPTHS.heroAndProjectile, 'zombieTorso');
         this.head = makePart(ZOMBIE_PART_LAYOUT.head, DEPTHS.zombieHead, 'zombieHead');
-        // 5-й Image — труп на отдельной WebP-текстуре, origin 0.5, скрыт пока зомби жив (общий scale по X/Y).
         this.corpse = scene.add
-            .image(0, 0, ZOMBIE_CORPSE_TEXTURE_KEYS[0])
+            .image(0, 0, 'zombie-corpse-1')
             .setOrigin(0.5, 0.5)
             .setScale(ZOMBIE_CORPSE_SCALE)
             .setVisible(false)
             .setDepth(DEPTHS.zombieCorpse)
             .setName('zombieCorpse');
+        this.legL = scene.add
+            .image(0, 0, ZOMBIE_LEG_SPEC.textureKey)
+            .setOrigin(ZOMBIE_LEG_SPEC.originX, ZOMBIE_LEG_SPEC.originY)
+            .setVisible(false)
+            .setDepth(DEPTHS.heroLegs)
+            .setName('zombieLegL');
+        this.legR = scene.add
+            .image(0, 0, ZOMBIE_LEG_SPEC.textureKey)
+            .setOrigin(ZOMBIE_LEG_SPEC.originX, ZOMBIE_LEG_SPEC.originY)
+            .setVisible(false)
+            .setDepth(DEPTHS.heroLegs)
+            .setName('zombieLegR');
+        this.helmet = scene.add
+            .image(0, 0, ZOMBIE_HELMET_SPEC.textureKey)
+            .setOrigin(ZOMBIE_HELMET_SPEC.originX, ZOMBIE_HELMET_SPEC.originY)
+            .setScale(ZOMBIE_HELMET_SPEC.groundScale)
+            .setDepth(DEPTHS.zombieHelmet)
+            .setVisible(false)
+            .setName('zombieHelmet');
     }
 
     // Замах стартует сразу по событию (без INTERP_DELAY_MS), только у живого зомби.
@@ -126,17 +181,44 @@ export class ZombieView {
         });
     }
 
+    // Попадание пули по зомби для направления отлёта каски: только impact flesh этого зомби.
+    noteImpact(ev: ImpactEvent, players: readonly PlayerState[], nowMs: number = performance.now()): void {
+        if (this.destroyed || ev.type !== 'impact' || ev.surface !== 'flesh' || ev.id !== this.id) return;
+        const fromSnapshot = players.find(
+            (p) => p.id === this.id && Number.isFinite(p.teleportSeq) && Number.isFinite(p.x) && Number.isFinite(p.y)
+        );
+        let seq: number;
+        let center: { x: number; y: number };
+        if (fromSnapshot) {
+            seq = fromSnapshot.teleportSeq;
+            center = { x: fromSnapshot.x, y: fromSnapshot.y };
+        } else if (this.everUpdated && this.lastLifeSeq !== null && this.lastBodyPose !== null) {
+            seq = this.lastLifeSeq;
+            center = { x: this.lastBodyPose.x, y: this.lastBodyPose.y };
+        } else {
+            return; // нельзя связать с жизнью — пропускаем
+        }
+        const dir = computeZombieImpactDirection(ev, center);
+        this.lastImpact = { seq, atMs: Number.isFinite(nowMs) ? nowMs : performance.now(), dir };
+    }
+
     update(r: ZombieRenderState, dtSec: number, nowMs: number): void {
         if (this.destroyed) return;
 
+        // Любое неравенство (id, teleportSeq), включая пропущенные жизни и уменьшение seq — полный сброс жизни.
+        if (this.lastLifeId !== r.id || this.lastLifeSeq !== r.teleportSeq) {
+            this.resetForLife(r, this.lastLifeId === null);
+        }
+
         if (r.isDead) {
             if (this.lifeState !== 'dead') {
-                // Переход живой → мёртвый (звук смерти + кровь один раз) против «появился уже мёртвым» (без звука и повторных эффектов).
-                this.enterCorpse(r, this.everUpdated);
+                // Переход живой → мёртвый того же seq (звук/кровь/полёт один раз) против «появился уже мёртвым».
+                this.enterCorpse(r, this.everUpdated, nowMs);
             } else {
-                // Труп стоит на серверных координатах, неподвижный угол и alpha = 1 сколь угодно долго.
                 this.corpse.setPosition(r.x, r.y).setRotation(this.corpseAngle).setAlpha(1).setVisible(true);
+                this.updateHelmet(nowMs);
             }
+            this.lastBodyPose = { x: r.x, y: r.y, rotation: r.rotation };
             this.lastHp = r.hp;
             this.everUpdated = true;
             return;
@@ -146,7 +228,10 @@ export class ZombieView {
             this.exitCorpseToAlive(r);
         }
 
-        // Падение HP даёт только брызги (после респавна lastHp уже равен r.hp — фантомных брызг нет).
+        for (const part of this.livingParts()) part.setVisible(true);
+        this.helmet.setVisible(false);
+
+        // Падение HP даёт только брызги (после респавна/смены жизни lastHp уже равен r.hp — фантомных брызг нет).
         if (this.lastHp !== null && r.hp < this.lastHp) {
             this.emitBlood([{ type: 'playerDamaged', id: this.id, damage: this.lastHp - r.hp, x: r.x, y: r.y }]);
         }
@@ -163,6 +248,8 @@ export class ZombieView {
             speedNorm: step.speedNorm
         };
         this.applyPose(computeZombieLayers({ ...this.lastPoseInput, biteElapsedMs }));
+        this.lastBodyPose = { x: r.x, y: r.y, rotation: r.rotation };
+        this.applyLegs(r, dtSec);
         this.everUpdated = true;
     }
 
@@ -172,30 +259,106 @@ export class ZombieView {
         this.biteQueue.length = 0;
         this.lastPoseInput = null;
         this.corpsePose = null;
+        this.lastImpact = null;
+        this.helmetSpec = null;
+        this.helmetSearchBase = null;
         this.armU.destroy();
         this.armL.destroy();
         this.torso.destroy();
         this.head.destroy();
         this.corpse.destroy();
+        this.legL.destroy();
+        this.legR.destroy();
+        this.helmet.destroy();
     }
 
-    private enterCorpse(r: ZombieRenderState, transitionFromAlive: boolean): void {
+    private resetForLife(r: ZombieRenderState, isFirstUpdate: boolean): void {
+        this.lastLifeId = r.id;
+        this.lastLifeSeq = r.teleportSeq;
+        this.variantId = pickZombieVariantId(r.id, r.teleportSeq);
+
+        // Текстуры/размеры живых слоёв назначаются один раз на жизнь (не на каждом кадре).
+        const parts = computeZombieVariantLivingParts(r.id, r.teleportSeq);
+        for (const [key, img] of this.livingPartImages()) {
+            const spec = parts[key];
+            img.setTexture(spec.textureKey)
+                .setOrigin(spec.originX, spec.originY)
+                .setDisplaySize(spec.displayWidth, spec.displayHeight)
+                .setFlipY(false);
+        }
+
+        this.lifeState = 'alive';
+        this.everUpdated = false;
+        this.lastHp = r.hp;
+        this.corpsePose = null;
+        this.corpseAngle = 0;
+        this.corpse.setFlipY(false).setScale(ZOMBIE_CORPSE_SCALE).setVisible(false);
+        for (const part of this.livingParts()) part.setVisible(false);
+        // На самом первом update сохраняем укусы, пришедшие по WS до первого кадра syncRemotePlayers; на смене жизни чистим.
+        if (!isFirstUpdate) {
+            this.biteQueue.length = 0;
+            this.nextBiteVariant = 0;
+        }
+        this.lastPoseInput = null;
+        this.lastHeadPose = null;
+        this.lastBodyPose = null;
+        this.animator = new ZombieAnimator(this.id);
+        this.gaitState = createBipedState();
+        this.resetHelmetState();
+    }
+
+    private resetHelmetState(): void {
+        this.lastImpact = null;
+        this.helmetSpec = null;
+        this.helmetSearchBase = null;
+        this.helmetLandedDone = false;
+        this.helmetFlightEnabled = false;
+        this.helmetStartAtMs = 0;
+        this.helmet
+            .setVisible(false)
+            .setDepth(DEPTHS.zombieHelmet)
+            .setScale(ZOMBIE_HELMET_SPEC.groundScale)
+            .setAlpha(1);
+    }
+
+    private enterCorpse(r: ZombieRenderState, transitionFromAlive: boolean, nowMs: number): void {
         this.lifeState = 'dead';
         this.biteQueue.length = 0;
-        this.corpsePose = computeZombieCorpsePose(r.id, r.teleportSeq);
+        this.corpsePose = computeZombieVariantCorpse(r.id, r.teleportSeq);
         this.corpseAngle = r.rotation + this.corpsePose.angleOffsetRad;
 
         for (const part of this.livingParts()) part.setVisible(false);
 
         this.corpse
             .setTexture(this.corpsePose.textureKey)
-            .setOrigin(0.5, 0.5)
+            .setOrigin(this.corpsePose.originX, this.corpsePose.originY)
             .setFlipY(this.corpsePose.flipY)
-            .setScale(ZOMBIE_CORPSE_SCALE)
+            .setScale(this.corpsePose.scale)
             .setPosition(r.x, r.y)
             .setRotation(this.corpseAngle)
             .setAlpha(1)
             .setVisible(true);
+
+        this.helmetSpec = null;
+        this.helmetLandedDone = !transitionFromAlive;
+        this.helmetFlightEnabled = transitionFromAlive;
+        this.helmetStartAtMs = nowMs;
+        this.helmet.setVisible(false);
+
+        if (this.variantId === 'cHelmet') {
+            const start = computeZombieHelmetStart(this.lastHeadPose, { x: r.x, y: r.y });
+            const startRot = this.lastHeadPose ? this.lastHeadPose.rotation : r.rotation;
+            this.helmetSearchBase = {
+                start,
+                center: { x: r.x, y: r.y },
+                dirAngle: this.resolveHelmetDirAngle(r, nowMs),
+                startRot
+            };
+        } else {
+            this.helmetSearchBase = null;
+        }
+
+        this.updateHelmet(nowMs);
 
         if (transitionFromAlive) {
             this.emitBlood([
@@ -216,6 +379,57 @@ export class ZombieView {
         }
     }
 
+    private resolveHelmetDirAngle(r: ZombieRenderState, nowMs: number): number {
+        const impact = this.lastImpact;
+        if (
+            impact !== null &&
+            impact.seq === r.teleportSeq &&
+            Math.abs(nowMs - impact.atMs) <= ZOMBIE_HELMET_IMPACT_FRESH_MS
+        ) {
+            if (impact.dir !== null) return Math.atan2(impact.dir.y, impact.dir.x);
+        }
+        return zombieHelmetFallbackAngle(r.id, r.teleportSeq, r.rotation);
+    }
+
+    private updateHelmet(nowMs: number): void {
+        if (this.variantId !== 'cHelmet') {
+            this.helmet.setVisible(false);
+            return;
+        }
+
+        let ageMs = ZOMBIE_HELMET_TOTAL_MS;
+        if (this.helmetLandedDone) {
+            ageMs = ZOMBIE_HELMET_TOTAL_MS;
+        } else if (this.helmetFlightEnabled) {
+            ageMs = Math.max(0, nowMs - this.helmetStartAtMs);
+            if (ageMs >= ZOMBIE_HELMET_TOTAL_MS) this.helmetLandedDone = true;
+        } else {
+            this.helmetLandedDone = true;
+        }
+
+        const colliders = this.deps.getColliders?.() ?? [];
+        // Перед показом/на земле точка посадки обязана оставаться свободной (динамические бочки и т.п.).
+        if (this.helmetSpec !== null && !isZombieHelmetLandingClear(this.helmetSpec.land, colliders)) {
+            this.helmetSpec = null;
+        }
+        if (this.helmetSpec === null && this.helmetSearchBase !== null) {
+            this.helmetSpec = computeZombieHelmetSpec({ ...this.helmetSearchBase, colliders });
+        }
+        if (this.helmetSpec === null) {
+            this.helmet.setVisible(false);
+            return;
+        }
+
+        const pose = computeZombieHelmetPose(this.helmetSpec, ageMs);
+        this.helmet
+            .setPosition(pose.x, pose.y)
+            .setRotation(pose.rotation)
+            .setScale(pose.scale)
+            .setDepth(pose.depth)
+            .setAlpha(1)
+            .setVisible(true);
+    }
+
     private exitCorpseToAlive(r: ZombieRenderState): void {
         this.lifeState = 'alive';
         this.corpse.setVisible(false);
@@ -223,12 +437,29 @@ export class ZombieView {
         this.biteQueue.length = 0;
         this.corpsePose = null;
         this.lastHp = r.hp; // синхронизирован с HP новой жизни — переход 0 → 100 не даёт фантомных брызг
-        // Свежий аниматор + teleportSeq: походка/дыхание не тянут фазу и позицию из старой точки смерти.
+        this.lastHeadPose = null;
+        this.helmetSpec = null;
+        this.helmetSearchBase = null;
+        this.helmetLandedDone = false;
+        this.helmetFlightEnabled = false;
+        this.lastImpact = null;
+        this.helmet.setVisible(false);
+        // Свежий аниматор и история ног: походка/ноги не тянут фазу и позицию из старой точки смерти.
         this.animator = new ZombieAnimator(this.id);
+        this.gaitState = createBipedState();
+    }
+
+    private livingPartImages(): Array<['armU' | 'armL' | 'torso' | 'head', Phaser.GameObjects.Image]> {
+        return [
+            ['armU', this.armU],
+            ['armL', this.armL],
+            ['torso', this.torso],
+            ['head', this.head]
+        ];
     }
 
     private livingParts(): readonly Phaser.GameObjects.Image[] {
-        return [this.armU, this.armL, this.torso, this.head];
+        return [this.armU, this.armL, this.torso, this.head, this.legL, this.legR];
     }
 
     // Возвращает elapsedMs активного клипа укуса (или null) и проигрывает рык замаха / удар щелчка ровно один раз.
@@ -302,6 +533,26 @@ export class ZombieView {
         ] as const) {
             const t = pose[key];
             part.setPosition(t.x, t.y).setRotation(t.rotation).setAlpha(t.alpha);
+        }
+        this.lastHeadPose = { x: pose.head.x, y: pose.head.y, rotation: pose.head.rotation };
+    }
+
+    private applyLegs(r: ZombieRenderState, dtSec: number): void {
+        const pose = stepBipedGait(
+            this.gaitState,
+            { x: r.x, y: r.y, rotation: r.rotation, teleportSeq: r.teleportSeq, dtSec },
+            ZOMBIE_LEG_GAIT,
+            ZOMBIE_LEG_TUNE
+        );
+        const images = [this.legL, this.legR];
+        for (let i = 0; i < 2; i++) {
+            const leg = pose.legs[i];
+            images[i]
+                .setPosition(leg.hipWorld.x, leg.hipWorld.y)
+                .setRotation(pose.legHeading + leg.angle)
+                .setScale(leg.scale)
+                .setAlpha(1)
+                .setVisible(true);
         }
     }
 
