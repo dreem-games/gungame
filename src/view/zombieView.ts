@@ -26,6 +26,7 @@ import {
     type ZombiePartSpec
 } from './zombieAnim.ts';
 import {
+    ZOMBIE_HELMET_FLIGHT_DEADLINE_MS,
     ZOMBIE_HELMET_IMPACT_FRESH_MS,
     ZOMBIE_HELMET_SPEC,
     ZOMBIE_HELMET_TOTAL_MS,
@@ -125,6 +126,7 @@ export class ZombieView {
     private helmetLandedDone = false;
     private helmetFlightEnabled = false;
     private helmetStartAtMs = 0;
+    private helmetFlightDeadlineMs = 0;
     private helmetShownPos: Point | null = null;
     private destroyed = false;
 
@@ -318,6 +320,7 @@ export class ZombieView {
         this.helmetLandedDone = false;
         this.helmetFlightEnabled = false;
         this.helmetStartAtMs = 0;
+        this.helmetFlightDeadlineMs = 0;
         this.helmetShownPos = null;
         this.helmet
             .setVisible(false)
@@ -348,6 +351,7 @@ export class ZombieView {
         this.helmetLandedDone = !transitionFromAlive;
         this.helmetFlightEnabled = transitionFromAlive;
         this.helmetStartAtMs = Number.isFinite(nowMs) ? nowMs : 0;
+        this.helmetFlightDeadlineMs = this.helmetStartAtMs + ZOMBIE_HELMET_FLIGHT_DEADLINE_MS;
         this.helmetShownPos = null;
         this.helmet.setVisible(false);
 
@@ -406,7 +410,8 @@ export class ZombieView {
         const safeNowMs = Number.isFinite(nowMs) ? nowMs : this.helmetStartAtMs;
         const colliders = this.deps.getColliders?.() ?? [];
 
-        if (this.helmetLandedDone || !this.helmetFlightEnabled) {
+        // Абсолютный дедлайн полёта не сдвигается при перенацеливаниях: после него — только земля или скрытие до чистого места.
+        if (this.helmetLandedDone || !this.helmetFlightEnabled || safeNowMs + 1e-6 >= this.helmetFlightDeadlineMs) {
             // Устоявшаяся земля: прежняя проверка только land, без перезапуска полёта (стабильный land без доскальзывания).
             this.helmetLandedDone = true;
             if (this.helmetSpec !== null && !isZombieHelmetLandingClear(this.helmetSpec.land, colliders)) {
@@ -473,6 +478,7 @@ export class ZombieView {
         this.helmetSearchBase = null;
         this.helmetLandedDone = false;
         this.helmetFlightEnabled = false;
+        this.helmetFlightDeadlineMs = 0;
         this.helmetShownPos = null;
         this.lastImpact = null;
         this.helmet.setVisible(false);

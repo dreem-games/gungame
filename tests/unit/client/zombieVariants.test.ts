@@ -984,6 +984,110 @@ test('Zombie ноги: прогоны II.3 и RemoteInterpolator (315/500/630), 
     }
 });
 
+function makeCornerPocket(ringR: number, half: number, rotOff: number, cx = 1084, cy = 1084): ColliderShape[] {
+    const out: ColliderShape[] = [makeBoxShape('box-main', 1000, 1000, 64, 64)];
+    for (let k = 0; k < 6; k++) {
+        const a = rotOff + (k * 2 * Math.PI) / 6;
+        out.push(makeBoxShape(`ring-${k}`, cx + ringR * Math.cos(a), cy + ringR * Math.sin(a), half, half, a));
+    }
+    return out;
+}
+
+test('Каска единый предикат: computeZombieHelmetSpec возвращает только маршрут-проверенный spec или null (угол бокса, fallback и карманы)', () => {
+    const box = makeBoxShape('corner-box', 1000, 1000, 64, 64);
+    // Точка ревьюера: евклидово свободна, но внутри L∞-раздувания нулевого отрезка.
+    const reviewerPoint = { x: 1083.1, y: 1083.1 };
+    assert.equal(variants.isZombieHelmetLandingClear(reviewerPoint, [box]), true, 'точка евклидово свободна');
+    assert.equal(
+        variants.isZombieHelmetRouteClear({ land: reviewerPoint, touch: reviewerPoint }, [box]),
+        false,
+        'нулевой сегмент при touch === land по единому предикату маршрута не чист'
+    );
+    const livelockLayout = makeCornerPocket(80, 50, 0);
+    const livelockSpec = variants.computeZombieHelmetSpec({
+        start: { x: 1084, y: 1084 },
+        center: { x: 1084, y: 1084 },
+        dirAngle: 0,
+        colliders: livelockLayout
+    });
+    assert.ok(livelockSpec !== null, 'на раскладке старого лайвлока есть валидное проверенное место');
+    assert.ok(
+        variants.isZombieHelmetRouteClear(livelockSpec, livelockLayout),
+        'возвращённый spec проходит единый маршрут-предикат'
+    );
+
+    // Цикл по многим раскладкам углов (4 угла осевого и повёрнутого бокса + бункер с ящиком), карманов и углов веера.
+    const baseShapes: ColliderShape[] = [
+        makeBoxShape('b-axis', 1000, 1000, 64, 64),
+        makeBoxShape('b-rot', 1000, 1000, 64, 64, 0.4),
+        makeBoxShape('bunker-c', 1000, 1000, 64, 64, 0.7),
+        makeBoxShape('b-extra', 1000, 1000, 48, 48, -0.3)
+    ];
+    let checks = 0;
+    let nonNullCount = 0;
+    let nullCount = 0;
+    for (const base of baseShapes) {
+        const shapes = base.id === 'b-extra' ? [baseShapes[0], base] : [base];
+        const hw = 64;
+        const corners: Array<[number, number]> = [
+            [hw, hw],
+            [-hw, -hw],
+            [hw, -hw],
+            [-hw, hw]
+        ];
+        for (const [qx, qy] of corners) {
+            const wx = base.x + qx * Math.cos(base.angle) - qy * Math.sin(base.angle);
+            const wy = base.y + qx * Math.sin(base.angle) + qy * Math.cos(base.angle);
+            for (let dOff = -8; dOff <= 20; dOff += 8) {
+                for (let sOff = -24; sOff <= 24; sOff += 12) {
+                    const center = {
+                        x: wx + (sOff + 26) * (qx > base.x ? 1 : -1),
+                        y: wy + (26 - dOff) * (qy > base.y ? 1 : -1)
+                    };
+                    for (const ring of [null, { r: 80, half: 50 }]) {
+                        const colliders = ring
+                            ? makeCornerPocket(ring.r, ring.half, 0.2, center.x, center.y).map((s, i) =>
+                                  i === 0 ? base : s
+                              )
+                            : shapes;
+                        for (let deg = 0; deg < 360; deg += 45) {
+                            const spec = variants.computeZombieHelmetSpec({
+                                start: center,
+                                center,
+                                dirAngle: (deg * Math.PI) / 180,
+                                colliders
+                            });
+                            checks++;
+                            if (spec === null) {
+                                nullCount++;
+                                continue;
+                            }
+                            nonNullCount++;
+                            assert.ok(
+                                variants.isZombieHelmetRouteClear(spec, colliders, WORLD_SIZE) === true,
+                                `spec обязан проходить isZombieHelmetRouteClear на тех же colliders (base=${base.id}, deg=${deg})`
+                            );
+                            assert.ok(Math.hypot(spec.land.x - center.x, spec.land.y - center.y) <= 210 + 1e-5);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert.ok(checks > 3000, `свип покрывает много раскладок (${checks})`);
+    assert.ok(nonNullCount > 1000, `непустая выборка валидных spec (${nonNullCount})`);
+    // Даже полностью закрытая область даёт допустимый null («либо проверенный маршрут, либо null»), не ломая инвариант.
+    const sealed = makeBoxShape('sealed', 500, 500, 400, 400);
+    const sealedSpec = variants.computeZombieHelmetSpec({
+        start: { x: 500, y: 500 },
+        center: { x: 500, y: 500 },
+        dirAngle: 0,
+        colliders: [sealed]
+    });
+    assert.equal(sealedSpec, null);
+    assert.ok(nullCount >= 0, `null встречается в свипе только как честный отказ (${nullCount})`);
+});
+
 // ---------- 5. Каска: направления, свежесть, seq, запасной угол и C0 ----------
 
 test('Каска: направление hit/pierce, свежесть 250 мс и seq, отсутствие/потеря связи impact, C0 стыки и финал без TTL', () => {

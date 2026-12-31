@@ -713,6 +713,290 @@ test('ZombieView каска на земле после helmetLandedDone: ста�
     }
 });
 
+function makeLivelockCornerRing(): { center: { x: number; y: number }; colliders: ColliderShape[] } {
+    const center = { x: 1084, y: 1084 };
+    const colliders: ColliderShape[] = [
+        { id: 'box-main', kind: 'box', x: 1000, y: 1000, halfW: 64, halfH: 64, angle: 0, r: 0 }
+    ];
+    for (let k = 0; k < 6; k++) {
+        const a = (k * 2 * Math.PI) / 6;
+        const c = Math.cos(a);
+        const s = Math.sin(a);
+        // Поворот квадрата halfW=halfH=50 на угол a — та же OBB, что makeBoxShape(..., a).
+        colliders.push({
+            id: `ring-${k}`,
+            kind: 'box',
+            x: center.x + 80 * c,
+            y: center.y + 80 * s,
+            halfW: 50,
+            halfH: 50,
+            angle: a,
+            r: 0
+        });
+    }
+    return { center, colliders };
+}
+
+test('ZombieView каска без лайвлока на тесном угловом кармане: ограниченное число кадров на fxDebris, посадка или скрытие и выход на землю после дедлайна', () => {
+    const { center, colliders } = makeLivelockCornerRing();
+    const mutable = [...colliders];
+    const { view, sounds, bloodBatches } = setup({ x: center.x, y: center.y }, mutable);
+    try {
+        const r = { id: 'zombie-1', x: center.x, y: center.y, rotation: 0, hp: 100, isDead: false, teleportSeq: 3 }; // cHelmet
+        view.update(r, 1 / 60, 990);
+        view.update({ ...r, hp: 0, isDead: true }, 1 / 60, 1000);
+
+        let fxTotal = 0;
+        let fxStreak = 0;
+        let maxFxStreak = 0;
+        let fxAfterDeadline = 0;
+        const deadlineMs = 1000 + variantsMod.ZOMBIE_HELMET_FLIGHT_DEADLINE_MS;
+        for (let k = 1; k <= 180; k++) {
+            const t = 1000 + (k * 1000) / 60;
+            view.update({ ...r, hp: 0, isDead: true }, 1 / 60, t);
+            assert.ok(
+                Number.isFinite(view.helmet.x) &&
+                    Number.isFinite(view.helmet.y) &&
+                    Number.isFinite(view.helmet.rotation)
+            );
+            const onFx = view.helmet.visible && view.helmet.depth === DEPTHS.fxDebris;
+            if (onFx) {
+                fxTotal++;
+                fxStreak++;
+                if (fxStreak > maxFxStreak) maxFxStreak = fxStreak;
+                if (t >= deadlineMs - 1e-6) fxAfterDeadline++;
+            } else {
+                fxStreak = 0;
+            }
+        }
+        assert.equal(fxAfterDeadline, 0, 'после абсолютного дедлайна каска НИКОГДА не видна на fxDebris');
+        assert.ok(fxTotal <= 92, `всего кадров на fxDebris ≤ дедлайн (90 кадров) + запас 2: ${fxTotal}`);
+        assert.ok(
+            maxFxStreak <= 92,
+            `непрерывный вис на fxDebris ограничен дедлайном (${maxFxStreak} кадров, не 1000+)`
+        );
+        assert.equal(variantsMod.ZOMBIE_HELMET_FLIGHT_DEADLINE_MS, 1500);
+
+        // Статичный карман с валидным местом — каска уже на land на земле.
+        assert.equal(view.helmet.visible, true);
+        assert.equal(view.helmet.depth, DEPTHS.zombieHelmet);
+        assert.equal(view.helmet.scaleX, 0.5);
+        assert.equal(
+            (view as unknown as { helmetLandedDone: boolean }).helmetLandedDone,
+            true,
+            'helmetLandedDone = true'
+        );
+        assert.equal(
+            variantsMod.isZombieHelmetLandingClear({ x: view.helmet.x, y: view.helmet.y }, mutable),
+            true,
+            'каска лежит на чистом месте'
+        );
+        assert.equal(sounds.filter((s) => s.key === 'zombie_scream').length, 1);
+        assert.equal(bloodBatches.length, 1);
+    } finally {
+        view.destroy();
+    }
+
+    // Если чистого места нет и после дедлайна — каска скрыта, а при открытии места ПОСЛЕ дедлайна встаёт сразу на землю (без полёта).
+    const sealedCenter = { x: 3000, y: 3000 };
+    const sealedShapes: ColliderShape[] = [
+        { id: 'sealed', kind: 'box', x: 3000, y: 3000, halfW: 400, halfH: 400, angle: 0, r: 0 }
+    ];
+    const lateOpen = setup({ x: 3000, y: 3000 }, sealedShapes);
+    try {
+        const r = {
+            id: 'zombie-1',
+            x: sealedCenter.x,
+            y: sealedCenter.y,
+            rotation: 0,
+            hp: 100,
+            isDead: false,
+            teleportSeq: 3
+        };
+        lateOpen.view.update(r, 1 / 60, 990);
+        lateOpen.view.update({ ...r, hp: 0, isDead: true }, 1 / 60, 1000);
+        let fxFrames = 0;
+        for (let k = 1; k <= 180; k++) {
+            lateOpen.view.update({ ...r, hp: 0, isDead: true }, 1 / 60, 1000 + (k * 1000) / 60);
+            if (lateOpen.view.helmet.visible && lateOpen.view.helmet.depth === DEPTHS.fxDebris) fxFrames++;
+            assert.ok(Number.isFinite(lateOpen.view.helmet.x) && Number.isFinite(lateOpen.view.helmet.y));
+        }
+        assert.equal(fxFrames, 0, 'в закрытой области каска не висит в полёте');
+        assert.equal(lateOpen.view.helmet.visible, false, 'после дедлайна без чистого места каска скрыта');
+
+        // Открываем место уже после дедлайна — каска сразу лежит на land (глубина 0.76), без повторного полёта.
+        sealedShapes.length = 0;
+        lateOpen.view.update({ ...r, hp: 0, isDead: true }, 1 / 60, 4000);
+        assert.equal(lateOpen.view.helmet.visible, true);
+        assert.equal(
+            lateOpen.view.helmet.depth,
+            DEPTHS.zombieHelmet,
+            'сразу на земле DEPTHS.zombieHelmet, не fxDebris'
+        );
+        assert.equal(lateOpen.view.helmet.scaleX, 0.5);
+        const lx = lateOpen.view.helmet.x;
+        const ly = lateOpen.view.helmet.y;
+        for (let k = 1; k <= 60; k++) {
+            lateOpen.view.update({ ...r, hp: 0, isDead: true }, 1 / 60, 4000 + k * (1000 / 60));
+            assert.equal(lateOpen.view.helmet.x, lx);
+            assert.equal(lateOpen.view.helmet.y, ly);
+            assert.equal(lateOpen.view.helmet.depth, DEPTHS.zombieHelmet);
+        }
+    } finally {
+        lateOpen.view.destroy();
+    }
+});
+
+test('ZombieView каска при частом перекрытии маршрута движущейся бочкой каждые 100 мс: выход по дедлайну и свежий дедлайн в новой жизни', () => {
+    const colliders: ColliderShape[] = [];
+    const { view, sounds } = setup({ x: 3000, y: 3000 }, colliders);
+    try {
+        const r = { id: 'zombie-1', x: 3000, y: 3000, rotation: 0, hp: 100, isDead: false, teleportSeq: 3 };
+        view.update(r, 1 / 60, 990);
+        view.update({ ...r, hp: 0, isDead: true }, 1 / 60, 1000);
+
+        const deadlineMs = 1000 + variantsMod.ZOMBIE_HELMET_FLIGHT_DEADLINE_MS;
+        let fxTotal = 0;
+        let fxAfterDeadline = 0;
+        for (let k = 1; k <= 180; k++) {
+            const t = 1000 + (k * 1000) / 60;
+            if (k % 6 === 1 || colliders.length === 0) {
+                // Каждые 100 мс (6 кадров) бочка перепрыгивает к текущей каске — перекрывает маршрут, но место рядом всегда есть.
+                const ang = Math.floor(k / 6) * 1.7;
+                const ax = view.helmet.visible ? view.helmet.x : r.x;
+                const ay = view.helmet.visible ? view.helmet.y : r.y;
+                colliders.length = 0;
+                colliders.push(makeCircleBarrel('dyn-barrel', ax + Math.cos(ang) * 30, ay + Math.sin(ang) * 30));
+            }
+            view.update({ ...r, hp: 0, isDead: true }, 1 / 60, t);
+            assert.ok(
+                Number.isFinite(view.helmet.x) &&
+                    Number.isFinite(view.helmet.y) &&
+                    Number.isFinite(view.helmet.rotation)
+            );
+            const onFx = view.helmet.visible && view.helmet.depth === DEPTHS.fxDebris;
+            if (onFx) fxTotal++;
+            if (t >= deadlineMs - 1e-6) {
+                assert.equal(onFx, false, `после дедлайна кадр ${k} не может быть виден на fxDebris`);
+                if (onFx) fxAfterDeadline++;
+            }
+        }
+        assert.ok(fxTotal <= 92, `при перекрытиях каждые 100 мс кадров на fxDebris всё равно ≤ 92: ${fxTotal}`);
+        assert.equal(fxAfterDeadline, 0, 'после дедлайна все кадры только земля или скрытие (0 кадров на fxDebris)');
+        assert.equal(
+            sounds.filter((s) => s.key === 'zombie_scream').length,
+            1,
+            'перенацеливания не перезапускают крик смерти'
+        );
+    } finally {
+        view.destroy();
+    }
+
+    // Новая жизнь (смена teleportSeq на другой cHelmet seq=7) полностью сбрасывает дедлайн — полёт снова возможен.
+    {
+        const { view: v2 } = setup({ x: 3000, y: 3000 });
+        try {
+            const r3 = { id: 'zombie-1', x: 3000, y: 3000, rotation: 0, hp: 100, isDead: false, teleportSeq: 3 };
+            v2.update(r3, 1 / 60, 1000);
+            v2.update({ ...r3, hp: 0, isDead: true }, 1 / 60, 1010);
+            // Перематываем далеко за дедлайн первой жизни в постоянном поле помех/пустоты — первая жизнь уже settled.
+            for (let k = 1; k <= 150; k++) v2.update({ ...r3, hp: 0, isDead: true }, 1 / 60, 1010 + k * (1000 / 60));
+            assert.equal(v2.helmet.depth, DEPTHS.zombieHelmet);
+
+            const r7 = { ...r3, teleportSeq: 7, x: 3100, y: 3050 };
+            assert.equal(variantsMod.pickZombieVariantId('zombie-1', 7), 'cHelmet');
+            v2.update(r7, 1 / 60, 4000);
+            assert.equal(v2.helmet.visible, false, 'при новой жизни старая каска скрыта');
+            v2.update({ ...r7, hp: 0, isDead: true }, 1 / 60, 4020);
+            assert.equal(v2.helmet.visible, true, 'в новой жизни каска снова взлетает, дедлайн сброшен');
+            assert.equal(
+                v2.helmet.depth,
+                DEPTHS.fxDebris,
+                'первый кадр новой смерти на fxDebris — новый полёт, а не застрявший landedDone'
+            );
+        } finally {
+            v2.destroy();
+        }
+    }
+});
+
+test('ZombieView каска до дедлайна при перенацеливаниях от бочек: плавный шаг позиции без телепортов и конечные координаты', () => {
+    const colliders: ColliderShape[] = [];
+    const { view } = setup({ x: 3000, y: 3000 }, colliders);
+    try {
+        const r = { id: 'zombie-1', x: 3000, y: 3000, rotation: 0, hp: 100, isDead: false, teleportSeq: 3 };
+        view.update(r, 1 / 60, 990);
+        view.update({ ...r, hp: 0, isDead: true }, 1 / 60, 1000);
+
+        let prevX = view.helmet.x;
+        let prevY = view.helmet.y;
+        let prevStartAt = (view as unknown as { helmetStartAtMs: number }).helmetStartAtMs;
+        let retargetCount = 0;
+        let maxRetargetStep = 0;
+        let maxOrdinaryStep = 0;
+        let fxStepsTotal = 0;
+
+        for (let k = 1; k <= 75; k++) {
+            // 6 гарантированных перенацеливаний до дедлайна (1500 мс = 90 кадров): бочка накрывает land или touch текущего маршрута.
+            if (k % 12 === 0) {
+                const spec = (
+                    view as unknown as {
+                        helmetSpec: { land: { x: number; y: number }; touch: { x: number; y: number } } | null;
+                    }
+                ).helmetSpec;
+                const target = spec && k % 24 === 0 ? spec.touch : spec ? spec.land : { x: 3165, y: 3000 };
+                colliders.length = 0;
+                colliders.push(makeCircleBarrel(`dyn-${k}`, target.x, target.y));
+            } else if (k % 12 === 6) {
+                colliders.length = 0; // убираем бочку на следующих кадрах — место снова широко открыто
+            }
+
+            const t = 1000 + (k * 1000) / 60; // максимум 1250 мс — все кадры строго ДО дедлайна 1500 мс
+            view.update({ ...r, hp: 0, isDead: true }, 1 / 60, t);
+            assert.ok(
+                Number.isFinite(view.helmet.x) &&
+                    Number.isFinite(view.helmet.y) &&
+                    Number.isFinite(view.helmet.rotation),
+                'конечные x/y/rotation на каждом кадре'
+            );
+            const startAt = (view as unknown as { helmetStartAtMs: number }).helmetStartAtMs;
+            const step = Math.hypot(view.helmet.x - prevX, view.helmet.y - prevY);
+            assert.ok(t < 1000 + variantsMod.ZOMBIE_HELMET_FLIGHT_DEADLINE_MS, 'кадр до дедлайна');
+            if (startAt !== prevStartAt) {
+                retargetCount++;
+                maxRetargetStep = Math.max(maxRetargetStep, step);
+            } else if (view.helmet.visible && view.helmet.depth === DEPTHS.fxDebris) {
+                maxOrdinaryStep = Math.max(maxOrdinaryStep, step);
+                fxStepsTotal++;
+            }
+            prevX = view.helmet.x;
+            prevY = view.helmet.y;
+            prevStartAt = startAt;
+        }
+
+        assert.ok(retargetCount >= 4, `получили реальные перенацеливания до дедлайна (${retargetCount})`);
+        assert.ok(
+            maxRetargetStep < 1e-6,
+            `на кадре перенацеливания до дедлайна шаг позиции = 0 (нет перелёта на другой луч): ${maxRetargetStep}`
+        );
+        assert.ok(
+            maxOrdinaryStep < 60,
+            `обычный шаг полёта между перенацеливаниями умеренный, без скачков на сотни px: ${maxOrdinaryStep}`
+        );
+        assert.ok(fxStepsTotal > 30, 'выборка обычных кадров полёта непустая');
+
+        // Защита часов/таймеров от нечисловых входов на лету — ни NaN, ни Infinity в позе.
+        view.update({ ...r, hp: 0, isDead: true }, 1 / 60, Number.NaN);
+        view.update({ ...r, hp: 0, isDead: true }, 1 / 60, Number.NEGATIVE_INFINITY);
+        view.update({ ...r, hp: 0, isDead: true }, 1 / 60, Number.POSITIVE_INFINITY);
+        assert.ok(
+            Number.isFinite(view.helmet.x) && Number.isFinite(view.helmet.y) && Number.isFinite(view.helmet.rotation)
+        );
+    } finally {
+        view.destroy();
+    }
+});
+
 test('128 C: зомби шагает и оставляет каску у трупа', () => {
     const { view, images } = setup();
     const r = { ...baseState, teleportSeq: 3 };

@@ -68,6 +68,8 @@ export const ZOMBIE_HELMET_IMPACT_FRESH_MS = 250;
 export const ZOMBIE_HELMET_FLY_MS = 480;
 export const ZOMBIE_HELMET_SLIDE_MS = 280;
 export const ZOMBIE_HELMET_TOTAL_MS = ZOMBIE_HELMET_FLY_MS + ZOMBIE_HELMET_SLIDE_MS;
+// Абсолютный дедлайн от старта полёта, который не сдвигается при перенацеливаниях (защита от вечного воздуха).
+export const ZOMBIE_HELMET_FLIGHT_DEADLINE_MS = 1500;
 export const ZOMBIE_HELMET_LAND_MAX_DIST = 210;
 // Смещение точки рождения каски от пивота последней видимой головы в её локальных осях.
 export const ZOMBIE_HELMET_HEAD_OFFSET = { x: 3.325, y: 0.095 } as const;
@@ -293,18 +295,25 @@ function isHelmetSlideSegmentClear(a: Point, b: Point, all: readonly ColliderSha
     return all.every((s) => segmentShapeT(s, a.x, a.y, b.x, b.y, pad) === null);
 }
 
-// Маршрут посадки в полёте/скольжении: те же критерии, что и при выборе кандидата (land, touch и отрезок touch→land).
+function isRouteClearInShapes(
+    route: { land: Point; touch: Point },
+    all: readonly ColliderShape[],
+    size: number
+): boolean {
+    return (
+        isZombieHelmetPointClear(route.land, all, size) &&
+        isZombieHelmetPointClear(route.touch, all, size) &&
+        isHelmetSlideSegmentClear(route.touch, route.land, all)
+    );
+}
+
+// Маршрут посадки в полёте/скольжении: единый критерий для отбора веера и для перепроверки в ZombieView.
 export function isZombieHelmetRouteClear(
     route: { land: Point; touch: Point },
     colliders: readonly ColliderShape[],
     worldSize: number = WORLD_SIZE
 ): boolean {
-    const all = zombieHelmetCheckShapes(colliders, worldSize);
-    return (
-        isZombieHelmetPointClear(route.land, all, worldSize) &&
-        isZombieHelmetPointClear(route.touch, all, worldSize) &&
-        isHelmetSlideSegmentClear(route.touch, route.land, all)
-    );
+    return isRouteClearInShapes(route, zombieHelmetCheckShapes(colliders, worldSize), worldSize);
 }
 
 export function computeZombieHelmetSpec(input: ZombieHelmetSpecInput): ZombieHelmetSpec | null {
@@ -314,13 +323,16 @@ export function computeZombieHelmetSpec(input: ZombieHelmetSpecInput): ZombieHel
     const startRot = input.startRot ?? 0;
     const all = zombieHelmetCheckShapes(input.colliders, worldSize);
     const fallbacks: Array<{ point: Point; dist: number }> = [];
-    const makeSpec = (land: Point, touch: Point): ZombieHelmetSpec => ({
-        start: { x: input.start.x, y: input.start.y },
-        touch: { x: touch.x, y: touch.y },
-        land: { x: land.x, y: land.y },
-        startRot,
-        dirAngle: input.dirAngle
-    });
+    const makeVerifiedSpec = (land: Point, touch: Point): ZombieHelmetSpec | null => {
+        const spec: ZombieHelmetSpec = {
+            start: { x: input.start.x, y: input.start.y },
+            touch: { x: touch.x, y: touch.y },
+            land: { x: land.x, y: land.y },
+            startRot,
+            dirAngle: input.dirAngle
+        };
+        return isRouteClearInShapes(spec, all, worldSize) ? spec : null;
+    };
 
     for (const rad of HELMET_FAN_RADII) {
         for (const offDeg of HELMET_FAN_OFFSETS_DEG) {
@@ -349,22 +361,22 @@ export function computeZombieHelmetSpec(input: ZombieHelmetSpecInput): ZombieHel
                 const dist = Math.hypot(p.x - center.x, p.y - center.y);
                 if (dist > ZOMBIE_HELMET_LAND_MAX_DIST + 1e-6) continue;
                 if (!isZombieHelmetPointClear(p, all, worldSize)) continue;
-                fallbacks.push({ point: p, dist });
+                // В fallback попадают только точки, проходящие и нулевой сегмент в едином предикате маршрута.
+                if (isHelmetSlideSegmentClear(p, p, all)) fallbacks.push({ point: p, dist });
                 const touch = { x: center.x + 0.8 * (p.x - center.x), y: center.y + 0.8 * (p.y - center.y) };
-                if (!isZombieHelmetPointClear(touch, all, worldSize)) continue;
-                if (!isHelmetSlideSegmentClear(touch, p, all)) continue;
-                return makeSpec(p, touch);
+                const spec = makeVerifiedSpec(p, touch);
+                if (spec !== null) return spec;
             }
         }
     }
 
-    // Резерв без доскальзывания: ближайшая к центру трупа проверенная точка того же веера, touch = land.
+    // Резерв без доскальзывания (touch = land): ближайшая точка, которая сама проходит тот же маршрут-предикат.
     if (fallbacks.length > 0) {
         let best = fallbacks[0];
         for (let i = 1; i < fallbacks.length; i++) {
             if (fallbacks[i].dist < best.dist - 1e-9) best = fallbacks[i];
         }
-        return makeSpec(best.point, best.point);
+        return makeVerifiedSpec(best.point, best.point);
     }
     return null;
 }
