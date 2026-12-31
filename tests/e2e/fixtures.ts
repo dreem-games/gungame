@@ -116,6 +116,22 @@ export async function installWsTrace(context: BrowserContext): Promise<void> {
     await context.addInitScript(wsTraceInitScript);
 }
 
+// GUNGAME_E2E_BLOOD: '1' — кровь везде включена; незадан — выключена везде, кроме pierce-blood; '0' — выключена строго везде.
+export async function setBloodForE2E(context: BrowserContext, enabled: boolean): Promise<void> {
+    await context.addInitScript(
+        (args: { key: string; value: string; onlyIfNotOne: boolean }) => {
+            try {
+                if (!args.onlyIfNotOne || localStorage.getItem(args.key) !== '1') {
+                    localStorage.setItem(args.key, args.value);
+                }
+            } catch {
+                // localStorage недоступен на about:blank — initScript повторится при навигации на страницу игры.
+            }
+        },
+        { key: 'gungame.blood', value: enabled ? '1' : '0', onlyIfNotOne: !enabled }
+    );
+}
+
 export function watchErrors(page: Page): string[] {
     const out: string[] = [];
     page.on('pageerror', (err) => out.push(`pageerror: ${err.message}`));
@@ -139,6 +155,7 @@ export function expectNoErrors(errors: string[]): void {
 export const test = base.extend<E2EFixtures>({
     context: async ({ context }, use) => {
         await installWsTrace(context);
+        if (process.env.GUNGAME_E2E_BLOOD !== '1') await setBloodForE2E(context, false);
         await use(context);
     },
     errors: async ({ page }, use) => {
@@ -172,6 +189,7 @@ export async function openSecondPlayer(browser: Browser, baseURL: string): Promi
     const context = await browser.newContext({ baseURL });
     try {
         await installWsTrace(context);
+        if (process.env.GUNGAME_E2E_BLOOD !== '1') await setBloodForE2E(context, false);
         const page = await context.newPage();
         const errors = watchErrors(page);
         return { context, page, errors };

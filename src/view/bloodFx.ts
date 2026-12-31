@@ -5,6 +5,7 @@ import { castRay, resolveCircle } from '../../shared/geometry.ts';
 import type { ColliderShape } from '../../shared/geometry.ts';
 import type { GameEvent } from '../../shared/protocol.ts';
 import { mulberry32 } from '../../shared/rng.ts';
+import { isBloodEnabled } from '../core/bloodSetting.ts';
 
 import { DEPTHS } from './depths.ts';
 import { hashId } from './fxMath.ts';
@@ -776,6 +777,7 @@ export class BloodFxManager {
     private readonly stainRing: StainSlot[] = [];
     private stainCursor = 0;
     private destroyed = false;
+    private bloodHidden = false;
 
     constructor(scene: Phaser.Scene) {
         this.scene = scene;
@@ -787,7 +789,7 @@ export class BloodFxManager {
     }
 
     handleEvents(events: readonly GameEvent[], nowMs: number, colliders: readonly ColliderShape[] = []): void {
-        if (this.destroyed) return;
+        if (this.destroyed || !isBloodEnabled()) return;
         this.handleBossDamageImpacts(events, nowMs);
         let spawned = 0;
         let stainsSpawned = 0;
@@ -950,7 +952,15 @@ export class BloodFxManager {
 
     // Смерть зомби-босса: центральная + 18 луж разброса, 24 разлетающиеся струи, 48 капель и 3 оторванные части в своих лужах.
     spawnBossBurst(x: number, y: number, nowMs: number, angle = 0, colliders: readonly ColliderShape[] = []): void {
-        if (this.destroyed || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(nowMs)) return;
+        if (
+            this.destroyed ||
+            !isBloodEnabled() ||
+            !Number.isFinite(x) ||
+            !Number.isFinite(y) ||
+            !Number.isFinite(nowMs)
+        ) {
+            return;
+        }
         const spec = computeBossBloodBurst(x, y);
 
         for (const p of spec.pools) {
@@ -1110,6 +1120,14 @@ export class BloodFxManager {
         objectViews?: ReadonlyMap<string, { x: number; y: number; rotation: number }>
     ): void {
         if (this.destroyed) return;
+        if (!isBloodEnabled()) {
+            if (!this.bloodHidden) {
+                this.bloodHidden = true;
+                this.hideAllBlood();
+            }
+            return;
+        }
+        this.bloodHidden = false;
         if (!Number.isFinite(nowMs)) return;
 
         const seenDead = new Set<string>();
@@ -1206,6 +1224,25 @@ export class BloodFxManager {
         this.updateBossHitRings(nowMs);
         this.updateBossLimbs(nowMs);
         this.updateStains(nowMs, objectViews);
+    }
+
+    // Прячет все уже созданные Image крови разом: пулы луж тел, капли, струи, стойкие пятна,
+    // кольца взрыва и урона босса и оторванные части вместе с их лужами.
+    private hideAllBlood(): void {
+        for (const entry of this.pools.values()) entry.img.setVisible(false);
+        for (const slot of this.dropRing) if (slot) slot.img.setVisible(false);
+        for (const slot of this.burstRing) if (slot) slot.img.setVisible(false);
+        for (const slot of this.bossPoolRing) if (slot) slot.img.setVisible(false);
+        for (const slot of this.bossSprayRing) if (slot) slot.img.setVisible(false);
+        for (const slot of this.bossDropRing) if (slot) slot.img.setVisible(false);
+        for (const slot of this.hitDropRing) if (slot) slot.img.setVisible(false);
+        for (const slot of this.hitPoolRing) if (slot) slot.img.setVisible(false);
+        for (const slot of this.limbRing) {
+            if (!slot) continue;
+            slot.img.setVisible(false);
+            slot.poolImg.setVisible(false);
+        }
+        for (const slot of this.stainRing) if (slot) slot.img.setVisible(false);
     }
 
     private updateBossHitRings(nowMs: number): void {

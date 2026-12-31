@@ -5,6 +5,7 @@ import type { GameEvent } from '../../shared/protocol.ts';
 import { mulberry32 } from '../../shared/rng.ts';
 import { WEAPONS } from '../../shared/weapons.ts';
 import type { WeaponId } from '../../shared/weapons.ts';
+import { isBloodEnabled } from '../core/bloodSetting.ts';
 
 import { DEPTHS } from './depths.ts';
 import { alphaEnvelope, clampDtSec, dropSpec, ringIndex, sizeAt, splatParams, stepDrag } from './fxMath.ts';
@@ -343,7 +344,7 @@ export class EffectsManager {
                     this.spawnShotVisual(e.x, e.y, e.angle, e.weaponId);
                     if (e.playerId !== BOSS_ID) this.spawnShell(e.x, e.y, e.angle, e.weaponId);
                 }
-            } else if (e.type === 'playerDamaged' && dx * dx + dy * dy <= 1800 * 1800) {
+            } else if (e.type === 'playerDamaged' && dx * dx + dy * dy <= 1800 * 1800 && isBloodEnabled()) {
                 for (let i = 0; i < 4; i++) {
                     const a = (i / 4) * TAU + (this.rng() - 0.5) * 0.6;
                     this.emit(

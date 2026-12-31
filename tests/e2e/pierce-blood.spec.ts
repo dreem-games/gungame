@@ -5,7 +5,7 @@ import type { GameEvent, SnapshotMessage } from '../../shared/protocol.ts';
 import type { GameScene } from '../../src/scenes/GameScene.ts';
 import { DEPTHS } from '../../src/view/depths.ts';
 
-import { expect, expectNoErrors, openAndWaitReady, test, waitBrowserMs } from './fixtures.ts';
+import { expect, expectNoErrors, openAndWaitReady, setBloodForE2E, test, waitBrowserMs } from './fixtures.ts';
 
 // Ожидаемые значения контракта литералами (bloodFx.ts не импортируем в Node-раннер: он тянет Phaser через objectView.ts).
 const BLOOD_PIERCE_REACH_PX = 520;
@@ -33,6 +33,7 @@ test('Кровь на вылете винтовки+: стойкий след н
     page,
     errors
 }, testInfo) => {
+    await setBloodForE2E(page.context(), true);
     const self = await openAndWaitReady(page);
 
     const sceneObjects = await page.evaluate(() => {

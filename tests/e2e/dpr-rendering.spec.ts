@@ -7,7 +7,7 @@ import { BARREL_LOCAL_Y, CAMERA_BASE_ZOOM, RENDER_MAX_DPR } from '../../shared/c
 import type { GameScene } from '../../src/scenes/GameScene.ts';
 import type { UIScene } from '../../src/scenes/UIScene.ts';
 
-import { openAndWaitReady, projectBaseURL, tapKey, waitBrowserMs, watchErrors } from './fixtures.ts';
+import { openAndWaitReady, projectBaseURL, setBloodForE2E, tapKey, waitBrowserMs, watchErrors } from './fixtures.ts';
 
 interface SceneSample {
     canvasWidth: number;
@@ -150,6 +150,7 @@ test('DPR: буфер рендера масштабируется до RENDER_MA
             deviceScaleFactor: dpr
         });
         contexts.push(context);
+        if (process.env.GUNGAME_E2E_BLOOD !== '1') await setBloodForE2E(context, false);
         const page = await context.newPage();
         const errors = watchErrors(page);
         await openAndWaitReady(page);
