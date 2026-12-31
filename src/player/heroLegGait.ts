@@ -67,14 +67,15 @@ export const HERO_LEG_GAIT_TUNE: BipedGaitTune = {
 // Выше этой реальной скорости корпуса в input.gait:idle (задержка серверного vx/vy) idle-кап маха снимается:
 // при обычном ходе 300 px/s цель маха wp в мире движется быстрее max(50, 2*feedSpeed), и мах не успевает до enteredPhase.
 export const HERO_LEG_IDLE_CAP_MAX_REAL_SPEED = 220;
-// Мягкий потолок шага стопы на посадке стрейфа в мировых px на кадр: swingMaxStepSpeed = MAX/dtRaw даёт maxStepPx подшага = MAX/nSub,
-// поэтому шаг посадки не превышает MAX px независимо от dt (без прыжка прямо в goal на 80–130 px через ветку direct).
+// Потолок swingMaxStepSpeed на посадке стрейфа в мировых px на кадр (MAX/dtRaw → maxStepPx подшага MAX/nSub),
+// применяемый через min к уже действующему капу (не повышает более строгий idle-кап). Не абсолютный предел footWorld:
+// forced-возврат reach (cPrev) в bipedGait может сдвинуть стопу дальше maxStepPx.
 export const HERO_LEG_STRAFE_LANDING_MAX_STEP_PX = 30;
-// Быстрый доворот курса ног на стрейфе/боковом движении: курс выравнивается к пути за 1–2 подшага вместо ~8 кадров,
-// и цель маха wp не улетает вбок на ~90 px во время поворота legHeading.
+// Доворот курса ног на стрейфе быстрее базового HERO_LEG_GAIT_TUNE.headingTurnRate (12 рад/с): 29 рад/с — это до ~0.48 рад
+// за кадр 60 FPS (~0.24 рад за подшаг при 2 подшагах), полный разворот на π ≈ 0.11 с; курс быстрее идёт к пути.
 export const HERO_LEG_STRAFE_TURN_RATE = 29;
-// Малый внутренний minR на непосадочных активных кадрах (натуральная цель маха на 30–67 px от бедра и не тянется):
-// хорда к цели не режет диск minR и freeStep не замораживает стопу на guard |p-prev| > maxStepPx — стопа подходит к посадке с малым gd.
+// Малый внутренний minR на непосадочных активных кадрах вне isReset/badDt (activeStrideFrame: gait !== 'idle' или realSpeed >= 220,
+// включая back и быстрый idle): цель маха не тянется, хорда реже режет диск minR и freeStep не замирает на guard.
 export const HERO_LEG_STRAFE_SWING_MIN_SCALE = 0.1;
 
 export type HeroLegGaitInput = {
@@ -349,7 +350,7 @@ export function stepHeroLegGait(state: HeroLegGaitState, input: HeroLegGaitInput
     }
     const activeStrideFrame = input.gait !== 'idle' || realSpeed >= HERO_LEG_IDLE_CAP_MAX_REAL_SPEED;
     let tune: BipedGaitTune =
-        !landingThisFrame && activeStrideFrame
+        !landingThisFrame && activeStrideFrame && !isReset && !badDt
             ? { ...HERO_LEG_GAIT_TUNE, minScale: HERO_LEG_STRAFE_SWING_MIN_SCALE }
             : HERO_LEG_GAIT_TUNE;
 
@@ -371,7 +372,11 @@ export function stepHeroLegGait(state: HeroLegGaitState, input: HeroLegGaitInput
     const isStrafeFrame =
         input.gait === 'strafeUp' || input.gait === 'strafeDown' || (input.gait !== 'back' && lateralToAim);
     if (isStrafeFrame && landingThisFrame && !state.alignAfterIdle) {
-        tune = { ...tune, swingMaxStepSpeed: HERO_LEG_STRAFE_LANDING_MAX_STEP_PX / dtRaw };
+        // min с текущим капом: более строгий idle-кап (медленный idleDirect, ~max(50, 2*feedSpeed) px/s) не повышается на посадке.
+        tune = {
+            ...tune,
+            swingMaxStepSpeed: Math.min(tune.swingMaxStepSpeed, HERO_LEG_STRAFE_LANDING_MAX_STEP_PX / dtRaw)
+        };
     }
     if (isStrafeFrame && !isReset && !badDt) {
         tune = { ...tune, headingTurnRate: HERO_LEG_STRAFE_TURN_RATE };

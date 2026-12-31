@@ -2538,3 +2538,532 @@ test('heroLegGait регрессия: стрейф в противофазе н�
         `P2b метрики теста: minBuckets=${globalMinBuckets}/32, max|startPhase-k/32|=${globalMaxPhaseDev.toFixed(5)}, minPairwiseCircular=${globalMinPair.toFixed(5)}, maxLandingStepPx=${globalMaxLand.toFixed(3)} (за 0..600 мс ${globalMaxEarly600Land.toFixed(3)}), maxAnyStepPx=${globalMaxAny.toFixed(3)}, maxAnyStepExcess=${globalMaxExcess.toFixed(4)}`
     );
 });
+
+const microDriftDtMsOf = (mode: string, rng: () => number): number => {
+    if (mode === 'steady60') return 1000 / 60;
+    if (mode === 'jitter') return 14 + 6 * rng();
+    if (mode === 'mixed') return rng() < 0.25 ? 28 + 6 * rng() : 13 + 5 * rng();
+    return 1000 / 30; // steady30
+};
+
+const runHeroLegIdleMicroDrift = (opts: {
+    speed: number;
+    dir: number;
+    dtMode: string;
+    speedModAmp: number;
+    seed: number;
+}): {
+    idleDirectPostWarmFrames: number;
+    landingsTotal: number;
+    landingsPostWarm: number;
+    maxLandStepAll: number;
+    maxLandStepPostWarm: number;
+    maxAnyStepPostWarm: number;
+    maxAnchoredSlipPx: number;
+    scaleOk: boolean;
+    teleportsAfterFirst: number;
+} => {
+    const { speed, dir, dtMode, speedModAmp, seed } = opts;
+    const state = createHeroLegGaitState();
+    const rng = mulberry32(seed);
+    const sL = makeLegSpriteMock(),
+        sR = makeLegSpriteMock();
+    let y = 3000,
+        simMs = 0,
+        frameIdx = 0;
+    let prevL: Point | null = null,
+        prevR: Point | null = null,
+        prevSt: [boolean, boolean] = [false, false],
+        prevAnch: [boolean, boolean] = [false, false];
+    let idleDirectPostWarmFrames = 0,
+        landingsTotal = 0,
+        landingsPostWarm = 0,
+        maxLandStepAll = 0,
+        maxLandStepPostWarm = 0,
+        maxAnyStepPostWarm = 0,
+        maxAnchoredSlipPx = 0,
+        scaleOk = true,
+        teleportsAfterFirst = 0;
+
+    const totalMs = 12_000;
+    while (simMs < totalMs - 1e-9) {
+        frameIdx++;
+        const dtMs = microDriftDtMsOf(dtMode, rng);
+        simMs += dtMs;
+        const tSec = simMs / 1000;
+        const v = speed + speedModAmp * Math.sin(2 * Math.PI * 0.9 * tSec);
+        y += dir * v * (dtMs / 1000) + 0.6 * 30 * (dtMs / 1000) * Math.sin(2 * Math.PI * 2.3 * tSec);
+        const x = 3000 + 0.6 * Math.sin(2 * Math.PI * 1.3 * tSec);
+        const lp = stepHeroLegGait(state, {
+            x,
+            y,
+            rotation: 0,
+            teleportSeq: 1,
+            dtSec: dtMs / 1000,
+            gait: 'idle'
+        });
+        if (frameIdx > 1 && lp.teleportedThisFrame) teleportsAfterFirst++;
+        applyHeroLegsPose(sL, sR, lp.legs);
+        if (sL.scaleX !== 1 || sL.scaleY !== 1 || sR.scaleX !== 1 || sR.scaleY !== 1) scaleOk = false;
+
+        const nowL = { x: sL.x, y: sL.y },
+            nowR = { x: sR.x, y: sR.y };
+        for (let legIdx = 0; legIdx < 2; legIdx++) {
+            const prevF = legIdx === 0 ? prevL : prevR;
+            const curF = legIdx === 0 ? nowL : nowR;
+            const stepPx = prevF ? Math.hypot(curF.x - prevF.x, curF.y - prevF.y) : 0;
+            const curSt = lp.legs[legIdx].inStance;
+            const isLand = !prevSt[legIdx] && curSt;
+            if (prevAnch[legIdx] && lp.legs[legIdx].anchored && stepPx > maxAnchoredSlipPx) {
+                maxAnchoredSlipPx = stepPx;
+            }
+            if (isLand) {
+                landingsTotal++;
+                if (stepPx > maxLandStepAll) maxLandStepAll = stepPx;
+                if (simMs >= 2000) {
+                    landingsPostWarm++;
+                    if (stepPx > maxLandStepPostWarm) maxLandStepPostWarm = stepPx;
+                }
+            }
+            if (simMs >= 2000 && stepPx > maxAnyStepPostWarm) maxAnyStepPostWarm = stepPx;
+        }
+        prevL = nowL;
+        prevR = nowR;
+        prevSt = [lp.legs[0].inStance, lp.legs[1].inStance];
+        prevAnch = [lp.legs[0].anchored, lp.legs[1].anchored];
+        if (simMs >= 2000 && state.idleDirect) idleDirectPostWarmFrames++;
+    }
+
+    return {
+        idleDirectPostWarmFrames,
+        landingsTotal,
+        landingsPostWarm,
+        maxLandStepAll,
+        maxLandStepPostWarm,
+        maxAnyStepPostWarm,
+        maxAnchoredSlipPx,
+        scaleOk,
+        teleportsAfterFirst
+    };
+};
+
+test('P2c heroLegGait: медленный боковой idle/idleDirect микродрейф — посадочный кап не повышает idle-кап, без скачков стоп', (t) => {
+    const LANDING_STEP_MAX_PX = 12;
+    const ANY_STEP_POSTWARM_MAX_PX = 12;
+
+    let globalMaxLandAll = 0,
+        globalMaxLandPost = 0,
+        globalMaxAnyPost = 0,
+        globalMaxAnchSlip = 0,
+        minIdleDirectFrames = Infinity,
+        minLandings = Infinity;
+    let caseIdx = 0;
+    for (const speed of [25, 28, 32]) {
+        for (const dir of [1, -1]) {
+            for (const dtMode of ['steady60', 'jitter', 'mixed', 'steady30']) {
+                const label = `speed=${speed} dir=${dir} ${dtMode} mod=${[0, 4, 8][caseIdx % 3]}`;
+                const r = runHeroLegIdleMicroDrift({
+                    speed,
+                    dir,
+                    dtMode,
+                    speedModAmp: [0, 4, 8][caseIdx % 3],
+                    seed: 20260 + caseIdx * 101
+                });
+                caseIdx++;
+                // Проверки достижимости режима (одинаково истинны и до, и после фикса — Red падает на шаге стопы ниже).
+                assert.equal(r.scaleOk, true, `${label}: scaleX === scaleY === 1 на всех кадрах`);
+                assert.equal(r.teleportsAfterFirst, 0, `${label}: без телепортов/сбросов после первого кадра`);
+                assert.ok(
+                    r.idleDirectPostWarmFrames >= 50,
+                    `${label}: idleDirect реально активен после 2 с прогрева (кадров ${r.idleDirectPostWarmFrames})`
+                );
+                assert.ok(
+                    r.landingsTotal >= 4,
+                    `${label}: ноги шагают в режиме idleDirect (посадок ${r.landingsTotal})`
+                );
+                assert.ok(
+                    r.maxAnchoredSlipPx < 1e-7,
+                    `${label}: non-slip захваченных стоп в стойке < 1e-7 (факт ${r.maxAnchoredSlipPx})`
+                );
+
+                // Собственно проверка капа: медленный idle-кап (~max(50, 2*feedSpeed)) не должен перезаписываться на 30/dtRaw.
+                assert.ok(
+                    r.maxLandStepAll <= LANDING_STEP_MAX_PX + 1e-9,
+                    `${label}: макс. шаг стопы на посадке <= ${LANDING_STEP_MAX_PX} px (факт ${r.maxLandStepAll.toFixed(3)} px)`
+                );
+                assert.ok(
+                    r.maxLandStepPostWarm <= LANDING_STEP_MAX_PX + 1e-9,
+                    `${label}: макс. шаг посадки после 2 с <= ${LANDING_STEP_MAX_PX} px (факт ${r.maxLandStepPostWarm.toFixed(3)} px)`
+                );
+                assert.ok(
+                    r.maxAnyStepPostWarm <= ANY_STEP_POSTWARM_MAX_PX + 1e-9,
+                    `${label}: макс. шаг любой стопы после 2 с <= ${ANY_STEP_POSTWARM_MAX_PX} px (факт ${r.maxAnyStepPostWarm.toFixed(3)} px)`
+                );
+
+                globalMaxLandAll = Math.max(globalMaxLandAll, r.maxLandStepAll);
+                globalMaxLandPost = Math.max(globalMaxLandPost, r.maxLandStepPostWarm);
+                globalMaxAnyPost = Math.max(globalMaxAnyPost, r.maxAnyStepPostWarm);
+                globalMaxAnchSlip = Math.max(globalMaxAnchSlip, r.maxAnchoredSlipPx);
+                minIdleDirectFrames = Math.min(minIdleDirectFrames, r.idleDirectPostWarmFrames);
+                minLandings = Math.min(minLandings, r.landingsTotal);
+            }
+        }
+    }
+    t.diagnostic(
+        `P2c микродрейф: 24 случая, minIdleDirectFrames(>2с)=${minIdleDirectFrames}, minLandings=${minLandings}, maxLandStepAll=${globalMaxLandAll.toFixed(3)} (после 2с ${globalMaxLandPost.toFixed(3)}), maxAnyStepPostWarm=${globalMaxAnyPost.toFixed(3)} (пороги ${LANDING_STEP_MAX_PX}/${ANY_STEP_POSTWARM_MAX_PX}), maxAnchoredSlip=${globalMaxAnchSlip}`
+    );
+});
+
+test('P2c heroLegGait: длительный покой → стрейф сразу из idle и с задержкой серверного gait 200–300 мс — антифаза, non-slip, шаги, завершение alignAfterIdle', (t) => {
+    const dtProfs: ReadonlyArray<{ name: string; nextDtMs: (rng: () => number) => number }> = [
+        { name: 'steady60', nextDtMs: () => 1000 / 60 },
+        { name: 'jitter14-20', nextDtMs: (rng) => 14 + 6 * rng() },
+        { name: 'jitter14-20-hitches', nextDtMs: (rng) => (rng() < 0.04 ? 32 + 20 * rng() : 14 + 6 * rng()) },
+        { name: 'mixed30-60', nextDtMs: (rng) => (rng() < 0.25 ? 28 + 6 * rng() : 13 + 5 * rng()) }
+    ];
+    const resumeMaxFrames: number = heroLegMod.HERO_LEG_RESUME_MAX_FRAMES;
+
+    const runRestStrafe = (opts: {
+        profileIdx: number;
+        dirY: number;
+        gaitDelayMs: number;
+        immediateGait: boolean;
+        seed: number;
+    }): {
+        idleRestHoldAtKey: boolean;
+        alignFalseAtKey: boolean;
+        alignFalseAtEnd: boolean;
+        alignMaxRunAfterKey: number;
+        scaleOkAll: boolean;
+        nonSlipWin: boolean;
+        corr: number;
+        stdOK: boolean;
+        rows: number;
+        maxWinLand: number;
+        maxExcessFromKey: number;
+        firstStrafeGaitMs: number | null;
+    } => {
+        const { profileIdx, dirY, gaitDelayMs, immediateGait, seed } = opts;
+        const rng = mulberry32(seed);
+        const dtNextMs = (): number => dtProfs[profileIdx].nextDtMs(rng);
+        const transitMs = (): number => 8 + 16 * rng();
+
+        const world = makeCleanWorld(7, 42);
+        const serverP = placePlayer(world, 'p1', 3000, 3000);
+        const pred = new LocalHeroPredictor({ x: 3000, y: 3000 }, 0);
+        pred.snapTo(3000, 3000);
+        const legState = createHeroLegGaitState();
+        const walkAnim = new walkMod.HeroWalkAnimator();
+
+        let simNowMs = 0,
+            serverAccMs = 0,
+            snapAccMs = 0,
+            sendAccMs = 0,
+            nextSeq = 0;
+        const inputQueue: Array<{ at: number; input: ReturnType<typeof baseInput> }> = [];
+        const snapQueue: Array<{ at: number; serverT: number; self: SelfState; ack: number }> = [];
+        let lastInput = baseInput({ seq: 0 });
+        const curMove: Point = { x: 0, y: 0 };
+        const aimAngle = 0;
+        const netState: { pendingSnap: (typeof snapQueue)[number] | null; lastSelf: SelfState | null } = {
+            pendingSnap: null,
+            lastSelf: null
+        };
+        const gaitHist: Array<{ t: number; g: HeroGait }> = [];
+        const strafeState = { active: false };
+
+        const deliverWorld = (ms: number): void => {
+            let rem = ms;
+            while (rem > 1e-9) {
+                const h = Math.min(rem, 1);
+                simNowMs += h;
+                sendAccMs += h;
+                if (sendAccMs >= 33) {
+                    sendAccMs -= 33;
+                    inputQueue.push({
+                        at: simNowMs + transitMs(),
+                        input: baseInput({
+                            ...lastInput,
+                            seq: nextSeq++,
+                            moveX: curMove.x,
+                            moveY: curMove.y,
+                            aimAngle: pred.renderAngle
+                        })
+                    });
+                }
+                while (inputQueue.length > 0 && inputQueue[0].at <= simNowMs) {
+                    const item = inputQueue.shift();
+                    if (item) {
+                        lastInput = item.input;
+                        world.applyInput(serverP, item.input);
+                    }
+                }
+                while (snapQueue.length > 0 && snapQueue[0].at <= simNowMs) {
+                    const s = snapQueue.shift();
+                    if (s) {
+                        netState.pendingSnap = s;
+                        netState.lastSelf = s.self;
+                    }
+                }
+                serverAccMs += h;
+                while (serverAccMs >= STEP_MS - 1e-9) {
+                    serverAccMs -= STEP_MS;
+                    world.step(STEP_SECONDS, simNowMs);
+                }
+                snapAccMs += h;
+                while (snapAccMs >= 1000 / 30 - 1e-9) {
+                    snapAccMs -= 1000 / 30;
+                    snapQueue.push({
+                        at: simNowMs + transitMs(),
+                        serverT: simNowMs,
+                        self: world.buildSelfState(serverP, simNowMs),
+                        ack: serverP.tickAckInputSeq
+                    });
+                }
+                rem -= h;
+            }
+        };
+
+        const sL = makeLegSpriteMock(),
+            sR = makeLegSpriteMock();
+
+        const stepFrame = (dtMs: number): { lp: HeroLegPoseResult; body: Point; feedGait: HeroGait } => {
+            deliverWorld(dtMs);
+            if (netState.pendingSnap) {
+                const ageMs = Math.min(MAX_FRAME_MS, Math.max(0, simNowMs - netState.pendingSnap.serverT));
+                pred.reconcile(netState.pendingSnap.self, ageMs, netState.pendingSnap.ack);
+                netState.pendingSnap = null;
+            }
+            const dtSec = dtMs / 1000;
+            pred.advance(dtSec, curMove, false, aimAngle, [], WORLD_SIZE, true, false, 1, true);
+            const v = pred.visual();
+            const vx = netState.lastSelf ? netState.lastSelf.vx : 0,
+                vy = netState.lastSelf ? netState.lastSelf.vy : 0;
+            const moveVel = walkMod.slideVelocity(pred.simPos.x, pred.simPos.y, vx, vy, dtSec, []);
+            const sw = walkAnim.update(pred.renderAngle, moveVel.vx, moveVel.vy, dtSec, false, serverP.teleportSeq);
+            gaitHist.push({ t: simNowMs, g: sw.gait });
+            while (gaitHist.length > 2 && gaitHist[0].t < simNowMs - gaitDelayMs - 200) gaitHist.shift();
+
+            let feedGait: HeroGait = sw.gait;
+            if (immediateGait && strafeState.active) {
+                feedGait = dirY > 0 ? 'strafeDown' : 'strafeUp';
+            } else if (!immediateGait && gaitDelayMs > 0) {
+                const targetT = simNowMs - gaitDelayMs;
+                for (let idx = gaitHist.length - 1; idx >= 0; idx--) {
+                    if (gaitHist[idx].t <= targetT) {
+                        feedGait = gaitHist[idx].g;
+                        break;
+                    }
+                }
+            }
+            const lp = stepHeroLegGait(legState, {
+                x: v.x,
+                y: v.y,
+                rotation: pred.renderAngle,
+                dtSec,
+                teleportSeq: serverP.teleportSeq,
+                gait: feedGait
+            });
+            applyHeroLegsPose(sL, sR, lp.legs);
+            return {
+                lp,
+                body: { x: v.x, y: v.y },
+                feedGait
+            };
+        };
+
+        // Длительный неподвижный покой перед нажатием (350 мс инициализации + 1250 мс покоя ≥ 1 с).
+        let el = 0;
+        while (el < 350 + 1250) {
+            const d = dtNextMs();
+            stepFrame(d);
+            el += d;
+        }
+        const idleRestHoldAtKey = legState.idleRestHold;
+        const alignFalseAtKey = !legState.alignAfterIdle;
+
+        strafeState.active = true;
+        curMove.x = 0;
+        curMove.y = dirY;
+        const keySimNowMs = simNowMs;
+        let prevFeet: Point[] = legState.biped.footWorld.map((f) => ({ x: f.x, y: f.y })),
+            prevInStance: boolean[] = legState.biped.wasInStance.map((v) => v);
+        let scaleOkAll = true,
+            nonSlipWin = true,
+            maxWinLand = 0,
+            maxExcessFromKey = 0,
+            alignMaxRunAfterKey = 0,
+            alignCur = 0;
+        let firstStrafeGaitMs: number | null = null;
+        const pL: number[] = [],
+            pR: number[] = [],
+            qL: number[] = [],
+            qR: number[] = [];
+        const stD = { x: 0, y: dirY },
+            stN = { x: -dirY, y: 0 };
+
+        el = 0;
+        while (el < 350 + 1250) {
+            const d = dtNextMs();
+            const r = stepFrame(d);
+            el += d;
+            const tKey = simNowMs - keySimNowMs;
+            if (firstStrafeGaitMs === null && (r.feedGait === 'strafeUp' || r.feedGait === 'strafeDown')) {
+                firstStrafeGaitMs = tKey;
+            }
+            if (legState.alignAfterIdle) {
+                alignCur++;
+                if (alignCur > alignMaxRunAfterKey) alignMaxRunAfterKey = alignCur;
+            } else {
+                alignCur = 0;
+            }
+            if (sL.scaleX !== 1 || sL.scaleY !== 1 || sR.scaleX !== 1 || sR.scaleY !== 1) scaleOkAll = false;
+
+            for (let legIdx = 0; legIdx < 2; legIdx++) {
+                const f = r.lp.legs[legIdx].footWorld;
+                const stepPx = Math.hypot(f.x - prevFeet[legIdx].x, f.y - prevFeet[legIdx].y);
+                const isLand = !prevInStance[legIdx] && r.lp.legs[legIdx].inStance;
+                maxExcessFromKey = Math.max(maxExcessFromKey, stepPx - Math.max(30, 1800 * (d / 1000)));
+                if (tKey >= 350) {
+                    if (isLand && stepPx > maxWinLand) maxWinLand = stepPx;
+                    if (prevInStance[legIdx] && r.lp.legs[legIdx].inStance && stepPx >= 1e-7) nonSlipWin = false;
+                }
+            }
+            if (tKey >= 350) {
+                const rel0 = sub2(r.lp.legs[0].footWorld, r.body),
+                    rel1 = sub2(r.lp.legs[1].footWorld, r.body);
+                pL.push(dot2(rel0, stD));
+                pR.push(dot2(rel1, stD));
+                qL.push(dot2(rel0, stN));
+                qR.push(dot2(rel1, stN));
+            }
+            prevFeet = r.lp.legs.map((l) => ({ x: l.footWorld.x, y: l.footWorld.y }));
+            prevInStance = r.lp.legs.map((l) => l.inStance);
+        }
+
+        return {
+            idleRestHoldAtKey,
+            alignFalseAtKey,
+            alignFalseAtEnd: !legState.alignAfterIdle,
+            alignMaxRunAfterKey,
+            scaleOkAll,
+            nonSlipWin,
+            corr: corrOf(pL, pR),
+            stdOK: stdDevOfNumbers(pL) > stdDevOfNumbers(qL) + 1.5 && stdDevOfNumbers(pR) > stdDevOfNumbers(qR) + 1.5,
+            rows: pL.length,
+            maxWinLand,
+            maxExcessFromKey,
+            firstStrafeGaitMs
+        };
+    };
+
+    const variants: ReadonlyArray<{ label: string; gaitDelayMs: number; immediateGait: boolean }> = [
+        { label: 'мгновенный input.gait стрейфа (0 мс)', gaitDelayMs: 0, immediateGait: true },
+        { label: 'серверный gait из walkAnim без добавки', gaitDelayMs: 0, immediateGait: false },
+        { label: 'серверный gait +200 мс задержки', gaitDelayMs: 200, immediateGait: false },
+        { label: 'серверный gait +300 мс задержки', gaitDelayMs: 300, immediateGait: false }
+    ];
+
+    let globalWorstCorr = -1,
+        globalMaxWinLand = 0,
+        globalMaxAlignRun = 0,
+        globalMaxExcess = 0,
+        minGaitArrive = Infinity,
+        maxGaitArrive = 0;
+    for (let profileIdx = 0; profileIdx < dtProfs.length; profileIdx++) {
+        for (const dirY of [-1, 1]) {
+            for (const v of variants) {
+                const label = `${dtProfs[profileIdx].name} dirY=${dirY} ${v.label}`;
+                const r = runRestStrafe({
+                    profileIdx,
+                    dirY,
+                    gaitDelayMs: v.gaitDelayMs,
+                    immediateGait: v.immediateGait,
+                    seed: 7700 + profileIdx * 1009 + (dirY > 0 ? 5 : 0) + v.gaitDelayMs
+                });
+                assert.equal(
+                    r.idleRestHoldAtKey,
+                    true,
+                    `${label}: перед стрейфом длительный покой с idleRestHold=true`
+                );
+                assert.equal(r.alignFalseAtKey, true, `${label}: перед стрейфом alignAfterIdle=false`);
+                assert.equal(
+                    r.scaleOkAll,
+                    true,
+                    `${label}: scaleX === scaleY === 1 на всех кадрах с первого кадра стрейфа`
+                );
+                assert.equal(r.nonSlipWin, true, `${label}: non-slip стойки < 1e-7 в окне 350..1600 мс`);
+                assert.ok(r.rows >= 20, `${label}: строк окна >= 20 (факт ${r.rows})`);
+                assert.ok(
+                    r.corr < -0.85,
+                    `${label}: corrOf(pL, pR) < -0.85 в окне 350..1600 мс (факт ${r.corr.toFixed(4)})`
+                );
+                assert.ok(r.stdOK, `${label}: std(p) > std(q) + 1.5 в окне (стопы шагают вдоль пути)`);
+                assert.ok(
+                    r.maxWinLand <= 30 + 1e-9,
+                    `${label}: макс. шаг посадки в окне <= 30 px (факт ${r.maxWinLand.toFixed(3)} px)`
+                );
+                assert.ok(
+                    r.maxExcessFromKey <= 1e-9,
+                    `${label}: шаг стопы <= max(30, 1800*dtRaw) с первого кадра стрейфа (превышение ${r.maxExcessFromKey.toFixed(4)} px)`
+                );
+                assert.ok(
+                    r.alignMaxRunAfterKey <= resumeMaxFrames,
+                    `${label}: alignAfterIdle не держится дольше HERO_LEG_RESUME_MAX_FRAMES=${resumeMaxFrames} (макс подряд ${r.alignMaxRunAfterKey})`
+                );
+                assert.equal(r.alignFalseAtEnd, true, `${label}: alignAfterIdle завершён к концу окна`);
+
+                globalWorstCorr = Math.max(globalWorstCorr, r.corr);
+                globalMaxWinLand = Math.max(globalMaxWinLand, r.maxWinLand);
+                globalMaxAlignRun = Math.max(globalMaxAlignRun, r.alignMaxRunAfterKey);
+                globalMaxExcess = Math.max(globalMaxExcess, r.maxExcessFromKey);
+                if (r.firstStrafeGaitMs !== null) {
+                    minGaitArrive = Math.min(minGaitArrive, r.firstStrafeGaitMs);
+                    maxGaitArrive = Math.max(maxGaitArrive, r.firstStrafeGaitMs);
+                }
+            }
+        }
+    }
+
+    // Отдельно проверяем невакуумный жизненный цикл alignAfterIdle: fwd из длительного покоя его включает и завершает в пределах капа.
+    for (const dtMode of ['steady60', 'jitter'] as const) {
+        let bestMaxRun = 0;
+        for (let runIdx = 0; runIdx < 8; runIdx++) {
+            const st = createHeroLegGaitState();
+            const rng = mulberry32(4100 + runIdx * 73);
+            const dtSecOf = (): number => (dtMode === 'steady60' ? 1000 / 60 : 14 + 6 * rng()) / 1000;
+            let x = 3000;
+            for (let i = 0; i < 90; i++) {
+                stepHeroLegGait(st, { x, y: 3000, rotation: 0, dtSec: dtSecOf(), teleportSeq: 1, gait: 'idle' });
+            }
+            assert.equal(st.idleRestHold, true, `fwd из покоя (${dtMode}): idleRestHold=true перед стартом`);
+            let alignRun = 0,
+                sawAlign = false;
+            for (let i = 0; i < 180; i++) {
+                const dtSec = dtSecOf();
+                x += 300 * dtSec;
+                stepHeroLegGait(st, { x, y: 3000, rotation: 0, dtSec, teleportSeq: 1, gait: 'fwd' });
+                if (st.alignAfterIdle) {
+                    alignRun++;
+                    sawAlign = true;
+                    if (alignRun > bestMaxRun) bestMaxRun = alignRun;
+                } else {
+                    alignRun = 0;
+                }
+            }
+            assert.equal(sawAlign, true, `fwd из покоя (${dtMode} #${runIdx}): alignAfterIdle реально включался`);
+            assert.equal(st.alignAfterIdle, false, `fwd из покоя (${dtMode} #${runIdx}): alignAfterIdle завершён`);
+        }
+        assert.ok(
+            bestMaxRun <= resumeMaxFrames,
+            `fwd из покоя (${dtMode}): макс. подряд alignAfterIdle ${bestMaxRun} <= ${resumeMaxFrames}`
+        );
+        t.diagnostic(
+            `P2c fwd из покоя (${dtMode}): alignAfterIdle активировался, макс. подряд ${bestMaxRun} кадров (кап ${resumeMaxFrames}), завершён`
+        );
+    }
+
+    t.diagnostic(
+        `P2c покой→стрейф: 32 прогона (4 dt × 2 dir × 4 варианта задержки gait 0/натурал/200/300 мс), худший corr=${globalWorstCorr.toFixed(4)} (< -0.85), maxLandWin=${globalMaxWinLand.toFixed(3)} (<=30), maxAnyExcess=${globalMaxExcess.toFixed(4)}, maxAlignRun=${globalMaxAlignRun}, приход feedGait=${minGaitArrive.toFixed(0)}..${maxGaitArrive.toFixed(0)} мс от keyDown`
+    );
+});
