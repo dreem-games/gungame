@@ -361,6 +361,16 @@ export async function leaveLobbySolo(page: Page, timeoutMs = 10_000): Promise<vo
                     };
                 });
                 if (gsState.left) return true;
+                // Страница с sessionToken пропускает лобби и сама делает retryNow() в GameScene.create:
+                // Enter при !ready вызовет второй retryNow() и откроет второй сокет со старым токеном.
+                const hasStoredToken = await page.evaluate((key: string) => {
+                    try {
+                        return Boolean(sessionStorage.getItem(key));
+                    } catch {
+                        return false;
+                    }
+                }, TOKEN_STORAGE_KEY);
+                if (hasStoredToken) return false;
                 // На prod (без __GAME__) жмём вслепую — первая серия тапов попадёт в открытое пустое лобби и пришлёт hello.
                 await tapKey(page, 'Enter');
                 return false;
