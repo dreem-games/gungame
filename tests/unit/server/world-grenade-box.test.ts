@@ -327,7 +327,7 @@ test('grenadeBox неуязвим и неподвижен: взрывы боче
         world.step(STEP_SECONDS, 200 + k * STEP_SECONDS * 1000);
     }
     // Прямая проверка приватного scatterZombieBossBoxes (разброс box зомби-боссом) вблизи grenadeBox.
-    (world as unknown as { scatterZombieBossBoxes(bx: number, by: number): void }).scatterZombieBossBoxes(3000, 3000);
+    world.bosses.scatterZombieBossBoxes(3000, 3000);
     // Прямая проверка pushBoxOutOfWall/constrainObjectsToArena: статика пропускается первой проверкой isStatic.
     runTicks(world, 10, 5000);
 

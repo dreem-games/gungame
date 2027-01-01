@@ -28,7 +28,7 @@ after(() => {
         if (existsOnDisk(file)) unlinkSync(file);
     }
     for (const name of readdirSync(SERVER_DIR)) {
-        if (name.startsWith('.tmp-mutant-')) unlinkSync(join(SERVER_DIR, name));
+        if (name.startsWith(`.tmp-mutant-${process.pid}-`)) unlinkSync(join(SERVER_DIR, name));
     }
 });
 
@@ -63,6 +63,12 @@ function replaceAllCount(source: string, needle: string, replacement: string, co
     const found = source.split(needle).length - 1;
     assert.equal(found, count, `Expected ${count} occurrences of needle, found ${found}: ${needle.slice(0, 80)}`);
     return source.split(needle).join(replacement);
+}
+
+function mutateWorldSubsystem(subRelName: string, mutate: (source: string) => string): string {
+    const subTmpPath = mutateFile(subRelName, mutate);
+    const subTmpBase = subTmpPath.slice(SERVER_DIR.length);
+    return mutateFile('World.ts', (src) => replaceOnce(src, `from './${subRelName}';`, `from './${subTmpBase}';`));
 }
 
 async function importWorldFrom(filePath: string): Promise<World> {
@@ -277,7 +283,7 @@ const countPellets = (w: World): number => {
 test('M-D: shotgun with 24 pellets instead of 32 fails pellet-count invariant', async () => {
     const realWorld = new World({ seed: 1 });
     const mutWorld = await importWorldFrom(
-        mutateFile('World.ts', (src) =>
+        mutateWorldSubsystem('weaponSystem.ts', (src) =>
             replaceOnce(
                 src,
                 'for (let i = 0; i < spec.pellets; i++) {',
@@ -315,7 +321,7 @@ const minAmmoOverRun = (w: World): number => {
 
 test('M-ammo: firing without ammo check drives ammo negative and fails magazine budget', async () => {
     const mutWorld = await importWorldFrom(
-        mutateFile('World.ts', (src) => {
+        mutateWorldSubsystem('weaponSystem.ts', (src) => {
             let out = replaceOnce(src, 'player.ammoByWeapon[player.selectedWeapon] <= 0', 'false');
             out = replaceAllCount(out, 'player.ammoByWeapon[player.selectedWeapon] === 0', 'false', 2);
             return out;
@@ -374,7 +380,7 @@ const countDashMisses = (w: World, speedPxPerSec: number): number => {
 
 test('M-tunnel: non-swept point collision check misses dashes that real swept World catches', async () => {
     const mutWorld = await importWorldFrom(
-        mutateFile('World.ts', (src) =>
+        mutateWorldSubsystem('ballisticsSystem.ts', (src) =>
             replaceOnce(
                 src,
                 'const t = segmentCircleT(\n                    bullet.x - prev.x,\n                    bullet.y - prev.y,\n                    nx - next.x,\n                    ny - next.y,\n                    0,\n                    0,\n                    PLAYER_RADIUS + BULLET_RADIUS\n                );',
@@ -407,7 +413,7 @@ const aliveRespawnMutates = (w: World): boolean => {
 
 test('M-revive: allowing respawn on alive player fails strict no-op invariant', async () => {
     const mutWorld = await importWorldFrom(
-        mutateFile('World.ts', (src) =>
+        mutateWorldSubsystem('playerSystem.ts', (src) =>
             replaceOnce(
                 src,
                 'if (player.isDead && player.connected && nowMs + EPS_MS >= player.respawnAtMs) {',

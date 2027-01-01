@@ -42,7 +42,7 @@ import { baseInput, bodyInEngine, injectBullet, makeCleanWorld, placePlayer } fr
 const DT_MS = 1000 * STEP_SECONDS;
 
 function scheduledState(world: World): { ids: Set<string>; queueLength: number } {
-    const internal = world as unknown as { scheduledExplosionIds: Set<string>; explosionQueue: unknown[] };
+    const internal = world.explosions;
     return { ids: internal.scheduledExplosionIds, queueLength: internal.explosionQueue.length };
 }
 

@@ -1706,7 +1706,7 @@ test('World.respawnPlayer в кооп-группе: рядом с живым н�
         Matter.Body.setPosition(z.body, { x: 3650 + (i % 4) * 30, y: 2940 + Math.floor(i / 4) * 45 });
     });
     b.isDead = true;
-    const privWorld = world as unknown as { respawnPlayer(p: typeof b, t: number): void };
+    const privWorld = world.playerLife;
     privWorld.respawnPlayer(b, now);
 
     assert.equal(b.isDead, false, 'b возродился');
@@ -1752,7 +1752,7 @@ test('World.respawnPlayer в кооп-группе: рядом с живым н�
     });
     const victim = members[1]!;
     victim.isDead = true;
-    (world2 as unknown as { respawnPlayer(p: typeof victim, t: number): void }).respawnPlayer(victim, 1000);
+    world2.playerLife.respawnPlayer(victim, 1000);
     const nearestBuddy = Math.min(
         ...members
             .filter((m) => m !== victim)
@@ -1772,7 +1772,7 @@ test('World.respawnPlayer в кооп-группе: рядом с живым н�
     const g2 = world3.addPlayer('g2', { x: 3050, y: 3000 });
     g2.coopGroup = 'group-two-000000000002';
     g2.isDead = true;
-    (world3 as unknown as { respawnPlayer(p: typeof g2, t: number): void }).respawnPlayer(g2, 1000);
+    world3.playerLife.respawnPlayer(g2, 1000);
     assert.ok(
         Math.hypot(g2.body.position.x - g1.body.position.x, g2.body.position.y - g1.body.position.y) > 1200,
         'член другой группы не используется как точка возрождения'

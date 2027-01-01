@@ -98,7 +98,7 @@ test('collectBulletHits broadphase: не пропускает срез у вер
     runTicks(world, 2, 0);
     world.drainEvents();
 
-    const probe = world as unknown as BulletHitsProbe;
+    const probe: BulletHitsProbe = world.ballistics;
     // Отрезок ревьюера: снаружи ромба в начале, пересекает вершину раздутого квадрата (narrow t = 0.72246).
     const narrowT = segmentBoxT(
         95.0,
@@ -194,14 +194,7 @@ test('collectBulletHits broadphase: не пропускает срез у вер
         const y2 = 3000 + dyOff + 0.01;
         const refT = refObjectT(sx - 3000, y1 - 3000, sx - 3000, y2 - 3000, type, angleOpt);
         assert.ok(refT !== null, `${type}: эталон narrowphase видит попадание сегмента в угол`);
-        const hits = (w as unknown as BulletHitsProbe).collectBulletHits(
-            mkBullet(sx, y1, `corner-${type}`),
-            sx,
-            y2,
-            0,
-            10,
-            new Map()
-        );
+        const hits = w.ballistics.collectBulletHits(mkBullet(sx, y1, `corner-${type}`), sx, y2, 0, 10, new Map());
         assert.ok(
             hits.some((h) => h.targetId === target.id),
             `${type}: collectBulletHits не пропускает попадание у вершины (${dxOff.toFixed(2)} px)`
@@ -231,7 +224,7 @@ test('collectBulletHits broadphase ≡ эталон без broadphase на сл�
     const borderWalls: readonly ColliderShape[] = borderWallShapes(world.worldSize);
     const prevPositions = new Map<number, { x: number; y: number }>();
     const rng = mulberry32(987654321);
-    const probe = world as unknown as BulletHitsProbe;
+    const probe: BulletHitsProbe = world.ballistics;
     let totalHitListsNonEmpty = 0;
     let totalHitsSum = 0;
     const N = 40_000;
