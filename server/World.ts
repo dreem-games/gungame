@@ -47,9 +47,7 @@ import {
     GRENADE_ARM_MS,
     GRENADE_BLAST_RADIUS,
     GRENADE_CHAIN_DELAY_MS,
-    GRENADE_BOX_COOLDOWN_MS,
     GRENADE_BOX_HEIGHT,
-    GRENADE_BOX_INTERACT_RANGE,
     GRENADE_BOX_WIDTH,
     GRENADE_CHARGE_FULL_MS,
     GRENADE_COOLDOWN_MS,
@@ -86,14 +84,11 @@ import {
     STEP_MS,
     STEP_SECONDS,
     STAMINA_MAX,
-    SWITCH_DELAY_MS,
     THIN_WALL_HP,
     THIN_WALL_KNOCKBACK_GUARD_MS,
     THIN_WALL_SEGMENT_SIZE,
     TICK_HZ,
     WEAPON_BENCH_HEIGHT,
-    WEAPON_BENCH_INTERACT_RANGE,
-    WEAPON_BENCH_UPGRADE_MS,
     WEAPON_BENCH_WIDTH,
     WORLD_SIZE,
     ZOMBIE_AI_STAGGER_MS,
@@ -150,7 +145,6 @@ import {
     ZOMBIE_BOSS_FIRE_RADIUS,
     ZOMBIE_BOSS_FIRE_TTL_MS,
     ZOMBIE_BOSS_MAX_HP,
-    clampViewRadius,
     createDefaultCheatFlags,
     enemyHpMultiplierForPlayers,
     explosionDamageAt,
@@ -180,7 +174,6 @@ import {
 } from '../shared/geometry.ts';
 import { MAP_DATA, type Point2D } from '../shared/mapData.ts';
 import {
-    canonicalAngle,
     computeDashDirection,
     computeMoveSpeedPxPerSec,
     isSlowedAt,
@@ -188,7 +181,7 @@ import {
     stepStamina,
     turnTowards
 } from '../shared/movement.ts';
-import type { GameEvent, ImpactSurface, ObjectState, ObjectType, PlayerState, SelfState } from '../shared/protocol.ts';
+import type { GameEvent, ImpactSurface, ObjectState, PlayerState, SelfState } from '../shared/protocol.ts';
 import { mulberry32 } from '../shared/rng.ts';
 import { START_WEAPON, WEAPON_IDS, WEAPONS, sampleSpreadRad, weaponSpecFor, type WeaponId } from '../shared/weapons.ts';
 
@@ -214,6 +207,22 @@ import {
     type SpawnTemplate,
     type ZombieSpawnPlayer
 } from './mapGen.ts';
+import {
+    applyPlayerInput,
+    applyWeaponSwitch as applyWeaponSwitchAction,
+    completeReloadIfDue as completeReloadIfDueAction,
+    handleBenchInteract as handleBenchInteractAction,
+    handleGrenadeBoxInteract as handleGrenadeBoxInteractAction,
+    startReloadIfNeeded as startReloadIfNeededAction
+} from './playerActions.ts';
+import {
+    buildObjectStates as buildObjectStatesDto,
+    buildPlayerState as buildPlayerStateDto,
+    buildPlayerStates as buildPlayerStatesDto,
+    buildSelfState as buildSelfStateDto,
+    hashStringId,
+    r1
+} from './snapshot.ts';
 import { createZombieAiState, stepZombieAi, type ZombieAiState, type ZombieGunshotSound } from './zombieAi.ts';
 import {
     advanceZombieBossStridePhase,
@@ -422,14 +431,6 @@ interface HitCandidate {
     boss?: ServerBoss;
     zombie?: ServerZombie;
     shape?: ColliderShape;
-}
-
-function r1(value: number): number {
-    return Math.round(value * 10) / 10;
-}
-
-function r3Angle(a: number): number {
-    return Math.round(canonicalAngle(a) * 1000) / 1000 || 0;
 }
 
 export interface WorldOptions {
@@ -894,55 +895,7 @@ export class World {
     }
 
     applyInput(player: ServerPlayer, input: ServerInput & { viewRadius?: number }): void {
-        if (!player.connected) return;
-        if (!Number.isFinite(input.seq) || input.seq <= player.lastInputSeq) return;
-        player.lastInputSeq = input.seq;
-        if (input.trigger && !player.input.trigger) {
-            player.triggerPressSeq += 1;
-        }
-        const move = normalizeMove(input.moveX, input.moveY);
-        player.input = {
-            seq: input.seq,
-            moveX: move.x,
-            moveY: move.y,
-            aimAngle: canonicalAngle(input.aimAngle),
-            running: Boolean(input.running),
-            trigger: Boolean(input.trigger),
-            dash: Boolean(input.dash)
-        };
-        if (input.dash && player.dashQueued === null) player.dashQueued = { ...player.input };
-        if (input.viewRadius !== undefined && Number.isFinite(input.viewRadius)) {
-            player.viewRadius = clampViewRadius(input.viewRadius);
-        }
-        if (typeof input.viewRadius === 'number' && Number.isFinite(input.viewRadius)) {
-            player.hasViewRadiusInput = true;
-        }
-        // Полуразмеры worldView клиента — только в паре и валидные; вписываем прямоугольник в круг viewRadius,
-        // иначе null = консервативный режим (экраном считается весь круг viewRadius). В снимки не сериализуются.
-        const hwIn = input.viewHalfWidth;
-        const hhIn = input.viewHalfHeight;
-        if (
-            typeof hwIn === 'number' &&
-            typeof hhIn === 'number' &&
-            Number.isFinite(hwIn) &&
-            Number.isFinite(hhIn) &&
-            hwIn > 0 &&
-            hhIn > 0
-        ) {
-            let hw = Math.min(hwIn, player.viewRadius);
-            let hh = Math.min(hhIn, player.viewRadius);
-            const diag = Math.hypot(hw, hh);
-            if (diag > player.viewRadius) {
-                const k = player.viewRadius / diag;
-                hw *= k;
-                hh *= k;
-            }
-            player.viewHalfWidth = hw;
-            player.viewHalfHeight = hh;
-        } else {
-            player.viewHalfWidth = null;
-            player.viewHalfHeight = null;
-        }
+        applyPlayerInput(player, input);
     }
 
     queueReload(player: ServerPlayer): void {
@@ -1664,27 +1617,6 @@ export class World {
         }
     }
 
-    private buildBossState(boss: ServerBoss): PlayerState {
-        const dying = boss.zbDeathExplodeAtMs > 0;
-        return {
-            id: BOSS_ID,
-            x: r1(boss.body.position.x),
-            y: r1(boss.body.position.y),
-            vx: dying ? 0 : Math.round(boss.body.velocity.x * TICK_HZ),
-            vy: dying ? 0 : Math.round(boss.body.velocity.y * TICK_HZ),
-            rotation: Math.round(boss.body.angle * 1000) / 1000,
-            hp: dying ? 0 : Math.min(100, Math.max(1, Math.ceil((boss.hp * 100) / this.currentBossMaxHp()))),
-            isDead: dying,
-            teleportSeq: boss.teleportSeq,
-            ...(boss.kind === 'zombie'
-                ? { bossKind: 'zombie' as const }
-                : {
-                      bossAimAngle: r3Angle(boss.ai.headAngle),
-                      bossArmAngles: [r3Angle(boss.ai.armAngles[0]), r3Angle(boss.ai.armAngles[1])] as [number, number]
-                  })
-        };
-    }
-
     private createZombieRecord(slot: number): ServerZombie {
         const body = Matter.Bodies.circle(0, 0, ZOMBIE_RADIUS, {
             mass: ZOMBIE_MASS,
@@ -2120,21 +2052,6 @@ export class World {
         }
     }
 
-    private buildZombieState(zombie: ServerZombie): PlayerState {
-        const alive = zombie.inWorld && zombie.hp > 0;
-        return {
-            id: zombie.id,
-            x: r1(zombie.body.position.x),
-            y: r1(zombie.body.position.y),
-            vx: alive ? Math.round(zombie.body.velocity.x * TICK_HZ) : 0,
-            vy: alive ? Math.round(zombie.body.velocity.y * TICK_HZ) : 0,
-            rotation: Math.round(zombie.body.angle * 1000) / 1000,
-            hp: alive ? Math.min(100, Math.max(1, Math.ceil((zombie.hp * 100) / this.currentZombieMaxHp()))) : 0,
-            isDead: !alive,
-            teleportSeq: zombie.teleportSeq
-        };
-    }
-
     physicalColliderShapes(): ColliderShape[] {
         const shapes: ColliderShape[] = [...this.staticBorderShapes];
         for (const obj of this.worldObjects.values()) {
@@ -2237,112 +2154,25 @@ export class World {
     }
 
     private applyWeaponSwitch(player: ServerPlayer, nextWeapon: WeaponId, nowMs: number): void {
-        player.selectedWeapon = nextWeapon;
-        player.reloadUntilMs = 0;
-        player.reloadForWeapon = null;
-        player.switchUntilMs = nowMs + SWITCH_DELAY_MS;
-        player.nextFireAtMs = Math.max(player.nextFireAtMs, nowMs + SWITCH_DELAY_MS);
-        player.consumedTriggerPressSeq = player.triggerPressSeq;
+        applyWeaponSwitchAction(player, nextWeapon, nowMs);
     }
 
     // Серверный цикл станка: кладка только текущего базового оружия с автопереключением, забор готового любым живым.
     private handleBenchInteract(player: ServerPlayer, nowMs: number): void {
-        const px = player.body.position.x;
-        const py = player.body.position.y;
-        let benchObj: WorldObject | undefined;
-        let bestDist = Number.POSITIVE_INFINITY;
-        for (const obj of this.worldObjects.values()) {
-            if (obj.type !== 'weaponBench' || !obj.inWorld) continue;
-            const dist = Math.hypot(px - obj.body.position.x, py - obj.body.position.y);
-            if (dist > WEAPON_BENCH_INTERACT_RANGE) continue;
-            if (benchObj === undefined || dist < bestDist || (dist === bestDist && obj.id < benchObj.id)) {
-                bestDist = dist;
-                benchObj = obj;
-            }
-        }
-        if (!benchObj || benchObj.lastInteractTick === this.tick) return;
-        benchObj.lastInteractTick = this.tick;
-
-        if (!benchObj.bench) {
-            const weapon = player.selectedWeapon;
-            if (player.upgradedByWeapon[weapon]) return;
-            if (!WEAPON_IDS.some((id) => id !== weapon && !player.benchedWeapons.has(id))) return;
-            benchObj.bench = {
-                weaponId: weapon,
-                readyAtMs: nowMs + WEAPON_BENCH_UPGRADE_MS,
-                upgraded: false,
-                depositorId: player.id
-            };
-            player.benchedWeapons.add(weapon);
-            const startIdx = WEAPON_IDS.indexOf(weapon);
-            for (let step = 1; step <= WEAPON_IDS.length; step++) {
-                const candidate = WEAPON_IDS[(startIdx + step) % WEAPON_IDS.length];
-                if (!player.benchedWeapons.has(candidate)) {
-                    this.applyWeaponSwitch(player, candidate, nowMs);
-                    break;
-                }
-            }
-            return;
-        }
-        if (!benchObj.bench.upgraded) return;
-
-        const weapon = benchObj.bench.weaponId;
-        const depositorId = benchObj.bench.depositorId;
-        delete benchObj.bench;
-        player.upgradedByWeapon[weapon] = true;
-        player.benchedWeapons.delete(weapon);
-        if (depositorId !== null) this.players.get(depositorId)?.benchedWeapons.delete(weapon);
-        this.applyWeaponSwitch(player, weapon, nowMs);
-        player.ammoByWeapon[weapon] = weaponSpecFor(weapon, true).maxAmmo;
+        handleBenchInteractAction(this.worldObjects, this.players, this.tick, player, nowMs);
     }
 
     // Пополнение гранат до GRENADE_AMMO_COUNT с общим кулдауном ящика; станок в своём радиусе имеет безусловный приоритет.
     private handleGrenadeBoxInteract(player: ServerPlayer, nowMs: number): void {
-        const px = player.body.position.x;
-        const py = player.body.position.y;
-        for (const obj of this.worldObjects.values()) {
-            if (obj.type !== 'weaponBench' || !obj.inWorld) continue;
-            if (Math.hypot(px - obj.body.position.x, py - obj.body.position.y) <= WEAPON_BENCH_INTERACT_RANGE) return;
-        }
-        let boxObj: WorldObject | undefined;
-        let bestDist = Number.POSITIVE_INFINITY;
-        for (const obj of this.worldObjects.values()) {
-            if (obj.type !== 'grenadeBox' || !obj.inWorld) continue;
-            const dist = Math.hypot(px - obj.body.position.x, py - obj.body.position.y);
-            if (dist > GRENADE_BOX_INTERACT_RANGE) continue;
-            if (boxObj === undefined || dist < bestDist || (dist === bestDist && obj.id < boxObj.id)) {
-                bestDist = dist;
-                boxObj = obj;
-            }
-        }
-        if (!boxObj || boxObj.lastInteractTick === this.tick) return;
-        boxObj.lastInteractTick = this.tick;
-
-        if (player.grenadeAmmo < GRENADE_AMMO_COUNT && boxObj.grenadeBoxReadyAtMs <= nowMs + EPS_MS) {
-            player.grenadeAmmo = GRENADE_AMMO_COUNT;
-            boxObj.grenadeBoxReadyAtMs = nowMs + GRENADE_BOX_COOLDOWN_MS;
-        }
+        handleGrenadeBoxInteractAction(this.worldObjects, this.tick, player, nowMs);
     }
 
     private startReloadIfNeeded(player: ServerPlayer, nowMs: number, manual: boolean): void {
-        if (player.isDead || player.reloadUntilMs > 0 || player.cheats.infiniteAmmo) return;
-        const spec = weaponSpecFor(player.selectedWeapon, player.upgradedByWeapon[player.selectedWeapon]);
-        const ammo = player.ammoByWeapon[player.selectedWeapon];
-        if (ammo >= spec.maxAmmo) return;
-        if (!manual && ammo !== 0) return;
-        player.reloadUntilMs = nowMs + spec.reloadMs;
-        player.reloadForWeapon = player.selectedWeapon;
+        startReloadIfNeededAction(player, nowMs, manual);
     }
 
     private completeReloadIfDue(player: ServerPlayer, nowMs: number): void {
-        if (player.reloadUntilMs > 0 && nowMs + EPS_MS >= player.reloadUntilMs) {
-            const weapon = player.reloadForWeapon;
-            if (weapon !== null) {
-                player.ammoByWeapon[weapon] = weaponSpecFor(weapon, player.upgradedByWeapon[weapon]).maxAmmo;
-            }
-            player.reloadUntilMs = 0;
-            player.reloadForWeapon = null;
-        }
+        completeReloadIfDueAction(player, nowMs);
     }
 
     private respawnPlayer(player: ServerPlayer, nowMs: number): void {
@@ -3582,163 +3412,35 @@ export class World {
     }
 
     buildPlayerState(player: ServerPlayer): PlayerState {
-        return {
-            id: player.id,
-            x: r1(player.body.position.x),
-            y: r1(player.body.position.y),
-            vx: player.connected && !player.isDead ? Math.round(player.body.velocity.x * 60) : 0,
-            vy: player.connected && !player.isDead ? Math.round(player.body.velocity.y * 60) : 0,
-            rotation: Math.round((player.isDead ? player.corpseRotation : player.body.angle) * 1000) / 1000,
-            hp: player.hp,
-            isDead: player.isDead,
-            teleportSeq: player.teleportSeq
-        };
+        return buildPlayerStateDto(player);
     }
 
     buildSelfState(player: ServerPlayer, nowMs: number = this.lastNowMs): SelfState {
-        const upgradedIds = WEAPON_IDS.filter((w) => player.upgradedByWeapon[w]);
-        const benchedIds = WEAPON_IDS.filter((w) => player.benchedWeapons.has(w));
-        return {
-            ...this.buildPlayerState(player),
-            stamina: Math.round(player.stamina * 100) / 100,
-            weaponId: player.selectedWeapon,
-            ammo: player.ammoByWeapon[player.selectedWeapon],
-            reloadRemainingMs: player.reloadUntilMs > nowMs ? Math.round(player.reloadUntilMs - nowMs) : 0,
-            switchRemainingMs: player.switchUntilMs > nowMs ? Math.round(player.switchUntilMs - nowMs) : 0,
-            respawnRemainingMs:
-                player.isDead && player.respawnAtMs > nowMs ? Math.round(player.respawnAtMs - nowMs) : 0,
-            grenadeAmmo: player.grenadeAmmo,
-            ...(upgradedIds.length > 0 ? { upgradedWeaponIds: upgradedIds } : {}),
-            ...(benchedIds.length > 0 ? { benchedWeaponIds: benchedIds } : {}),
-            ...(this.hordeEndMs > nowMs ? { hordeRemainingMs: Math.max(0, Math.ceil(this.hordeEndMs - nowMs)) } : {}),
-            ...(player.dashReadyAtMs > nowMs
-                ? {
-                      dash: {
-                          seq: player.lastDashSeq,
-                          remainingMs: Math.max(0, Math.round(player.dashUntilMs - nowMs - STEP_MS)),
-                          cooldownMs: Math.max(1, Math.ceil(player.dashReadyAtMs - nowMs))
-                      }
-                  }
-                : {})
-        };
+        return buildSelfStateDto(player, nowMs, this.hordeEndMs);
     }
 
     buildPlayerStates(): PlayerState[] {
-        const out: PlayerState[] = [];
-        for (const player of this.players.values()) {
-            if (player.connected) out.push(this.buildPlayerState(player));
-        }
-        if (this.boss && ((this.boss.inWorld && this.boss.hp > 0) || this.boss.zbDeathExplodeAtMs > 0)) {
-            out.push(this.buildBossState(this.boss));
-        }
-        // Люди и босс (живой или горящий до взрыва — одна запись на BOSS_ID), затем живые зомби, а трупы зомби — в конце
-        // (условия alive/corpse взаимоисключающи: ровно 1 запись на слот зомби, бюджет не вытесняет труп вместо живого).
-        for (const z of this.zombies) {
-            if (z.inWorld && z.hp > 0) out.push(this.buildZombieState(z));
-        }
-        for (const z of this.zombies) {
-            if (!z.inWorld && z.corpseUntilMs > this.lastNowMs) out.push(this.buildZombieState(z));
-        }
-        return out;
+        return buildPlayerStatesDto(
+            this.players,
+            this.boss,
+            this.zombies,
+            this.lastNowMs,
+            this.currentBossMaxHp(),
+            this.currentZombieMaxHp()
+        );
     }
 
     buildObjectStates(): ObjectState[] {
-        const out: ObjectState[] = [];
-        for (const obj of this.worldObjects.values()) {
-            out.push({
-                id: obj.id,
-                type: obj.type as ObjectType,
-                x: r1(obj.body.position.x),
-                y: r1(obj.body.position.y),
-                vx: obj.body.isStatic ? 0 : Math.round(obj.body.velocity.x * 60),
-                vy: obj.body.isStatic ? 0 : Math.round(obj.body.velocity.y * 60),
-                rotation: Math.round(obj.body.angle * 1000) / 1000,
-                ...(obj.type === 'weaponBench' && obj.bench
-                    ? {
-                          upgrade: {
-                              weaponId: obj.bench.weaponId,
-                              upgraded: obj.bench.upgraded,
-                              ...(obj.bench.upgraded ? {} : { readyAtMs: obj.bench.readyAtMs })
-                          }
-                      }
-                    : {}),
-                ...(obj.type === 'grenadeBox' && obj.grenadeBoxReadyAtMs > this.lastNowMs + EPS_MS
-                    ? { supply: { readyAtMs: obj.grenadeBoxReadyAtMs } }
-                    : {})
-            });
-        }
-        for (const bullet of this.projectiles.values()) {
-            out.push({
-                id: bullet.id,
-                type: 'projectile',
-                x: r1(bullet.x),
-                y: r1(bullet.y),
-                vx: Math.round(bullet.dirX * bullet.speedPxPerSec),
-                vy: Math.round(bullet.dirY * bullet.speedPxPerSec),
-                rotation: r1(Math.atan2(bullet.dirY, bullet.dirX)),
-                ...(bullet.upgraded ? { upgraded: true, weaponId: bullet.weaponId } : {})
-            });
-        }
-        for (const g of this.grenades.values()) {
-            out.push({
-                id: g.id,
-                type: 'grenade',
-                x: r1(g.x),
-                y: r1(g.y),
-                vx: Math.round(g.vx),
-                vy: Math.round(g.vy),
-                rotation: Math.round(g.rotation * 1000) / 1000
-            });
-        }
-        for (const puddle of this.puddles.values()) {
-            out.push({
-                id: puddle.id,
-                type: 'oilPuddle',
-                x: r1(puddle.x),
-                y: r1(puddle.y),
-                vx: 0,
-                vy: 0,
-                rotation: 0,
-                radius: puddle.radius
-            });
-        }
-        for (const scorch of this.scorches.values()) {
-            out.push({
-                id: scorch.id,
-                type: 'scorch',
-                x: r1(scorch.x),
-                y: r1(scorch.y),
-                vx: 0,
-                vy: 0,
-                rotation: 0,
-                radius: scorch.radius
-            });
-        }
-        for (const f of this.fires.values()) {
-            out.push({
-                id: f.id,
-                type: 'fire',
-                x: r1(f.x),
-                y: r1(f.y),
-                vx: 0,
-                vy: 0,
-                // Стабильный угол по id (без RNG и без изменений во времени): JSON огня неизменен всю жизнь пятна.
-                rotation: (hashStringId(f.id) % 6283) / 1000,
-                radius: r1(f.radius)
-            });
-        }
-        return out;
+        return buildObjectStatesDto(
+            this.worldObjects,
+            this.projectiles,
+            this.grenades,
+            this.puddles,
+            this.scorches,
+            this.fires,
+            this.lastNowMs
+        );
     }
-}
-
-// FNV-1a 32-bit беззнаковый хэш id для стабильного джиттера бочек/угла огня без вызовов RNG.
-function hashStringId(id: string): number {
-    let h = 2166136261;
-    for (let i = 0; i < id.length; i++) {
-        h ^= id.charCodeAt(i);
-        h = Math.imul(h, 16777619);
-    }
-    return h >>> 0;
 }
 
 function pushBoxOutOfWall(box: ColliderShape, wall: ColliderShape): { x: number; y: number } | null {

@@ -29,7 +29,7 @@ Top-down шутер в браузере с авторитетным мульти
 │   ├── bossAi.ts            # чистый детерминированный ИИ босса и A*-навигация
 │   ├── zombieAi.ts, zombieBossAi.ts # чистый ИИ зомби и кибер-зомби босса (4 стадии, сурж, A*-навигация)
 │   ├── mapGen.ts            # детерминированная генерация карты и выбор точки спавна
-│   └── delta.ts             # RecipientDelta: дельта-снимки и backpressure получателя
+│   └── delta.ts             # RecipientDelta: дельта-снимки и backpressure получателя (+ snapshot.ts и playerActions.ts в server/)
 ├── shared/                  # общий код клиента и сервера (без DOM и Node API)
 │   ├── constants.ts, weapons.ts, protocol.ts, validators.ts, rng.ts, mapData.ts
 │   ├── geometry.ts, movement.ts, predictor.ts, interpolator.ts, overlayText.ts, sessionEnv.ts
