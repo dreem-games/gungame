@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Проверка бюджетов ТОЛЬКО критического пути открытия игры (по решению владельца «бюджет только на критический путь»):
-// стартовый JS gzip и единый предаудио-визуальный предагруз (текстуры, иконки, шрифт и 17 SFX из sound/).
-// Размеры music/, общих public/assets и dist выводятся только информационно и никогда не валят бюджет.
+// стартовый JS gzip и единый предагруз критического пути (текстуры, иконки, шрифт и 3 выстрела из sound/).
+// Размеры sfx/ (фоновые SFX), music/ и общих public/assets/dist выводятся только информационно и никогда не валят бюджет.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -67,6 +67,7 @@ export function measureBudgets(rootDir = process.cwd()) {
         publicAssetsBytes: sumFiles(publicFiles),
         distBytes: sumFiles(distFiles),
         soundDirBytes: sumFiles(publicFiles.filter((f) => f.startsWith(join(rootDir, 'public/assets', 'sound')))),
+        sfxDirBytes: sumFiles(publicFiles.filter((f) => f.startsWith(join(rootDir, 'public/assets', 'sfx')))),
         musicDirBytes: sumFiles(publicFiles.filter((f) => f.startsWith(join(rootDir, 'public/assets', 'music')))),
         gunsImageBytes: publicFiles
             .filter((f) => /ui[\\/]guns\.webp$/.test(f))

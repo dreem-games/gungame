@@ -35,9 +35,37 @@ const rootDir = fileURLToPath(new URL('../../../', import.meta.url));
 const MUSIC_KEY = 'horde_music';
 const ROAR_KEY = 'horde_roar';
 
-test('PreloadScene.preload: грузит ровно 23 стартовых звуков sound/ и НЕ грузит horde_music/horde_roar (музыка не блокирует открытие страницы)', () => {
-    const { PreloadScene, AUDIO_KEYS } = preloadModule;
-    assert.equal(AUDIO_KEYS.length, 23, 'AUDIO_KEYS содержит ровно 23 ключа стартовых звуков');
+test('PreloadScene.preload: грузит только 3 критических выстрела и 36 текстур; остальные 22 SFX — фоном', () => {
+    const { PreloadScene, AUDIO_KEYS, CRITICAL_AUDIO_KEYS } = preloadModule;
+    assert.equal(AUDIO_KEYS.length, 25, 'AUDIO_KEYS содержит 25 ключей SFX (23 прежних + 2 робота)');
+    assert.equal(CRITICAL_AUDIO_KEYS.length, 3);
+    assert.deepEqual([...CRITICAL_AUDIO_KEYS], ['rifle_shot_sound', 'smg_shot_sound', 'shotgun_shot_sound']);
+    assert.deepEqual(AUDIO_KEYS.slice(0, 23), [
+        'rifle_shot_sound',
+        'smg_shot_sound',
+        'shotgun_shot_sound',
+        'reload',
+        'empty_gun_shot',
+        'barrel_explosion',
+        'death',
+        'damage_1',
+        'damage_2',
+        'dash_1',
+        'dash_2',
+        'zombie_growl',
+        'zombie_scream',
+        'impact_flesh',
+        'impact_metal',
+        'impact_wood',
+        'impact_concrete',
+        'boss_step',
+        'boss_dodge',
+        'boss_roar',
+        'boss_heart_ok',
+        'boss_heart_high',
+        'boss_heart_fire'
+    ]);
+    assert.deepEqual(AUDIO_KEYS.slice(23), ['robot_step', 'robot_turn']);
 
     const audioCalls: { key: string; url: string }[] = [];
     const atlasCalls: string[] = [];
@@ -67,9 +95,10 @@ test('PreloadScene.preload: грузит ровно 23 стартовых зву
     assert.equal(loadErrorSubscribed, true);
     assert.deepEqual(
         audioCalls.map((c) => c.key),
-        [...AUDIO_KEYS],
-        'через load.audio проходят ровно 23 ключа AUDIO_KEYS в исходном порядке'
+        [...CRITICAL_AUDIO_KEYS],
+        'через load.audio проходят ровно 3 критических ключа CRITICAL_AUDIO_KEYS'
     );
+    assert.equal(audioCalls.length, 3);
     for (const call of audioCalls) {
         assert.match(
             call.url,
@@ -77,6 +106,11 @@ test('PreloadScene.preload: грузит ровно 23 стартовых зву
             `${call.key} грузится из /assets/sound/`
         );
     }
+    const deferredKeys = AUDIO_KEYS.slice(3);
+    assert.ok(
+        !audioCalls.some((c) => (deferredKeys as readonly string[]).includes(c.key)),
+        'ни один из 22 фоновых SFX не блокирует PreloadScene'
+    );
     assert.ok(!audioCalls.some((c) => c.key === MUSIC_KEY || c.key === ROAR_KEY));
     assert.ok(
         !audioCalls.some(
@@ -84,6 +118,7 @@ test('PreloadScene.preload: грузит ровно 23 стартовых зву
         )
     );
     assert.deepEqual(atlasCalls, ['hero', 'level1', 'explosion', 'projectiles', 'guns']);
+    assert.equal(imageCalls.length, 36);
     assert.deepEqual(imageCalls, [
         'zombie-torso',
         'zombie-arm-u',
@@ -95,7 +130,32 @@ test('PreloadScene.preload: грузит ровно 23 стартовых зву
         'zombie-boss-head',
         'zombie-boss-arm-u',
         'zombie-boss-arm-l',
-        'zombie-boss-leg'
+        'zombie-boss-leg',
+        'robot-boss-torso-ok',
+        'robot-boss-torso-dmg',
+        'robot-boss-head',
+        'robot-boss-arm-l-ok',
+        'robot-boss-arm-l-dmg',
+        'robot-boss-arm-r-ok',
+        'robot-boss-arm-r-dmg',
+        'robot-boss-leg',
+        'zombie-b-torso',
+        'zombie-b-head',
+        'zombie-b-arm-u',
+        'zombie-b-arm-l',
+        'zombie-b-corpse-1',
+        'zombie-b-corpse-2',
+        'zombie-c-torso',
+        'zombie-c-head-a',
+        'zombie-c-head-b',
+        'zombie-c-head-h',
+        'zombie-c-arm-u',
+        'zombie-c-arm-l',
+        'zombie-c-corpse-1',
+        'zombie-c-corpse-2',
+        'zombie-leg',
+        'zombie-helmet',
+        'grenade-box'
     ]);
 });
 
@@ -814,4 +874,20 @@ test('Политика «бюджет только на критический �
     } finally {
         fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
+});
+
+test('128 A: только три выстрела блокируют старт', () => {
+    const keys: string[] = [];
+    const load = {
+        on() {},
+        atlas() {},
+        image() {},
+        audio(key: string) {
+            keys.push(key);
+        }
+    };
+    const { PreloadScene } = preloadModule;
+    PreloadScene.prototype.preload.call({ load } as unknown as InstanceType<typeof PreloadScene>);
+    assert.deepEqual(keys, ['rifle_shot_sound', 'smg_shot_sound', 'shotgun_shot_sound']);
+    assert.equal(preloadModule.AUDIO_KEYS.length, 25);
 });

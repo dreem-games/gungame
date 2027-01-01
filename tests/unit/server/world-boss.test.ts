@@ -24,6 +24,7 @@ import {
     ZB_DEATH_BURN_MS,
     ZOMBIE_BOSS_MAX_HP
 } from '../../../shared/constants.ts';
+import { bossArmMuzzlePosition } from '../../../shared/geometry.ts';
 import { parseServerMessage } from '../../../shared/validators.ts';
 
 import {
@@ -112,7 +113,7 @@ test('World босс: бесконечный боезапас без перез�
     placeBoss(world, 2300, 3000, 0);
     Matter.Body.setPosition(player.body, { x: 3000, y: 3000 });
 
-    const localLats: number[] = [];
+    const barrelSigns: number[] = [];
     let nowMs = STEP_MS;
     let deathAtMs = -1;
     let firstShotAtMs = -1;
@@ -130,6 +131,10 @@ test('World босс: бесконечный боезапас без перез�
         }
         player.hp = 100;
         player.input.trigger = false;
+        const bossBefore = world.boss;
+        assert.ok(bossBefore);
+        const preBx = bossBefore.body.position.x;
+        const preBy = bossBefore.body.position.y;
         world.step(STEP_SECONDS, nowMs);
 
         for (const ev of world.drainEvents()) {
@@ -139,21 +144,78 @@ test('World босс: бесконечный боезапас без перез�
             shotsInSixSec += 1;
             const boss = world.boss;
             assert.ok(boss);
-            const ang = boss.body.angle;
-            localLats.push(
-                -(ev.x - boss.body.position.x) * Math.sin(ang) + (ev.y - boss.body.position.y) * Math.cos(ang)
-            );
+            // Дуло сервера считается по позиции тела ДО Engine.update (preBx/preBy) и НОВОМУ углу корпуса
+            // (decision.rotation, применённому setAngle до fireBossProjectile и неизменному у круглого тела в Engine.update).
+            const postAngle = boss.body.angle;
+            const m0 = bossArmMuzzlePosition(preBx, preBy, postAngle, boss.ai.armAngles[0], -1);
+            const m1 = bossArmMuzzlePosition(preBx, preBy, postAngle, boss.ai.armAngles[1], 1);
+            const d0 = Math.hypot(ev.x - m0.x, ev.y - m0.y);
+            const d1 = Math.hypot(ev.x - m1.x, ev.y - m1.y);
+            assert.ok(Math.min(d0, d1) < 0.1, `выстрел из дула ствола (отклонение ${Math.min(d0, d1).toFixed(3)})`);
+            barrelSigns.push(d0 < d1 ? -1 : 1);
         }
     }
     assert.ok(shotsInSixSec > 40, `за 6 с без перезарядки много выстрелов: ${shotsInSixSec}`);
     assert.ok(maxShotGapMs < 1000, `максимальный интервал ${maxShotGapMs} мс — без 2700 мс перезарядки`);
-    assert.ok(localLats.length >= 4);
-    for (let i = 1; i < Math.min(localLats.length, 30); i++) {
-        assert.notEqual(
-            Math.sign(localLats[i]),
-            Math.sign(localLats[i - 1]),
-            'стрельба чередует верхний и нижний стволы'
-        );
+    assert.ok(barrelSigns.length >= 4);
+    for (let i = 1; i < Math.min(barrelSigns.length, 30); i++) {
+        assert.notEqual(barrelSigns[i], barrelSigns[i - 1], 'стрельба чередует верхний и нижний стволы');
+    }
+
+    // Явная проверка выстрелов на тиках с ненулевым поворотом корпуса (стартовый угол −1.1 вне мёртвой зоны 0.5 рад):
+    // ловит ошибку использования preAngle вместо угла тика выстрела.
+    {
+        const turnWorld = makeBossWorld(1);
+        const tp = placePlayer(turnWorld, 'tp', 3000, 3000);
+        placeBoss(turnWorld, 2300, 3000, -1.1);
+        Matter.Body.setPosition(tp.body, { x: 3000, y: 3000 });
+        let tNow = 0;
+        let turningShots = 0;
+        let shotsChecked = 0;
+        for (let i = 1; i <= 360; i++) {
+            tNow += STEP_MS;
+            if (tp.isDead) {
+                tp.isDead = false;
+                tp.inWorld = true;
+                Matter.Composite.add(turnWorld.engine.world, tp.body);
+            }
+            tp.hp = 100;
+            tp.input.trigger = false;
+            const bBefore = turnWorld.boss;
+            assert.ok(bBefore);
+            const preBx = bBefore.body.position.x;
+            const preBy = bBefore.body.position.y;
+            const preA = bBefore.body.angle;
+            turnWorld.step(STEP_SECONDS, tNow);
+            for (const ev of turnWorld.drainEvents()) {
+                if (ev.type !== 'playerShot' || ev.playerId !== BOSS_ID) continue;
+                const b = turnWorld.boss;
+                assert.ok(b);
+                const postA = b.body.angle;
+                const turnedThisTick = Math.abs(Math.atan2(Math.sin(postA - preA), Math.cos(postA - preA))) > 1e-3;
+                const m0 = bossArmMuzzlePosition(preBx, preBy, postA, b.ai.armAngles[0], -1);
+                const m1 = bossArmMuzzlePosition(preBx, preBy, postA, b.ai.armAngles[1], 1);
+                const d0 = Math.hypot(ev.x - m0.x, ev.y - m0.y);
+                const d1 = Math.hypot(ev.x - m1.x, ev.y - m1.y);
+                const idx = d0 <= d1 ? 0 : 1;
+                const sign: -1 | 1 = d0 <= d1 ? -1 : 1;
+                assert.ok(
+                    Math.min(d0, d1) < 0.1,
+                    `дуло по пост-шаг углу совпадает с событием (err=${Math.min(d0, d1)})`
+                );
+                shotsChecked += 1;
+                if (turnedThisTick) {
+                    turningShots += 1;
+                    const mPre = bossArmMuzzlePosition(preBx, preBy, preA, b.ai.armAngles[idx], sign);
+                    assert.ok(
+                        Math.hypot(ev.x - mPre.x, ev.y - mPre.y) > 0.5,
+                        'на тике поворота корпуса preAngle дал бы ложную позицию дула (> 0.5 px)'
+                    );
+                }
+            }
+        }
+        assert.ok(shotsChecked > 0, 'в поворотном прогоне есть выстрелы босса');
+        assert.ok(turningShots >= 1, `есть выстрелы на тиках с поворотом корпуса > 1e-3 рад (${turningShots})`);
     }
 
     // Чистый бой без подкрутки HP: смерть за 4 попадания быстро после начала очереди.

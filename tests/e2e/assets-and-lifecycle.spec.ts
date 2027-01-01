@@ -1,19 +1,23 @@
 // oxlint-disable no-await-in-loop
 // 50 рестартов в стресс-тесте 18в идут строго последовательно, каждый на своих rAF-кадрах.
+import type { Route } from '@playwright/test';
+
 import type { GameScene } from '../../src/scenes/GameScene.ts';
 
 import {
     expect,
     expectNoErrors,
+    leaveLobbySolo,
     openAndWaitReady,
     readWsTrace,
     test,
     waitBrowserMs,
+    waitForAllSfxDecoded,
     watchPageErrors
 } from './fixtures.ts';
 import { scenario17AssetsAndViews } from './sharedScenarios.ts';
 
-test('17. Полный цикл ассетов: 25 ogg (23 Preload + 2 фон), 0 wav/atlas, кэш звуков/атласов и центры спрайтов объектов', async ({
+test('17. Полный цикл ассетов: 27 ogg (3 Preload + 22 фон sfx + 2 music), 0 wav/atlas, кэш звуков/атласов и центры спрайтов объектов', async ({
     page,
     errors,
     traffic
@@ -264,5 +268,362 @@ test('18в. 50 быстрых рестартов GameScene с muzzle flash: не
     expect(after.listenerCounts.weaponChanged).toBe(0);
     expect(after.listenerCounts.ammoChanged).toBe(0);
 
+    expectNoErrors(errors);
+});
+
+test('SFX задержаны сетью /assets/sfx/**: вход в игру не блокируется, 3 выстрела в кэше, взрыв с FX без ошибок, после отпускания 25 SFX и звук', async ({
+    page,
+    errors
+}) => {
+    test.setTimeout(90_000);
+    const held: Route[] = [];
+    const sfxRoute = '**/assets/sfx/**';
+    await page.route(sfxRoute, (route) => {
+        held.push(route);
+    });
+
+    try {
+        await page.goto('/');
+        await expect
+            .poll(
+                async () =>
+                    page.evaluate(() => {
+                        const g = window.__GAME__;
+                        return !!g && g.scene.isActive('GameScene');
+                    }),
+                { timeout: 20_000, message: 'GameScene активна при задержанных /assets/sfx/**' }
+            )
+            .toBe(true);
+        await expect
+            .poll(() => held.length, {
+                timeout: 10_000,
+                message: 'Все 22 фоновых SFX запрошены фоном и задержаны роутом'
+            })
+            .toBe(22);
+
+        // В лобби до входа 3 выстрела уже загружены PreloadScene, а фоновые 22 ещё не в кэше.
+        const earlyCache = await page.evaluate(() => {
+            const g = window.__GAME__;
+            if (!g) throw new Error('no __GAME__');
+            const crit = ['rifle_shot_sound', 'smg_shot_sound', 'shotgun_shot_sound'].map((k) =>
+                g.cache.audio.exists(k)
+            );
+            return {
+                crit,
+                sfxMissing: !g.cache.audio.exists('barrel_explosion') && !g.cache.audio.exists('robot_step')
+            };
+        });
+        expect(earlyCache.crit, '3 критических выстрела доступны сразу из sound/').toEqual([true, true, true]);
+        expect(earlyCache.sfxMissing, 'фоновые SFX из sfx/ ещё не загружены (задержаны)').toBe(true);
+
+        // Устанавливаем шпионы на sound.play и shake и входим в игру, не отпуская /assets/sfx/**.
+        await page.evaluate(() => {
+            const g = window.__GAME__;
+            if (!g) throw new Error('no __GAME__');
+            const gs = g.scene.getScene('GameScene') as GameScene;
+            const w = window as unknown as { __delayedPlays?: string[]; __delayedShakes?: number };
+            w['__delayedPlays'] = [];
+            w['__delayedShakes'] = 0;
+            const origPlay = g.sound.play.bind(g.sound);
+            g.sound.play = (key, extra) => {
+                w['__delayedPlays']?.push(key);
+                return origPlay(key, extra);
+            };
+            const origShake = gs.cameras.main.shake.bind(gs.cameras.main);
+            gs.cameras.main.shake = (duration, intensity, ...rest) => {
+                w['__delayedShakes'] = (w['__delayedShakes'] ?? 0) + 1;
+                return origShake(duration, intensity, ...rest);
+            };
+        });
+
+        await leaveLobbySolo(page);
+        await expect
+            .poll(
+                async () =>
+                    page.evaluate(() => {
+                        const g = window.__GAME__;
+                        if (!g) return false;
+                        const gs = g.scene.getScene('GameScene') as GameScene;
+                        return gs.network.isReady() && gs.network.self !== null;
+                    }),
+                { timeout: 15_000, message: 'Игрок вошёл в мир при ещё задержанных /assets/sfx/**' }
+            )
+            .toBe(true);
+
+        // Настоящий выстрел героя: звук критического ствола играет из кэша.
+        await page.evaluate(() => {
+            const g = window.__GAME__;
+            if (!g) throw new Error('no __GAME__');
+            const gs = g.scene.getScene('GameScene') as GameScene;
+            (gs as unknown as { playSfx(k: string): void }).playSfx('rifle_shot_sound');
+        });
+
+        // Взрыв с FX и отсутствующими звуками sfx/ (barrel_explosion, reload, impact_flesh): ничего не бросает,
+        // звук не уходит в Phaser sound.play (который бросил бы Audio key not found), но визуал и тряска идут.
+        const runExplosion = async (): Promise<void> => {
+            await page.evaluate(() => {
+                const g = window.__GAME__;
+                if (!g) throw new Error('no __GAME__');
+                const gs = g.scene.getScene('GameScene') as GameScene;
+                const self = gs.network.self;
+                if (!self) throw new Error('no self');
+                const msg = {
+                    type: 'snapshot',
+                    baseline: false,
+                    self,
+                    players: [],
+                    removedPlayers: [],
+                    objects: [],
+                    removedObjects: [],
+                    events: [
+                        {
+                            type: 'explosion',
+                            id: 'delayed-test-barrel',
+                            kind: 'barrel',
+                            x: self.x + 40,
+                            y: self.y,
+                            radius: 200
+                        }
+                    ]
+                };
+                (gs as unknown as { handleWorldEvents(m: unknown, n: unknown): void }).handleWorldEvents(
+                    msg,
+                    gs.network
+                );
+                const playPrivate = gs as unknown as { playSfx(k: string): void };
+                playPrivate.playSfx('reload');
+                playPrivate.playSfx('impact_flesh');
+                playPrivate.playSfx('robot_step');
+            });
+        };
+        await runExplosion();
+        await waitBrowserMs(page, 200);
+        const duringDelay = await page.evaluate(() => {
+            const w = window as unknown as { __delayedPlays: string[]; __delayedShakes: number };
+            return { plays: [...w['__delayedPlays']], shakes: w['__delayedShakes'] };
+        });
+        expect(duringDelay.plays, 'критический выстрел прозвучал').toContain('rifle_shot_sound');
+        expect(duringDelay.plays, 'ни один недогруженный SFX не передан в Phaser sound.play').toEqual([
+            'rifle_shot_sound'
+        ]);
+        expect(duringDelay.shakes, 'тряска камеры от взрыва работает и без готового звука').toBeGreaterThanOrEqual(1);
+        expect(errors, 'Никаких ошибок консоли/pageerror пока sfx/ ещё задержаны').toEqual([]);
+
+        // Отпускаем запросы и ждём все 25 SFX в кэше.
+        await page.unroute(sfxRoute);
+        const toRelease = held.splice(0);
+        await Promise.all(toRelease.map((r) => r.continue().catch(() => undefined)));
+        await waitForAllSfxDecoded(page);
+
+        // Повторное событие взрыва теперь озвучивается barrel_explosion.
+        await page.evaluate(() => {
+            const w = window as unknown as { __delayedPlays: string[] };
+            w['__delayedPlays'].length = 0;
+        });
+        await runExplosion();
+        await expect
+            .poll(
+                async () =>
+                    page.evaluate(() => {
+                        const w = window as unknown as { __delayedPlays: string[] };
+                        return w['__delayedPlays'].filter((k) => k === 'barrel_explosion').length;
+                    }),
+                { timeout: 5000, message: 'После загрузки sfx/ взрыв озвучивается barrel_explosion' }
+            )
+            .toBeGreaterThanOrEqual(1);
+
+        expectNoErrors(errors);
+    } finally {
+        await page.unroute(sfxRoute).catch(() => undefined);
+        const leftover = held.splice(0);
+        await Promise.all(leftover.map((r) => r.continue().catch(() => undefined)));
+    }
+});
+
+test('HTML5 Audio бэкенд (без window.AudioContext до загрузки): массивы тегов в кэше, все 25 SFX и фон 22+2, play без ошибки, рестарт без повторных запросов', async ({
+    page,
+    errors,
+    traffic
+}) => {
+    test.setTimeout(90_000);
+    await page.addInitScript(() => {
+        const w = window as unknown as Record<string, unknown>;
+        Object.defineProperty(w, 'AudioContext', { value: undefined, configurable: true, writable: true });
+        Object.defineProperty(w, 'webkitAudioContext', { value: undefined, configurable: true, writable: true });
+    });
+
+    await openAndWaitReady(page);
+
+    const backendInfo = await page.evaluate(() => {
+        const g = window.__GAME__;
+        if (!g) throw new Error('no __GAME__');
+        return {
+            webAudio: g.device.audio.webAudio,
+            hasContext: Boolean((g.sound as unknown as { context?: unknown }).context),
+            criticalIsTags: Array.isArray(g.cache.audio.get('rifle_shot_sound'))
+        };
+    });
+    expect(backendInfo.webAudio, 'deviceAudio.webAudio выключен тестовым init script').toBe(false);
+    expect(backendInfo.hasContext, 'выбран HTML5AudioSoundManager (нет AudioContext у менеджера)').toBe(false);
+    expect(backendInfo.criticalIsTags, 'даже критические 3 грузятся как массивы HTMLAudioElement').toBe(true);
+
+    // Ждём, пока 20 прежних фоновых SFX + 2 новых (robot_step/robot_turn) + 2 хорды лягут в cache.audio массивами тегов.
+    const allKeys = [
+        'rifle_shot_sound',
+        'smg_shot_sound',
+        'shotgun_shot_sound',
+        'reload',
+        'empty_gun_shot',
+        'barrel_explosion',
+        'death',
+        'damage_1',
+        'damage_2',
+        'dash_1',
+        'dash_2',
+        'zombie_growl',
+        'zombie_scream',
+        'impact_flesh',
+        'impact_metal',
+        'impact_wood',
+        'impact_concrete',
+        'boss_step',
+        'boss_dodge',
+        'boss_roar',
+        'boss_heart_ok',
+        'boss_heart_high',
+        'boss_heart_fire',
+        'robot_step',
+        'robot_turn',
+        'horde_music',
+        'horde_roar'
+    ];
+    await expect
+        .poll(
+            async () =>
+                page.evaluate((keys: string[]) => {
+                    const g = window.__GAME__;
+                    if (!g) return 0;
+                    let count = 0;
+                    for (const k of keys) {
+                        const item: unknown = g.cache.audio.get(k);
+                        if (Array.isArray(item) && item.length > 0) count++;
+                    }
+                    return count;
+                }, allKeys),
+            { timeout: 25_000, message: 'Все 25 SFX и 2 трека музыки в HTML5 cache.audio как массивы тегов' }
+        )
+        .toBe(27);
+
+    // Разблокировка HTML5 (если touch-locked) и проверка play без ошибки на реальном sound.play / playSfx.
+    await page.evaluate(() => {
+        const g = window.__GAME__;
+        if (!g) throw new Error('no __GAME__');
+        const sm = g.sound as unknown as { unlockAudio?: () => void };
+        sm.unlockAudio?.();
+    });
+    await expect
+        .poll(
+            async () =>
+                page.evaluate((keys: string[]) => {
+                    const g = window.__GAME__;
+                    if (!g) return false;
+                    for (const k of keys.slice(0, 25)) {
+                        const tags = g.cache.audio.get(k) as Array<{ dataset: { locked?: string }; error: unknown }>;
+                        if (!tags.every((t) => t.dataset.locked !== 'true' && !t.error)) return false;
+                    }
+                    return true;
+                }, allKeys),
+            { timeout: 10_000, message: 'HTML5 теги разблокированы (или изначально unlocked на десктопе)' }
+        )
+        .toBe(true);
+
+    const playResult = await page.evaluate((keys: string[]) => {
+        const g = window.__GAME__;
+        if (!g) throw new Error('no __GAME__');
+        const gs = g.scene.getScene('GameScene') as GameScene;
+        const playPrivate = gs as unknown as { playSfx(k: string): void };
+        let playedSounds = 0;
+        const origPlay = g.sound.play.bind(g.sound);
+        g.sound.play = (key, extra) => {
+            playedSounds++;
+            return origPlay(key, extra);
+        };
+        for (const k of keys.slice(3, 25)) playPrivate.playSfx(k);
+        playPrivate.playSfx('rifle_shot_sound');
+        return { playedSounds };
+    }, allKeys);
+    expect(
+        playResult.playedSounds,
+        'все 22 фоновых SFX (включая robot_step/robot_turn) и критический выстрел проигрались на HTML5'
+    ).toBe(23);
+    await waitBrowserMs(page, 300);
+    expectNoErrors(errors);
+
+    // Рестарт GameScene (cleanupScene останавливает фоновые префетчеры/слушатели): новая сцена видит уже готовый game.cache.audio,
+    // повторных HTTP-запросов к /assets/sfx/ и /assets/music/ нет, звуки продолжают играть.
+    // <audio> может делать дополнительные range-запросы на один и тот же файл — считаем УНИКАЛЬНЫЕ пути файлов.
+    const uniqueBgAudioPaths = (): Set<string> =>
+        new Set(
+            traffic.urls
+                .map((u) => new URL(u).pathname)
+                .filter((p) => p.startsWith('/assets/sfx/') || p.startsWith('/assets/music/'))
+        );
+    await expect
+        .poll(() => uniqueBgAudioPaths().size, {
+            timeout: 10_000,
+            message: 'Все 22 SFX из sfx/ и 2 трека из music/ загружены по сети ровно по одному уникальному пути'
+        })
+        .toBe(24);
+    const bgPathsBeforeRestart = uniqueBgAudioPaths();
+    expect(
+        [...bgPathsBeforeRestart].filter((p) => p.startsWith('/assets/sfx/')),
+        '22 уникальных пути sfx/ загружены по сети, 20 прежних и 2 новых'
+    ).toHaveLength(22);
+    expect([...bgPathsBeforeRestart].some((p) => p.startsWith('/assets/sound/'))).toBe(false);
+    // Даём завершиться возможным range-дозапросам медиа-тегов до фиксации сырого счётчика HTTP-запросов.
+    await waitBrowserMs(page, 800);
+    const countBgAudioRequests = (): number =>
+        traffic.urls.filter((u) => {
+            const p = new URL(u).pathname;
+            return p.startsWith('/assets/sfx/') || p.startsWith('/assets/music/');
+        }).length;
+    const trafficBeforeRestart = countBgAudioRequests();
+
+    await page.evaluate(() => {
+        const g = window.__GAME__;
+        if (!g) throw new Error('no __GAME__');
+        g.scene.getScene('GameScene')?.scene.restart();
+    });
+    await expect
+        .poll(
+            async () =>
+                page.evaluate(() => {
+                    const g = window.__GAME__;
+                    if (!g || !g.scene.isActive('GameScene')) return false;
+                    const gs = g.scene.getScene('GameScene') as GameScene;
+                    return gs.network.isReady() && gs.network.self !== null;
+                }),
+            { timeout: 15_000, message: 'GameScene перезапущена и подключена на HTML5 бэкенде' }
+        )
+        .toBe(true);
+    await waitBrowserMs(page, 1200);
+
+    const afterRestart = await page.evaluate(() => {
+        const g = window.__GAME__;
+        if (!g) throw new Error('no __GAME__');
+        const gs = g.scene.getScene('GameScene') as GameScene;
+        (gs as unknown as { playSfx(k: string): void }).playSfx('robot_step');
+        let tagKeys = 0;
+        for (const k of ['reload', 'barrel_explosion', 'robot_step', 'robot_turn', 'horde_music', 'horde_roar']) {
+            if (Array.isArray(g.cache.audio.get(k))) tagKeys++;
+        }
+        return { tagKeys };
+    });
+    expect(afterRestart.tagKeys).toBe(6);
+    expect(
+        countBgAudioRequests(),
+        'после рестарта новых HTTP-запросов фоновых .ogg нет — новая сцена использует game cache'
+    ).toBe(trafficBeforeRestart);
+    expect([...uniqueBgAudioPaths()].toSorted()).toEqual([...bgPathsBeforeRestart].toSorted());
     expectNoErrors(errors);
 });

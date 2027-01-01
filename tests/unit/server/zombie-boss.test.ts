@@ -168,7 +168,7 @@ test('Полный цикл робот -> орда -> зомби-босс -> р�
     assert.equal(world.hordeEndMs, 0);
     assert.equal(world.isHordeActive(world.lastNowMs), false);
     assert.equal('bossKind' in bossEntry(world), false);
-    assert.equal(Object.keys(bossEntry(world)).length, 9);
+    assert.equal(Object.keys(bossEntry(world)).length, 11);
 
     const delta = new RecipientDelta();
     const initialSnap = buildDeltaSnapshot(world, p, delta, world.lastNowMs);
@@ -327,7 +327,7 @@ test('Полный цикл робот -> орда -> зомби-босс -> р�
     assert.equal(boss.kind, 'robot');
     assert.equal(boss.hp, expectedEnemyMaxHp(BOSS_MAX_HP, world));
     assert.equal('bossKind' in bossEntry(world), false);
-    assert.equal(Object.keys(bossEntry(world)).length, 9);
+    assert.equal(Object.keys(bossEntry(world)).length, 11);
 
     now += 10;
     keepPlayerAlive(world, p);
@@ -1169,12 +1169,12 @@ function crossingTimeInWindow(
     throw new Error(`Пересечение фазы ${targetPhase} не найдено в окне`);
 }
 
-test('stridePhaseCycles не сериализуется в PlayerState (робот 9 / зомби 10 ключей) и сбрасывается на init/смерть/спавн', () => {
+test('stridePhaseCycles не сериализуется в PlayerState (робот 11 / зомби 10 ключей) и сбрасывается на init/смерть/спавн', () => {
     const world = makeBossWorld(0, 7, 1);
     const p = placePlayerWithViewRadius(world, 'p1', 3072, 3072);
     world.step(STEP_SECONDS, STEP_MS);
     const robotKeys = ['id', 'x', 'y', 'vx', 'vy', 'rotation', 'hp', 'isDead', 'teleportSeq'];
-    assert.deepEqual(Object.keys(bossEntry(world)), robotKeys);
+    assert.deepEqual(Object.keys(bossEntry(world)), [...robotKeys, 'bossAimAngle', 'bossArmAngles']);
     assert.equal('stridePhaseCycles' in bossEntry(world), false);
 
     // Штатная смерть робота -> орда -> реальный спавн зомби-босса через spawnBossBody: чистая фаза REST_PHASE_U.

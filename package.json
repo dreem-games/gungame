@@ -35,7 +35,6 @@
         "oxfmt": "^0.84.0",
         "oxlint": "1.99.0",
         "phaser": "^4.2.1",
-        "simplex-noise": "^4.0.3",
         "typescript": "7.1.2",
         "vite": "^8.4.6"
     },

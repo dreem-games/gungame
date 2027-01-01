@@ -47,6 +47,10 @@ import {
     GRENADE_ARM_MS,
     GRENADE_BLAST_RADIUS,
     GRENADE_CHAIN_DELAY_MS,
+    GRENADE_BOX_COOLDOWN_MS,
+    GRENADE_BOX_HEIGHT,
+    GRENADE_BOX_INTERACT_RANGE,
+    GRENADE_BOX_WIDTH,
     GRENADE_CHARGE_FULL_MS,
     GRENADE_COOLDOWN_MS,
     GRENADE_FUSE_MS,
@@ -331,6 +335,8 @@ export interface WorldObject {
     lastInteractTick?: number;
     // Накопленное время непрерывного пребывания бочки в огне (мс); вне огня сбрасывается в 0, не сериализуется.
     fireBurnMs: number;
+    // Момент готовности ящика гранат (общий кулдаун на мир); 0 — готов, сериализуется только как supply на кулдауне.
+    grenadeBoxReadyAtMs: number;
 }
 
 export interface ServerProjectile {
@@ -409,7 +415,8 @@ interface HitCandidate {
         | 'grenade'
         | 'boss'
         | 'weaponBench'
-        | 'zombie';
+        | 'zombie'
+        | 'grenadeBox';
     object?: WorldObject;
     player?: ServerPlayer;
     boss?: ServerBoss;
@@ -419,6 +426,10 @@ interface HitCandidate {
 
 function r1(value: number): number {
     return Math.round(value * 10) / 10;
+}
+
+function r3Angle(a: number): number {
+    return Math.round(canonicalAngle(a) * 1000) / 1000 || 0;
 }
 
 export interface WorldOptions {
@@ -575,6 +586,14 @@ export class World {
                 label: template.id
             });
             health = Infinity;
+        } else if (template.type === 'grenadeBox') {
+            body = Matter.Bodies.rectangle(template.x, template.y, GRENADE_BOX_WIDTH, GRENADE_BOX_HEIGHT, {
+                ...common,
+                isStatic: true,
+                friction: 0.5,
+                label: template.id
+            });
+            health = Infinity;
         } else {
             body = Matter.Bodies.rectangle(template.x, template.y, THIN_WALL_SEGMENT_SIZE, THIN_WALL_SEGMENT_SIZE, {
                 ...common,
@@ -592,7 +611,8 @@ export class World {
             health,
             template: { ...template },
             inWorld: true,
-            fireBurnMs: 0
+            fireBurnMs: 0,
+            grenadeBoxReadyAtMs: 0
         };
         this.worldObjects.set(record.id, record);
         return record;
@@ -1656,7 +1676,12 @@ export class World {
             hp: dying ? 0 : Math.min(100, Math.max(1, Math.ceil((boss.hp * 100) / this.currentBossMaxHp()))),
             isDead: dying,
             teleportSeq: boss.teleportSeq,
-            ...(boss.kind === 'zombie' ? { bossKind: 'zombie' as const } : {})
+            ...(boss.kind === 'zombie'
+                ? { bossKind: 'zombie' as const }
+                : {
+                      bossAimAngle: r3Angle(boss.ai.headAngle),
+                      bossArmAngles: [r3Angle(boss.ai.armAngles[0]), r3Angle(boss.ai.armAngles[1])] as [number, number]
+                  })
         };
     }
 
@@ -2179,6 +2204,7 @@ export class World {
             player.wantInteract = false;
             if (player.connected && !player.isDead && player.inWorld) {
                 this.handleBenchInteract(player, nowMs);
+                this.handleGrenadeBoxInteract(player, nowMs);
             }
         }
         if (player.wantRespawn) {
@@ -2268,6 +2294,34 @@ export class World {
         if (depositorId !== null) this.players.get(depositorId)?.benchedWeapons.delete(weapon);
         this.applyWeaponSwitch(player, weapon, nowMs);
         player.ammoByWeapon[weapon] = weaponSpecFor(weapon, true).maxAmmo;
+    }
+
+    // Пополнение гранат до GRENADE_AMMO_COUNT с общим кулдауном ящика; станок в своём радиусе имеет безусловный приоритет.
+    private handleGrenadeBoxInteract(player: ServerPlayer, nowMs: number): void {
+        const px = player.body.position.x;
+        const py = player.body.position.y;
+        for (const obj of this.worldObjects.values()) {
+            if (obj.type !== 'weaponBench' || !obj.inWorld) continue;
+            if (Math.hypot(px - obj.body.position.x, py - obj.body.position.y) <= WEAPON_BENCH_INTERACT_RANGE) return;
+        }
+        let boxObj: WorldObject | undefined;
+        let bestDist = Number.POSITIVE_INFINITY;
+        for (const obj of this.worldObjects.values()) {
+            if (obj.type !== 'grenadeBox' || !obj.inWorld) continue;
+            const dist = Math.hypot(px - obj.body.position.x, py - obj.body.position.y);
+            if (dist > GRENADE_BOX_INTERACT_RANGE) continue;
+            if (boxObj === undefined || dist < bestDist || (dist === bestDist && obj.id < boxObj.id)) {
+                bestDist = dist;
+                boxObj = obj;
+            }
+        }
+        if (!boxObj || boxObj.lastInteractTick === this.tick) return;
+        boxObj.lastInteractTick = this.tick;
+
+        if (player.grenadeAmmo < GRENADE_AMMO_COUNT && boxObj.grenadeBoxReadyAtMs <= nowMs + EPS_MS) {
+            player.grenadeAmmo = GRENADE_AMMO_COUNT;
+            boxObj.grenadeBoxReadyAtMs = nowMs + GRENADE_BOX_COOLDOWN_MS;
+        }
     }
 
     private startReloadIfNeeded(player: ServerPlayer, nowMs: number, manual: boolean): void {
@@ -2999,6 +3053,11 @@ export class World {
                         stopped = true;
                         break;
                     }
+                    if (hit.kind === 'grenadeBox') {
+                        this.pushImpactEvent(hit.targetId, hitX, hitY, 'metal');
+                        stopped = true;
+                        break;
+                    }
                     if (hit.kind === 'barrel' && hit.object) {
                         this.pushImpactEvent(hit.object.id, hitX, hitY, 'metal');
                         if (this.worldObjects.has(hit.object.id)) {
@@ -3344,7 +3403,8 @@ export class World {
         });
 
         for (const obj of Array.from(this.worldObjects.values())) {
-            if (!obj.inWorld || obj.type === 'bunker' || obj.type === 'weaponBench') continue;
+            if (!obj.inWorld || obj.type === 'bunker' || obj.type === 'weaponBench' || obj.type === 'grenadeBox')
+                continue;
             const dx = obj.body.position.x - center.x;
             const dy = obj.body.position.y - center.y;
             const dist = Math.hypot(dx, dy);
@@ -3427,7 +3487,14 @@ export class World {
     // Общая поражающая волна бочки и смерти босса: отброс и урон объектам/игрокам, цепи бочек и гранат, урон живому боссу.
     private applyBlast(center: Point2D, sourceId: string, nowMs: number): void {
         for (const obj of Array.from(this.worldObjects.values())) {
-            if (!obj.inWorld || obj.id === sourceId || obj.type === 'bunker' || obj.type === 'weaponBench') continue;
+            if (
+                !obj.inWorld ||
+                obj.id === sourceId ||
+                obj.type === 'bunker' ||
+                obj.type === 'weaponBench' ||
+                obj.type === 'grenadeBox'
+            )
+                continue;
             const dx = obj.body.position.x - center.x;
             const dy = obj.body.position.y - center.y;
             const dist = Math.hypot(dx, dy);
@@ -3594,6 +3661,9 @@ export class World {
                               ...(obj.bench.upgraded ? {} : { readyAtMs: obj.bench.readyAtMs })
                           }
                       }
+                    : {}),
+                ...(obj.type === 'grenadeBox' && obj.grenadeBoxReadyAtMs > this.lastNowMs + EPS_MS
+                    ? { supply: { readyAtMs: obj.grenadeBoxReadyAtMs } }
                     : {})
             });
         }
@@ -3725,6 +3795,7 @@ const OBJECT_BULLET_BROADPHASE_R: Record<PhysicalObjectType, number> = {
     box: Math.hypot(BOX_SIZE / 2 + BULLET_RADIUS, BOX_SIZE / 2 + BULLET_RADIUS),
     bunker: Math.hypot(BUNKER_SIZE / 2 + BULLET_RADIUS, BUNKER_SIZE / 2 + BULLET_RADIUS),
     weaponBench: Math.hypot(WEAPON_BENCH_WIDTH / 2 + BULLET_RADIUS, WEAPON_BENCH_HEIGHT / 2 + BULLET_RADIUS),
+    grenadeBox: Math.hypot(GRENADE_BOX_WIDTH / 2 + BULLET_RADIUS, GRENADE_BOX_HEIGHT / 2 + BULLET_RADIUS),
     thinWall: Math.hypot(THIN_WALL_SEGMENT_SIZE / 2 + BULLET_RADIUS, THIN_WALL_SEGMENT_SIZE / 2 + BULLET_RADIUS),
     barrel: BARREL_RADIUS + BULLET_RADIUS,
     oilTank: OIL_TANK_RADIUS + BULLET_RADIUS
@@ -3763,6 +3834,20 @@ function intersectLocalShape(
             0,
             WEAPON_BENCH_WIDTH / 2,
             WEAPON_BENCH_HEIGHT / 2,
+            BULLET_RADIUS,
+            bodyAngle
+        );
+    }
+    if (type === 'grenadeBox') {
+        return segmentBoxT(
+            x0,
+            y0,
+            x1,
+            y1,
+            0,
+            0,
+            GRENADE_BOX_WIDTH / 2,
+            GRENADE_BOX_HEIGHT / 2,
             BULLET_RADIUS,
             bodyAngle
         );

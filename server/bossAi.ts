@@ -1,5 +1,29 @@
 import {
     BOSS_AGGRO_RANGE,
+    BOSS_ARM_MAX_FIRE_OMEGA,
+    BOSS_ARM_MAX_OMEGA,
+    BOSS_ARM_SPRING_C,
+    BOSS_ARM_SPRING_K,
+    BOSS_ARM_SWEEP_AMP_TAU_SEC,
+    BOSS_ARM_SWEEP_ERR_GAIN,
+    BOSS_ARM_SWEEP_IDLE_AMP,
+    BOSS_ARM_SWEEP_MAX_AMP,
+    BOSS_ARM_SWEEP_PHASE_OFFSET,
+    BOSS_ARM_SWEEP_RATE,
+    BOSS_ARM_YAW_MAX_RAD,
+    BOSS_BARREL_BLOCK_FALLBACK_MS,
+    BOSS_BARREL_BLOCK_REPOSITION_MS,
+    BOSS_BARREL_DEBT_DECAY_RATIO,
+    BOSS_BARREL_ESCAPE_GOAL_COMMIT_MS,
+    BOSS_BARREL_ESCAPE_INDIRECT_SCORE_MULT,
+    BOSS_BARREL_ESCAPE_RETRY_MS,
+    BOSS_BARREL_REPOSITION_DIRECTIONS,
+    BOSS_BARREL_REPOSITION_STILL_SPEED,
+    BOSS_BARREL_REPOSITION_RADII_PX,
+    BOSS_BODY_AIM_TAU_SEC,
+    BOSS_BODY_COURSE_MIN_SPEED,
+    BOSS_BODY_TURN_ENTER_RAD,
+    BOSS_BODY_TURN_EXIT_RAD,
     BOSS_BULLET_SPEED,
     BOSS_ZOMBIE_AGGRO_RANGE,
     BOSS_BURST_PAUSE_MS,
@@ -15,8 +39,6 @@ import {
     BOSS_MAX_DISTANCE,
     BOSS_MIN_DISTANCE,
     BOSS_MOVE_SPEED,
-    BOSS_MUZZLE_LOCAL_X,
-    BOSS_MUZZLE_LOCAL_Y,
     BOSS_NAV_CELL,
     BOSS_NAV_CLEARANCE,
     BOSS_PATH_GOAL_SHIFT,
@@ -40,10 +62,20 @@ import {
     BOSS_WAYPOINT_RADIUS,
     BULLET_RADIUS,
     RUN_SPEED,
+    TICK_HZ,
     WALL_THICKNESS,
     isZombieId
 } from '../shared/constants.ts';
-import { segmentShapeT, type ColliderShape, type Point } from '../shared/geometry.ts';
+import {
+    bossArmMuzzlePosition,
+    bossMuzzlePosition,
+    bossShoulderPosition,
+    segmentShapeT,
+    type ColliderShape,
+    type Point
+} from '../shared/geometry.ts';
+
+export { bossMuzzlePosition };
 import { canonicalAngle, turnTowards } from '../shared/movement.ts';
 
 const EPS_MS = 1e-4;
@@ -83,6 +115,27 @@ export interface BossAiState {
     commitVx: number;
     commitVy: number;
     commitUntilMs: number;
+    headAngle: number;
+    bodyAimAngle: number;
+    hasAngles: boolean;
+    /** Мировые углы стволов: [0] — sign=-1 (armL), [1] — sign=+1 (armR). */
+    armAngles: [number, number];
+    /** Знаковые мировые угловые скорости стволов (рад/с). */
+    armOmegas: [number, number];
+    bodyTurning: boolean;
+    sweepPhase: number;
+    sweepAmp: number;
+    /** Суммарный (leaky) долг ms геометрической LOS-блокировки очередного ствола: растёт при !losOk, медленно тает при чистом луче, 0 при выстреле очередного ствола. */
+    barrelBlockDebtMs: number;
+    /** Идёт принудительный выход к другой огневой точке под очередной ствол (внутреннее серверное состояние). */
+    barrelRepositioning: boolean;
+    /** Точка цели принудительного выхода под очередной ствол (только серверное состояние ИИ). */
+    barrelEscapeGoalX: number;
+    barrelEscapeGoalY: number;
+    /** До какого nowMs удерживается выбранная цель выхода (не переключается между кандидатами каждые 500 мс). */
+    barrelEscapeGoalUntilMs: number;
+    /** Момент nowMs, раньше которого поиск огневой точки выхода не повторяется после неудачного поиска (goal === null). */
+    barrelEscapeRetryAtMs: number;
 }
 
 export interface BossAiInput {
@@ -104,12 +157,16 @@ export interface BossShotIntent {
     angle: number;
     dirX: number;
     dirY: number;
+    /** Внутреннее поле сервера (каким стволом выстрел); в playerShot не сериализуется. */
+    barrelSign?: -1 | 1;
 }
 
 export interface BossAiDecision {
     vx: number; // px/s желаемая скорость корпуса без отброса
     vy: number; // px/s
     rotation: number; // новый угол корпуса
+    headAngle: number; // мгновенный азимут головы на текущую цель
+    armAngles: [number, number]; // мировые углы стволов [armL(-1), armR(+1)]
     mode: BossMode;
     shot: BossShotIntent | null;
 }
@@ -139,18 +196,21 @@ export function createBossAiState(nowMs = 0): BossAiState {
         commitKind: 'none',
         commitVx: 0,
         commitVy: 0,
-        commitUntilMs: 0
-    };
-}
-
-// sign = -1 — верхний на экране при rotation = 0 ствол (локальный y < 0), sign = +1 — нижний.
-export function bossMuzzlePosition(x: number, y: number, rotation: number, sign: -1 | 1): Point {
-    const ly = sign * BOSS_MUZZLE_LOCAL_Y;
-    const c = Math.cos(rotation);
-    const s = Math.sin(rotation);
-    return {
-        x: x + c * BOSS_MUZZLE_LOCAL_X - s * ly,
-        y: y + s * BOSS_MUZZLE_LOCAL_X + c * ly
+        commitUntilMs: 0,
+        headAngle: 0,
+        bodyAimAngle: 0,
+        hasAngles: false,
+        armAngles: [0, 0],
+        armOmegas: [0, 0],
+        bodyTurning: false,
+        sweepPhase: 0,
+        sweepAmp: BOSS_ARM_SWEEP_IDLE_AMP,
+        barrelBlockDebtMs: 0,
+        barrelRepositioning: false,
+        barrelEscapeGoalX: 0,
+        barrelEscapeGoalY: 0,
+        barrelEscapeGoalUntilMs: 0,
+        barrelEscapeRetryAtMs: 0
     };
 }
 
@@ -345,6 +405,10 @@ function applyTargetSwitch(ai: BossAiState, nextId: string | null, nowMs: number
     ai.path.length = 0;
     ai.hasPathGoal = false;
     ai.repathAtMs = 0;
+    ai.barrelBlockDebtMs = 0;
+    ai.barrelRepositioning = false;
+    ai.barrelEscapeGoalUntilMs = 0;
+    ai.barrelEscapeRetryAtMs = 0;
     ai.nextShotAtMs = Math.max(ai.nextShotAtMs, nowMs + BOSS_REACTION_MS);
 }
 
@@ -694,6 +758,101 @@ function barrelClearForTarget(
     return m;
 }
 
+interface BarrelShotEval {
+    sign: -1 | 1;
+    armAngle: number;
+    m: Point;
+    angleOk: boolean;
+    omegaOk: boolean;
+    fwdPos: boolean;
+    rangeOk: boolean;
+    losOk: boolean;
+}
+
+function evalBarrelShotReady(check: BarrelShotEval): boolean {
+    return check.angleOk && check.omegaOk && check.fwdPos && check.rangeOk && check.losOk;
+}
+
+function evaluateBarrelShot(
+    x: number,
+    y: number,
+    rotation: number,
+    sign: -1 | 1,
+    armAngle: number,
+    armOmega: number,
+    wantAngle: number,
+    leadSh: Point,
+    obstacles: readonly ColliderShape[]
+): BarrelShotEval {
+    const m = bossArmMuzzlePosition(x, y, rotation, armAngle, sign);
+    const dxA = leadSh.x - m.x;
+    const dyA = leadSh.y - m.y;
+    const fwd = dxA * Math.cos(armAngle) + dyA * Math.sin(armAngle);
+    const segLen = Math.max(0, fwd);
+    const losOk =
+        !isSegmentBlocked(x, y, m.x, m.y, obstacles, BULLET_RADIUS) &&
+        !isSegmentBlocked(m.x, m.y, leadSh.x, leadSh.y, obstacles, BULLET_RADIUS) &&
+        !isSegmentBlocked(
+            m.x,
+            m.y,
+            m.x + Math.cos(armAngle) * segLen,
+            m.y + Math.sin(armAngle) * segLen,
+            obstacles,
+            BULLET_RADIUS
+        );
+    return {
+        sign,
+        armAngle,
+        m,
+        angleOk: Math.abs(angleDiff(wantAngle, armAngle)) <= BOSS_FIRE_ANGLE_TOLERANCE,
+        omegaOk: Math.abs(armOmega) <= BOSS_ARM_MAX_FIRE_OMEGA,
+        fwdPos: fwd > 0,
+        rangeOk: Math.hypot(dxA, dyA) <= BOSS_FIRE_RANGE,
+        losOk
+    };
+}
+
+// Огневая ли точка (cx, cy) именно для заданного ствола sign с учётом плеча, упреждения, конуса руки и 3 LOS ствола.
+function isBarrelFiringSpotForSign(
+    cx: number,
+    cy: number,
+    target: BossTargetState,
+    sign: -1 | 1,
+    obstacles: readonly ColliderShape[],
+    worldSize: number
+): boolean {
+    if (cx < BOSS_RADIUS || cy < BOSS_RADIUS || cx > worldSize - BOSS_RADIUS || cy > worldSize - BOSS_RADIUS)
+        return false;
+    if (isSegmentBlocked(cx, cy, cx, cy, obstacles, BOSS_RADIUS + BOSS_NAV_CLEARANCE)) return false;
+    if (isSegmentBlocked(cx, cy, target.x, target.y, obstacles, BULLET_RADIUS)) return false;
+    const bodyAngle = Math.atan2(target.y - cy, target.x - cx);
+    const sh = bossShoulderPosition(cx, cy, bodyAngle, sign);
+    const lead = computeLeadPoint(sh.x, sh.y, target);
+    const wantAngle = Math.atan2(lead.y - sh.y, lead.x - sh.x);
+    if (Math.abs(angleDiff(bodyAngle, wantAngle)) > BOSS_ARM_YAW_MAX_RAD - BOSS_FIRE_ANGLE_TOLERANCE) return false;
+    const armAngle = wantAngle;
+    const m = bossArmMuzzlePosition(cx, cy, bodyAngle, armAngle, sign);
+    const dxA = lead.x - m.x;
+    const dyA = lead.y - m.y;
+    const fwd = dxA * Math.cos(armAngle) + dyA * Math.sin(armAngle);
+    if (fwd <= 0 || Math.hypot(dxA, dyA) > BOSS_FIRE_RANGE) return false;
+    if (isSegmentBlocked(cx, cy, m.x, m.y, obstacles, BULLET_RADIUS)) return false;
+    if (isSegmentBlocked(m.x, m.y, lead.x, lead.y, obstacles, BULLET_RADIUS)) return false;
+    if (
+        isSegmentBlocked(
+            m.x,
+            m.y,
+            m.x + Math.cos(armAngle) * fwd,
+            m.y + Math.sin(armAngle) * fwd,
+            obstacles,
+            BULLET_RADIUS
+        )
+    ) {
+        return false;
+    }
+    return true;
+}
+
 function steerVelocity(
     x: number,
     y: number,
@@ -731,8 +890,74 @@ function steerVelocity(
     return { x: 0, y: 0 };
 }
 
+// Локальный веер из BOSS_BARREL_REPOSITION_DIRECTIONS (16) направлений, отсортированных по близости к цели выхода:
+// штатный steerVelocity с шагом 0.55 рад перепрыгивает узкие коридоры вбок и выдаёт (0,0), мелкий веер находит проход.
+function escapeMoveVelocity(
+    x: number,
+    y: number,
+    goalX: number,
+    goalY: number,
+    speed: number,
+    obstacles: readonly ColliderShape[]
+): Point {
+    const base = Math.atan2(goalY - y, goalX - x);
+    const dirs: Array<{ angle: number; err: number }> = [];
+    for (let k = 0; k < BOSS_BARREL_REPOSITION_DIRECTIONS; k++) {
+        const angle = (k * Math.PI * 2) / BOSS_BARREL_REPOSITION_DIRECTIONS;
+        dirs.push({ angle, err: Math.abs(angleDiff(base, angle)) });
+    }
+    const ordered = dirs.toSorted((a, b) => a.err - b.err || a.angle - b.angle);
+    for (const d of ordered) {
+        const ux = Math.cos(d.angle);
+        const uy = Math.sin(d.angle);
+        const lx = x + ux * BOSS_STEER_LOOKAHEAD;
+        const ly = y + uy * BOSS_STEER_LOOKAHEAD;
+        if (isCirclePathClear(x, y, lx, ly, BOSS_RADIUS + BOSS_NAV_CLEARANCE, obstacles)) {
+            return { x: ux * speed, y: uy * speed };
+        }
+    }
+    return { x: 0, y: 0 };
+}
+
+// Ближайшая проверенная точка, где ОЧЕРЕДНОЙ ствол sign (геометрия плеча/дуло/конус/3 LOS) сможет стрелять.
+// Без rng — детерминированно по входу; предпочитает ближние точки с прямым чистым подходом, иначе ближние по радиусу.
+function findBarrelEscapeGoal(
+    x: number,
+    y: number,
+    target: BossTargetState,
+    sign: -1 | 1,
+    obstacles: readonly ColliderShape[],
+    worldSize: number
+): Point | null {
+    let best: Point | null = null;
+    let bestScore = Number.POSITIVE_INFINITY;
+    for (const radius of BOSS_BARREL_REPOSITION_RADII_PX) {
+        for (let k = 0; k < BOSS_BARREL_REPOSITION_DIRECTIONS; k++) {
+            const angle = (k * Math.PI * 2) / BOSS_BARREL_REPOSITION_DIRECTIONS;
+            const cx = x + radius * Math.cos(angle);
+            const cy = y + radius * Math.sin(angle);
+            if (!isBarrelFiringSpotForSign(cx, cy, target, sign, obstacles, worldSize)) continue;
+            const direct = isCirclePathClear(x, y, cx, cy, BOSS_RADIUS, obstacles);
+            const score = radius * (direct ? 1 : BOSS_BARREL_ESCAPE_INDIRECT_SCORE_MULT);
+            if (score < bestScore) {
+                bestScore = score;
+                best = { x: cx, y: cy };
+            }
+        }
+    }
+    return best;
+}
+
 export function stepBossAi(ai: BossAiState, input: BossAiInput): BossAiDecision {
     const { x, y, nowMs, dtSeconds, obstacles, targets } = input;
+    const dtSec = Number.isFinite(dtSeconds) && dtSeconds > 0 ? dtSeconds : 0;
+    if (!ai.hasAngles) {
+        ai.headAngle = input.rotation;
+        ai.bodyAimAngle = input.rotation;
+        ai.armAngles = [input.rotation, input.rotation];
+        ai.armOmegas = [0, 0];
+        ai.hasAngles = true;
+    }
     if (nowMs + EPS_MS >= ai.strafeSwitchAtMs) {
         ai.strafeSign = ai.strafeSign === 1 ? -1 : 1;
         ai.strafeSwitchAtMs = nowMs + BOSS_STRAFE_SWITCH_MS;
@@ -786,7 +1011,24 @@ export function stepBossAi(ai: BossAiState, input: BossAiInput): BossAiDecision 
         ai.progressX = x;
         ai.progressY = y;
         ai.progressAtMs = nowMs;
-        return { vx: 0, vy: 0, rotation: input.rotation, mode: 'idle', shot: null };
+        ai.bodyTurning = false;
+        ai.armOmegas = [0, 0];
+        ai.barrelBlockDebtMs = 0;
+        ai.barrelRepositioning = false;
+        ai.barrelEscapeGoalUntilMs = 0;
+        ai.barrelEscapeRetryAtMs = 0;
+        if (dtSec > 0) {
+            ai.sweepAmp += (0 - ai.sweepAmp) * (1 - Math.exp(-dtSec / BOSS_ARM_SWEEP_AMP_TAU_SEC));
+        }
+        return {
+            vx: 0,
+            vy: 0,
+            rotation: input.rotation,
+            headAngle: ai.headAngle,
+            armAngles: [ai.armAngles[0], ai.armAngles[1]],
+            mode: 'idle',
+            shot: null
+        };
     }
 
     const dx = target.x - x;
@@ -970,40 +1212,223 @@ export function stepBossAi(ai: BossAiState, input: BossAiInput): BossAiDecision 
         ai.progressAtMs = nowMs;
     }
 
-    const aimBody = computeLeadPoint(x, y, target);
-    const angleToAim = Math.atan2(aimBody.y - y, aimBody.x - x);
-    let desiredAngle = angleToAim;
-    if (!canSee && Math.hypot(vx, vy) > 1 && ai.path.length > 1) {
-        desiredAngle = Math.atan2(vy, vx);
-    }
-    const rotation = turnTowards(input.rotation, desiredAngle, BOSS_TURN_RAD_PER_SEC * dtSeconds);
+    // Голова смотрит мгновенно на текущую цель без упреждения и лимита скорости.
+    const angleToTarget = Math.atan2(dy, dx);
+    ai.headAngle = canonicalAngle(angleToTarget);
 
-    // Условие прострела хотя бы одного ствола для реакционной паузы при выходе из-за укрытия.
-    const aimTop = barrelClearForTarget(x, y, rotation, -1, target, obstacles);
-    const aimBot = barrelClearForTarget(x, y, rotation, 1, target, obstacles);
-    const hasFireLos = aimTop !== null || aimBot !== null;
+    // Корпус — инерция курса (tau) + гистерезис мёртвой зоны, ограничение BOSS_TURN_RAD_PER_SEC.
+    const courseTarget =
+        !canSee && Math.hypot(vx, vy) > BOSS_BODY_COURSE_MIN_SPEED ? Math.atan2(vy, vx) : angleToTarget;
+    if (dtSec > 0) {
+        ai.bodyAimAngle = canonicalAngle(
+            ai.bodyAimAngle + angleDiff(ai.bodyAimAngle, courseTarget) * (1 - Math.exp(-dtSec / BOSS_BODY_AIM_TAU_SEC))
+        );
+    }
+    const bodyErr = angleDiff(input.rotation, ai.bodyAimAngle);
+    if (Math.abs(bodyErr) > BOSS_BODY_TURN_ENTER_RAD) ai.bodyTurning = true;
+    else if (Math.abs(bodyErr) < BOSS_BODY_TURN_EXIT_RAD) ai.bodyTurning = false;
+    const rotation =
+        ai.bodyTurning && dtSec > 0
+            ? turnTowards(input.rotation, ai.bodyAimAngle, BOSS_TURN_RAD_PER_SEC * dtSec)
+            : input.rotation;
+
+    // Руки — независимые угловые пружины с перелётом, сканированием и конусом ±BOSS_ARM_YAW_MAX_RAD вокруг корпуса.
+    if (dtSec > 0) ai.sweepPhase = (ai.sweepPhase + BOSS_ARM_SWEEP_RATE * dtSec) % (Math.PI * 2);
+    const wantWorld: [number, number] = [0, 0];
+    const leadPts: [Point, Point] = [
+        { x: 0, y: 0 },
+        { x: 0, y: 0 }
+    ];
+    for (let idx = 0; idx < 2; idx++) {
+        const sign: -1 | 1 = idx === 0 ? -1 : 1;
+        const sh = bossShoulderPosition(x, y, rotation, sign);
+        const leadSh = computeLeadPoint(sh.x, sh.y, target);
+        leadPts[idx] = leadSh;
+        wantWorld[idx] = Math.atan2(leadSh.y - sh.y, leadSh.x - sh.x);
+    }
+    const maxErr = Math.max(
+        Math.abs(angleDiff(ai.armAngles[0], wantWorld[0])),
+        Math.abs(angleDiff(ai.armAngles[1], wantWorld[1]))
+    );
+    const ampTarget = Math.min(BOSS_ARM_SWEEP_MAX_AMP, BOSS_ARM_SWEEP_IDLE_AMP + BOSS_ARM_SWEEP_ERR_GAIN * maxErr);
+    if (dtSec > 0) {
+        ai.sweepAmp += (ampTarget - ai.sweepAmp) * (1 - Math.exp(-dtSec / BOSS_ARM_SWEEP_AMP_TAU_SEC));
+    }
+
+    const steps = Math.max(1, Math.ceil(dtSec * TICK_HZ));
+    const subDt = dtSec / steps;
+    for (let idx = 0; idx < 2; idx++) {
+        const phaseShift = idx === 0 ? 0 : BOSS_ARM_SWEEP_PHASE_OFFSET;
+        const sweepOffset = ai.sweepAmp * Math.sin(ai.sweepPhase + phaseShift);
+        const relTarget = Math.max(
+            -BOSS_ARM_YAW_MAX_RAD,
+            Math.min(BOSS_ARM_YAW_MAX_RAD, angleDiff(rotation, wantWorld[idx]) + sweepOffset)
+        );
+        const servoTarget = rotation + relTarget;
+        for (let s = 0; s < steps; s++) {
+            const e = angleDiff(ai.armAngles[idx], servoTarget);
+            let w = ai.armOmegas[idx] + (BOSS_ARM_SPRING_K * e - BOSS_ARM_SPRING_C * ai.armOmegas[idx]) * subDt;
+            w = Math.max(-BOSS_ARM_MAX_OMEGA, Math.min(BOSS_ARM_MAX_OMEGA, w));
+            let nextAngle = ai.armAngles[idx] + w * subDt;
+            const rel = angleDiff(rotation, nextAngle);
+            // Конус шарнира ±BOSS_ARM_YAW_MAX_RAD от корпуса (ограничиваем угол, упругий момент продолжает качать руку).
+            if (rel > BOSS_ARM_YAW_MAX_RAD) nextAngle = rotation + BOSS_ARM_YAW_MAX_RAD;
+            else if (rel < -BOSS_ARM_YAW_MAX_RAD) nextAngle = rotation - BOSS_ARM_YAW_MAX_RAD;
+            ai.armAngles[idx] = canonicalAngle(nextAngle);
+            ai.armOmegas[idx] = w;
+        }
+    }
+
+    // Геометрическая (LOS) блокировка очередного ствола при canSee — отдельно от пружинного перелёта angleOk/omegaOk:
+    // пока луч очередного ствола чист, таймер сброшен даже если пружина ещё качается.
+    const preferred = ai.nextBarrelSign;
+    const prefIdx = preferred === -1 ? 0 : 1;
+    const prefCheck = evaluateBarrelShot(
+        x,
+        y,
+        rotation,
+        preferred,
+        ai.armAngles[prefIdx],
+        ai.armOmegas[prefIdx],
+        wantWorld[prefIdx],
+        leadPts[prefIdx],
+        obstacles
+    );
+    // Чистая геометрическая блокировка очередного ствола: проверяем лучи/дуло при ГЕОМЕТРИЧЕСКОМ идеальном прицеле руки
+    // (want в пределах конуса ±BOSS_ARM_YAW_MAX_RAD от текущего корпуса), а не в качающемся угле пружины — поэтому ни мах
+    // пружины angleOk/omegaOk, ни дальность до цели сюда не попадают: долг растёт только от закрытого LOS.
+    const prefRelWant = angleDiff(rotation, wantWorld[prefIdx]);
+    const prefGeomArmAngle = rotation + Math.max(-BOSS_ARM_YAW_MAX_RAD, Math.min(BOSS_ARM_YAW_MAX_RAD, prefRelWant));
+    const prefGeom = evaluateBarrelShot(
+        x,
+        y,
+        rotation,
+        preferred,
+        prefGeomArmAngle,
+        0,
+        wantWorld[prefIdx],
+        leadPts[prefIdx],
+        obstacles
+    );
+    const geomBlocked = canSee && !prefGeom.losOk;
+
+    // Суммарный долг LOS-блокировки (толерантен к коротким фликерам при обходе): растёт на dt при geomBlocked,
+    // тает с коэффициентом BOSS_BARREL_DEBT_DECAY_RATIO на чистом луче, держится при потере canSee и обнуляется при выстреле очередного ствола.
+    const dtMs = dtSec * 1000;
+    if (canSee) {
+        if (geomBlocked) ai.barrelBlockDebtMs += dtMs;
+        else ai.barrelBlockDebtMs = Math.max(0, ai.barrelBlockDebtMs - dtMs * BOSS_BARREL_DEBT_DECAY_RATIO);
+    }
+    const losBlockedMs = ai.barrelBlockDebtMs;
+
+    // Принудительное перепозиционирование под очередной ствол — только когда штатные режимы оставили корпус стоять
+    // (vx=vy=0 в ловушке P1, чтобы не перебивать нормальный followPath/strafe из укрытия): удерживаем цель на окно commit.
+    if (
+        canSee &&
+        losBlockedMs >= BOSS_BARREL_BLOCK_REPOSITION_MS &&
+        Math.hypot(vx, vy) < BOSS_BARREL_REPOSITION_STILL_SPEED
+    ) {
+        // Удерживаемая цель (barrelRepositioning) живёт до commit-окна/достижения; ранний сброс barrelRepositioning
+        // сразу разрешает новый поиск. После goal === null оставляем штатные vx/vy и откладываем повторный поиск на
+        // BOSS_BARREL_ESCAPE_RETRY_MS через отдельный barrelEscapeRetryAtMs (не блокируя будущий успешный commit).
+        let hasEscapeGoal = ai.barrelRepositioning;
+        if (
+            !hasEscapeGoal ||
+            nowMs + EPS_MS >= ai.barrelEscapeGoalUntilMs ||
+            Math.hypot(ai.barrelEscapeGoalX - x, ai.barrelEscapeGoalY - y) < BOSS_RADIUS
+        ) {
+            if (nowMs + EPS_MS >= ai.barrelEscapeRetryAtMs) {
+                const goal = findBarrelEscapeGoal(x, y, target, preferred, obstacles, input.worldSize);
+                if (goal) {
+                    ai.barrelEscapeGoalX = goal.x;
+                    ai.barrelEscapeGoalY = goal.y;
+                    ai.barrelEscapeGoalUntilMs = nowMs + BOSS_BARREL_ESCAPE_GOAL_COMMIT_MS;
+                    hasEscapeGoal = true;
+                } else {
+                    ai.barrelEscapeRetryAtMs = nowMs + BOSS_BARREL_ESCAPE_RETRY_MS;
+                    ai.barrelEscapeGoalUntilMs = 0;
+                    hasEscapeGoal = false;
+                }
+            }
+        }
+        ai.barrelRepositioning = false;
+        if (hasEscapeGoal) {
+            const escapeV = escapeMoveVelocity(
+                x,
+                y,
+                ai.barrelEscapeGoalX,
+                ai.barrelEscapeGoalY,
+                BOSS_MOVE_SPEED,
+                obstacles
+            );
+            if (escapeV.x !== 0 || escapeV.y !== 0) {
+                ai.barrelRepositioning = true;
+                ai.commitKind = 'none';
+                ai.commitUntilMs = 0;
+                mode = 'reposition';
+                vx = escapeV.x;
+                vy = escapeV.y;
+            }
+        }
+    } else if (ai.barrelRepositioning) {
+        ai.barrelRepositioning = false;
+        ai.barrelEscapeGoalUntilMs = 0;
+    }
 
     let shot: BossShotIntent | null = null;
     if (ai.burstLeft <= 0 && nowMs + EPS_MS >= ai.burstResumeAtMs) {
         ai.burstLeft = BOSS_BURST_SHOTS;
     }
 
-    const angleOk = Math.abs(angleDiff(rotation, angleToAim)) <= BOSS_FIRE_ANGLE_TOLERANCE;
-    if (angleOk && nowMs + EPS_MS >= ai.nextShotAtMs && ai.burstLeft > 0 && hasFireLos) {
-        const preferred = ai.nextBarrelSign;
-        const other: -1 | 1 = preferred === 1 ? -1 : 1;
-        const chosenSign = (preferred === -1 ? aimTop : aimBot) !== null ? preferred : other;
-        const m = bossMuzzlePosition(x, y, rotation, chosenSign);
-        const lead = computeLeadPoint(m.x, m.y, target);
-        const shotAngle = Math.atan2(lead.y - m.y, lead.x - m.x);
-        const spread = (input.rng() + input.rng() - 1) * BOSS_SPREAD_RAD;
-        const angle = canonicalAngle(shotAngle + spread);
-        ai.nextBarrelSign = chosenSign === 1 ? -1 : 1;
-        ai.burstLeft -= 1;
-        if (ai.burstLeft <= 0) ai.burstResumeAtMs = nowMs + BOSS_BURST_PAUSE_MS;
-        ai.nextShotAtMs = nowMs + BOSS_FIRE_INTERVAL_MS;
-        shot = { x: m.x, y: m.y, angle, dirX: Math.cos(angle), dirY: Math.sin(angle) };
+    if (nowMs + EPS_MS >= ai.nextShotAtMs && ai.burstLeft > 0 && canSee) {
+        // Обычно стреляет только очередной ствол nextBarrelSign — строгое чередование в открытом поле.
+        let chosen: BarrelShotEval | null = evalBarrelShotReady(prefCheck) ? prefCheck : null;
+        if (!chosen && losBlockedMs >= BOSS_BARREL_BLOCK_FALLBACK_MS) {
+            // Страховка от полной ловушки: очередной ствол длительно закрыт по LOS, а другой полностью готов.
+            const other: -1 | 1 = preferred === -1 ? 1 : -1;
+            const otherIdx = other === -1 ? 0 : 1;
+            const otherCheck = evaluateBarrelShot(
+                x,
+                y,
+                rotation,
+                other,
+                ai.armAngles[otherIdx],
+                ai.armOmegas[otherIdx],
+                wantWorld[otherIdx],
+                leadPts[otherIdx],
+                obstacles
+            );
+            if (evalBarrelShotReady(otherCheck)) chosen = otherCheck;
+        }
+        if (chosen) {
+            const firedSign = chosen.sign;
+            const armAngle = chosen.armAngle;
+            const m = chosen.m;
+            const spread = (input.rng() + input.rng() - 1) * BOSS_SPREAD_RAD;
+            const angle = canonicalAngle(armAngle + spread);
+            shot = { x: m.x, y: m.y, angle, dirX: Math.cos(angle), dirY: Math.sin(angle), barrelSign: firedSign };
+            // После страховочного выстрела other следующим снова идёт очередной preferred (его индекс/очередность сохраняется).
+            ai.nextBarrelSign = firedSign === 1 ? -1 : 1;
+            ai.burstLeft -= 1;
+            if (ai.burstLeft <= 0) ai.burstResumeAtMs = nowMs + BOSS_BURST_PAUSE_MS;
+            ai.nextShotAtMs = nowMs + BOSS_FIRE_INTERVAL_MS;
+            if (firedSign === preferred) {
+                ai.barrelBlockDebtMs = 0;
+                if (ai.barrelRepositioning) {
+                    ai.barrelRepositioning = false;
+                    ai.repathAtMs = 0;
+                }
+            }
+        }
     }
 
-    return { vx, vy, rotation, mode, shot };
+    return {
+        vx,
+        vy,
+        rotation,
+        headAngle: ai.headAngle,
+        armAngles: [ai.armAngles[0], ai.armAngles[1]],
+        mode,
+        shot
+    };
 }

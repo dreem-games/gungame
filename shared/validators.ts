@@ -220,7 +220,24 @@ export function parsePlayerState(v: unknown): PlayerState | null {
         if (v.bossKind !== 'zombie' || v.id !== BOSS_ID) return null;
         return { ...base, bossKind: 'zombie' };
     }
-    return base;
+    if (v.id !== BOSS_ID) return base;
+    const out: PlayerState = { ...base };
+    if (v.bossAimAngle !== undefined) {
+        if (!isRotation(v.bossAimAngle)) return null;
+        out.bossAimAngle = v.bossAimAngle;
+    }
+    if (v.bossArmAngles !== undefined) {
+        if (
+            !Array.isArray(v.bossArmAngles) ||
+            v.bossArmAngles.length !== 2 ||
+            !isRotation(v.bossArmAngles[0]) ||
+            !isRotation(v.bossArmAngles[1])
+        ) {
+            return null;
+        }
+        out.bossArmAngles = [v.bossArmAngles[0], v.bossArmAngles[1]];
+    }
+    return out;
 }
 
 function parseWeaponIdList(raw: unknown): WeaponId[] | null {
@@ -313,7 +330,8 @@ const OBJECT_TYPES = new Set<string>([
     'scorch',
     'grenade',
     'weaponBench',
-    'fire'
+    'fire',
+    'grenadeBox'
 ]);
 
 const BOSS_ATTACK_KINDS = new Set<string>(['jabL', 'jabR', 'hookL', 'hookR', 'lunge', 'bull']);
@@ -368,6 +386,11 @@ export function parseObjectState(v: unknown): ObjectState | null {
         base.weaponId = v.weaponId;
     }
     if (v.type === 'weaponBench' && upgrade) base.upgrade = upgrade;
+    if (v.type === 'grenadeBox' && v.supply !== undefined) {
+        const s = v.supply;
+        if (!isRecord(s) || !isNonNegFinite(s.readyAtMs)) return null;
+        base.supply = { readyAtMs: s.readyAtMs };
+    }
     return base;
 }
 

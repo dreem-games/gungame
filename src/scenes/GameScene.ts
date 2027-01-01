@@ -10,6 +10,7 @@ import {
     DASH_STAMINA_COST,
     DEFAULT_VIEW_RADIUS,
     GRENADE_BLAST_RADIUS,
+    GRENADE_BOX_INTERACT_RANGE,
     GRENADE_CHARGE_FULL_MS,
     HORDE_AUDIO_RETRY_MS,
     HORDE_ROAR_VOLUME,
@@ -55,9 +56,17 @@ import {
 } from '../core/graphicsQuality.ts';
 import {
     createHordeAudioPrefetch,
+    createHtml5AudioPrefetch,
+    createSfxAudioPrefetch,
     HORDE_MUSIC_AUDIO_KEY,
+    HORDE_PREFETCH_AUDIO,
     HORDE_ROAR_AUDIO_KEY,
-    type HordeAudioPrefetch
+    resolveAudioBackend,
+    SFX_PREFETCH_AUDIO,
+    type AudioBackendKind,
+    type HordeAudioPrefetch,
+    type HordeAudioPrefetchDeps,
+    type Html5AudioSharedState
 } from '../core/hordeAudioPrefetch.ts';
 import { InputManager } from '../core/InputManager.ts';
 import {
@@ -87,12 +96,18 @@ import {
     type VolumeSettings
 } from '../core/volumeSettings.ts';
 import { pickDeadVariant, pickSkinVariant } from '../player/heroFrame.ts';
+import { applyHeroLegsPose, createHeroLegGaitState, stepHeroLegGait } from '../player/heroLegGait.ts';
 import { createHeroLegSprites } from '../player/heroLegs.ts';
 import { LocalHeroController } from '../player/LocalHeroController.ts';
 import { applyRigPose, computeRigPose } from '../player/rigAnim.ts';
 import { HeroWalkAnimator, slideVelocity } from '../player/walkAnim.ts';
 import { WeaponBenchOverlay } from '../view/benchOverlay.ts';
-import { computeBenchPrompt, nextAvailableWeaponId } from '../view/benchPrompt.ts';
+import {
+    computeBenchPrompt,
+    computeGrenadeBoxPrompt,
+    nextAvailableWeaponId,
+    pickInteractionPrompt
+} from '../view/benchPrompt.ts';
 import { BloodFxManager, type BloodEntityState } from '../view/bloodFx.ts';
 import { BossView } from '../view/bossView.ts';
 import { DEPTHS } from '../view/depths.ts';
@@ -108,6 +123,7 @@ import {
     stepDeathSounds,
     stepHordeMusic,
     initialHordeMusicState,
+    isSfxCached,
     type HordeMusicState,
     stepImpactSounds,
     stepReloadSound,
@@ -156,6 +172,7 @@ export class GameScene extends Phaser.Scene {
     private readonly recoilByPlayer = new Map<string, number>();
     private localWalkAnim = new HeroWalkAnimator();
     private readonly remoteWalkAnims = new Map<string, HeroWalkAnimator>();
+    private readonly remoteLegGaits = new Map<string, ReturnType<typeof createHeroLegGaitState>>();
     private readonly prevMap = new Map<string, { x: number; y: number; teleportSeq: number }>();
     private readonly localPrev = { x: 0, y: 0, teleportSeq: -1 };
     private unsubscribeUiReady: (() => void) | null = null;
@@ -177,10 +194,15 @@ export class GameScene extends Phaser.Scene {
     private bossView: BossView | null = null;
     private zombieBossView: ZombieBossView | null = null;
     private readonly zombieViews = new Map<string, ZombieView>();
+    private zombieViewsNet: NetworkManager | null = null;
     private music: MusicSynth | null = null;
     private hordeMusicState: HordeMusicState = initialHordeMusicState();
     private hordeAudioPrefetch: HordeAudioPrefetch | null = null;
+    private sfxAudioPrefetch: HordeAudioPrefetch | null = null;
     private hordeAudioPrefetchLastKickMs = 0;
+    // Стартовое значение для старых моков сцены без create(); реальный create() выставляет бэкенд в setupBackgroundAudioPrefetch().
+    private audioPrefetchBackend: AudioBackendKind = 'webaudio';
+    private html5PrefetchShared: Html5AudioSharedState = { busy: false };
     private electricFx: ElectricFxManager | null = null;
     private benchOverlay: WeaponBenchOverlay | null = null;
     private bloodFx: BloodFxManager | null = null;
@@ -231,6 +253,9 @@ export class GameScene extends Phaser.Scene {
         this.sound.removeByKey(HORDE_MUSIC_AUDIO_KEY);
         this.hordeMusicState = initialHordeMusicState();
         this.hordeAudioPrefetch = null;
+        this.sfxAudioPrefetch = null;
+        this.html5PrefetchShared = { busy: false };
+        this.audioPrefetchBackend = 'noaudio';
         this.grenadeChargeMs = 0;
         this.bossView = null;
         this.zombieBossView = null;
@@ -255,6 +280,7 @@ export class GameScene extends Phaser.Scene {
         this.lastMenuKey = '';
         this.lastMenuDiagnosticsMs = Number.NEGATIVE_INFINITY;
         this.zombieViews.clear();
+        this.zombieViewsNet = null;
         this.lastOverlay = { text: '', visible: false };
         this.remoteSprites.clear();
         this.remoteRigLayers.clear();
@@ -277,31 +303,7 @@ export class GameScene extends Phaser.Scene {
         this.grenadeGraphics = this.add.graphics().setDepth(DEPTHS.laser);
         this.effects = this.graphicsQuality === 'low' ? null : new EffectsManager(this);
         this.music = MusicSynth.create(this.sound);
-        this.hordeAudioPrefetchLastKickMs = performance.now();
-        this.hordeAudioPrefetch = createHordeAudioPrefetch({
-            fetchBuffer: async (url) => {
-                const res = await fetch(url);
-                if (!res.ok) throw new Error(`HTTP ${res.status} при загрузке ${url}`);
-                return res.arrayBuffer();
-            },
-            decode: async (buf) => {
-                const ctx = (this.sound as Phaser.Sound.BaseSoundManager & { context?: AudioContext }).context;
-                if (!ctx) throw new Error('WebAudio AudioContext недоступен для фоновой музыки орды');
-                return ctx.decodeAudioData(buf.slice(0));
-            },
-            has: (key) => this.cache?.audio?.exists(key) ?? false,
-            put: (key, decoded) => {
-                // Тот же путь, что и штатный WebAudioSoundManager Phaser: cache.audio.add(key, audioBuffer).
-                this.cache?.audio?.add(key, decoded as AudioBuffer);
-            },
-            now: () => performance.now(),
-            isCacheAlive: () => Boolean(this.cache?.audio),
-            // Только warn (никогда console.error), частота ограничена HORDE_AUDIO_RETRY_MS на ключ.
-            onError: (err) => {
-                console.warn('horde audio prefetch retry:', err instanceof Error ? err.message : String(err));
-            }
-        });
-        this.hordeAudioPrefetch.start();
+        this.setupBackgroundAudioPrefetch();
         this.inputManager = new InputManager(this);
         this.flashManager = new FlashManager(this, () => this.colliders, this.graphicsQuality === 'low');
         // Подключение откладываем до выхода из лобби (если нет sessionToken на resume) — на сервере герой не спавнится.
@@ -310,6 +312,7 @@ export class GameScene extends Phaser.Scene {
         this.localHero = new LocalHeroController(this, WORLD_SIZE / 2, WORLD_SIZE / 2);
         this.localWalkAnim.reset();
         this.remoteWalkAnims.clear();
+        this.remoteLegGaits?.clear();
         this.cameras.main
             .setBounds(0, 0, WORLD_SIZE, WORLD_SIZE)
             .setZoom(computeGameCameraZoom(getBrowserDevicePixelRatio()))
@@ -344,8 +347,86 @@ export class GameScene extends Phaser.Scene {
         this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.cleanupScene, this);
     }
 
+    private setupBackgroundAudioPrefetch(): void {
+        this.hordeAudioPrefetchLastKickMs = performance.now();
+        this.hordeAudioPrefetch = null;
+        this.sfxAudioPrefetch = null;
+        const gameConfig = (this.game?.config ?? {}) as {
+            audio?: { noAudio?: boolean; disableWebAudio?: boolean };
+        };
+        const deviceAudio = (this.game?.device as { audio?: { webAudio?: boolean; audioData?: boolean } } | undefined)
+            ?.audio;
+        const backend = resolveAudioBackend(gameConfig.audio, deviceAudio);
+        this.audioPrefetchBackend = backend;
+        if (backend === 'noaudio') return;
+
+        if (backend === 'webaudio') {
+            const ctx = (this.sound as Phaser.Sound.BaseSoundManager & { context?: AudioContext }).context;
+            if (!ctx || ctx.state === 'closed') {
+                this.audioPrefetchBackend = 'noaudio';
+                return;
+            }
+            const prefetchDeps: HordeAudioPrefetchDeps = {
+                fetchBuffer: async (url) => {
+                    const res = await fetch(url);
+                    if (!res.ok) throw new Error(`HTTP ${res.status} при загрузке ${url}`);
+                    return res.arrayBuffer();
+                },
+                decode: async (buf) => ctx.decodeAudioData(buf.slice(0)),
+                has: (key) => this.cache?.audio?.exists(key) ?? false,
+                put: (key, decoded) => {
+                    // Тот же путь, что и штатный WebAudioSoundManager Phaser: cache.audio.add(key, audioBuffer).
+                    this.cache?.audio?.add(key, decoded as AudioBuffer);
+                },
+                now: () => performance.now(),
+                isCacheAlive: () => Boolean(this.cache?.audio),
+                // Только warn (никогда console.error), частота ограничена HORDE_AUDIO_RETRY_MS на ключ.
+                onError: (err) => {
+                    console.warn('background audio prefetch retry:', err instanceof Error ? err.message : String(err));
+                }
+            };
+            this.hordeAudioPrefetch = createHordeAudioPrefetch(prefetchDeps);
+            this.sfxAudioPrefetch = createSfxAudioPrefetch(prefetchDeps);
+        } else {
+            this.hordeAudioPrefetch = this.createSceneHtml5Prefetch(HORDE_PREFETCH_AUDIO);
+            this.sfxAudioPrefetch = this.createSceneHtml5Prefetch(SFX_PREFETCH_AUDIO);
+        }
+        this.hordeAudioPrefetch?.start();
+        this.sfxAudioPrefetch?.start();
+    }
+
+    // Общий локальный метод HTML5-очереди для обоих списков: единый пакет 22 SFX + 2 хорды (SFX первыми) и один load.start() на пакет.
+    private createSceneHtml5Prefetch(items: readonly { key: string; url: string }[]): HordeAudioPrefetch {
+        return createHtml5AudioPrefetch(items, {
+            loader: {
+                audio: (key, url) => this.load.audio(key, url),
+                start: () => this.load.start(),
+                on: (event, listener) => this.load.on(event, listener),
+                off: (event, listener) => this.load.off(event, listener),
+                isLoading: () => this.load.isLoading()
+            },
+            has: (key) => this.cache?.audio?.exists(key) ?? false,
+            isPlayable: (key) => isSfxCached(this, key),
+            batchItems: [...SFX_PREFETCH_AUDIO, ...HORDE_PREFETCH_AUDIO],
+            shared: this.html5PrefetchShared,
+            now: () => performance.now(),
+            onError: (err) => {
+                console.warn('html5 audio prefetch retry:', err instanceof Error ? err.message : String(err));
+            }
+        });
+    }
+
+    private kickBackgroundAudioPrefetch(): void {
+        const nowMs = performance.now();
+        if (nowMs - this.hordeAudioPrefetchLastKickMs < HORDE_AUDIO_RETRY_MS) return;
+        this.hordeAudioPrefetchLastKickMs = nowMs;
+        if (this.hordeAudioPrefetch && !this.hordeAudioPrefetch.isReady()) this.hordeAudioPrefetch.start();
+        if (this.sfxAudioPrefetch && !this.sfxAudioPrefetch.isReady()) this.sfxAudioPrefetch.start();
+    }
+
     update(_time: number, delta: number): void {
         this.inputManager.update();
+        this.kickBackgroundAudioPrefetch();
         if (this.lobbyMenu) {
             this.prevLobbyExitBackspace =
                 typeof this.inputManager.readLobbyRaw === 'function'
@@ -632,7 +713,10 @@ export class GameScene extends Phaser.Scene {
             skinVariant: pickSkinVariant(localPlayerId),
             weaponId,
             weaponUpgraded: selfUpgraded,
-            rigPose
+            rigPose,
+            gait: walkStep.gait,
+            dtSec,
+            teleportSeq: self?.teleportSeq ?? 0
         });
         // В коопе не рисуем «призрак» при обрыве и не оставляем тело мёртвого на месте гибели (респавн рядом с напарником).
         if ((this.extraLocalSlots?.length ?? 0) > 0 && (!ready || isDead)) this.localHero.setVisible(false);
@@ -709,19 +793,12 @@ export class GameScene extends Phaser.Scene {
         this.bloodFx?.update(fxNowMs, bloodEntities, this.objectViewSync.views);
         this.pushLocalStatuses();
         this.pushBenchPrompt(this.pauseMenu.open, visibleObjects);
-        // Пока музыка/рык не в общем cache.audio — повторный start() с троттлингом HORDE_AUDIO_RETRY_MS (общий реестр и кулдаун внутри).
-        if (this.hordeAudioPrefetch && !this.hordeAudioPrefetch.isReady()) {
-            if (fxNowMs - this.hordeAudioPrefetchLastKickMs >= HORDE_AUDIO_RETRY_MS) {
-                this.hordeAudioPrefetchLastKickMs = fxNowMs;
-                this.hordeAudioPrefetch.start();
-            }
-        }
         stepHordeMusic(
             worldNet.isReady() ? worldNet.self?.hordeRemainingMs : undefined,
             fxNowMs,
-            Boolean(
-                this.cache?.audio?.exists(HORDE_MUSIC_AUDIO_KEY) && this.cache?.audio?.exists(HORDE_ROAR_AUDIO_KEY)
-            ),
+            this.audioPrefetchBackend !== 'noaudio' &&
+                isSfxCached(this, HORDE_MUSIC_AUDIO_KEY) &&
+                isSfxCached(this, HORDE_ROAR_AUDIO_KEY),
             this.hordeMusicState,
             {
                 startMusic: () => {
@@ -771,6 +848,16 @@ export class GameScene extends Phaser.Scene {
         return this.network;
     }
 
+    private syncZombieViewsSource(net: NetworkManager): void {
+        const prev = this.zombieViewsNet ?? null;
+        if (prev === net) return;
+        if (prev !== null) {
+            for (const view of this.zombieViews.values()) view.destroy();
+            this.zombieViews.clear();
+        }
+        this.zombieViewsNet = net;
+    }
+
     private rebuildColliders(net: NetworkManager): void {
         const nextColliders: ColliderShape[] = [];
         for (const o of net.objects.values()) {
@@ -786,6 +873,7 @@ export class GameScene extends Phaser.Scene {
         if (this.lastPlayerId !== self.id) {
             this.lastPlayerId = self.id;
             this.localHero.snapTo(self.x, self.y);
+            this.remoteLegGaits?.clear();
         }
         this.localHero.applyServerState(self, this.network.getSnapshotServerAgeMs(), msg.ackInputSeq);
         this.inputManager.syncWeaponId(self.weaponId);
@@ -814,6 +902,8 @@ export class GameScene extends Phaser.Scene {
 
     /** Общие для экрана объекты/коллайдеры/события/FX/звуки от одного активного сетевого источника net. */
     private handleWorldEvents(msg: SnapshotMessage, net: NetworkManager): void {
+        const isWorldSource = this.worldNetwork() === net;
+        if (isWorldSource) this.syncZombieViewsSource(net);
         const self = msg.self;
         for (const ev of msg.events) {
             if (ev.type === 'playerShot' && ev.playerId !== BOSS_ID) {
@@ -915,6 +1005,12 @@ export class GameScene extends Phaser.Scene {
             if (ev.id === BOSS_ID) this.zombieBossView?.queueWindup(ev.angle, nowPerfMs, ev.attackKind);
             else this.zombieViews.get(ev.id)?.queueBite(nowPerfMs);
         }
+        if (isWorldSource) {
+            for (const ev of msg.events) {
+                if (ev.type !== 'impact' || ev.surface !== 'flesh' || !isZombieId(ev.id)) continue;
+                this.zombieViews.get(ev.id)?.noteImpact(ev, msg.players, nowPerfMs);
+            }
+        }
         this.electricFx?.handleShotEvents(msg.events, performance.now(), heroVisual, net.playerId);
         const onSelfDamaged = (): void => {
             if (net === this.network) this.localHero.flashDamage();
@@ -986,6 +1082,7 @@ export class GameScene extends Phaser.Scene {
         const remotes = localIds.size > 0 ? allRemotes.filter((r) => !localIds.has(r.id)) : allRemotes;
         const dtSec = delta > 0 && delta <= 250 ? delta / 1000 : 0;
         const nowMs = performance.now();
+        this.syncZombieViewsSource(net);
         const bossState = remotes.find((r) => r.id === BOSS_ID);
         if (bossState && bossState.bossKind === 'zombie') {
             if (this.bossView) {
@@ -1018,10 +1115,17 @@ export class GameScene extends Phaser.Scene {
                         getEffects: () => this.effects ?? undefined,
                         getHeroPos: () => this.localHero.predictor.visual(),
                         getSelfId: () => this.network.playerId,
-                        getSfxVolumeScale: () => this.sfxVolumeScale()
+                        getSfxVolumeScale: () => this.sfxVolumeScale(),
+                        playSound: (key, volume, rate) => {
+                            this.playSfx(key, rate !== undefined ? { volume, rate } : { volume });
+                        },
+                        removeSound: (key) => {
+                            this.sound.removeByKey(key);
+                        },
+                        isAudioUnlocked: () => !this.sound.locked
                     });
                 }
-                this.bossView.update(bossState, nowMs);
+                this.bossView.update(bossState, nowMs, dtSec);
             } else if (this.bossView) {
                 this.bossView.destroy();
                 this.bossView = null;
@@ -1043,7 +1147,8 @@ export class GameScene extends Phaser.Scene {
                             this.playSfx(key, rate !== undefined ? { volume, rate } : { volume });
                         },
                         getHeroPos: () => this.localHero.predictor.visual(),
-                        getSelfId: () => this.network.playerId
+                        getSelfId: () => this.network.playerId,
+                        getColliders: () => this.colliders
                     });
                     this.zombieViews.set(r.id, view);
                 }
@@ -1124,6 +1229,24 @@ export class GameScene extends Phaser.Scene {
                     pose: remotePose
                 }
             );
+            if (r.isDead) {
+                this.remoteLegGaits?.delete(r.id);
+            } else {
+                let legGait = this.remoteLegGaits?.get(r.id);
+                if (!legGait) {
+                    legGait = createHeroLegGaitState();
+                    this.remoteLegGaits?.set(r.id, legGait);
+                }
+                const legPose = stepHeroLegGait(legGait, {
+                    x: r.x,
+                    y: r.y,
+                    rotation: r.rotation,
+                    dtSec,
+                    teleportSeq: r.teleportSeq,
+                    gait: walkStep.gait
+                });
+                applyHeroLegsPose(rigLayers.legL, rigLayers.legR, legPose.legs);
+            }
             if (speed > RUN_SPEED + 100) {
                 for (let k = 2; k >= 0; k--) {
                     const t = k * 0.5;
@@ -1139,6 +1262,7 @@ export class GameScene extends Phaser.Scene {
                 this.remoteSprites.delete(id);
                 this.prevMap.delete(id);
                 this.remoteWalkAnims.delete(id);
+                this.remoteLegGaits?.delete(id);
                 this.remoteWeaponIds.delete(id);
                 this.remoteWeaponUpgraded?.delete(id);
                 this.recoilByPlayer.delete(id);
@@ -1207,10 +1331,6 @@ export class GameScene extends Phaser.Scene {
         const objects =
             objectsParam ??
             (typeof this.network.getVisibleObjects === 'function' ? this.network.getVisibleObjects() : []);
-        let chosen = { label: '', net: this.network, self, x: self?.x ?? 0, y: self?.y ?? 0 };
-        let nearest: ObjectState | null = null;
-        let bestDist = Number.POSITIVE_INFINITY;
-        // Только живые и подключённые кандидаты: мёртвый/отключённый напарник у станка не должен скрывать подсказку живому.
         const candidates = [
             { label: '', net: this.network, self, x: self?.x ?? 0, y: self?.y ?? 0 },
             ...extras.flatMap((s) => {
@@ -1220,26 +1340,55 @@ export class GameScene extends Phaser.Scene {
                 return [{ label: `Игрок ${s.slotNumber}: `, net: s.network, self: es, x: p.x, y: p.y }];
             })
         ].filter((c) => c.net.isReady() && c.self !== null && !c.self.isDead);
+        const firstCandidate = { label: '', net: this.network, self, x: self?.x ?? 0, y: self?.y ?? 0 };
+        let chosenBench = firstCandidate;
+        let nearestBench: ObjectState | null = null;
+        let bestBenchDist = Number.POSITIVE_INFINITY;
+        let chosenBox = firstCandidate;
+        let nearestBox: ObjectState | null = null;
+        let bestBoxDist = Number.POSITIVE_INFINITY;
+        // Только живые и подключённые кандидаты: мёртвый/отключённый напарник у объекта не должен скрывать подсказку живому.
         for (const c of candidates) {
             for (const o of objects) {
-                if (o.type !== 'weaponBench') continue;
                 const d = Math.hypot(o.x - c.x, o.y - c.y);
-                if (d <= WEAPON_BENCH_INTERACT_RANGE && d < bestDist) {
-                    bestDist = d;
-                    nearest = o;
-                    chosen = c;
+                if (o.type === 'weaponBench' && d <= WEAPON_BENCH_INTERACT_RANGE && d < bestBenchDist) {
+                    bestBenchDist = d;
+                    nearestBench = o;
+                    chosenBench = c;
+                } else if (o.type === 'grenadeBox' && d <= GRENADE_BOX_INTERACT_RANGE && d < bestBoxDist) {
+                    bestBoxDist = d;
+                    nearestBox = o;
+                    chosenBox = c;
                 }
             }
         }
-        const prompt = computeBenchPrompt({
-            ready: chosen.net.isReady() && chosen.self !== null,
-            isDead: Boolean(chosen.self?.isDead),
-            bench: nearest,
-            playerX: chosen.x,
-            playerY: chosen.y,
-            serverNowMs: this.getServerNowMs(),
-            ...(chosen.self ? { weaponId: chosen.self.weaponId, upgradedWeaponIds: chosen.self.upgradedWeaponIds } : {})
+        const serverNowMs = this.getServerNowMs();
+        const benchPrompt = computeBenchPrompt({
+            ready: chosenBench.net.isReady() && chosenBench.self !== null,
+            isDead: Boolean(chosenBench.self?.isDead),
+            bench: nearestBench,
+            playerX: chosenBench.x,
+            playerY: chosenBench.y,
+            serverNowMs,
+            ...(chosenBench.self
+                ? { weaponId: chosenBench.self.weaponId, upgradedWeaponIds: chosenBench.self.upgradedWeaponIds }
+                : {})
         });
+        const boxPrompt = computeGrenadeBoxPrompt({
+            ready: chosenBox.net.isReady() && chosenBox.self !== null,
+            isDead: Boolean(chosenBox.self?.isDead),
+            box: nearestBox,
+            grenadeAmmo: chosenBox.self?.grenadeAmmo ?? 0,
+            playerX: chosenBox.x,
+            playerY: chosenBox.y,
+            serverNowMs
+        });
+        const picked = pickInteractionPrompt(
+            { prompt: benchPrompt, dist: bestBenchDist },
+            { prompt: boxPrompt, dist: bestBoxDist }
+        );
+        const prompt = picked.prompt;
+        const chosen = picked.source === 'grenadeBox' ? chosenBox : chosenBench;
         const closeHint = this.coopCloseHint === true;
         const finalVisible = Boolean(prompt.visible) || closeHint;
         const finalText =
@@ -1303,6 +1452,7 @@ export class GameScene extends Phaser.Scene {
 
     private onNetworkWelcome(): void {
         this.localHero.resetPrediction();
+        this.remoteLegGaits?.clear();
         // Сервер сбрасывает читы на смене сокета/сессии (setConnected) — UI переключателей синхронизирован с ним.
         this.cheatFlags = createDefaultCheatFlags();
         if (this.pauseMenu.open) this.pushMenu();
@@ -1398,6 +1548,7 @@ export class GameScene extends Phaser.Scene {
 
         this.lastPlayerId = null;
         this.localHero.resetPrediction();
+        this.remoteLegGaits?.clear();
         this.localHero.setVisible(false);
         this.objectViewSync.destroyAll();
         this.inputManager.gamepadIndex = undefined;
@@ -1701,7 +1852,10 @@ export class GameScene extends Phaser.Scene {
             skinVariant: pickSkinVariant(playerId),
             weaponId,
             weaponUpgraded: selfUpgraded,
-            rigPose
+            rigPose,
+            gait: walkStep.gait,
+            dtSec,
+            teleportSeq: self?.teleportSeq ?? 0
         });
         if (!ready || isDead) hero.setVisible(false);
         this.drawGrenadeIndicator(
@@ -1908,6 +2062,7 @@ export class GameScene extends Phaser.Scene {
         const scale = this.sfxVolumeScale();
         const baseVolume = opts?.volume ?? 1;
         if (scale <= 0 || baseVolume <= 0) return;
+        if (!isSfxCached(this, key)) return;
         const volume = Math.min(1, baseVolume * scale);
         this.sound.play(key, opts?.rate !== undefined ? { volume, rate: opts.rate } : { volume });
     }
@@ -1916,7 +2071,8 @@ export class GameScene extends Phaser.Scene {
         const sfxScale = this.sfxVolumeScale();
         if (sfxScale !== prevSfxScale && typeof this.sound.getAllPlaying === 'function') {
             for (const item of this.sound.getAllPlaying()) {
-                if (item.key === HORDE_MUSIC_AUDIO_KEY) continue;
+                // Петля серво сама пересчитывает gain * sfxScale каждый кадр; общий слайдер ей не перезаписывает громкость.
+                if (item.key === HORDE_MUSIC_AUDIO_KEY || item.key === 'robot_turn') continue;
                 const sound = adjustableSound(item);
                 if (!sound) continue;
                 const base = this.sfxBaseVolumes.get(item) ?? (prevSfxScale > 0 ? sound.volume / prevSfxScale : 1);
@@ -1990,7 +2146,11 @@ export class GameScene extends Phaser.Scene {
         this.music = null;
         this.hordeAudioPrefetch?.stop();
         this.hordeAudioPrefetch = null;
+        this.sfxAudioPrefetch?.stop();
+        this.sfxAudioPrefetch = null;
         this.hordeAudioPrefetchLastKickMs = 0;
+        if (this.html5PrefetchShared) this.html5PrefetchShared.busy = false;
+        this.audioPrefetchBackend = 'noaudio';
         this.sound.removeByKey(HORDE_MUSIC_AUDIO_KEY);
         this.sound.removeByKey(HORDE_ROAR_AUDIO_KEY);
         this.hordeMusicState = initialHordeMusicState();
@@ -2019,6 +2179,7 @@ export class GameScene extends Phaser.Scene {
         this.triggerWeaponId = null;
         for (const view of this.zombieViews.values()) view.destroy();
         this.zombieViews.clear();
+        this.zombieViewsNet = null;
         if (this.reloadSoundState?.playing) this.sound.removeByKey('reload');
         this.reloadSoundState = null;
         this.deathSoundState = null;
@@ -2060,6 +2221,7 @@ export class GameScene extends Phaser.Scene {
         this.localHero.destroy();
         this.localWalkAnim.reset();
         this.remoteWalkAnims.clear();
+        this.remoteLegGaits?.clear();
         for (const extra of this.remoteRigLayers.values()) {
             destroyRemoteRigLayers(extra);
         }

@@ -6,6 +6,8 @@ export type RemoteSample = { x: number; y: number; vx: number; vy: number } & {
     isDead: boolean;
     teleportSeq: number;
     bossKind?: 'zombie';
+    bossAimAngle?: number;
+    bossArmAngles?: [number, number];
 };
 type TimedSample = { t: number; value: RemoteSample };
 export type InterpolatorOptions = { historyMs?: number; maxSamples?: number; maxExtrapolationMs?: number };
@@ -58,7 +60,11 @@ export class RemoteInterpolator {
                 hp: sample.hp,
                 isDead: sample.isDead,
                 teleportSeq: sample.teleportSeq,
-                ...(sample.bossKind === 'zombie' ? { bossKind: 'zombie' as const } : {})
+                ...(sample.bossKind === 'zombie' ? { bossKind: 'zombie' as const } : {}),
+                ...(sample.bossAimAngle !== undefined ? { bossAimAngle: sample.bossAimAngle } : {}),
+                ...(sample.bossArmAngles !== undefined
+                    ? { bossArmAngles: [sample.bossArmAngles[0], sample.bossArmAngles[1]] as [number, number] }
+                    : {})
             }
         };
         const tail = arr[arr.length - 1];
@@ -107,7 +113,22 @@ export class RemoteInterpolator {
             hp: f < 0.5 ? a.value.hp : b.value.hp,
             isDead: f < 0.5 ? a.value.isDead : b.value.isDead,
             teleportSeq: b.value.teleportSeq,
-            ...(b.value.bossKind === 'zombie' ? { bossKind: 'zombie' as const } : {})
+            ...(b.value.bossKind === 'zombie' ? { bossKind: 'zombie' as const } : {}),
+            ...(a.value.bossAimAngle !== undefined && b.value.bossAimAngle !== undefined
+                ? { bossAimAngle: shortestAngleLerp(a.value.bossAimAngle, b.value.bossAimAngle, f) }
+                : b.value.bossAimAngle !== undefined
+                  ? { bossAimAngle: b.value.bossAimAngle }
+                  : {}),
+            ...(a.value.bossArmAngles !== undefined && b.value.bossArmAngles !== undefined
+                ? {
+                      bossArmAngles: [
+                          shortestAngleLerp(a.value.bossArmAngles[0], b.value.bossArmAngles[0], f),
+                          shortestAngleLerp(a.value.bossArmAngles[1], b.value.bossArmAngles[1], f)
+                      ] as [number, number]
+                  }
+                : b.value.bossArmAngles !== undefined
+                  ? { bossArmAngles: [b.value.bossArmAngles[0], b.value.bossArmAngles[1]] as [number, number] }
+                  : {})
         };
     }
 }

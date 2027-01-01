@@ -57,6 +57,8 @@ export type RemotePlayerViewState = { id: string; x: number; y: number; rotation
     isDead: boolean;
     teleportSeq: number;
     bossKind?: 'zombie';
+    bossAimAngle?: number;
+    bossArmAngles?: [number, number];
 };
 
 export class NetworkManager {
@@ -270,7 +272,11 @@ export class NetworkManager {
                 hp: p.hp,
                 isDead: p.isDead,
                 teleportSeq: p.teleportSeq,
-                ...(p.bossKind === 'zombie' ? { bossKind: 'zombie' as const } : {})
+                ...(p.bossKind === 'zombie' ? { bossKind: 'zombie' as const } : {}),
+                ...(p.bossAimAngle !== undefined ? { bossAimAngle: p.bossAimAngle } : {}),
+                ...(p.bossArmAngles !== undefined
+                    ? { bossArmAngles: [p.bossArmAngles[0], p.bossArmAngles[1]] as [number, number] }
+                    : {})
             });
         }
         if (visiblePlayers) this.interpolator.prune(visiblePlayers);
@@ -291,7 +297,11 @@ export class NetworkManager {
                     hp: s.hp,
                     isDead: s.isDead,
                     teleportSeq: s.teleportSeq,
-                    ...(s.bossKind === 'zombie' ? { bossKind: 'zombie' as const } : {})
+                    ...(s.bossKind === 'zombie' ? { bossKind: 'zombie' as const } : {}),
+                    ...(s.bossAimAngle !== undefined ? { bossAimAngle: s.bossAimAngle } : {}),
+                    ...(s.bossArmAngles !== undefined
+                        ? { bossArmAngles: [s.bossArmAngles[0], s.bossArmAngles[1]] as [number, number] }
+                        : {})
                 });
         }
         return result;

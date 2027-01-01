@@ -31,6 +31,7 @@ const previewBaseURL = `http://127.0.0.1:${previewPort}`;
 const chromeExecutable =
     process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ??
     (existsSync('/usr/bin/google-chrome') ? '/usr/bin/google-chrome' : undefined);
+const strictNoBlood = process.env.GUNGAME_E2E_BLOOD === '0';
 
 export default defineConfig({
     testDir: './tests/e2e',
@@ -73,7 +74,13 @@ export default defineConfig({
         }
     ],
     projects: [
-        { name: 'dev', testIgnore: '**/prod-preview.spec.ts', use: { baseURL: devBaseURL } },
+        {
+            name: 'dev',
+            testIgnore: strictNoBlood
+                ? ['**/prod-preview.spec.ts', '**/pierce-blood.spec.ts']
+                : '**/prod-preview.spec.ts',
+            use: { baseURL: devBaseURL }
+        },
         { name: 'prod-preview', testMatch: '**/prod-preview.spec.ts', use: { baseURL: previewBaseURL } }
     ]
 });

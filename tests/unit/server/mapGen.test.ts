@@ -19,6 +19,9 @@ import {
     BOX_SIZE,
     BUNKER_SIZE,
     DEFAULT_VIEW_RADIUS,
+    GRENADE_BOX_COUNT,
+    GRENADE_BOX_HEIGHT,
+    GRENADE_BOX_WIDTH,
     MAX_OBJECTS_PER_SNAPSHOT,
     OIL_TANK_RADIUS,
     PLAYER_RADIUS,
@@ -52,6 +55,9 @@ function templateShapes(t: SpawnTemplate): ColliderShape[] {
     if (t.type === 'bunker') return [makeBoxShape(t.id, t.x, t.y, BUNKER_SIZE / 2, BUNKER_SIZE / 2, t.angle)];
     if (t.type === 'weaponBench') {
         return [makeBoxShape(t.id, t.x, t.y, WEAPON_BENCH_WIDTH / 2, WEAPON_BENCH_HEIGHT / 2, t.angle)];
+    }
+    if (t.type === 'grenadeBox') {
+        return [makeBoxShape(t.id, t.x, t.y, GRENADE_BOX_WIDTH / 2, GRENADE_BOX_HEIGHT / 2, t.angle)];
     }
     if (t.type === 'barrel') return [makeCircleShape(t.id, t.x, t.y, BARREL_RADIUS)];
     if (t.type === 'oilTank') return [makeCircleShape(t.id, t.x, t.y, OIL_TANK_RADIUS)];
@@ -142,8 +148,8 @@ test('generateMap: ≥1000 seed (включая 0, 1, 0xFFFFFFFF) без пер�
     for (const seed of seeds) {
         const generated = generateMap(seed);
         const templates = generated.templates;
-        assert.equal(generated.nextObjectSeq, 128 + WEAPON_BENCH_COUNT);
-        assert.equal(templates.length, 128 + WEAPON_BENCH_COUNT); // 128 прежних + 1 weaponBench в конце
+        assert.equal(generated.nextObjectSeq, 128 + WEAPON_BENCH_COUNT + GRENADE_BOX_COUNT);
+        assert.equal(templates.length, 128 + WEAPON_BENCH_COUNT + GRENADE_BOX_COUNT); // 128 прежних + weaponBench + grenadeBox
 
         const counts: Record<string, number> = {
             oilTank: 0,
@@ -151,7 +157,8 @@ test('generateMap: ≥1000 seed (включая 0, 1, 0xFFFFFFFF) без пер�
             box: 0,
             thinWall: 0,
             bunker: 0,
-            weaponBench: 0
+            weaponBench: 0,
+            grenadeBox: 0
         };
         const ids = new Set<string>();
         const shapes: ColliderShape[] = [];
@@ -169,9 +176,10 @@ test('generateMap: ≥1000 seed (включая 0, 1, 0xFFFFFFFF) без пер�
             box: 75,
             thinWall: 8,
             bunker: 28,
-            weaponBench: WEAPON_BENCH_COUNT
+            weaponBench: WEAPON_BENCH_COUNT,
+            grenadeBox: GRENADE_BOX_COUNT
         });
-        assert.equal(shapes.length, 128 + WEAPON_BENCH_COUNT);
+        assert.equal(shapes.length, 128 + WEAPON_BENCH_COUNT + GRENADE_BOX_COUNT);
 
         for (let i = 0; i < shapes.length; i++) {
             const shape = shapes[i];
@@ -313,7 +321,7 @@ test('POI bunker: ровно 28 на разных seed, зазор между л
         const { templates } = generateMap(seed);
         const bunkers = templates.filter((t) => t.type === 'bunker');
         assert.equal(bunkers.length, 28, `seed=${seed}: ожидается ровно 28 bunker`);
-        assert.equal(templates.length, 128 + WEAPON_BENCH_COUNT);
+        assert.equal(templates.length, 128 + WEAPON_BENCH_COUNT + GRENADE_BOX_COUNT);
         assert.equal(bunkers.length, new Set(bunkers.map((b) => b.id)).size);
 
         for (const b of bunkers) {
@@ -651,15 +659,16 @@ test('weaponBench: ровно 1 станция в конце templates на >150
 
     for (const seed of seeds) {
         const { templates, nextObjectSeq } = generateMap(seed);
-        assert.equal(templates.length, 129, `seed=${seed}: всего должно быть 129 шаблонов`);
-        assert.equal(nextObjectSeq, 129, `seed=${seed}: nextObjectSeq должен быть 129`);
+        assert.equal(templates.length, 130, `seed=${seed}: всего должно быть 130 шаблонов`);
+        assert.equal(nextObjectSeq, 130, `seed=${seed}: nextObjectSeq должен быть 130`);
         const benches = templates.filter((t) => t.type === 'weaponBench');
         assert.equal(benches.length, 1, `seed=${seed}: ожидается ровно 1 weaponBench`);
         assert.equal(benches.length, WEAPON_BENCH_COUNT);
 
-        // Станция дописана строго после всех 128 прежних шаблонов — RNG и порядок прежних объектов не сдвинуты.
+        // Станция остаётся шаблоном №128 (после 128 прежних); grenadeBox дописан после него и не сдвигает индексы.
         assert.ok(templates.slice(0, 128).every((t) => t.type !== 'weaponBench'));
-        assert.ok(templates.slice(128).every((t) => t.type === 'weaponBench'));
+        assert.equal(templates[128]?.type, 'weaponBench');
+        assert.equal(templates[129]?.type, 'grenadeBox');
 
         const nonBenchShapes = allTemplateShapes(templates.slice(0, 128));
         for (const b of benches) {

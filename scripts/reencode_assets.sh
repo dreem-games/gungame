@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Перекодирование из git-ревизии (по умолчанию origin/web) 11 OGG и 3 lossless WebP (explosion, hero, projectiles).
+# Перекодирование из git-ревизии (по умолчанию origin/web) 11 OGG (3 выстрела в sound/, 8 фоновых SFX в sfx/) и 3 lossless WebP (explosion, hero, projectiles).
 # level1 пересобирается из tools/art-src/, а guns — из tools/guns-src/ (оба не берутся из origin/web).
 # Запускается вручную; в CI проверяется только синтаксис (`bash -n`).
 set -euo pipefail
@@ -18,11 +18,19 @@ cleanup() {
 }
 trap cleanup EXIT
 
-sounds=(rifle_shot_sound smg_shot_sound shotgun_shot_sound reload empty_gun_shot barrel_explosion death damage_1 damage_2 dash_1 dash_2)
-for name in "${sounds[@]}"; do
+crit_sounds=(rifle_shot_sound smg_shot_sound shotgun_shot_sound)
+for name in "${crit_sounds[@]}"; do
     git show "${src_ref}:public/assets/sound/${name}.wav" > "${work_dir}/${name}.wav"
     ffmpeg -loglevel error -y -i "${work_dir}/${name}.wav" -c:a libvorbis -q:a 5 "public/assets/sound/${name}.ogg"
     test -s "public/assets/sound/${name}.ogg"
+done
+
+bg_sounds=(reload empty_gun_shot barrel_explosion death damage_1 damage_2 dash_1 dash_2)
+mkdir -p public/assets/sfx
+for name in "${bg_sounds[@]}"; do
+    git show "${src_ref}:public/assets/sound/${name}.wav" > "${work_dir}/${name}.wav"
+    ffmpeg -loglevel error -y -i "${work_dir}/${name}.wav" -c:a libvorbis -q:a 5 "public/assets/sfx/${name}.ogg"
+    test -s "public/assets/sfx/${name}.ogg"
 done
 
 textures=(explosion hero projectiles) # guns пересобирается ниже из локальных tools/guns-src/*.png
@@ -100,4 +108,4 @@ mv "${work_dir}/atlas.tmp" "${hero_atlas}"
 
 node scripts/pack_textures.mjs
 
-echo "Re-encoded 11 OGG sounds and 3 lossless WebP textures from ${src_ref}, plus level1 from tools/art-src and guns from tools/guns-src (guns.webp: ${guns_bytes} bytes)."
+echo "Re-encoded 11 OGG sounds (3 to public/assets/sound, 8 to public/assets/sfx) and 3 lossless WebP textures from ${src_ref}, plus level1 from tools/art-src and guns from tools/guns-src (guns.webp: ${guns_bytes} bytes)."

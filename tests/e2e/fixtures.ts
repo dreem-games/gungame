@@ -116,6 +116,22 @@ export async function installWsTrace(context: BrowserContext): Promise<void> {
     await context.addInitScript(wsTraceInitScript);
 }
 
+// GUNGAME_E2E_BLOOD: '1' — кровь везде включена; незадан — выключена везде, кроме pierce-blood; '0' — выключена строго везде.
+export async function setBloodForE2E(context: BrowserContext, enabled: boolean): Promise<void> {
+    await context.addInitScript(
+        (args: { key: string; value: string; onlyIfNotOne: boolean }) => {
+            try {
+                if (!args.onlyIfNotOne || localStorage.getItem(args.key) !== '1') {
+                    localStorage.setItem(args.key, args.value);
+                }
+            } catch {
+                // localStorage недоступен на about:blank — initScript повторится при навигации на страницу игры.
+            }
+        },
+        { key: 'gungame.blood', value: enabled ? '1' : '0', onlyIfNotOne: !enabled }
+    );
+}
+
 export function watchErrors(page: Page): string[] {
     const out: string[] = [];
     page.on('pageerror', (err) => out.push(`pageerror: ${err.message}`));
@@ -139,6 +155,7 @@ export function expectNoErrors(errors: string[]): void {
 export const test = base.extend<E2EFixtures>({
     context: async ({ context }, use) => {
         await installWsTrace(context);
+        if (process.env.GUNGAME_E2E_BLOOD !== '1') await setBloodForE2E(context, false);
         await use(context);
     },
     errors: async ({ page }, use) => {
@@ -172,6 +189,7 @@ export async function openSecondPlayer(browser: Browser, baseURL: string): Promi
     const context = await browser.newContext({ baseURL });
     try {
         await installWsTrace(context);
+        if (process.env.GUNGAME_E2E_BLOOD !== '1') await setBloodForE2E(context, false);
         const page = await context.newPage();
         const errors = watchErrors(page);
         return { context, page, errors };
@@ -343,6 +361,16 @@ export async function leaveLobbySolo(page: Page, timeoutMs = 10_000): Promise<vo
                     };
                 });
                 if (gsState.left) return true;
+                // Авто-resume с sessionToken пропускает лобби (retryNow в create): Enter вызвал бы второй retryNow() со старым токеном.
+                const hasStoredToken = await page.evaluate((key: string): boolean => {
+                    const gs = window.__GAME__?.scene.getScene('GameScene') as GameScene | null;
+                    try {
+                        return gs?.network ? gs.network.sessionToken !== null : Boolean(sessionStorage.getItem(key));
+                    } catch {
+                        return false;
+                    }
+                }, TOKEN_STORAGE_KEY);
+                if (hasStoredToken) return false;
                 // На prod (без __GAME__) жмём вслепую — первая серия тапов попадёт в открытое пустое лобби и пришлёт hello.
                 await tapKey(page, 'Enter');
                 return false;
@@ -712,7 +740,61 @@ export function traceShotObstacleId(
     return ray.hit ? ray.hit.id : null;
 }
 
+// Все 25 ключей SFX AUDIO_KEYS в точном порядке I.4 (3 выстрела из sound/ в Preload + 22 фоновых из sfx/).
+export const ALL_SFX_AUDIO_KEYS = [
+    'rifle_shot_sound',
+    'smg_shot_sound',
+    'shotgun_shot_sound',
+    'reload',
+    'empty_gun_shot',
+    'barrel_explosion',
+    'death',
+    'damage_1',
+    'damage_2',
+    'dash_1',
+    'dash_2',
+    'zombie_growl',
+    'zombie_scream',
+    'impact_flesh',
+    'impact_metal',
+    'impact_wood',
+    'impact_concrete',
+    'boss_step',
+    'boss_dodge',
+    'boss_roar',
+    'boss_heart_ok',
+    'boss_heart_high',
+    'boss_heart_fire',
+    'robot_step',
+    'robot_turn'
+] as const;
+
+// Ждём, пока все 25 SFX окажутся в game.cache.audio (иначе тесты звуков, поставившие spy на sound.play,
+// гонятся с фоновым декодированием sfx/ и не видят ранних вызовов). Только для dev (где есть __GAME__).
+export async function waitForAllSfxDecoded(page: Page): Promise<void> {
+    await expect
+        .poll(
+            () =>
+                page.evaluate(
+                    (keys: readonly string[]) => {
+                        const g = window.__GAME__;
+                        if (!g || !g.cache || !g.cache.audio) return 0;
+                        let n = 0;
+                        for (const k of keys) if (g.cache.audio.exists(k)) n++;
+                        return n;
+                    },
+                    [...ALL_SFX_AUDIO_KEYS]
+                ),
+            {
+                timeout: 20_000,
+                message: 'Все 25 SFX декодированы в game.cache.audio до начала сценария со звуками'
+            }
+        )
+        .toBe(25);
+}
+
 export async function installSoundSpy(page: Page): Promise<void> {
+    await waitForAllSfxDecoded(page);
     await page.evaluate(() => {
         interface SoundCall {
             key: string;

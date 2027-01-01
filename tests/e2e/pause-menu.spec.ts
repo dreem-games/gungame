@@ -16,6 +16,7 @@ import {
     installSoundSpy,
     projectBaseURL,
     readSoundCalls,
+    setBloodForE2E,
     tapKey,
     test,
     waitBrowserMs,
@@ -858,6 +859,7 @@ test('8. «Графика: Обычная / Низкая» переключае�
         deviceScaleFactor: 2
     });
     try {
+        if (process.env.GUNGAME_E2E_BLOOD !== '1') await setBloodForE2E(context, false);
         const page = await context.newPage();
         const errors = watchErrors(page);
         await openAndWaitReady(page);

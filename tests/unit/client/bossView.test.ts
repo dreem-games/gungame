@@ -6,11 +6,7 @@ import { fileURLToPath } from 'node:url';
 import {
     BOSS_CRITICAL_HP_RATIO,
     BOSS_CRACK_HP_RATIO,
-    BOSS_DISPLAY_HEIGHT,
-    BOSS_DISPLAY_WIDTH,
     BOSS_ID,
-    BOSS_ORIGIN_X,
-    BOSS_ORIGIN_Y,
     BOSS_SPARK_DURATION_MS,
     BOSS_SPARK_HP_RATIO,
     BOSS_SPARK_INTERVAL_MS,
@@ -23,6 +19,24 @@ import { loadSrcModule } from './srcModuleLoader.ts';
 
 type BossViewModule = typeof import('../../../src/view/bossView.ts');
 const bossMod = await loadSrcModule<BossViewModule>('src/view/bossView.ts');
+const artMod = await loadSrcModule<typeof import('../../../src/view/robotBossArt.ts')>('src/view/robotBossArt.ts');
+const depthsMod = await loadSrcModule<typeof import('../../../src/view/depths.ts')>('src/view/depths.ts');
+const DEPTHS = depthsMod.DEPTHS;
+const { RB_BACKPACK, RB_EYE_LOCAL, RB_FX_TEXTURE_KEYS, RB_TORSO_LAYER } = artMod;
+
+interface FakeLoop {
+    key: string;
+    loop: boolean;
+    volume: number;
+    isPlaying: boolean;
+    playCalls: number;
+    stopCalls: number;
+    destroyCalls: number;
+    setVolume(v: number): FakeLoop;
+    play(): boolean;
+    stop(): boolean;
+    destroy(): void;
+}
 
 interface MockImage {
     texture: string;
@@ -41,8 +55,10 @@ interface MockImage {
     displayWidth: number;
     displayHeight: number;
     tint: number | null;
+    blendMode: string | number;
     depth: number;
     destroyed: boolean;
+    destroyCalls: number;
     setOrigin(x: number, y: number): MockImage;
     setDisplaySize(w: number, h: number): MockImage;
     setScale(x: number, y?: number): MockImage;
@@ -51,8 +67,8 @@ interface MockImage {
     setAlpha(a: number): MockImage;
     setVisible(v: boolean): MockImage;
     setActive(v: boolean): MockImage;
-    setBlendMode(b: string): MockImage;
-    setTexture(texture: string): MockImage;
+    setBlendMode(b: string | number): MockImage;
+    setTexture(texture: string, frame?: string, updateSize?: boolean, updateOrigin?: boolean): MockImage;
     setFrame(frame: string): MockImage;
     setTint(t: number): MockImage;
     clearTint(): MockImage;
@@ -79,8 +95,10 @@ function makeImage(texture: string, frame?: string): MockImage {
         displayWidth: 64,
         displayHeight: 64,
         tint: null,
+        blendMode: 0,
         depth: 0,
         destroyed: false,
+        destroyCalls: 0,
         setOrigin(x, y) {
             img.originX = x;
             img.originY = y;
@@ -117,11 +135,13 @@ function makeImage(texture: string, frame?: string): MockImage {
             img.active = v;
             return img;
         },
-        setBlendMode() {
+        setBlendMode(b) {
+            img.blendMode = b;
             return img;
         },
-        setTexture(nextTexture) {
+        setTexture(nextTexture, nextFrame) {
             img.texture = nextTexture;
+            img.frame = { name: nextFrame ?? '__BASE' };
             return img;
         },
         setFrame(nextFrame) {
@@ -145,6 +165,7 @@ function makeImage(texture: string, frame?: string): MockImage {
             return img;
         },
         destroy() {
+            img.destroyCalls += 1;
             img.destroyed = true;
         }
     };
@@ -185,6 +206,8 @@ function makeMockScene() {
         }
     };
     const playedSounds: string[] = [];
+    const removedKeys: string[] = [];
+    const loops: FakeLoop[] = [];
     const fakeCtx = {
         lineCap: '',
         lineJoin: '',
@@ -242,6 +265,40 @@ function makeMockScene() {
             play: (key: string) => {
                 playedSounds.push(key);
                 return true;
+            },
+            add: (key: string, config: { loop: boolean; volume: number }): FakeLoop => {
+                const loop: FakeLoop = {
+                    key,
+                    loop: config.loop,
+                    volume: config.volume,
+                    isPlaying: false,
+                    playCalls: 0,
+                    stopCalls: 0,
+                    destroyCalls: 0,
+                    setVolume(v) {
+                        loop.volume = v;
+                        return loop;
+                    },
+                    play() {
+                        loop.playCalls += 1;
+                        loop.isPlaying = true;
+                        return true;
+                    },
+                    stop() {
+                        loop.stopCalls += 1;
+                        loop.isPlaying = false;
+                        return true;
+                    },
+                    destroy() {
+                        loop.destroyCalls += 1;
+                    }
+                };
+                loops.push(loop);
+                return loop;
+            },
+            removeByKey: (key: string) => {
+                removedKeys.push(key);
+                return 0;
             }
         },
         cameras: { main: { shake() {}, worldView: { contains: () => true } } }
@@ -252,13 +309,18 @@ function makeMockScene() {
         graphics,
         rects,
         playedSounds,
+        removedKeys,
+        loops,
         createCanvasCalls,
         canvasKeys,
         getGraphicsCreated: () => graphicsCreated
     };
 }
 
-function depsWithFlash(flashes: number[][]): ConstructorParameters<typeof bossMod.BossView>[1] {
+function depsWithFlash(
+    flashes: number[][],
+    extra: Partial<ConstructorParameters<typeof bossMod.BossView>[1]> = {}
+): ConstructorParameters<typeof bossMod.BossView>[1] {
     return {
         flashManager: {
             createShotFlash: (x: number, y: number, angle: number) => {
@@ -266,8 +328,15 @@ function depsWithFlash(flashes: number[][]): ConstructorParameters<typeof bossMo
             }
         } as unknown as ConstructorParameters<typeof bossMod.BossView>[1]['flashManager'],
         getHeroPos: () => ({ x: 3000, y: 3000 }),
-        getSelfId: () => 'p1'
+        getSelfId: () => 'p1',
+        ...extra
     };
+}
+
+function worldPointFromImg(img: MockImage, lx: number, ly: number): { x: number; y: number } {
+    const c = Math.cos(img.rotation);
+    const s = Math.sin(img.rotation);
+    return { x: img.x + lx * c - ly * s, y: img.y + lx * s + ly * c };
 }
 
 test('атлас level1: кадры boss и boss_damaged оба 310×224 и лежат в разных непересекающихся областях', () => {
@@ -319,15 +388,20 @@ test('bossEyeGlowAlpha: плавное пульсирующее мерцание
     assert.ok(Math.max(...alphas) - Math.min(...alphas) > 0.2, 'есть заметное «то ярче, то темнее» мерцание');
 });
 
-test('BossView: корпус и кадр boss_damaged без оверлея трещин, свечение глаз без HP-полоски, электричество, огонь/дым, вспышка урона и очистка', () => {
-    const { scene, images, playedSounds, createCanvasCalls, canvasKeys, getGraphicsCreated } = makeMockScene();
+test('BossView: многослойный робот (ноги/торс/голова/руки ok/dmg), eyeGlow за головой, FX рюкзака, hit-tint и очистка 30 Image', () => {
+    const { scene, images, playedSounds, removedKeys, loops, createCanvasCalls, canvasKeys, getGraphicsCreated } =
+        makeMockScene();
     const flashes: number[][] = [];
     const view = new bossMod.BossView(
         scene as unknown as ConstructorParameters<typeof bossMod.BossView>[0],
-        depsWithFlash(flashes)
+        depsWithFlash(flashes, { removeSound: (key) => scene.sound.removeByKey(key) })
     );
 
-    assert.equal(images.length, 13, '13 переиспользуемых Image создано один раз в конструкторе (без слоя трещин)');
+    assert.equal(
+        images.length,
+        30,
+        '30 предсозданных Image у BossView (6 частей тела + eyeGlow + arcGlow + 2 дуги + fireGlow + 3 пламени + 16 дыма)'
+    );
     assert.equal(getGraphicsCreated(), 0, 'Graphics HP-полоска больше не создаётся');
     assert.equal('cracks' in view, false, 'поле оверлея трещин cracks удалено из BossView');
     assert.ok(!images.some((i) => i.name === 'bossCracks'), 'Image оверлея bossCracks не создаётся');
@@ -336,55 +410,72 @@ test('BossView: корпус и кадр boss_damaged без оверлея тр
         'CanvasTexture трещин boss-cracks/boss-cracks-hot больше не запекаются'
     );
     assert.ok(!createCanvasCalls.includes('boss-cracks') && !createCanvasCalls.includes('boss-cracks-hot'));
-    assert.equal(view.body.frame.name, 'boss');
-    assert.equal(view.body.texture, 'level1-objects');
-    assert.equal(view.body.originX, BOSS_ORIGIN_X);
-    assert.equal(view.body.originY, BOSS_ORIGIN_Y);
-    assert.equal(view.body.displayWidth, BOSS_DISPLAY_WIDTH);
-    assert.equal(view.body.displayHeight, BOSS_DISPLAY_HEIGHT);
-    assert.equal(view.body.name, 'bossBody');
 
-    const eyeGlow = (view as unknown as { eyeGlow?: MockImage }).eyeGlow;
+    assert.equal(view.body.texture, 'robot-boss-torso-ok');
+    assert.equal(view.body.frame.name, '__BASE');
+    assert.equal(view.body.originX, RB_TORSO_LAYER.originX);
+    assert.equal(view.body.originY, RB_TORSO_LAYER.originY);
+    assert.equal(view.body.scaleX, 1);
+    assert.equal(view.body.scaleY, 1);
+    assert.equal(view.body.name, 'bossBody');
+    assert.equal(view.body.depth, DEPTHS.heroAndProjectile);
+
+    const eyeGlow = (view as unknown as { eyeGlow: MockImage }).eyeGlow;
     assert.ok(eyeGlow !== undefined, 'создан оверлей свечения красных глаз eyeGlow');
-    assert.equal(eyeGlow.texture, 'boss-eye-glow');
+    assert.equal(eyeGlow.texture, 'robot-boss-eye-glow');
     assert.equal(eyeGlow.tint, null, 'свечение глаз без setTint (цвет запечён в CanvasTexture)');
-    assert.equal(eyeGlow.originX, BOSS_ORIGIN_X);
-    assert.equal(eyeGlow.originY, BOSS_ORIGIN_Y);
-    assert.equal(eyeGlow.displayWidth, BOSS_DISPLAY_WIDTH);
-    assert.equal(eyeGlow.displayHeight, BOSS_DISPLAY_HEIGHT);
-    assert.ok(eyeGlow.depth > view.body.depth, 'свечение глаз выше слоя корпуса босса');
+    assert.equal(eyeGlow.blendMode, 'ADD');
+    assert.equal(eyeGlow.originX, 0.5);
+    assert.equal(eyeGlow.originY, 0.5);
+    assert.equal(eyeGlow.depth, DEPTHS.bossEyeGlow);
     assert.ok(eyeGlow.visible && eyeGlow.active);
 
-    // Полное здоровье: только корпус 'boss', свечение глаз (не повреждение) и никаких эффектов повреждения.
-    view.update({ x: 3100, y: 3000, rotation: 0, hp: 100 }, 1000);
-    assert.equal(view.body.frame.name, 'boss');
-    assert.equal(eyeGlow.x, view.body.x);
-    assert.equal(eyeGlow.y, view.body.y);
-    assert.equal(eyeGlow.rotation, view.body.rotation);
-    assert.ok(
-        images.filter((i) => i !== (view.body as unknown) && i !== eyeGlow).every((i) => !i.visible),
-        'эффектов повреждения нет при полном HP (свечение глаз не считается повреждением)'
+    // Полное здоровье: видимы ровно 7 слоёв (6 частей тела + eyeGlow), все 23 FX Image скрыты.
+    view.update({ x: 3100, y: 3000, rotation: 0, hp: 100, teleportSeq: 1 }, 1000, 1 / 60);
+    assert.deepEqual(
+        images
+            .filter((i) => i.visible)
+            .map((i) => i.name)
+            .toSorted(),
+        ['bossArmL', 'bossArmR', 'bossBody', 'bossEyeGlow', 'bossHead', 'bossLegL', 'bossLegR'],
+        'при HP 100 видимы только body, head, armL, armR, legL, legR, eyeGlow (остальные 23 Image невидимы)'
     );
+    assert.equal(images.filter((i) => i.name === 'bossLegL' || i.name === 'bossLegR').length, 2, 'две ноги');
+    for (const leg of [view.legL, view.legR] as unknown as MockImage[]) {
+        assert.equal(leg.texture, 'robot-boss-leg');
+        assert.equal(leg.originX, 16 / 128);
+        assert.equal(leg.originY, 0.5);
+        assert.equal(leg.depth, DEPTHS.heroLegs);
+        assert.equal(leg.tint, null);
+        assert.ok(Math.abs(leg.scaleX - leg.scaleY) < 1e-12, 'ноги масштабируются равномерно');
+    }
+    const expectedEye = worldPointFromImg(view.head as unknown as MockImage, RB_EYE_LOCAL.x, RB_EYE_LOCAL.y);
+    assert.ok(Math.hypot(eyeGlow.x - expectedEye.x, eyeGlow.y - expectedEye.y) < 1e-6, 'eyeGlow привязан к голове');
+    assert.equal(eyeGlow.rotation, (view.head as unknown as MockImage).rotation);
 
-    // HP 55: отдельный кадр повреждённого корпуса 'boss_damaged' на том же Image с той же геометрией, без искр и огня.
-    view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 55 }, 1020);
-    assert.equal(view.body.frame.name, 'boss_damaged');
-    assert.equal(view.body.originX, BOSS_ORIGIN_X);
-    assert.equal(view.body.originY, BOSS_ORIGIN_Y);
-    assert.equal(view.body.displayWidth, BOSS_DISPLAY_WIDTH);
-    assert.equal(view.body.displayHeight, BOSS_DISPLAY_HEIGHT);
-    assert.equal(view.body.x, eyeGlow.x);
-    assert.equal(view.body.y, eyeGlow.y);
-    assert.equal(view.body.rotation, eyeGlow.rotation);
+    // HP 55: переключение текстур ok → dmg на торсе и обеих руках одним флагом без смены origin/scale, искр нет.
+    view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 55, teleportSeq: 1 }, 1020, 0.02);
+    assert.equal(view.body.texture, 'robot-boss-torso-dmg');
+    assert.equal((view.armL as unknown as MockImage).texture, 'robot-boss-arm-l-dmg');
+    assert.equal((view.armR as unknown as MockImage).texture, 'robot-boss-arm-r-dmg');
+    assert.equal((view.head as unknown as MockImage).texture, 'robot-boss-head');
+    assert.equal(view.body.originX, RB_TORSO_LAYER.originX);
+    assert.equal(view.body.originY, RB_TORSO_LAYER.originY);
+    assert.equal(view.body.scaleX, 1);
+    assert.equal(view.body.scaleY, 1);
+    assert.equal((view.armL as unknown as MockImage).originX, artMod.RB_ARM_L_LAYER.originX);
     assert.ok(images.filter((i) => i.name === 'bossSpark').every((s) => !s.visible));
 
-    // HP 35: повреждённый корпус + электрические разряды вспыхивают и гаснут по таймеру.
-    view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 35 }, 1100);
-    assert.equal(view.body.frame.name, 'boss_damaged');
+    view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 90, teleportSeq: 1 }, 1040, 0.02);
+    assert.equal(view.body.texture, 'robot-boss-torso-ok');
+    assert.equal((view.armL as unknown as MockImage).texture, 'robot-boss-arm-l-ok');
+    assert.equal((view.armR as unknown as MockImage).texture, 'robot-boss-arm-r-ok');
+
+    // HP 35: повреждённый торс + окна искр прежней формулы; позиции искр и arcGlow у рюкзака, вдали от головы, без тинта, ADD.
     let sparkOnTransitions = 0;
     let wasAnySparkOn = false;
     for (let t = 0; t < 1000; t += 20) {
-        view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 35 }, 2000 + t);
+        view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 35, teleportSeq: 1 }, 2000 + t, 0.02);
         const anyOn = images.filter((i) => i.name === 'bossSpark').some((s) => s.visible);
         if (anyOn && !wasAnySparkOn) sparkOnTransitions += 1;
         wasAnySparkOn = anyOn;
@@ -394,46 +485,153 @@ test('BossView: корпус и кадр boss_damaged без оверлея тр
         `число вспышек ${sparkOnTransitions} соответствует лимиту частоты`
     );
     const nextEmit = 2000 + 1200;
-    view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 35 }, nextEmit);
-    view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 35 }, nextEmit + BOSS_SPARK_DURATION_MS + 1);
+    view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 35, teleportSeq: 1 }, nextEmit, 0.05);
+    const headImg = view.head as unknown as MockImage;
+    const bodyImg = view.body as unknown as MockImage;
+    const expectedArc = worldPointFromImg(bodyImg, RB_BACKPACK.arcLocal.x, RB_BACKPACK.arcLocal.y);
+    const arcGlowImg = images.find((i) => i.name === 'bossArcGlow') as MockImage;
+    assert.ok(arcGlowImg.visible, 'bossArcGlow виден в активном окне искр');
+    assert.ok(Math.hypot(arcGlowImg.x - expectedArc.x, arcGlowImg.y - expectedArc.y) < 1, 'arcGlow у точки рюкзака');
+    assert.ok(Math.hypot(arcGlowImg.x - headImg.x, arcGlowImg.y - headImg.y) > 40, 'свечение дуг вдали от головы');
+    assert.equal(arcGlowImg.tint, null);
+    assert.equal(arcGlowImg.blendMode, 'ADD');
+    assert.ok(
+        images
+            .filter((i) => i.name === 'bossSpark' && i.visible)
+            .every(
+                (s) =>
+                    Math.hypot(s.x - expectedArc.x, s.y - expectedArc.y) < 1 &&
+                    Math.hypot(s.x - headImg.x, s.y - headImg.y) > 40 &&
+                    s.tint === null &&
+                    s.blendMode === 'ADD'
+            ),
+        'видимые bossSpark стоят у точки рюкзака (<1 px), далеко от головы (>40 px), без тинта и в ADD'
+    );
+    assert.ok(
+        images.some((i) => i.name === 'bossSpark' && i.visible),
+        'на тике начала окна искры реально видимы'
+    );
+    view.update(
+        { x: 3100, y: 3000, rotation: 0.4, hp: 35, teleportSeq: 1 },
+        nextEmit + BOSS_SPARK_DURATION_MS + 1,
+        0.071
+    );
     assert.ok(
         images.filter((i) => i.name === 'bossSpark').every((s) => !s.visible),
         'вспышка искр короткая и гаснет'
     );
 
-    // HP 15: тот же кадр 'boss_damaged', огонь и дым видны поверх него.
-    view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 15 }, nextEmit + 200);
-    assert.equal(view.body.frame.name, 'boss_damaged');
-    assert.ok(images.filter((i) => i.name === 'bossFlame').every((f) => f.visible));
-    const smokes = images.filter((i) => i.name === 'bossSmoke');
-    assert.ok(smokes.every((s) => s.visible && s.y < 3000));
+    // HP 15: 3 языка пламени с взаимно однозначным соответствием трём flameLocals, масштабы, назад по -X и дым до затухания.
+    const startCrit = nextEmit + 200;
+    for (let t = 0; t <= 1000; t += 50) {
+        view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 15, teleportSeq: 1 }, startCrit + t, 0.05);
+        const flames = images.filter((i) => i.name === 'bossFlame');
+        assert.equal(flames.length, 3);
+        assert.ok(
+            flames.every((f) => f.visible),
+            'все 3 bossFlame видимы при critical HP'
+        );
+        const expFlames = RB_BACKPACK.flameLocals.map((p) => worldPointFromImg(bodyImg, p.x, p.y));
+        for (const f of flames) {
+            const dists = expFlames.map((p) => Math.hypot(f.x - p.x, f.y - p.y));
+            const best = dists.indexOf(Math.min(...dists));
+            assert.ok(dists[best] < 1e-6, `язык пламени совпадает с точкой рюкзака (<1e-6, факт ${dists[best]})`);
+            assert.ok(f.scaleY >= 0.3 - 1e-9 && f.scaleY <= 0.65 + 1e-9, `scaleY языка ${f.scaleY} в 0.3..0.65`);
+            if (best === 2)
+                assert.ok(f.scaleY >= 0.32 - 1e-9 && f.scaleY <= 0.48 + 1e-9, 'центральный язык 0.32..0.48');
+            else assert.ok(f.scaleY >= 0.42 - 1e-9 && f.scaleY <= 0.62 + 1e-9, 'боковой язык 0.42..0.62');
+            assert.ok(f.alpha >= 0.75 - 1e-9 && f.alpha <= 0.95 + 1e-9, `alpha языка ${f.alpha} в 0.75..0.95`);
+            const tipDx = Math.sin(f.rotation);
+            const tipDy = -Math.cos(f.rotation);
+            const backX = -Math.cos(bodyImg.rotation);
+            const backY = -Math.sin(bodyImg.rotation);
+            assert.ok(tipDx * backX + tipDy * backY > 0.98, 'остриё языка смотрит назад по -X торса');
+            assert.ok(Math.hypot(f.x - headImg.x, f.y - headImg.y) > 50, 'язык пламени далеко от головы (>50 px)');
+            assert.equal(f.tint, null);
+            assert.equal(f.blendMode, 'ADD');
+            assert.equal(f.originX, 0.5);
+            assert.ok(Math.abs(f.originY - 0.88) < 1e-9);
+        }
+        // Взаимно однозначность ближайших индексов (никаких двух языков на одной точке).
+        const nearest = flames.map((f) => {
+            const dists = expFlames.map((p) => Math.hypot(f.x - p.x, f.y - p.y));
+            return dists.indexOf(Math.min(...dists));
+        });
+        assert.equal(new Set(nearest).size, 3, 'соответствие языков трём точкам взаимно однозначно');
+        const visibleSmoke = images.filter((i) => i.name === 'bossSmoke' && i.visible).length;
+        assert.ok(visibleSmoke > 0 && visibleSmoke <= 16, `видимый дым ${visibleSmoke} в диапазоне 1..16`);
+    }
     assert.equal(getGraphicsCreated(), 0, 'ни на одной стадии HP не создаётся Graphics HP-бара');
 
-    // Возврат HP выше 60 (подмена снимка/респавн) возвращает здоровый кадр 'boss', свечение глаз следует за корпусом 1:1.
-    view.update({ x: 3250, y: 2950, rotation: 1.3, hp: 90 }, 40_000);
-    assert.equal(view.body.frame.name, 'boss');
-    assert.equal(eyeGlow.x, view.body.x);
-    assert.equal(eyeGlow.y, view.body.y);
-    assert.ok(Math.abs(eyeGlow.rotation - view.body.rotation) < 1e-9);
-    assert.equal(eyeGlow.rotation, 1.3);
-    const eyeSamples: number[] = [];
-    for (let t = 0; t <= 6000; t += 50) {
-        view.update({ x: 3250, y: 2950, rotation: 1.3, hp: 15 }, 50_000 + t);
-        assert.equal(view.body.frame.name, 'boss_damaged');
-        assert.equal(eyeGlow.visible, true, 'глаза светятся и при критическом HP поверх повреждённого корпуса/огня');
-        eyeSamples.push(eyeGlow.alpha);
+    const visibleBeforeExit = images.filter((i) => i.name === 'bossSmoke' && i.visible).length;
+    view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 90, teleportSeq: 1 }, startCrit + 1100, 0.05);
+    let prevVisibleSmoke = images.filter((i) => i.name === 'bossSmoke' && i.visible).length;
+    assert.ok(prevVisibleSmoke <= visibleBeforeExit, 'при выходе из critical новые клубы сразу не спавнятся');
+    for (let t = 50; t <= 2500; t += 50) {
+        view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 90, teleportSeq: 1 }, startCrit + 1100 + t, 0.05);
+        const curVisible = images.filter((i) => i.name === 'bossSmoke' && i.visible).length;
+        assert.ok(
+            curVisible <= prevVisibleSmoke,
+            'после выхода из critical видимый дым только убывает (не спавнится новый)'
+        );
+        prevVisibleSmoke = curVisible;
     }
     assert.ok(
-        eyeSamples.every((a) => a >= 0.4 && a <= 1.0),
-        'alpha глаз остаётся в разумных пределах'
+        images.filter((i) => i.name === 'bossSmoke').every((s) => !s.visible && s.alpha === 0),
+        'после перехода на HP 90 за 2.5 с весь выпущенный дым погас и скрыт'
     );
-    assert.ok(Math.max(...eyeSamples) - Math.min(...eyeSamples) > 0.2, 'alpha глаз реально меняется со временем');
 
-    // Попадание по боссу (падение HP между снимками) даёт краткую подсветку корпуса, которая сбрасывается.
-    view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 14 }, nextEmit + 300);
+    // Стоящий корпус на HP 100: eyeGlow поверх body на всех HP и синхронизация visible/active с body.
+    view.update({ x: 3250, y: 2950, rotation: 0, hp: 90, teleportSeq: 1 }, 50_000, 0.05);
+    view.update({ x: 3250, y: 2950, rotation: 0, hp: 90, teleportSeq: 1 }, 50_060, 0.06);
+    assert.equal(view.body.texture, 'robot-boss-torso-ok');
+    assert.equal(eyeGlow.visible, true);
+
+    // Торс ровно по серверному rotation, голова мгновенно по bossAimAngle, руки по bossArmAngles.
+    const dtTurn = 1 / 60;
+    const armAnglesTurn: [number, number] = [0.95, 1.05];
+    for (let k = 1; k <= 12; k++) {
+        const rotT = k * dtTurn;
+        const bodyAngle = 0.2 + k * 0.002;
+        view.update(
+            {
+                x: 3250,
+                y: 2950,
+                rotation: bodyAngle,
+                bossAimAngle: 1.1,
+                bossArmAngles: armAnglesTurn,
+                hp: 90,
+                teleportSeq: 1
+            },
+            50_100 + rotT * 1000,
+            dtTurn
+        );
+        const bodyRot = (view.body as unknown as MockImage).rotation;
+        const headRot = (view.head as unknown as MockImage).rotation;
+        assert.equal(bodyRot, bodyAngle, `торс равен серверному r.rotation на кадре ${k}`);
+        assert.ok(Math.abs(headRot - 1.1) < 1e-9, `голова сразу по bossAimAngle на кадре ${k}`);
+        assert.ok(
+            Math.abs((view.armL as unknown as MockImage).rotation - armAnglesTurn[0]) < 1e-9 &&
+                Math.abs((view.armR as unknown as MockImage).rotation - armAnglesTurn[1]) < 1e-9,
+            `руки по bossArmAngles на кадре ${k}`
+        );
+    }
+    const headNow = view.head as unknown as MockImage;
+    const eyeFromHead = worldPointFromImg(headNow, RB_EYE_LOCAL.x, RB_EYE_LOCAL.y);
+    assert.ok(Math.hypot(eyeGlow.x - eyeFromHead.x, eyeGlow.y - eyeFromHead.y) < 1e-6, 'eyeGlow следует за головой');
+    assert.ok(Math.abs(eyeGlow.rotation - headNow.rotation) < 1e-12, 'rotation eyeGlow равен rotation головы');
+
+    // Попадание по боссу (падение HP между снимками) даёт краткую подсветку корпуса, FX и eyeGlow не тинтятся.
+    view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 14, teleportSeq: 1 }, nextEmit + 2000, 0.05);
+    view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 14, teleportSeq: 1 }, nextEmit + 2050, 0.05);
+    view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 13, teleportSeq: 1 }, nextEmit + 2100, 0.05);
     assert.equal(view.body.tint, 0xffc0a0);
     assert.equal(eyeGlow.tint, null, 'подсветка попадания корпуса не тинтит запечённое свечение глаз');
-    view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 14 }, nextEmit + 500);
+    assert.ok(
+        images.filter((i) => i !== (view.body as unknown as MockImage)).every((i) => i.tint === null),
+        'ни один слой кроме body не получает setTint (ноги/голова/руки/FX без тинта)'
+    );
+    view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 13, teleportSeq: 1 }, nextEmit + 2300, 0.2);
     assert.equal(view.body.tint, null, 'подсветка попадания погасла через 70 мс');
 
     // Отложенный выстрел: не раньше INTERP_DELAY_MS, затем вспышка и звук автомата из точки события.
@@ -445,31 +643,64 @@ test('BossView: корпус и кадр boss_damaged без оверлея тр
         y: 2950,
         angle: 0.2
     };
-    const baseMs = nextEmit + 600;
+    const baseMs = nextEmit + 3000;
     view.queueShots([shot], baseMs);
-    view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 90 }, baseMs + INTERP_DELAY_MS - 10);
+    view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 90, teleportSeq: 1 }, baseMs + INTERP_DELAY_MS - 10);
     assert.equal(flashes.length, 0, 'до истечения INTERP_DELAY_MS вспышка не показана');
-    view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 90 }, baseMs + INTERP_DELAY_MS + 1);
+    view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 90, teleportSeq: 1 }, baseMs + INTERP_DELAY_MS + 1);
     assert.equal(flashes.length, 1);
     assert.equal(flashes[0][0], shot.x);
     assert.equal(flashes[0][1], shot.y);
     assert.ok(playedSounds.includes(WEAPONS.assaultRifle.sound));
 
-    // Смерть/выход из видимости/SHUTDOWN: destroy идемпотентен, удаляет все объекты и сбрасывает очередь выстрелов.
+    // Перед destroy явно создаём активную петлю серво (монотонный поворот без скачка цели на слушателе в 100 px).
+    const startRotForServo = (view.body as unknown as MockImage).rotation;
+    const servoDt = 1 / 60;
+    const nowBeforeDestroyBase = baseMs + INTERP_DELAY_MS + 1000;
+    const loopsBeforeServoCheck = loops.length;
+    for (let k = 1; k <= 60; k++) {
+        const rotation = startRotForServo + 2.4 * k * servoDt;
+        view.update(
+            { x: 3100, y: 3000, rotation, hp: 100, teleportSeq: 1 },
+            nowBeforeDestroyBase + k * servoDt * 1000,
+            servoDt
+        );
+    }
+    const servoLoopsBeforeDestroy = loops.slice(loopsBeforeServoCheck).filter((l) => l.key === 'robot_turn');
+    assert.equal(
+        servoLoopsBeforeDestroy.length,
+        1,
+        'перед destroy в этом тесте реально создана ровно 1 петля robot_turn'
+    );
+    assert.equal(servoLoopsBeforeDestroy[0].isPlaying, true, 'созданная петля перед destroy играет');
+    assert.equal(servoLoopsBeforeDestroy[0].stopCalls, 0);
+    assert.equal(servoLoopsBeforeDestroy[0].destroyCalls, 0);
+
+    // Смерть/выход из видимости/SHUTDOWN: destroy идемпотентен, уничтожает все 30 Image ровно по разу и снимает robot_step.
     view.queueShots([shot], baseMs + INTERP_DELAY_MS);
     view.destroy();
     view.destroy();
     assert.ok(
-        images.every((i) => i.destroyed),
-        'все 13 Image (включая свечение глаз) уничтожены'
+        images.every((i) => i.destroyed && i.destroyCalls === 1),
+        'все 30 Image (ноги, торс, голова, руки, свечение глаз и FX) уничтожены ровно по одному разу'
+    );
+    assert.equal(images.length, 30);
+    assert.ok(removedKeys.includes('robot_step'), 'destroy вызвал removeSound для robot_step');
+    assert.ok(!removedKeys.includes('robot_turn'), 'removeByKey для петли robot_turn НЕ вызывается');
+    assert.equal(servoLoopsBeforeDestroy.length, 1, 'непустой список петель этого теста — проверка не вакуумна');
+    assert.ok(
+        servoLoopsBeforeDestroy.every((l) => l.stopCalls === 1 && l.destroyCalls === 1),
+        'активная петля robot_turn остановлена и уничтожена ровно по одному разу в destroy'
     );
     assert.equal(getGraphicsCreated(), 0);
     const flashCountAtDestroy = flashes.length;
+    const loopsCountAtDestroy = loops.length;
     view.update({ x: 3100, y: 3000, rotation: 0, hp: 100 }, baseMs + 10_000);
     assert.equal(flashes.length, flashCountAtDestroy, 'после destroy очередные выстрелы не всплывают');
+    assert.equal(loops.length, loopsCountAtDestroy, 'после destroy петля серво не перезапускается');
 });
 
-test('BossView: свечение глаз кэширует текстуру через tm.exists между инстансами, синхронизирует visible и не утекает', () => {
+test('BossView: eyeGlow и 6 FX CanvasTexture запекаются по 1 разу между инстансами, синхронизируют visible/active и не текут', () => {
     const { scene, images, createCanvasCalls, canvasKeys } = makeMockScene();
     const flashes: number[][] = [];
     const view1 = new bossMod.BossView(
@@ -481,11 +712,18 @@ test('BossView: свечение глаз кэширует текстуру че
         depsWithFlash(flashes)
     );
     assert.equal(
-        createCanvasCalls.filter((k) => k === 'boss-eye-glow').length,
+        createCanvasCalls.filter((k) => k === 'robot-boss-eye-glow').length,
         1,
-        "CanvasTexture 'boss-eye-glow' запечена один раз и переиспользуется вторым BossView"
+        "CanvasTexture 'robot-boss-eye-glow' запечена один раз и переиспользуется вторым BossView"
     );
-    assert.equal(images.length, 26, 'по 13 Image на каждый BossView, ни одного Graphics HP-бара');
+    for (const key of RB_FX_TEXTURE_KEYS) {
+        assert.equal(
+            createCanvasCalls.filter((k) => k === key).length,
+            1,
+            `FX текстура ${key} запекается ровно 1 раз на два BossView`
+        );
+    }
+    assert.equal(images.length, 60, 'по 30 Image на каждый BossView, ни одного Graphics HP-бара');
 
     const eye1 = (view1 as unknown as { eyeGlow: MockImage }).eyeGlow;
     view1.body.setVisible(false).setActive(false);
@@ -498,16 +736,95 @@ test('BossView: свечение глаз кэширует текстуру че
 
     view1.destroy();
     assert.equal(eye1.destroyed, true);
-    assert.equal(
-        canvasKeys.has('boss-eye-glow'),
-        true,
-        "текстура 'boss-eye-glow' остаётся в TextureManager после destroy()"
-    );
+    for (const key of RB_FX_TEXTURE_KEYS) {
+        assert.equal(canvasKeys.has(key), true, `текстура ${key} остаётся в TextureManager после destroy()`);
+    }
     view2.destroy();
     assert.ok(
-        images.every((i) => i.destroyed),
-        'все Image обоих инстансов уничтожены'
+        images.every((i) => i.destroyed && i.destroyCalls === 1),
+        'все Image обоих инстансов уничтожены ровно один раз'
     );
+});
+
+test('BossView: петля robot_turn управляется через scene.sound.add/handle, SFX-слайдером и гейтом кэша; без removeByKey', () => {
+    const { scene, loops, removedKeys } = makeMockScene();
+    let sfxScale = 1;
+    const view = new bossMod.BossView(
+        scene as unknown as ConstructorParameters<typeof bossMod.BossView>[0],
+        depsWithFlash([], {
+            getSfxVolumeScale: () => sfxScale,
+            isAudioUnlocked: () => true
+        })
+    );
+    const dt = 1 / 60;
+    let totalFrames = 0;
+    const runTurn = (seconds: number, startNow: number): number => {
+        const frames = Math.max(1, Math.round(seconds / dt));
+        for (let k = 1; k <= frames; k++) {
+            totalFrames += 1;
+            const nowMs = startNow + k * dt * 1000;
+            const rotation = (totalFrames * 2.4 * dt) % (Math.PI * 2);
+            view.update({ x: 3100, y: 3000, rotation, hp: 100, teleportSeq: 1 }, nowMs, dt);
+        }
+        return startNow + frames * dt * 1000;
+    };
+
+    let now = runTurn(3, 10_000);
+    const robotLoops = loops.filter((l) => l.key === 'robot_turn');
+    assert.equal(robotLoops.length, 1, 'за 3 с непрерывного вращения создан ровно 1 loop robot_turn');
+    const v1 = robotLoops[0];
+    assert.ok(v1.isPlaying && v1.playCalls === 1, 'петля запущена один раз через handle.play()');
+
+    now = runTurn(0.5, now);
+    const volFull = v1.volume;
+    assert.ok(volFull > 0.1, `на вращении петля слышима (volume=${volFull})`);
+    sfxScale = 0.5;
+    now = runTurn(1 / 60, now);
+    assert.ok(
+        v1.volume >= volFull * 0.45 - 1e-6 && v1.volume <= volFull * 0.55 + 1e-6,
+        `при SFX 50% громкость петли ≈ половине (${v1.volume} от ${volFull})`
+    );
+    sfxScale = 0;
+    runTurn(1 / 60, now);
+    assert.equal(v1.stopCalls, 1, 'при SFX 0% голос остановлен в тот же кадр 1 раз');
+    assert.equal(v1.destroyCalls, 1, 'при SFX 0% голос уничтожен в тот же кадр 1 раз');
+    assert.equal(v1.isPlaying, false);
+
+    // Возврат слайдера к 1 при продолжающемся вращении стартует новый голос.
+    sfxScale = 1;
+    now = runTurn(0.5, now + dt * 1000);
+    const allRobotLoops = loops.filter((l) => l.key === 'robot_turn');
+    assert.equal(allRobotLoops.length, 2, 'после возврата слайдера создан новый голос');
+    const v2 = allRobotLoops[1];
+    assert.ok(v2.isPlaying && v2.stopCalls === 0 && v2.destroyCalls === 0, 'второй голос жив и играет');
+
+    view.destroy();
+    assert.equal(v2.stopCalls, 1, 'destroy() остановил активный голос ровно 1 раз');
+    assert.equal(v2.destroyCalls, 1, 'destroy() уничтожил активный голос ровно 1 раз');
+    view.destroy();
+    assert.equal(v2.stopCalls, 1);
+    assert.equal(v2.destroyCalls, 1);
+    assert.ok(!removedKeys.includes('robot_turn'), "scene.sound.removeByKey('robot_turn') не вызывался");
+    assert.ok(!removedKeys.includes('boss_roar'), 'робот не трогает boss_roar');
+
+    // keyReady = false (robot_turn ещё не в cache.audio): scene.sound.add не вызывается вообще, исключений нет.
+    const blocked = makeMockScene();
+    const sceneWithCache = Object.assign(blocked.scene, {
+        cache: { audio: { exists: (k: string) => k !== 'robot_turn' } }
+    });
+    const blockedView = new bossMod.BossView(
+        sceneWithCache as unknown as ConstructorParameters<typeof bossMod.BossView>[0],
+        depsWithFlash([], { isAudioUnlocked: () => true })
+    );
+    for (let k = 1; k <= 120; k++) {
+        blockedView.update(
+            { x: 3100, y: 3000, rotation: k * 0.06, hp: 100, teleportSeq: 1 },
+            20_000 + k * 16.67,
+            1 / 60
+        );
+    }
+    assert.equal(blocked.loops.length, 0, 'при keyReady=false ни один loop не создаётся');
+    blockedView.destroy();
 });
 
 const mkBossShot = (x: number): PlayerShotEvent => ({
@@ -671,4 +988,23 @@ test('GameScene.handleSnapshot: выстрелы босса идут в BossView
     assert.equal(handledImmediate.length, 1);
     assert.equal(handledImmediate[0].length, 2);
     assert.ok(handledImmediate[0].some((e) => e.type === 'explosion' && e.id === BOSS_ID));
+});
+
+test('128 B: робот имеет две независимые ноги', () => {
+    const { scene, images } = makeMockScene();
+    const view = new bossMod.BossView(
+        scene as unknown as ConstructorParameters<typeof bossMod.BossView>[0],
+        depsWithFlash([])
+    );
+    try {
+        assert.deepEqual(
+            images
+                .map((i) => i.name)
+                .filter((n) => n === 'bossLegL' || n === 'bossLegR')
+                .toSorted(),
+            ['bossLegL', 'bossLegR']
+        );
+    } finally {
+        view.destroy();
+    }
 });

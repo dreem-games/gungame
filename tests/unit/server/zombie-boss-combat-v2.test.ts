@@ -425,7 +425,7 @@ test('World: смерть зомби-босса → ZB_DEATH_BURN_MS горен�
     const robotEntry = world.buildPlayerStates().find((s) => s.id === BOSS_ID);
     assert.ok(robotEntry && !robotEntry.isDead);
     assert.equal('bossKind' in robotEntry, false);
-    assert.equal(Object.keys(robotEntry).length, 9);
+    assert.equal(Object.keys(robotEntry).length, 11);
 });
 
 test('World: blood-взрыв при шаге с опозданием +50 мс не переносит respawnAtMs (от момента взрыва по расписанию)', () => {

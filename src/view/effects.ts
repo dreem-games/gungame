@@ -87,6 +87,24 @@ export function isBloodExplosionEvent(event: GameEvent): boolean {
     return event.type === 'explosion' && event.kind === 'blood';
 }
 
+// Проверка, что звук действительно лежит в game.cache.audio и пригоден для play/add на активном бэкенде.
+// Старые тестовые моки без свойства cache считаются загруженными (обратная совместимость адаптеров).
+// Для WebAudio значение кэша — AudioBuffer, для HTML5 Audio — массив тегов (у неразблокированного на touch тега dataset.locked === 'true').
+export function isSfxCached(
+    scene: {
+        cache?: { audio?: { exists(k: string): boolean; get?(k: string): unknown } | null } | null;
+    },
+    key: string
+): boolean {
+    if (!('cache' in scene)) return true;
+    const audio = scene.cache?.audio;
+    if (!audio || typeof audio.exists !== 'function' || !audio.exists(key)) return false;
+    if (!audio.get) return true;
+    const item: unknown = audio.get(key);
+    if (!Array.isArray(item)) return item !== null && item !== undefined;
+    return item.length > 0 && item.every((tag: HTMLAudioElement) => tag.dataset?.locked !== 'true' && !tag.error);
+}
+
 export function playServerEventsFeedback(
     scene: Phaser.Scene,
     events: readonly GameEvent[],
@@ -104,7 +122,7 @@ export function playServerEventsFeedback(
             const volume =
                 computeShotVolume(Math.hypot(event.x - heroPos.x, event.y - heroPos.y), DEFAULT_VIEW_RADIUS) *
                 soundScale;
-            if (volume > 0) scene.sound.play(spec.sound, { volume });
+            if (volume > 0 && isSfxCached(scene, spec.sound)) scene.sound.play(spec.sound, { volume });
             if (isInPaddedWorldView(scene, event.x, event.y, spec.flashRadius)) {
                 flashManager.createShotFlash(event.x, event.y, event.angle, spec.flashRadius);
             }
@@ -125,7 +143,9 @@ export function playServerEventsFeedback(
                 scene.cameras.main.worldView.contains(event.x, event.y),
                 DEFAULT_VIEW_RADIUS
             );
-            if (fb.play && soundScale > 0) scene.sound.play('barrel_explosion', { volume: fb.volume * soundScale });
+            if (fb.play && soundScale > 0 && isSfxCached(scene, 'barrel_explosion')) {
+                scene.sound.play('barrel_explosion', { volume: fb.volume * soundScale });
+            }
             if (fb.shakeIntensity > 0) scene.cameras.main.shake(fb.shakeMs, fb.shakeIntensity);
         } else if (event.type === 'playerDamaged' && event.id === selfId) {
             onSelfDamaged();

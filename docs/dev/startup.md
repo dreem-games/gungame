@@ -192,7 +192,7 @@ nix build .#packages.aarch64-linux.gungame-frontend
 Серверный пакет намеренно минимален:
 
 - собирается с `npmInstallFlags = [ "--omit=dev" ]` и `dontNpmBuild = true` (компилировать TypeScript не нужно — серверный пакет запускает исходные `.ts` нативно под Node 26);
-- runtime-зависимости в `package.json` (ключ `dependencies`) — строго **`matter-js` и `ws`** (`phaser` и `simplex-noise` лежат в `devDependencies` как зависимости сборки/инструментов клиента, хотя `simplex-noise` используется процедурной генерацией текстур клиента — и серверный пакет не тянет ни Phaser ~118 МБ, ни лишний клиентский код);
+- runtime-зависимости в `package.json` (ключ `dependencies`) — строго **`matter-js` и `ws`** (`phaser` лежит в `devDependencies` как зависимость сборки клиента, а неиспользуемый `simplex-noise` удалён из зависимостей — серверный пакет не тянет ни Phaser ~118 МБ, ни лишний клиентский код);
 - фактический размер `node_modules` сервера — около **1,5–2 МБ** вместо прежних ~119 МБ;
 - `bin/gungame-server` создаётся `makeWrapper` и вызывает `${pkgs.nodejs_26}/bin/node $out/lib/gungame/server/main.ts` — нативный запуск `.ts` под Node 26 с рабочим каталогом `lib/gungame`.
 

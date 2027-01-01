@@ -383,8 +383,8 @@ test('oneShot: один реальный выстрел ПП (10*300 = 3000) у�
     assert.equal(boss.kind, 'robot', 'возродившийся босс — робот');
     assert.equal(
         Object.keys(world.buildPlayerStates().find((s) => s.id === BOSS_ID) ?? {}).length,
-        9,
-        'у робота 9 ключей PlayerState'
+        11,
+        'у робота 11 ключей PlayerState'
     );
     assert.equal(world.hordeEndMs, 0);
 });

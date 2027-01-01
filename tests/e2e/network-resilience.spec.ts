@@ -18,6 +18,7 @@ import {
     readUiFields,
     readWsTrace,
     requireSelf,
+    setBloodForE2E,
     tapKey,
     test,
     waitBrowserMs,
@@ -358,6 +359,7 @@ test('10. Смена сессии (4001): без войны сокетов, то
     const ctxB = await browser.newContext({ baseURL: projectBaseURL(testInfo) });
     try {
         await installWsTrace(ctxB);
+        if (process.env.GUNGAME_E2E_BLOOD !== '1') await setBloodForE2E(ctxB, false);
         await ctxB.addInitScript((token: string) => {
             sessionStorage.setItem('gungame.sessionToken', token);
         }, tokenA);

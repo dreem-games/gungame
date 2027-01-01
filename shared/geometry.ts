@@ -4,8 +4,14 @@ import {
     BARREL_RADIUS,
     BORDER_CUT_EXT,
     BORDER_CUT_LEG,
+    BOSS_ARM_MUZZLE_DIST,
+    BOSS_MUZZLE_LOCAL_X,
+    BOSS_MUZZLE_LOCAL_Y,
+    BOSS_SHOULDER_LOCAL_X,
     BOX_HALF,
     BUNKER_SIZE,
+    GRENADE_BOX_HEIGHT,
+    GRENADE_BOX_WIDTH,
     MUZZLE_IGNORE_RADIUS,
     OIL_TANK_RADIUS,
     PLAYER_RADIUS,
@@ -37,6 +43,40 @@ export interface RayHit {
     y: number;
     dist: number;
     hit: ColliderShape | null;
+}
+
+// sign = -1 — верхний на экране при rotation = 0 ствол (локальный y < 0, armL), sign = +1 — нижний (armR).
+export function bossMuzzlePosition(x: number, y: number, angle: number, sign: -1 | 1): Point {
+    const ly = sign * BOSS_MUZZLE_LOCAL_Y;
+    const c = Math.cos(angle);
+    const s = Math.sin(angle);
+    return {
+        x: x + c * BOSS_MUZZLE_LOCAL_X - s * ly,
+        y: y + s * BOSS_MUZZLE_LOCAL_X + c * ly
+    };
+}
+
+export function bossShoulderPosition(x: number, y: number, bodyAngle: number, sign: -1 | 1): { x: number; y: number } {
+    const lx = BOSS_SHOULDER_LOCAL_X;
+    const ly = sign * BOSS_MUZZLE_LOCAL_Y;
+    const cos = Math.cos(bodyAngle);
+    const sin = Math.sin(bodyAngle);
+    return { x: x + lx * cos - ly * sin, y: y + lx * sin + ly * cos };
+}
+
+// Мировая позиция дула фактически повёрнутой руки: плечо на корпусе (x, y, bodyAngle), ствол длиной BOSS_ARM_MUZZLE_DIST.
+export function bossArmMuzzlePosition(
+    x: number,
+    y: number,
+    bodyAngle: number,
+    armAngle: number,
+    sign: -1 | 1
+): { x: number; y: number } {
+    const s = bossShoulderPosition(x, y, bodyAngle, sign);
+    return {
+        x: s.x + BOSS_ARM_MUZZLE_DIST * Math.cos(armAngle),
+        y: s.y + BOSS_ARM_MUZZLE_DIST * Math.sin(armAngle)
+    };
 }
 
 function boxShape(id: string, x: number, y: number, halfW: number, halfH: number, angle = 0): ColliderShape {
@@ -490,6 +530,8 @@ export function colliderFromState(o: {
             return boxShape(o.id, o.x, o.y, BUNKER_SIZE / 2, BUNKER_SIZE / 2, o.rotation);
         case 'weaponBench':
             return boxShape(o.id, o.x, o.y, WEAPON_BENCH_WIDTH / 2, WEAPON_BENCH_HEIGHT / 2, o.rotation);
+        case 'grenadeBox':
+            return boxShape(o.id, o.x, o.y, GRENADE_BOX_WIDTH / 2, GRENADE_BOX_HEIGHT / 2, o.rotation);
         case 'thinWall':
             return boxShape(o.id, o.x, o.y, THIN_WALL_SEGMENT_SIZE / 2, THIN_WALL_SEGMENT_SIZE / 2, o.rotation);
         case 'barrel':

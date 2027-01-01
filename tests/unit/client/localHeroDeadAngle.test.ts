@@ -162,3 +162,32 @@ test('сервер buildSelfState мёртвого отдаёт неизменн
         assert.equal(self.rotation, 0.85, `rotation мёртвого изменился на тике ${k}: ${self.rotation}`);
     }
 });
+
+test('128 D: при ходьбе назад обе пятки имеют неподвижную опору', () => {
+    const { ctrl, destroy } = makeController();
+    const opts = { skinVariant: 0, gait: 'back' as const, teleportSeq: 1, dtSec: 1 / 60 };
+    try {
+        ctrl.snapTo(2000, 2000);
+        ctrl.predictor.renderAngle = Math.PI;
+        const legs = [ctrl.legL, ctrl.legR];
+        const streak = [0, 0];
+        const best = [0, 0];
+        for (let k = 0; k <= 120; k++) {
+            const before = legs.map(({ x, y }) => ({ x, y }));
+            ctrl.predictor.simPos.x = 2000 + 5 * k;
+            ctrl.updateVisual(true, false, [], false, undefined, opts);
+            assert.equal(ctrl.sprite.x, 2000 + 5 * k);
+            legs.forEach((leg, i) => {
+                const slip = Math.hypot(leg.x - before[i].x, leg.y - before[i].y);
+                streak[i] = k > 0 && leg.visible && slip < 1e-7 ? streak[i] + 1 : 0;
+                best[i] = Math.max(best[i], streak[i]);
+            });
+        }
+        assert.ok(
+            best.every((n) => n >= 3),
+            `Нет четырёх кадров опоры: ${best.join('/')}`
+        );
+    } finally {
+        destroy();
+    }
+});
