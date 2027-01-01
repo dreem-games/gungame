@@ -142,36 +142,6 @@ interface BossPoolSlot {
     active: boolean;
 }
 
-interface BossSpraySlot {
-    img: Phaser.GameObjects.Image;
-    bornAtMs: number;
-    baseWidth: number;
-    originX: number;
-    originY: number;
-    dirX: number;
-    dirY: number;
-    v0: number;
-    active: boolean;
-}
-
-interface BossHitDropSlot {
-    img: Phaser.GameObjects.Image;
-    bornAtMs: number;
-    baseWidth: number;
-    originX: number;
-    originY: number;
-    dirX: number;
-    dirY: number;
-    v0: number;
-    active: boolean;
-}
-
-interface BossHitPoolSlot {
-    img: Phaser.GameObjects.Image;
-    bornAtMs: number;
-    active: boolean;
-}
-
 export interface BossHitBloodDropSpec {
     angle: number;
     v0: number;
@@ -763,13 +733,13 @@ export class BloodFxManager {
     private burstCursor = 0;
     private readonly bossPoolRing: Array<BossPoolSlot | undefined> = [];
     private bossPoolCursor = 0;
-    private readonly bossSprayRing: Array<BossSpraySlot | undefined> = [];
+    private readonly bossSprayRing: Array<BossDropSlot | undefined> = [];
     private bossSprayCursor = 0;
     private readonly bossDropRing: Array<BossDropSlot | undefined> = [];
     private bossDropCursor = 0;
-    private readonly hitDropRing: Array<BossHitDropSlot | undefined> = [];
+    private readonly hitDropRing: Array<BossDropSlot | undefined> = [];
     private hitDropCursor = 0;
-    private readonly hitPoolRing: Array<BossHitPoolSlot | undefined> = [];
+    private readonly hitPoolRing: Array<BossPoolSlot | undefined> = [];
     private hitPoolCursor = 0;
     private bossHitSerial = 0;
     private readonly limbRing: Array<BossLimbSlot | undefined> = [];

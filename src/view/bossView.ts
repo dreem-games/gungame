@@ -27,6 +27,7 @@ import {
     ROBOT_SMOKE_BACK_SPEED,
     ROBOT_SMOKE_INTERVAL_SEC,
     ROBOT_SMOKE_MAX_PER_FRAME,
+    ROBOT_SMOKE_POOL_SIZE,
     ROBOT_SMOKE_VEL_INHERIT,
     bossArmMuzzlePosition,
     bossMuzzlePosition,
@@ -374,47 +375,29 @@ export class BossView {
             }
         };
 
-        this.legL = scene.add
-            .image(0, 0, RB_LEG_LAYER.textureKey)
-            .setOrigin(RB_LEG_LAYER.originX, RB_LEG_LAYER.originY)
-            .setScale(RB_LEG_LAYER.scale)
-            .setDepth(DEPTHS.heroLegs)
-            .setName('bossLegL');
+        const makeLayer = (
+            spec: {
+                readonly textureKey: string;
+                readonly originX: number;
+                readonly originY: number;
+                readonly scale: number;
+            },
+            depth: number,
+            name: string
+        ): Phaser.GameObjects.Image =>
+            scene.add
+                .image(0, 0, spec.textureKey)
+                .setOrigin(spec.originX, spec.originY)
+                .setScale(spec.scale)
+                .setDepth(depth)
+                .setName(name);
 
-        this.legR = scene.add
-            .image(0, 0, RB_LEG_LAYER.textureKey)
-            .setOrigin(RB_LEG_LAYER.originX, RB_LEG_LAYER.originY)
-            .setScale(RB_LEG_LAYER.scale)
-            .setDepth(DEPTHS.heroLegs)
-            .setName('bossLegR');
-
-        this.body = scene.add
-            .image(0, 0, RB_TORSO_LAYER.textureKey)
-            .setOrigin(RB_TORSO_LAYER.originX, RB_TORSO_LAYER.originY)
-            .setScale(RB_TORSO_LAYER.scale)
-            .setDepth(DEPTHS.heroAndProjectile)
-            .setName('bossBody');
-
-        this.head = scene.add
-            .image(0, 0, RB_HEAD_LAYER.textureKey)
-            .setOrigin(RB_HEAD_LAYER.originX, RB_HEAD_LAYER.originY)
-            .setScale(RB_HEAD_LAYER.scale)
-            .setDepth(DEPTHS.zombieHead)
-            .setName('bossHead');
-
-        this.armL = scene.add
-            .image(0, 0, RB_ARM_L_LAYER.textureKey)
-            .setOrigin(RB_ARM_L_LAYER.originX, RB_ARM_L_LAYER.originY)
-            .setScale(RB_ARM_L_LAYER.scale)
-            .setDepth(DEPTHS.heroArm)
-            .setName('bossArmL');
-
-        this.armR = scene.add
-            .image(0, 0, RB_ARM_R_LAYER.textureKey)
-            .setOrigin(RB_ARM_R_LAYER.originX, RB_ARM_R_LAYER.originY)
-            .setScale(RB_ARM_R_LAYER.scale)
-            .setDepth(DEPTHS.heroArm)
-            .setName('bossArmR');
+        this.legL = makeLayer(RB_LEG_LAYER, DEPTHS.heroLegs, 'bossLegL');
+        this.legR = makeLayer(RB_LEG_LAYER, DEPTHS.heroLegs, 'bossLegR');
+        this.body = makeLayer(RB_TORSO_LAYER, DEPTHS.heroAndProjectile, 'bossBody');
+        this.head = makeLayer(RB_HEAD_LAYER, DEPTHS.zombieHead, 'bossHead');
+        this.armL = makeLayer(RB_ARM_L_LAYER, DEPTHS.heroArm, 'bossArmL');
+        this.armR = makeLayer(RB_ARM_R_LAYER, DEPTHS.heroArm, 'bossArmR');
 
         this.eyeGlow = scene.add
             .image(0, 0, RB_FX_TEXTURES.eyeGlow)
@@ -472,7 +455,7 @@ export class BossView {
             );
         }
 
-        for (let i = 0; i < 16; i++) {
+        for (let i = 0; i < ROBOT_SMOKE_POOL_SIZE; i++) {
             const img = scene.add
                 .image(0, 0, RB_FX_TEXTURES.smoke)
                 .setOrigin(0.5, 0.5)

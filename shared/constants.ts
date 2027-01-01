@@ -105,10 +105,6 @@ export const BOSS_RADIUS = 54;
 export const BOSS_MASS = 350;
 
 export const BOSS_SOURCE_SCALE = 0.18;
-export const BOSS_ORIGIN_X = 107 / 365;
-export const BOSS_ORIGIN_Y = 0.5;
-export const BOSS_DISPLAY_WIDTH = 1825 * BOSS_SOURCE_SCALE;
-export const BOSS_DISPLAY_HEIGHT = 1320 * BOSS_SOURCE_SCALE;
 export const BOSS_MUZZLE_LOCAL_X = 1275 * BOSS_SOURCE_SCALE;
 export const BOSS_MUZZLE_LOCAL_Y = 458 * BOSS_SOURCE_SCALE;
 
@@ -196,7 +192,6 @@ export const BOSS_SPARK_HP_RATIO = 0.4;
 export const BOSS_CRITICAL_HP_RATIO = 0.2;
 export const BOSS_SPARK_INTERVAL_MS = 200;
 export const BOSS_SPARK_DURATION_MS = 70;
-export const BOSS_SMOKE_CYCLE_MS = 1600;
 
 // Зомби-босс (второй босс цикла: робот -> орда -> зомби-босс -> робот через BOSS_RESPAWN_MS).
 // Стадии по доле HP от текущего масштабированного максимума; границы совпадают с клиентским нормализованным r.hp.

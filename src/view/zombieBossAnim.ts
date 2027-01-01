@@ -7,6 +7,7 @@ import {
     ZOMBIE_MELEE_SOUND_FAR_RATIO
 } from '../../shared/constants.ts';
 
+import { placeLocalOnBody } from './bipedGait.ts';
 import { MIN_PLAY_VOLUME, computeAdaptiveVolume } from './effects.ts';
 import {
     ZB_ARM_LOWER_LAYER,
@@ -22,6 +23,7 @@ import {
     type ZbGaitParams
 } from './zombieBossArt.ts';
 
+export { placeLocalOnBody };
 export {
     ZB_ARM_LAYOUT,
     ZB_ENGINE_LOCAL,
@@ -299,18 +301,6 @@ export function zombieBossStageFromHp(hp: number): BossStage {
 
 export function zombieBossStageFromRatio(ratio: number): BossStage {
     return ratio > 0.75 ? 1 : ratio > 0.5 ? 2 : ratio > 0.25 ? 3 : 4;
-}
-
-export function placeLocalOnBody(
-    bx: number,
-    by: number,
-    bodyAngle: number,
-    lx: number,
-    ly: number
-): { x: number; y: number } {
-    const c = Math.cos(bodyAngle);
-    const s = Math.sin(bodyAngle);
-    return { x: bx + lx * c - ly * s, y: by + lx * s + ly * c };
 }
 
 // Вариант B манифеста: в стойке fy = side*fyStance постоянен, fx линеен с наклоном -4*strideHalf, liftPop = 1;

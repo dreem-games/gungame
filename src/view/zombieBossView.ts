@@ -160,6 +160,23 @@ export class ZombieBossView {
         this.heartManager = { add: (key, config) => scene.sound.add(key, config) };
         ensureZombieBossFxTextures(scene.textures);
 
+        const makeLayer = (
+            spec: {
+                readonly textureKey: string;
+                readonly originX: number;
+                readonly originY: number;
+                readonly scale: number;
+            },
+            depth: number,
+            name: string
+        ): Phaser.GameObjects.Image =>
+            scene.add
+                .image(0, 0, spec.textureKey)
+                .setOrigin(spec.originX, spec.originY)
+                .setDepth(depth)
+                .setScale(spec.scale)
+                .setName(name);
+
         this.legL = scene.add
             .image(0, 0, ZB_LEG_LAYER.textureKey)
             .setOrigin(ZB_LEG_LAYER.originX, ZB_LEG_LAYER.originY)
@@ -172,30 +189,10 @@ export class ZombieBossView {
             .setDepth(DEPTHS.heroLegs)
             .setScale(ZB_LEG_LAYER.scale)
             .setName('zombieBossLegR');
-        this.torso = scene.add
-            .image(0, 0, ZB_TORSO_LAYER.textureKey)
-            .setOrigin(ZB_TORSO_LAYER.originX, ZB_TORSO_LAYER.originY)
-            .setDepth(DEPTHS.heroAndProjectile)
-            .setScale(ZB_TORSO_LAYER.scale)
-            .setName('zombieBossTorso');
-        this.head = scene.add
-            .image(0, 0, ZB_HEAD_LAYER.textureKey)
-            .setOrigin(ZB_HEAD_LAYER.originX, ZB_HEAD_LAYER.originY)
-            .setDepth(DEPTHS.zombieHead)
-            .setScale(ZB_HEAD_LAYER.scale)
-            .setName('zombieBossHead');
-        this.armL = scene.add
-            .image(0, 0, ZB_ARM_UPPER_LAYER.textureKey)
-            .setOrigin(ZB_ARM_UPPER_LAYER.originX, ZB_ARM_UPPER_LAYER.originY)
-            .setDepth(DEPTHS.heroArm)
-            .setScale(ZB_ARM_UPPER_LAYER.scale)
-            .setName('zombieBossArmL');
-        this.armR = scene.add
-            .image(0, 0, ZB_ARM_LOWER_LAYER.textureKey)
-            .setOrigin(ZB_ARM_LOWER_LAYER.originX, ZB_ARM_LOWER_LAYER.originY)
-            .setDepth(DEPTHS.heroArm)
-            .setScale(ZB_ARM_LOWER_LAYER.scale)
-            .setName('zombieBossArmR');
+        this.torso = makeLayer(ZB_TORSO_LAYER, DEPTHS.heroAndProjectile, 'zombieBossTorso');
+        this.head = makeLayer(ZB_HEAD_LAYER, DEPTHS.zombieHead, 'zombieBossHead');
+        this.armL = makeLayer(ZB_ARM_UPPER_LAYER, DEPTHS.heroArm, 'zombieBossArmL');
+        this.armR = makeLayer(ZB_ARM_LOWER_LAYER, DEPTHS.heroArm, 'zombieBossArmR');
 
         this.engineGlow = scene.add
             .image(0, 0, ZB_GLOW_TEXTURE)
@@ -206,9 +203,8 @@ export class ZombieBossView {
             .setActive(false)
             .setName('zombieBossEngineGlow');
 
-        const flames: Phaser.GameObjects.Image[] = [];
-        for (let i = 0; i < ENGINE_FLAME_SOURCES.length; i++) {
-            flames.push(
+        const makeFlames = (count: number, namePrefix: string): Phaser.GameObjects.Image[] =>
+            Array.from({ length: count }, (_, i) =>
                 scene.add
                     .image(0, 0, ZB_FLAME_TEXTURE)
                     .setOrigin(FLAME_ORIGIN_X, FLAME_ORIGIN_Y)
@@ -216,25 +212,10 @@ export class ZombieBossView {
                     .setDepth(DEPTHS.fireFlame)
                     .setVisible(false)
                     .setActive(false)
-                    .setName(`zombieBossEngineFlame${i}`)
+                    .setName(`${namePrefix}${i}`)
             );
-        }
-        this.engineFlames = flames;
-
-        const bodyFlames: Phaser.GameObjects.Image[] = [];
-        for (let i = 0; i < BODY_FLAMES_COUNT; i++) {
-            bodyFlames.push(
-                scene.add
-                    .image(0, 0, ZB_FLAME_TEXTURE)
-                    .setOrigin(FLAME_ORIGIN_X, FLAME_ORIGIN_Y)
-                    .setBlendMode('ADD')
-                    .setDepth(DEPTHS.fireFlame)
-                    .setVisible(false)
-                    .setActive(false)
-                    .setName(`zombieBossBodyFlame${i}`)
-            );
-        }
-        this.bodyFlames = bodyFlames;
+        this.engineFlames = makeFlames(ENGINE_FLAME_SOURCES.length, 'zombieBossEngineFlame');
+        this.bodyFlames = makeFlames(BODY_FLAMES_COUNT, 'zombieBossBodyFlame');
 
         this.eyeGlow = scene.add
             .image(0, 0, ZB_EYE_GLOW_TEXTURE)

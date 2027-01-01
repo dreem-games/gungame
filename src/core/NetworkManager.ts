@@ -263,21 +263,7 @@ export class NetworkManager {
         for (const p of msg.players) {
             if (p.id === this.playerId) continue;
             visiblePlayers?.add(p.id);
-            this.interpolator.push(p.id, msg.serverTimeMs, {
-                x: p.x,
-                y: p.y,
-                vx: p.vx,
-                vy: p.vy,
-                rotation: p.rotation,
-                hp: p.hp,
-                isDead: p.isDead,
-                teleportSeq: p.teleportSeq,
-                ...(p.bossKind === 'zombie' ? { bossKind: 'zombie' as const } : {}),
-                ...(p.bossAimAngle !== undefined ? { bossAimAngle: p.bossAimAngle } : {}),
-                ...(p.bossArmAngles !== undefined
-                    ? { bossArmAngles: [p.bossArmAngles[0], p.bossArmAngles[1]] as [number, number] }
-                    : {})
-            });
+            this.interpolator.push(p.id, msg.serverTimeMs, p);
         }
         if (visiblePlayers) this.interpolator.prune(visiblePlayers);
         this.onSnapshot?.(msg);
