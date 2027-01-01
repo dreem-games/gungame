@@ -64,6 +64,7 @@ import {
     IMPACT_EVENTS_MAX_PER_TICK,
     IMPACT_EVENT_IMPORTANT_RESERVE,
     KNOCKBACK_DECAY_PER_SEC,
+    KNOCKBACK_MIN_SPEED,
     MAX_EVENTS_PER_SNAPSHOT,
     OIL_PUDDLE_RING_COUNT,
     OIL_PUDDLE_RING_DIST,
@@ -688,7 +689,7 @@ export class World {
         const player: ServerPlayer = {
             id,
             body,
-            hp: 100,
+            hp: HEALTH_MAX,
             stamina: STAMINA_MAX,
             isDead: false,
             connected: options.connected ?? true,
@@ -2364,13 +2365,13 @@ export class World {
         const dir = dashingNow ? player.dashDir : move;
         const velX = dir.x * speed + player.knockback.x;
         const velY = dir.y * speed + player.knockback.y;
-        Matter.Body.setVelocity(player.body, { x: velX / 60, y: velY / 60 });
+        Matter.Body.setVelocity(player.body, { x: velX / TICK_HZ, y: velY / TICK_HZ });
         Matter.Body.setAngle(player.body, player.input.aimAngle);
     }
 
     step(dtSeconds: number = STEP_SECONDS, nowMs?: number): void {
         this.tick += 1;
-        this.lastNowMs = nowMs ?? (this.tick * 1000) / 60;
+        this.lastNowMs = nowMs ?? (this.tick * 1000) / TICK_HZ;
         this.syncEnemyHpScale();
         const time = this.lastNowMs;
         this.playerGunshots.length = 0;
@@ -2563,7 +2564,7 @@ export class World {
             if (player.isDead) continue;
             player.knockback.x *= decay;
             player.knockback.y *= decay;
-            if (Math.hypot(player.knockback.x, player.knockback.y) < 5) {
+            if (Math.hypot(player.knockback.x, player.knockback.y) < KNOCKBACK_MIN_SPEED) {
                 player.knockback.x = 0;
                 player.knockback.y = 0;
             }
@@ -2578,7 +2579,7 @@ export class World {
         if (this.boss && this.boss.inWorld) {
             this.boss.knockback.x *= decay;
             this.boss.knockback.y *= decay;
-            if (Math.hypot(this.boss.knockback.x, this.boss.knockback.y) < 5) {
+            if (Math.hypot(this.boss.knockback.x, this.boss.knockback.y) < KNOCKBACK_MIN_SPEED) {
                 this.boss.knockback.x = 0;
                 this.boss.knockback.y = 0;
             }
@@ -2587,7 +2588,7 @@ export class World {
             if (!z.inWorld) continue;
             z.knockback.x *= decay;
             z.knockback.y *= decay;
-            if (Math.hypot(z.knockback.x, z.knockback.y) < 5) {
+            if (Math.hypot(z.knockback.x, z.knockback.y) < KNOCKBACK_MIN_SPEED) {
                 z.knockback.x = 0;
                 z.knockback.y = 0;
             }
@@ -3232,63 +3233,7 @@ export class World {
             radius: GRENADE_BLAST_RADIUS
         });
 
-        for (const obj of Array.from(this.worldObjects.values())) {
-            if (!obj.inWorld || obj.type === 'bunker' || obj.type === 'weaponBench' || obj.type === 'grenadeBox')
-                continue;
-            const dx = obj.body.position.x - center.x;
-            const dy = obj.body.position.y - center.y;
-            const dist = Math.hypot(dx, dy);
-            if (obj.type !== 'thinWall' && dist < GRENADE_PUSH_RADIUS) {
-                const ux = dist > 1e-6 ? dx / dist : 1;
-                const uy = dist > 1e-6 ? dy / dist : 0;
-                const pushSpeed = (BLAST_KNOCKBACK_SPEED * (1 - dist / GRENADE_PUSH_RADIUS)) / 60;
-                const vx = Math.max(-40, Math.min(40, obj.body.velocity.x + ux * pushSpeed));
-                const vy = Math.max(-40, Math.min(40, obj.body.velocity.y + uy * pushSpeed));
-                Matter.Body.setVelocity(obj.body, { x: vx, y: vy });
-            }
-            if (dist < GRENADE_BLAST_RADIUS) {
-                const dmg = explosionDamageAt(dist, GRENADE_BLAST_RADIUS);
-                if (dmg > 0) {
-                    obj.health -= dmg;
-                    if (obj.health <= 0) {
-                        if (obj.type === 'thinWall') {
-                            this.destroyObjectWithRespawn(obj, nowMs);
-                        } else if (obj.type === 'oilTank') {
-                            this.ruptureQueue.add(obj.id);
-                        }
-                    }
-                }
-                if (obj.type === 'barrel') {
-                    this.queueExplosion(obj.id, nowMs + BARREL_CHAIN_DELAY_MS);
-                }
-            }
-        }
-
-        for (const player of Array.from(this.players.values())) {
-            if (!player.connected || player.isDead || !player.inWorld) continue;
-            const dx = player.body.position.x - center.x;
-            const dy = player.body.position.y - center.y;
-            const dist = Math.hypot(dx, dy);
-            if (dist < GRENADE_PUSH_RADIUS) {
-                const ux = dist > 1e-6 ? dx / dist : 1;
-                const uy = dist > 1e-6 ? dy / dist : 0;
-                const knock = BLAST_KNOCKBACK_SPEED * (1 - dist / GRENADE_PUSH_RADIUS);
-                player.knockback.x += ux * knock;
-                player.knockback.y += uy * knock;
-            }
-            if (dist < GRENADE_BLAST_RADIUS) {
-                const dmg = explosionDamageAt(dist, GRENADE_BLAST_RADIUS);
-                if (dmg > 0) this.damagePlayer(player, dmg, nowMs);
-            }
-        }
-
-        for (const other of this.grenades.values()) {
-            if (Math.hypot(other.x - center.x, other.y - center.y) < GRENADE_BLAST_RADIUS) {
-                this.queueGrenadeDetonation(other.id, nowMs + GRENADE_CHAIN_DELAY_MS);
-            }
-        }
-        this.applyBlastToBoss(center, GRENADE_BLAST_RADIUS, GRENADE_PUSH_RADIUS, nowMs);
-        this.applyBlastToZombies(center, GRENADE_BLAST_RADIUS, GRENADE_PUSH_RADIUS, nowMs);
+        this.applyBlast(center, null, nowMs, GRENADE_BLAST_RADIUS, GRENADE_PUSH_RADIUS);
     }
 
     private explodeBarrel(barrel: WorldObject, nowMs: number): void {
@@ -3314,8 +3259,14 @@ export class World {
         this.applyBlast(center, id, nowMs);
     }
 
-    // Общая поражающая волна бочки и смерти босса: отброс и урон объектам/игрокам, цепи бочек и гранат, урон живому боссу.
-    private applyBlast(center: Point2D, sourceId: string, nowMs: number): void {
+    // Общая поражающая волна бочки, гранаты и смерти босса: отброс и урон объектам/игрокам, цепи бочек и гранат, урон живому боссу.
+    private applyBlast(
+        center: Point2D,
+        sourceId: string | null,
+        nowMs: number,
+        blastRadius: number = BLAST_DAMAGE_RADIUS,
+        pushRadius: number = BLAST_PUSH_RADIUS
+    ): void {
         for (const obj of Array.from(this.worldObjects.values())) {
             if (
                 !obj.inWorld ||
@@ -3328,16 +3279,16 @@ export class World {
             const dx = obj.body.position.x - center.x;
             const dy = obj.body.position.y - center.y;
             const dist = Math.hypot(dx, dy);
-            if (obj.type !== 'thinWall' && dist < BLAST_PUSH_RADIUS) {
+            if (obj.type !== 'thinWall' && dist < pushRadius) {
                 const ux = dist > 1e-6 ? dx / dist : 1;
                 const uy = dist > 1e-6 ? dy / dist : 0;
-                const pushSpeed = (BLAST_KNOCKBACK_SPEED * (1 - dist / BLAST_PUSH_RADIUS)) / 60;
+                const pushSpeed = (BLAST_KNOCKBACK_SPEED * (1 - dist / pushRadius)) / TICK_HZ;
                 const vx = Math.max(-40, Math.min(40, obj.body.velocity.x + ux * pushSpeed));
                 const vy = Math.max(-40, Math.min(40, obj.body.velocity.y + uy * pushSpeed));
                 Matter.Body.setVelocity(obj.body, { x: vx, y: vy });
             }
-            if (dist < BLAST_DAMAGE_RADIUS) {
-                const dmg = explosionDamageAt(dist);
+            if (dist < blastRadius) {
+                const dmg = explosionDamageAt(dist, blastRadius);
                 if (dmg > 0) {
                     obj.health -= dmg;
                     if (obj.health <= 0) {
@@ -3349,7 +3300,7 @@ export class World {
                     }
                 }
             }
-            if (obj.type === 'barrel' && dist < BLAST_DAMAGE_RADIUS) {
+            if (obj.type === 'barrel' && dist < blastRadius) {
                 this.queueExplosion(obj.id, nowMs + BARREL_CHAIN_DELAY_MS);
             }
         }
@@ -3359,25 +3310,25 @@ export class World {
             const dx = player.body.position.x - center.x;
             const dy = player.body.position.y - center.y;
             const dist = Math.hypot(dx, dy);
-            if (dist < BLAST_PUSH_RADIUS) {
+            if (dist < pushRadius) {
                 const ux = dist > 1e-6 ? dx / dist : 1;
                 const uy = dist > 1e-6 ? dy / dist : 0;
-                const knock = BLAST_KNOCKBACK_SPEED * (1 - dist / BLAST_PUSH_RADIUS);
+                const knock = BLAST_KNOCKBACK_SPEED * (1 - dist / pushRadius);
                 player.knockback.x += ux * knock;
                 player.knockback.y += uy * knock;
             }
-            if (dist < BLAST_DAMAGE_RADIUS) {
-                const dmg = explosionDamageAt(dist);
+            if (dist < blastRadius) {
+                const dmg = explosionDamageAt(dist, blastRadius);
                 if (dmg > 0) this.damagePlayer(player, dmg, nowMs);
             }
         }
         for (const g of this.grenades.values()) {
-            if (Math.hypot(g.x - center.x, g.y - center.y) < BLAST_DAMAGE_RADIUS) {
+            if (Math.hypot(g.x - center.x, g.y - center.y) < blastRadius) {
                 this.queueGrenadeDetonation(g.id, nowMs + GRENADE_CHAIN_DELAY_MS);
             }
         }
-        this.applyBlastToBoss(center, BLAST_DAMAGE_RADIUS, BLAST_PUSH_RADIUS, nowMs);
-        this.applyBlastToZombies(center, BLAST_DAMAGE_RADIUS, BLAST_PUSH_RADIUS, nowMs);
+        this.applyBlastToBoss(center, blastRadius, pushRadius, nowMs);
+        this.applyBlastToZombies(center, blastRadius, pushRadius, nowMs);
     }
 
     private ruptureOilTank(tank: WorldObject, nowMs: number): void {

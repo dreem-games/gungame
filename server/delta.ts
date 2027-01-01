@@ -1,5 +1,6 @@
 import {
     MAX_BUFFERED_BYTES,
+    MAX_EVENTS_PER_SNAPSHOT,
     MAX_OBJECTS_PER_SNAPSHOT,
     MAX_PENDING_EVENTS,
     MAX_PLAYERS_PER_SNAPSHOT,
@@ -260,7 +261,9 @@ export class RecipientDelta {
         }
 
         const eventJsons =
-            this.pendingEventJsons.length > 256 ? this.pendingEventJsons.slice(-256) : this.pendingEventJsons;
+            this.pendingEventJsons.length > MAX_EVENTS_PER_SNAPSHOT
+                ? this.pendingEventJsons.slice(-MAX_EVENTS_PER_SNAPSHOT)
+                : this.pendingEventJsons;
         const diagnosticsJson =
             (input.ackInputSeq !== undefined ? `,"ackInputSeq":${input.ackInputSeq}` : '') +
             (input.serverStatsJson !== undefined ? `,"serverStats":${input.serverStatsJson}` : '');
