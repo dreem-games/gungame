@@ -104,7 +104,7 @@ export class ExplosionSystem {
         for (const [id, f] of this.fires) {
             if (nowMs + EPS_MS >= f.expiresAtMs) this.fires.delete(id);
         }
-        // Инвариант потолка активных огней (FIFO по вставке Map): при переполнении старейшие уходят в removedObjects.
+        // Enforce the active fire cap (Map insertion-order FIFO): overflow removes the oldest entries via removedObjects.
         while (this.fires.size > ZB_MAX_FIRE_PATCHES) {
             const oldestId = this.fires.keys().next().value;
             if (oldestId === undefined) break;
@@ -113,11 +113,11 @@ export class ExplosionSystem {
 
         const fires = [...this.fires.values()];
         if (fires.length > 0) {
-            // Огонь бьёт только игроков (зомби и сам босс огнём не тратятся) и не чаще FIRE_DAMAGE_INTERVAL_MS на игрока:
-            // стоя в нескольких пятнах сразу, герой получает не больше одного тика урона за интервал.
+            // Fire damages only players (not zombies or the boss), at most once per FIRE_DAMAGE_INTERVAL_MS per player:
+            // a player standing in multiple patches receives at most one damage tick per interval.
             for (const player of this.ctx.playerLife.players.values()) {
                 if (!player.connected || player.isDead || !player.inWorld) continue;
-                // Рывок, начатый вне огня: на всём протяжении рывка урона от огня нет (таймер урона от огня не трогаем).
+                // A dash started outside fire is immune throughout; leave the fire damage timer untouched.
                 if (nowMs + EPS_MS < player.dashFireImmuneUntilMs) continue;
                 const px = player.body.position.x;
                 const py = player.body.position.y;
@@ -132,7 +132,7 @@ export class ExplosionSystem {
             }
         }
 
-        // Бочки поджигаются с задержкой горения (не мгновенно!): время вне огня сбрасывается, порог слегка разнесён по id.
+        // Barrels ignite after a burn delay, not immediately: time outside fire resets it, and the threshold varies slightly by id.
         for (const obj of this.ctx.mapObjects.worldObjects.values()) {
             if (obj.type !== 'barrel' || !obj.inWorld) continue;
             let inFire = false;
@@ -204,7 +204,7 @@ export class ExplosionSystem {
         const speed = grenadeThrowSpeedPxPerSec(power);
         const muzzle = muzzlePosition(px, py, angle);
         const shapes = this.ctx.mapObjects.physicalColliderShapes();
-        // Как у пули: рождение в дуле, укрытия под дулом игнорируются; контур (border) resolveCircle не отключает.
+        // As with bullets: spawn at the muzzle and ignore cover under it; resolveCircle never disables the border.
         const ignoreIds = muzzleIgnoreIds(muzzle, shapes);
         const pos = resolveCircle(
             muzzle.x,
@@ -349,7 +349,7 @@ export class ExplosionSystem {
     explodeGrenade(id: string, nowMs: number): void {
         const grenade = this.grenades.get(id);
         if (!grenade) return;
-        // Удаляем до любых цепочек и урона: одна граната взрывается ровно один раз даже от залпа дроби.
+        // Remove before any chains or damage: a grenade explodes exactly once, even under a shotgun volley.
         this.grenades.delete(id);
         this.scheduledGrenadeIds.delete(id);
         const center = { x: grenade.x, y: grenade.y };
@@ -388,7 +388,7 @@ export class ExplosionSystem {
         this.applyBlast(center, id, nowMs);
     }
 
-    // Общая поражающая волна бочки, гранаты и смерти босса: отброс и урон объектам/игрокам, цепи бочек и гранат, урон живому боссу.
+    // Shared blast for barrels, grenades and boss death: knockback and damage to objects/players, barrel/grenade chains and damage to a living boss.
     applyBlast(
         center: Point2D,
         sourceId: string | null,
@@ -491,7 +491,7 @@ export class ExplosionSystem {
         });
     }
 
-    // Пополнение гранат до GRENADE_AMMO_COUNT с общим кулдауном ящика; станок в своём радиусе имеет безусловный приоритет.
+    // Refill grenades to GRENADE_AMMO_COUNT with a shared box cooldown; a bench within range always takes priority.
     handleGrenadeBoxInteract(player: ServerPlayer, nowMs: number): void {
         handleGrenadeBoxInteractAction(this.ctx.mapObjects.worldObjects, this.ctx.tick, player, nowMs);
     }

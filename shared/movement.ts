@@ -23,8 +23,8 @@ export function computeDashDirection(moveX: number, moveY: number, aimAngle: num
         : { x: Math.cos(aimAngle), y: Math.sin(aimAngle) };
 }
 
-// Консервативная серверная стамина к моменту обработки рывка на сервере: пока сервер может исполнять расход бега
-// (running && moving — по неподтверждённым/текущим вводам), вычитаем расход за время жизни серверного снимка и транзита дэш-input.
+// Conservative server stamina when the dash is processed: while the server may still drain stamina for running
+// (running && moving in unacknowledged/current inputs), subtract the drain over the snapshot age and dash-input transit.
 export function computeDashStaminaGate(opts: {
     serverStamina: number;
     serverMayDrain: boolean;
@@ -75,7 +75,7 @@ export function stepStamina(
 ): number {
     if (opts.isDashing) return prevStamina;
     if (opts.running && opts.moving) {
-        // На нуле стамины бег не переключается обратно каждый тик (нет мерцания 300↔540).
+        // At zero stamina, running does not toggle back every tick (no 300↔540 flicker).
         return Math.max(0, prevStamina - RUN_STAMINA_PER_SEC * opts.dtSeconds);
     }
     return Math.min(STAMINA_MAX, prevStamina + STAMINA_REGEN_PER_SEC * opts.dtSeconds);

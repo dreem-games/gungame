@@ -1,5 +1,5 @@
-// Запекаемые один раз CanvasTexture огня, свечения и дыма для зомби-босса и наземных огней.
-// Цвет зашит в пиксели градиентами — без setTint, одинаково работает в WebGL и Phaser.CANVAS.
+// CanvasTextures for zombie boss and ground fire, glow and smoke, baked once.
+// Color is baked into pixels with gradients; no setTint, identical behavior in WebGL and Phaser.CANVAS.
 
 export interface ZombieBossCanvasLike {
     context: CanvasRenderingContext2D;
@@ -29,7 +29,7 @@ export function ensureZombieBossFxTextures(textures: ZombieBossTextureManagerLik
         const t = textures.createCanvas(ZB_FLAME_TEXTURE, ZB_FLAME_TEXTURE_SIZE, ZB_FLAME_TEXTURE_SIZE);
         if (t) {
             const ctx = t.context;
-            // Внешний контур языка: остриё к -Y вверху, основание у y≈122 (origin 0.88 → 112.6 у основания).
+            // Outer flame contour: tip toward -Y at the top, base near y≈122 (origin 0.88 → 112.6 near the base).
             ctx.beginPath();
             ctx.moveTo(64, 5);
             ctx.bezierCurveTo(84, 34, 110, 64, 106, 92);
@@ -45,7 +45,7 @@ export function ensureZombieBossFxTextures(textures: ZombieBossTextureManagerLik
             ctx.fillStyle = outer;
             ctx.fill();
 
-            // Светлое палево-жёлтое ядро у основания пламени.
+            // Light pale-yellow core at the base of the flame.
             ctx.beginPath();
             ctx.moveTo(64, 42);
             ctx.bezierCurveTo(78, 62, 90, 80, 88, 98);
@@ -95,7 +95,7 @@ export function ensureZombieBossFxTextures(textures: ZombieBossTextureManagerLik
         const t = textures.createCanvas(ZB_SMOKE_TEXTURE, ZB_SMOKE_TEXTURE_SIZE, ZB_SMOKE_TEXTURE_SIZE);
         if (t) {
             const ctx = t.context;
-            // 3 мягких перекрывающихся клуба тёмного дыма (normal blend — дым затемняет фон, не светится).
+            // 3 soft overlapping puffs of dark smoke (normal blend: smoke darkens the background rather than glowing).
             const blobs: ReadonlyArray<readonly [number, number, number]> = [
                 [42, 44, 36],
                 [58, 48, 34],

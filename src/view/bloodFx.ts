@@ -17,7 +17,7 @@ export const BLOOD_DROP_FRAMES = ['blood_drop_1', 'blood_drop_2'] as const;
 export const BLOOD_PIERCE_PLAYER_FRAME = 'blood_pierce_player';
 export const BLOOD_PIERCE_ZOMBIE_FRAME = 'blood_pierce_zombie';
 
-// Порог здоровья «капает кровь»: строго менее 10% (hp у героев в снимках 0..100 = проценты).
+// "Dripping blood" health threshold: strictly below 10% (hero hp in snapshots is 0..100 percent).
 export const BLOOD_DRIP_HP_THRESHOLD = 10;
 export const BLOOD_DRIP_INTERVAL_MS = 420;
 export const BLOOD_DRIP_TTL_MS = 8_000;
@@ -35,10 +35,10 @@ export const BLOOD_POOL_ALPHA = 0.96;
 export const BLOOD_PIERCE_WIDTH = 190;
 export const BLOOD_PIERCE_TTL_MS = 650;
 export const BLOOD_PIERCE_ALPHA = 0.96;
-// Узкий кончик струи в левой части кадра (≈8% ширины): с таким origin точка пробития совпадает с раной, а веер идёт по ходу пули.
+// Narrow spray tip on the left of the frame (≈8% width): this origin places the piercing point at the wound and the fan along bullet travel.
 export const BLOOD_PIERCE_ORIGIN_X = 0.08;
 
-// Стойкий след с вылета пули: живёт на земле после исчезновения короткой струи (650 мс).
+// Persistent bullet-exit stain: remains on the ground after the short spray disappears (650 ms).
 export const BLOOD_PIERCE_REACH_PX = 520;
 export const BLOOD_STAIN_TTL_MS = 30_000;
 export const BLOOD_STAIN_FADE_MS = 4_000;
@@ -56,7 +56,7 @@ const BLOOD_GROUND_FAN_WIDTH = 230;
 const BLOOD_ON_OBJECT_LEN = 116;
 const BLOOD_DROP_FRACS = [0.22, 0.38, 0.55, 0.74, 0.93] as const;
 
-// Кровавый взрыв смерти зомби-босса (explosion kind:'blood'): отдельные кольца на кадрах крови level1 и текстурах частей босса.
+// Zombie boss blood death explosion (explosion kind:'blood'): separate rings using level1 blood frames and boss part textures.
 export const BOSS_BLOOD_POOL_COUNT = 18;
 export const BOSS_BLOOD_SPRAY_COUNT = 24;
 export const BOSS_BLOOD_DROPLET_COUNT = 48;
@@ -82,7 +82,7 @@ export const BOSS_BLOOD_DROP_TTL_MS = 9_000;
 export const BOSS_BLOOD_DROP_FADE_RATIO = 0.3;
 export const BOSS_BLOOD_DROP_MIN_WIDTH_FACTOR = 0.75;
 
-// Капли и лужи от попаданий пуль в зомби-босса (impact с damage на BOSS_ID): свои кольца и TTL на земле.
+// Drops and pools from bullets hitting the zombie boss (impact with damage on BOSS_ID): separate rings and ground TTL.
 export const BOSS_HIT_DROP_RING_SIZE = 192;
 export const BOSS_HIT_POOL_RING_SIZE = 64;
 export const BOSS_HIT_DROP_TTL_MS = 10_000;
@@ -94,11 +94,11 @@ export const BOSS_HIT_POOL_ALPHA = 0.92;
 export const MAX_BOSS_HIT_DROPS_PER_CALL = 32;
 export const MAX_BOSS_HIT_POOLS_PER_CALL = 8;
 
-// Оторванные части зомби-босса (голова и две руки): летят в 3 стороны и лежат 28 с на каждая в своей луже.
+// Detached zombie boss parts (head and two arms): fly in 3 directions and lie for 28 s, each in its own pool.
 export const BOSS_GORE_LIMB_TTL_MS = 28_000;
 export const BOSS_GORE_LIMB_FADE_MS = 3_000;
 export const BOSS_GORE_LIMB_RING_SIZE = 12;
-// Общий масштаб оторванных частей зомби-босса на земле: все части как на боссе, но меньше (пик полёта ×1.4 = 0.98 < 1).
+// Shared ground scale of detached zombie boss parts: same parts as the boss but smaller (flight peak ×1.4 = 0.98 < 1).
 export const BOSS_GORE_LIMB_SCALE = 0.7;
 export const LIMB_LAND_RADIUS_PX = 36;
 export const LIMB_LAND_MIN_SEP_PX = 180;
@@ -192,7 +192,7 @@ interface BossDropSlot {
     active: boolean;
 }
 
-// Чистая детерминированная спецификация кровавого взрыва: одинаковые (x, y) дают бит-в-бит одинаковый результат.
+// Pure deterministic blood burst specification: identical (x, y) produce bit-for-bit identical results.
 export function computeBossBloodBurst(x: number, y: number): BossBloodBurstSpec {
     const rng = mulberry32(hashId(`boss-blood:${Math.round(x)}:${Math.round(y)}`));
     const pools: BossBloodPoolSpec[] = [];
@@ -232,13 +232,13 @@ export function computeBossBloodBurst(x: number, y: number): BossBloodBurstSpec 
     return { pools, sprays, droplets };
 }
 
-// Торможение капли с сопротивлением k: r(t) = (v0/k)*(1 - e^(-k*t)) — замкнутая форма от времени жизни без накопления ошибки.
+// Droplet drag with resistance k: r(t) = (v0/k)*(1 - e^(-k*t)), a closed form in age without accumulated error.
 export function bossBloodDropletTravel(v0: number, ageMs: number, drag = BOSS_BLOOD_DROP_DRAG): number {
     const tSec = Math.max(0, Number.isFinite(ageMs) ? ageMs : 0) / 1000;
     return (v0 / drag) * (1 - Math.exp(-drag * tSec));
 }
 
-// Капли по реальному урону пули в зомби-босса: ПП/дробь оставляют 1 маленькую каплю без лужи, винтовка — больше и с лужей.
+// Drops from actual bullet damage to the zombie boss: SMG/shotgun leave one small drop without a pool, rifle leaves more and a pool.
 export function planBossHitBlood(damage: number, x: number, y: number, salt = 0): BossHitBloodSpec {
     const safeDamage = Number.isFinite(damage) ? damage : 1;
     const safeX = Number.isFinite(x) ? x : 0;
@@ -269,7 +269,7 @@ export function planBossHitBlood(damage: number, x: number, y: number, salt = 0)
     return { drops, pool };
 }
 
-// Три оторванные части зомби-босса: seed без angle → набор дистанций/дельт одинаков при любом повороте (инвариант вращения).
+// Three detached zombie boss parts: seed excludes angle → distances/deltas are identical at any rotation (rotation invariant).
 export function computeBossDeathLimbs(x: number, y: number, angle = 0): BossDeathLimbSpec[] {
     const safeAngle = Number.isFinite(angle) ? angle : 0;
     const safeX = Number.isFinite(x) ? x : 0;
@@ -333,8 +333,8 @@ export function computeBossDeathLimbs(x: number, y: number, angle = 0): BossDeat
     });
 }
 
-// Посадка частей на открытую землю: resolveCircle выводит точки из периметра арены и OBB укрытий (не под их спрайт),
-// разводит слипшиеся у стены части; полёт от исходного start к новому land отрисовывает computeBossDeathLimbPose.
+// Land parts on open ground: resolveCircle moves points out of the arena perimeter and cover OBBs (not under their sprites),
+// separating parts clustered against walls; computeBossDeathLimbPose renders flight from original start to new land.
 export function clampBossDeathLimbsToGround(
     limbs: readonly BossDeathLimbSpec[],
     colliders: readonly ColliderShape[],
@@ -377,7 +377,7 @@ export function clampBossDeathLimbsToGround(
             }
         }
     }
-    // Дополнительные доводки от результата предыдущей — сходимость в тесных углах нескольких OBB.
+    // Additional refinements from the previous result ensure convergence in tight corners of multiple OBBs.
     for (const limb of out) {
         for (let pass = 0; pass < 2; pass++) {
             const p = resolveCircle(limb.landX, limb.landY, LIMB_LAND_RADIUS_PX, colliders, worldSize);
@@ -388,7 +388,7 @@ export function clampBossDeathLimbsToGround(
     return out;
 }
 
-// Поза части в полёте (параболический кувырок spinRad*t*(1-t) и подброс scale) и строго неподвижная точка на земле.
+// Part pose in flight (parabolic spinRad*t*(1-t) tumble and scale lift) and strictly stationary ground position.
 export function computeBossDeathLimbPose(
     spec: BossDeathLimbSpec,
     ageMs: number
@@ -439,9 +439,9 @@ export interface BloodStainSpec {
     originX: number;
     depth: number;
     alpha: number;
-    // null — пятно лежит на земле в мировых координатах; иначе id объекта, чей рендер-view носит пятно.
+    // null means a stain on the ground in world coordinates; otherwise the id of the object whose render view carries it.
     objectId: string | null;
-    // Локальные координаты пятна в системе объекта (для objectId !== null): сдвиг и поворот вместе с ящиком.
+    // Stain coordinates local to the object (for objectId !== null): translate and rotate with the box.
     lx: number;
     ly: number;
     lrot: number;
@@ -472,7 +472,7 @@ function clamp(v: number, lo: number, hi: number): number {
     return Math.max(lo, Math.min(hi, v));
 }
 
-// Длина луча (px, py) + t * (dx, dy) внутри локального бокса [-hw, hw] × [-hh, hh] от точки внутри бокса до выхода.
+// Length of ray (px, py) + t * (dx, dy) inside local box [-hw, hw] × [-hh, hh], from a point inside to the exit.
 function rayBoxExitDist(px: number, py: number, dx: number, dy: number, hw: number, hh: number): number {
     let t = Infinity;
     if (Math.abs(dx) > 1e-12) t = Math.min(t, dx > 0 ? (hw - px) / dx : (-hw - px) / dx);
@@ -500,12 +500,12 @@ function rayBoxEnterT(px: number, py: number, dx: number, dy: number, hw: number
 }
 
 /**
- * Раскладка стойкого следа от пробития на вылете (чистая функция без Phaser):
- * 1) на земле вдоль траектории пули — веер брызг, лужа и конус капель; при укрытии впереди след обрезается перед ним
- *    и у подножия ящика остаётся лужа;
- * 2) на корпусе прочного укрытия kind === 'box' (ящик/бункер/станок, не периметр; в планировщик передаются уже без thinWall,
- *    а бочки/танки взрываются от пули винтовки+) в пределах дальности разлёта — веер вдоль хода пули внутри OBB и капли
- *    в локальных координатах корпуса, чтобы пятна ехали и исчезали вместе с ящиком и не висели в воздухе.
+ * Layout of a persistent piercing exit stain (pure function without Phaser):
+ * 1) on ground along the bullet path: spray fan, pool and cone of drops; if cover is ahead, clip the stain before it
+ *    and leave a pool at the foot of the box;
+ * 2) on durable kind === 'box' cover (box/bunker/bench, not perimeter; thinWall is already excluded from scheduler input,
+ *    while barrels/tanks explode from rifle+ bullets) within spray range: fan along bullet travel inside the OBB and drops
+ *    in object-local coordinates, so stains move and disappear with the box rather than floating in the air.
  */
 export function planPierceBloodStains(
     x: number,
@@ -552,8 +552,8 @@ export function planPierceBloodStains(
         });
     };
 
-    // Ширина спрайта = fanW; при originX = 0.08 позиция сдвинута на 0.08*fanW от узкого кончика,
-    // поэтому веер ложится ровно на [GROUND_START, GROUND_START + fanW] и не выходит за groundLimit.
+    // Sprite width = fanW; at originX = 0.08 the position is offset by 0.08*fanW from the narrow tip,
+    // so the fan spans exactly [GROUND_START, GROUND_START + fanW] and does not exceed groundLimit.
     if (groundLimit - BLOOD_GROUND_START_PX >= 80) {
         const fanW = Math.min(BLOOD_GROUND_FAN_WIDTH, groundLimit - BLOOD_GROUND_START_PX);
         const dFan = BLOOD_GROUND_START_PX + BLOOD_PIERCE_ORIGIN_X * fanW;
@@ -574,7 +574,7 @@ export function planPierceBloodStains(
             0.94
         );
     } else if (groundLimit >= 56) {
-        // Лужа у подножия: дальний край лишь на 3 px заходит под спрайт ящика (глубина земли ниже ящика).
+        // Pool at the foot: far edge extends only 3 px under the box sprite (ground depth is below the box).
         const poolW = Math.min(76, clearDist - 24);
         const dPool = clearDist - 0.5 * poolW + 3;
         pushGround(
@@ -696,7 +696,7 @@ export function planPierceBloodStains(
     return specs;
 }
 
-// Чистые хелперы: порог капания, детерминированный вариант лужи (по id и волне/жизни) и кадр струи (левый игрок / правый зомби).
+// Pure helpers: drip threshold, deterministic pool variant (by id and wave/life), and spray frame (left player / right zombie).
 export function shouldDripBlood(isDead: boolean, hp: number): boolean {
     return !isDead && Number.isFinite(hp) && hp > 0 && hp < BLOOD_DRIP_HP_THRESHOLD;
 }
@@ -715,12 +715,12 @@ function setUniformWidth(img: Phaser.GameObjects.Image, width: number): void {
 }
 
 /**
- * Кровь из набора кадров level1 (без тинта, работает и в WebGL через level1-objects, и в Phaser.CANVAS через level1):
- * 1) лужи под телами погибших игроков и трупами зомби (пока тело лежит, плавно тают после респавна/исчезновения);
- * 2) маленькие капли на земле под живыми персонажами с HP < 10% (оставляют след при движении);
- * 3) короткая струя на 650 мс поверх тела в момент пробития винтовкой+ (по персонажу — левый кадр, по зомби — правый);
- * 4) стойкий след на земле по направлению пули на вылете (веер, лужа и конус капель) и пятна на корпусе ящика/укрытия
- *    за жертвой (луч по коллайдерам обрезает землю перед укрытием), которые живут дольше струи на TTL и ограничены кольцом.
+ * Blood from level1 frames (without tint, works in WebGL via level1-objects and Phaser.CANVAS via level1):
+ * 1) pools under dead player bodies and zombie corpses (while the body remains, fading after respawn/disappearance);
+ * 2) small ground drops under living characters with HP < 10% (leaving a trail while moving);
+ * 3) short 650 ms spray above the body at rifle+ penetration (left frame for a player, right for a zombie);
+ * 4) persistent ground exit stain along bullet direction (fan, pool and cone of drops) and stains on box/cover
+ *    behind the victim (collider ray clips ground before cover), lasting longer than the spray with a TTL and ring limit.
  */
 export class BloodFxManager {
     private readonly scene: Phaser.Scene;
@@ -770,7 +770,7 @@ export class BloodFxManager {
             if (typeof e.angle !== 'number' || !Number.isFinite(e.angle)) continue;
 
             if (stainsSpawned < MAX_STAIN_EVENTS_PER_CALL) {
-                // Сегменты thinWall винтовка+ пробивает и разрушает — луч крови идёт сквозь них, пятен на них нет.
+                // Rifle+ pierces and destroys thinWall segments: the blood ray passes through and leaves no stains on them.
                 stainColliders ??= colliders.filter((c) => !c.id.startsWith('thinWall-'));
                 this.spawnStains(e.x, e.y, e.angle, e.id, nowMs, stainColliders);
                 stainsSpawned += 1;
@@ -800,8 +800,8 @@ export class BloodFxManager {
         }
     }
 
-    // Капли/лужи от пуль по зомби-боссу: отдельный проход со своими лимитами, не отрезается капами пробития.
-    // impact удара самого босса по игроку (id BOSS_ID без damage) сюда не попадает — кровь боссу от его удара не капает.
+    // Drops/pools from bullets hitting the zombie boss: separate pass with its own limits, unaffected by piercing caps.
+    // The boss's own strike impact on a player (id BOSS_ID without damage) is excluded; its strike does not make the boss bleed.
     private handleBossDamageImpacts(events: readonly GameEvent[], nowMs: number): void {
         if (!Number.isFinite(nowMs)) return;
         let dropsSpawned = 0;
@@ -920,7 +920,7 @@ export class BloodFxManager {
             .setActive(true);
     }
 
-    // Смерть зомби-босса: центральная + 18 луж разброса, 24 разлетающиеся струи, 48 капель и 3 оторванные части в своих лужах.
+    // Zombie boss death: central + 18 scattered pools, 24 outward sprays, 48 drops and 3 detached parts in their own pools.
     spawnBossBurst(x: number, y: number, nowMs: number, angle = 0, colliders: readonly ColliderShape[] = []): void {
         if (
             this.destroyed ||
@@ -1196,8 +1196,8 @@ export class BloodFxManager {
         this.updateStains(nowMs, objectViews);
     }
 
-    // Прячет все уже созданные Image крови разом: пулы луж тел, капли, струи, стойкие пятна,
-    // кольца взрыва и урона босса и оторванные части вместе с их лужами.
+    // Hide all already-created blood Images at once: body pools, drops, sprays, persistent stains,
+    // boss explosion and damage rings, and detached parts with their pools.
     private hideAllBlood(): void {
         for (const entry of this.pools.values()) entry.img.setVisible(false);
         for (const slot of this.dropRing) if (slot) slot.img.setVisible(false);

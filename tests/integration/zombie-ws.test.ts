@@ -51,7 +51,7 @@ test(
                 y: p1ForBoss.body.position.y
             });
         }
-        // Начальный спавн тройки далёк и проверяется юнит-тестом World; здесь подводим пачку в радиус видимости клиента.
+        // The initial group spawns far away and is checked by a World unit test; move it into client view here.
         for (let i = 0; i < world.zombies.length; i++) {
             const a = (i * Math.PI * 2) / world.zombies.length;
             Matter.Body.setPosition(world.zombies[i].body, {
@@ -74,7 +74,7 @@ test(
             assert.equal(zs.isDead, false);
         }
 
-        // Подставляем одного зомби вплотную к герою в чистом месте — melee должен уронить серверный self.hp.
+        // Place one zombie next to the hero in a clear area; melee must reduce server self.hp.
         const p1 = world.players.get(c1.id!);
         assert.ok(p1);
         for (const id of world.worldObjects.keys()) {
@@ -107,7 +107,7 @@ test(
         assert.ok(biteEv && biteEv.type === 'zombieAttack' && isZombieId(biteEv.id));
         assert.equal(c1.parseFailures, 0, 'zombieAttack проходит валидатор протокола v3');
 
-        // Убиваем всю пачку: клиент сначала видит труп isDead (TTL 300 мс из опции), затем удаление через removedPlayers (не ждём 30 с).
+        // Kill the group: the client sees an isDead corpse first (300 ms TTL from options), then removedPlayers (no 30 s wait).
         for (const zb of world.zombies) world.damageZombie(zb, 9999, world.lastNowMs);
         await waitFor(() => c1.snapshots.some((s) => s.players.some((p) => isZombieId(p.id) && p.isDead)), 2000, 20);
         await waitFor(() => c1.snapshots.some((s) => s.removedPlayers.some((id) => isZombieId(id))), 4000, 20);

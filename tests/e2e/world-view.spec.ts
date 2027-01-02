@@ -65,7 +65,7 @@ test('4. Ноль тел Matter на клиенте и отсутствие др
             if (!netSelf) throw new Error('no self');
             predictor.snapTo(netSelf.x, netSelf.y);
 
-            // 200 шагов движения с рывками через препятствия — только локальная модель, серверу ничего не шлём.
+            // 200 movement steps with dashes through obstacles use only the local model; nothing is sent to the server.
             let maxLocalExcursion = 0;
             for (let i = 0; i < 200; i++) {
                 const phase = i * 0.17;
@@ -84,7 +84,7 @@ test('4. Ноль тел Matter на клиенте и отсутствие др
                 if (exc > maxLocalExcursion) maxLocalExcursion = exc;
             }
 
-            // Правило снапа при большом расхождении (> 150 px) и при смене teleportSeq.
+            // The snap rule for large divergence (> 150 px) and changes in teleportSeq.
             predictor.reconcile({ ...netSelf, x: netSelf.x + 420, y: netSelf.y + 40 }, 0);
             const afterBigReconcile = predictor.visual();
             const bigSnapExact =
@@ -150,7 +150,7 @@ test('Дэш по Space в браузере: сервер выполняет р�
         requestAnimationFrame(step);
     });
 
-    // Чистый коридор влево от любой стартовой точки спавна гарантирован до x = 215 (сдвиг ~800 px остаётся внутри него).
+    // A clear corridor left from any initial spawn is guaranteed to x = 215 (a ~800 px displacement stays inside it).
     await page.keyboard.down('KeyA');
     await tapKey(page, 'Space');
     await waitBrowserMs(page, 280);
@@ -215,7 +215,7 @@ test('5. Атласы, анимация взрыва (25 кадров) и неи
     expect(beforeRestart.animFramesLength).toBe(25);
     expect(beforeRestart.firstFrameName).toBe('explosion_1');
 
-    // Рестарт сцены не должен пересоздавать глобальную анимацию explosion.
+    // Restarting the scene must not recreate the global explosion animation.
     await page.evaluate(() => {
         const game = window.__GAME__;
         if (!game) throw new Error('no __GAME__');

@@ -158,8 +158,8 @@ export class PlayerSystem {
         );
     }
 
-    // Для члена кооп-группы (<= COOP_GROUP_MAX_MEMBERS сессий, есть живой напарник группы) — безопасное место рядом с напарниками
-    // (не в толпе зомби и не на линии огня). Если живых напарников нет, группа переполнена или безопасного места рядом нет — null (обычный спавн).
+    // For a co-op group member (<= COOP_GROUP_MAX_MEMBERS sessions, with a living teammate), find a safe place near teammates
+    // (not in a zombie crowd or line of fire). If no living teammates, the group is full or no nearby safe place exists, return null (normal spawn).
     private pickCoopRespawnPoint(player: ServerPlayer): Point2D | null {
         const group = player.coopGroup;
         if (!group) return null;
@@ -195,8 +195,8 @@ export class PlayerSystem {
         );
     }
 
-    // Подключённые клиенты, чьи экраны могут видеть точку появления (офлайн не смотрят). Для персонажей — только живые inWorld,
-    // для объектов мира (includeDead=true) и мёртвые: их камера ещё ~2 с до респавна стоит над местом гибели.
+    // Connected clients whose screens may see the spawn point (offline clients cannot). For characters, only living inWorld players;
+    // for world objects (includeDead=true), dead players too: their camera remains over the death location for ~2 s until respawn.
     collectSpawnViewers(exclude?: ServerPlayer, includeDead = false): ZombieSpawnPlayer[] {
         const viewers: ZombieSpawnPlayer[] = [];
         for (const p of this.players.values()) {
@@ -219,20 +219,20 @@ export class PlayerSystem {
 
     setConnected(player: ServerPlayer, connected: boolean): void {
         const wasConnected = player.connected;
-        // Смена сокета/сессии сбрасывает читы и неисполненную очередь читов (клиент тоже сбрасывает их по welcome).
+        // A socket/session change resets cheats and pending cheat commands (the client also resets them on welcome).
         player.cheats = createDefaultCheatFlags();
         player.pendingCheats.length = 0;
         player.dashQueued = null;
         player.tickAckInputSeq = -1;
         player.lastShotAtMs = -Infinity;
         player.cheatFireLockUntilMs = -Infinity;
-        // При офлайне и новом подключении (reconnect с возможно другим окном) ждём свежий viewRadius клиента заново.
+        // On disconnect and reconnect (possibly with a different window), wait for a fresh client viewRadius again.
         if (!connected || !wasConnected) {
             player.hasViewRadiusInput = false;
             player.viewRadiusWaitStartMs = null;
         }
         if (connected) {
-            // После офлайна не догоняем пропущенные интервалы: ждём полную задержку от последнего тика симуляции.
+            // After disconnect, do not catch up missed intervals: wait the full delay from the last simulation tick.
             if (!player.connected && Number.isFinite(player.nextRegenAtMs)) {
                 player.nextRegenAtMs = Math.max(player.nextRegenAtMs, this.ctx.lastNowMs + HEALTH_REGEN_DELAY_MS);
             }
@@ -309,7 +309,7 @@ export class PlayerSystem {
         if (player.connected) player.wantGrenadeEnd = true;
     }
 
-    // Читы доступны и мёртвому, но подключённому игроку (включить заранее до респавна). Массив не теряет пачку команд за 1 тик.
+    // Cheats are available to dead but connected players too (to enable before respawn). The array preserves a batch of commands within one tick.
     queueCheat(player: ServerPlayer, cheat: CheatId, enabled: boolean): void {
         if (player.connected && isCheatId(cheat) && typeof enabled === 'boolean') {
             player.pendingCheats.push({ cheat, enabled });
@@ -499,8 +499,8 @@ export class PlayerSystem {
         const moving = Math.hypot(move.x, move.y) > 1e-6;
         const isDashing = nowMs + EPS_MS < player.dashUntilMs;
 
-        // Сначала проверка/списание стамины рывка и старт дэша, затем stepStamina (как в предикторе: без траты бега в стартовый тик).
-        // infiniteStamina держит стамину полной (dashReadyAtMs — кулдаун рывка — не меняется).
+        // Check/deduct dash stamina and start the dash before stepStamina (as in the predictor: no running drain on the starting tick).
+        // infiniteStamina keeps stamina full (dashReadyAtMs, the dash cooldown, is unchanged).
         if (player.cheats.infiniteStamina) player.stamina = STAMINA_MAX;
         if (player.dashQueued !== null) {
             const dashInput = player.dashQueued;
@@ -549,9 +549,9 @@ export class PlayerSystem {
     constrainAfterPhysics(prevPositions: Map<number, { x: number; y: number }>, time: number): void {
         for (const player of this.players.values()) {
             if (!player.connected || player.isDead || !player.inWorld) continue;
-            // Сильный отброс вне дэша против thinWall: вне раздутого бокса — swept prev→pos (t >= 0 + фильтр кромки ниже),
-            // из прижатия внутри раздутого бокса — кламп нормали на ближнюю грань с сохранением касательного pos
-            // (стена не перелетает, а вдоль стены и от стены скольжение свободно). Дэш и нулевой knockback не трогаются.
+            // Strong knockback outside a dash against thinWall: outside the expanded box, sweep prev→pos (t >= 0 + edge filter below);
+            // when pressed inside the expanded box, clamp the normal to the nearest face while preserving tangential pos
+            // (no crossing the wall, but sliding along or away from it remains free). Dash and zero knockback are unaffected.
             const kbSpeed = Math.hypot(player.knockback.x, player.knockback.y);
             if (time + EPS_MS >= player.dashUntilMs && (kbSpeed > 0 || time < player.thinWallGuardUntilMs)) {
                 if (kbSpeed > 0) player.thinWallGuardUntilMs = time + THIN_WALL_KNOCKBACK_GUARD_MS;
@@ -618,7 +618,7 @@ export class PlayerSystem {
                         }
                         const t = segmentShapeT(shape, prev.x, prev.y, posX, posY, PLAYER_RADIUS);
                         if (t !== null && t >= 0 && t < hitT) {
-                            // Отсекаем касание кромки раздутого бокса при беге параллельно стене (скольжение не гасится).
+                            // Exclude edge contact with the expanded box when running parallel to the wall (preserve sliding).
                             const probeT = t + (1 - t) * 0.02;
                             const ppx = prev.x + (posX - prev.x) * probeT - ox;
                             const ppy = prev.y + (posY - prev.y) * probeT - oy;
@@ -640,7 +640,7 @@ export class PlayerSystem {
                     }
                 }
             }
-            // Удерживаем тело игрока в допустимых границах на случай туннеля при столкновениях.
+            // Keep the player body within bounds in case of collision tunneling.
             const resolved = resolveCircle(
                 player.body.position.x,
                 player.body.position.y,
@@ -677,7 +677,7 @@ export class PlayerSystem {
     }
 }
 
-// Консервативный радиус широкой фазы от центра thinWall с запасом PLAYER_RADIUS (охватывает повёрнутый квадрат и дугу круга).
+// Conservative broadphase radius from the thinWall center plus PLAYER_RADIUS (covers the rotated square and circle arc).
 const THIN_WALL_KNOCKBACK_REACH = PLAYER_RADIUS + Math.hypot(THIN_WALL_SEGMENT_SIZE / 2, THIN_WALL_SEGMENT_SIZE / 2);
 
 function Body_setZeroVelocity(body: Matter.Body): void {

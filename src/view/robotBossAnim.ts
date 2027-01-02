@@ -1,5 +1,5 @@
-// Чистая анимация робот-босса: общий biped-шаг ног, повороты головы/торса, подвеска корпуса и планировщик robot_step.
-// Без импорта Phaser — работает в Node на чистых данных PlayerState.
+// Pure robot boss animation: shared biped gait, head/torso rotation, body suspension and robot_step scheduler.
+// No Phaser import; works in Node with plain PlayerState data.
 
 import { BOSS_TURN_RAD_PER_SEC } from '../../shared/constants.ts';
 import { bossArmMuzzlePosition, bossMuzzlePosition } from '../../shared/geometry.ts';
@@ -146,7 +146,7 @@ export function createRobotBossAnimState(): RobotBossAnimState {
     };
 }
 
-// Отрицательное смещение по локальному +X торса после касания стопы: короткий весовой откат корпуса на 1.5 px за 110 мс.
+// Negative offset along torso-local +X after foot contact: short 1.5 px weight recoil over 110 ms.
 export function computeRobotSuspensionOffsetPx(ageMs: number): number {
     if (ageMs < 0 || ageMs >= SUSPENSION_DURATION_MS) return 0;
     const v = SUSPENSION_AMPLITUDE_PX * Math.sin((Math.PI * ageMs) / SUSPENSION_DURATION_MS);
@@ -173,7 +173,7 @@ export function stepRobotBossAnim(state: RobotBossAnimState, input: RobotBossAni
     );
 
     const dt = Number.isFinite(input.dtSec) && input.dtSec > 0 ? input.dtSec : 0;
-    // Торс рисуется ровно по серверному rotation без второго фильтра; aimJump и omega серво — только от корпуса.
+    // Draw torso exactly at server rotation without a second filter; servo aimJump and omega derive only from the body.
     const bodyAngle = input.rotation;
     const headAngle = input.headAngle ?? input.rotation;
     const aimDelta = state.hasPrevAim ? Math.abs(angleDiffRad(state.prevAim, bodyAngle)) : 0;
@@ -228,8 +228,8 @@ export function stepRobotBossAnim(state: RobotBossAnimState, input: RobotBossAni
     };
 }
 
-// Звук шага ровно на фронт постановки стопы (pose.landed), без звука на отрыве, первом кадре и телепорте.
-// Планировщик НЕ умножает sfxVolumeScale — множитель SFX-слайдера применит GameScene.playSfx ровно один раз.
+// Step sound exactly on foot landing (pose.landed), silent on liftoff, first frame and teleport.
+// Scheduler does NOT multiply by sfxVolumeScale; GameScene.playSfx applies the SFX slider exactly once.
 export function stepRobotBossSounds(state: RobotStepSoundState, input: RobotStepSoundInput): RobotStepCue[] {
     const dt = Number.isFinite(input.dtSec) ? Math.min(MAX_SOUND_DT_SEC, Math.max(0, input.dtSec)) : 0;
     state.soundElapsedMs += dt * 1000;
@@ -265,7 +265,7 @@ export function stepRobotBossSounds(state: RobotStepSoundState, input: RobotStep
         }
     }
 
-    // Таймер и счётчик взводятся только при реально добавленном cue (≤ 4 за кадр соблюдено: фронт один — ≤ 1 cue).
+    // Advance timer and count only when a cue is actually added (≤ 4 per frame: one edge means ≤ 1 cue).
     if (cues.length > 0) {
         state.lastStepSoundAtMs = nowMs;
         state.stepSoundCount += 1;

@@ -30,7 +30,7 @@ export class WeaponSystem {
     updatePlayerWeapons(player: ServerPlayer, nowMs: number): void {
         const spec = weaponSpecFor(player.selectedWeapon, player.upgradedByWeapon[player.selectedWeapon]);
         const isUpgraded = player.upgradedByWeapon[player.selectedWeapon] === true;
-        // Фронты полуавтомата сгорают каждый тик до ранних выходов (перезарядка/смена/кулдаун/патроны).
+        // Consume semi-auto trigger edges every tick before early exits (reload/switch/cooldown/ammo).
         const semiAutoPress = player.triggerPressSeq !== player.consumedTriggerPressSeq;
         if (spec.semiAuto) {
             player.consumedTriggerPressSeq = player.triggerPressSeq;
@@ -42,9 +42,9 @@ export class WeaponSystem {
             player.reloadUntilMs = 0;
             player.reloadForWeapon = null;
             player.ammoByWeapon[player.selectedWeapon] = spec.maxAmmo;
-            // Пока чит включён, отмена релоада и долив магазина действуют с кулдауном от последнего выстрела
-            // (250 мс у базового дробовика, spec.fireIntervalMs у остальных). Значение остаётся в силе и сразу после
-            // выключения чита, чтобы долитый патрон не дал обычный залп через 1 тик после предыдущего залпа.
+            // While the cheat is enabled, reload cancellation and magazine refill use a cooldown from the last shot
+            // (250 ms for the base shotgun, spec.fireIntervalMs for others). The value remains in force immediately after
+            // disabling the cheat, so a refilled round cannot produce a normal volley one tick after the previous one.
             player.cheatFireLockUntilMs = player.lastShotAtMs + cheatIntervalMs;
         } else {
             this.completeReloadIfDue(player, nowMs);
@@ -126,7 +126,7 @@ export class WeaponSystem {
         applyWeaponSwitchAction(player, nextWeapon, nowMs);
     }
 
-    // Серверный цикл станка: кладка только текущего базового оружия с автопереключением, забор готового любым живым.
+    // Server bench cycle: deposit only the current base weapon with automatic switching; any living player may collect it when ready.
     handleBenchInteract(player: ServerPlayer, nowMs: number): void {
         handleBenchInteractAction(
             this.ctx.mapObjects.worldObjects,

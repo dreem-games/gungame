@@ -97,7 +97,7 @@ test('infiniteAmmo: реальная команда cheat держит мага�
     assert.ok(shots1 >= 40, `при infiniteAmmo выпущено ${shots1} выстрелов (потолок магазина ${spec.maxAmmo})`);
     assert.ok(p2.ammoByWeapon.assaultRifle < spec.maxAmmo, 'второй игрок без чита тратит патроны как обычно');
 
-    // Остановка огня, выключение чита — обычный расход магазина восстанавливается.
+    // Stop firing and disable the cheat: normal magazine consumption resumes.
     world.applyInput(p1, baseInput({ seq: 2, trigger: false, aimAngle: 0 }));
     now = sendCheat(world, p1, 'infiniteAmmo', false, now);
     assert.equal(p1.cheats.infiniteAmmo, false);
@@ -129,13 +129,13 @@ test('infiniteAmmo: включение на полупустом магазин�
     assert.equal(self.ammo, WEAPONS.rifle.maxAmmo);
     assert.equal(Object.keys(self).length, 16);
 
-    // Ручной reload при активном infiniteAmmo — no-op.
+    // Manual reload while infiniteAmmo is active is a no-op.
     world.queueReload(p);
     now += STEP_MS;
     world.step(STEP_SECONDS, now);
     assert.equal(p.reloadUntilMs, 0);
 
-    // Стрельба из rifle (5 патронов в базе) 30+ выстрелов с оружием+ (магазин 8) тоже без траты.
+    // More than 30 shots from an upgraded rifle (base magazine 5, upgraded 8) also consume no ammo.
     p.upgradedByWeapon.rifle = true;
     now += STEP_MS;
     world.step(STEP_SECONDS, now);
@@ -158,7 +158,7 @@ test('oneShot: без чита одна пуля не убивает зомби,
     assert.ok(z0 && z1);
     for (const z of world.zombies) z.nextAttackAtMs = Number.POSITIVE_INFINITY;
 
-    // Обычный выстрел shooter (rifle 55 < 80 соло HP зомби) НЕ убивает зомби.
+    // A normal shooter shot (rifle 55 < zombie solo HP 80) does NOT kill the zombie.
     pin(z0.body, 2400, LINE_Y);
     pin(shooter.body, 2000, LINE_Y);
     const angle = aimFromTo(2000, LINE_Y, z0.body.position.x, z0.body.position.y);
@@ -177,14 +177,14 @@ test('oneShot: без чита одна пуля не убивает зомби,
     assert.ok(z0.hp > 0);
     world.drainEvents();
 
-    // Включаем oneShot через команду, ждём окончания кулдауна стрельбы и стреляем — зомби умирает с первой пули.
+    // Enable oneShot via command, wait for the firing cooldown and shoot: the zombie dies from the first bullet.
     now = sendCheat(world, shooter, 'oneShot', true, now);
     assert.equal(shooter.cheats.oneShot, true);
     assert.equal(normal.cheats.oneShot, false);
     now += 1100;
     world.step(STEP_SECONDS, now);
 
-    // Одновременно стреляют shooter (oneShot) по z0 и normal (без чита) по z1 — проверяем урон пуль каждого владельца.
+    // shooter (oneShot) fires at z0 while normal (no cheat) fires at z1: check each owner's bullet damage.
     z0.hp = expectedEnemyMaxHp(ZOMBIE_MAX_HP, world);
     pin(z0.body, 2400, LINE_Y);
     pin(z1.body, 2400, LINE_Y + 500);
@@ -255,7 +255,7 @@ test('oneShot: одна дробина (6*300 = 1800) убивает полно�
     now = sendCheat(world, shooter, 'oneShot', true, now);
     pin(boss.body, 2600, LINE_Y);
 
-    // Реальный залп дробовика+ порождает дробины с damage = 6*300, но для проверки «одна дробина» оставляем ровно одну.
+    // A real upgraded shotgun volley creates pellets with damage = 6*300, but retain exactly one to test a single pellet.
     world.applyInput(shooter, baseInput({ seq: 1, trigger: true, aimAngle: 0 }));
     world.step(STEP_SECONDS, (now += STEP_MS));
     const pellets = [...world.projectiles.values()].filter((b) => b.ownerId === shooter.id);
@@ -281,7 +281,7 @@ test('oneShot: одна дробина (6*300 = 1800) убивает полно�
     assert.equal(boss.inWorld, false, 'босс убит ровно одной дробиной (1800 > макс. HP босса)');
     assert.equal(boss.hp, 0);
 
-    // Игрок-жертва без invincible тоже умирает от одной пули с oneShot.
+    // A player victim without invincible also dies from one bullet with oneShot.
     victim.hp = HEALTH_MAX;
     injectBullet(world, {
         x: victim.body.position.x - 60,
@@ -300,7 +300,7 @@ test('oneShot: одна дробина (6*300 = 1800) убивает полно�
     assert.equal(victim.isDead, true, 'oneShot убивает игрока с 1 попадания');
     world.drainEvents();
 
-    // Контроль в отдельном мире без oneShot: обычная дробина 6 снимает ровно 6 HP босса, босс жив.
+    // Control in a separate world without oneShot: a normal 6-damage pellet removes exactly 6 boss HP; the boss survives.
     const ctrl = new World({ seed: 5, mapSeed: 42, bossCount: 1, zombieCount: 0 });
     for (const id of ctrl.worldObjects.keys()) ctrl.removeWorldObjectNow(id);
     ctrl.respawning.clear();
@@ -333,7 +333,7 @@ test('infiniteStamina: 10 с бега и дэши по кулдауну держ
     let prevLastDashSeq = p.lastDashSeq;
     for (let t = 1; t <= 600; t++) {
         const seq = t * 10;
-        const wantDash = t % 60 === 1; // раз в 1000 мс пробуем дэш (ровно в кулдаун DASH_COOLDOWN_MS = 1000 мс)
+        const wantDash = t % 60 === 1; // try a dash every 1000 ms (exactly DASH_COOLDOWN_MS = 1000 ms)
         world.applyInput(p, baseInput({ seq, moveX: 1, running: true, dash: wantDash }));
         world.applyInput(ctrl, baseInput({ seq, moveX: 1, running: true, dash: false }));
         now += STEP_MS;
@@ -351,7 +351,7 @@ test('infiniteStamina: 10 с бега и дэши по кулдауну держ
     assert.ok(ctrl.stamina < STAMINA_MAX, 'игрок без чита теряет стамину при беге');
     assert.ok(ctrl.stamina < 5, `после 10 с бега без чита стамина почти/полностью исчерпана: ${ctrl.stamina}`);
 
-    // Точная проверка смещения от дэша в чистом коридоре (750 px движения рывка на скорости 3000 за 250 мс).
+    // Exact dash displacement check in a clear corridor (750 px at speed 3000 over 250 ms).
     pin(p.body, 1200, LINE_Y);
     p.dashUntilMs = 0;
     p.dashReadyAtMs = now;
@@ -391,11 +391,11 @@ test('invincible: включается на 35 HP → сразу 100, блоки
     const drainNow = world.drainEvents();
     assert.ok(!drainNow.some((e) => e.type === 'playerDamaged' && e.id === p.id));
 
-    // (a) Пули врагов и босса, (b) прямой урон, (c) взрывы гранат и бочек рядом с героем, (d) укусы зомби.
+    // (a) Enemy and boss bullets, (b) direct damage, (c) nearby grenade and barrel explosions, (d) zombie bites.
     let grenadeSeq = 0;
     for (let t = 1; t <= 90; t++) {
         now += STEP_MS;
-        // Держим тела рядом в одной зоне взрывов (отброс от взрывов физический и разрешён — урон должен быть 0).
+        // Keep bodies together in the blast area (physical knockback is allowed, but damage must be 0).
         if (t % 5 === 0) {
             pin(p.body, 2000 + (t % 7) * 5, LINE_Y);
             injectBullet(world, {
@@ -450,10 +450,10 @@ test('invincible: включается на 35 HP → сразу 100, блоки
         'гранаты и бочки реально взорвались рядом с бессмертным'
     );
 
-    // Сосед без чита рядом получил урон от тех же взрывов/пуль — мир для остальных работает штатно.
+    // A nearby player without the cheat took damage from the same explosions/bullets; the world works normally for others.
     assert.ok(neighbor.hp < HEALTH_MAX || neighbor.isDead, 'сосед без invincible получил урон');
 
-    // Укус зомби (реальный melee-путь через damagePlayer) тоже не проходит по invincible.
+    // A zombie bite (actual melee path through damagePlayer) also cannot damage invincible.
     const zw = new World({ seed: 11, mapSeed: 42, bossCount: 0, zombieCount: 1 });
     for (const id of zw.worldObjects.keys()) zw.removeWorldObjectNow(id);
     zw.respawning.clear();
@@ -481,7 +481,7 @@ test('invincible: включается на 35 HP → сразу 100, блоки
     );
     assert.ok(!zEvents.some((e) => e.type === 'playerDamaged' && e.id === target.id));
 
-    // Выключение invincible — обычный урон и смерть снова работают.
+    // Disabling invincible restores normal damage and death.
     now = sendCheat(world, p, 'invincible', false, now);
     pin(p.body, 2000, LINE_Y);
     world.damagePlayer(p, 150, now + STEP_MS);
@@ -502,8 +502,8 @@ test('Жизненный цикл читов: сохраняются после 
     assert.equal(p.cheats.invincible, true);
     assert.equal(p.cheats.infiniteStamina, false);
 
-    // Чит по мёртвому, но подключённому игроку применяется в consumeCommands.
-    world.damagePlayer(p, 500, now); // invincible не даёт умереть — снимаем invincible или убиваем напрямую через killPlayer
+    // A cheat for a dead but connected player is applied in consumeCommands.
+    world.damagePlayer(p, 500, now); // invincible prevents death: disable it or kill directly through killPlayer
     assert.equal(p.isDead, false);
     world.killPlayer(p, now);
     assert.equal(p.isDead, true);
@@ -517,7 +517,7 @@ test('Жизненный цикл читов: сохраняются после 
     assert.equal(Object.keys(world.buildSelfState(p, now)).length, 16);
     assert.equal('cheats' in world.buildSelfState(p, now), false);
 
-    // Ждём разрешённого респавна и возрождаемся — все 4 чита сохраняются.
+    // Wait until respawn is allowed and respawn: all 4 cheats persist.
     while (now + EPS < p.respawnAtMs) {
         now += STEP_MS;
         world.step(STEP_SECONDS, now);
@@ -534,7 +534,7 @@ test('Жизненный цикл читов: сохраняются после 
         invincible: true
     });
 
-    // Неисполненная очередь cheat до отключения тоже сбрасывается.
+    // The unprocessed cheat queue is also cleared on disconnect.
     world.queueCheat(p, 'invincible', false);
     assert.equal(p.pendingCheats.length, 1);
     world.setConnected(p, false);

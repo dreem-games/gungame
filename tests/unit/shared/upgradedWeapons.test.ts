@@ -69,7 +69,7 @@ test('UPGRADED_WEAPONS: точные параметры трёх улучшен�
     assert.equal(PROTOCOL_VERSION, 3);
     assert.deepEqual([...WEAPON_IDS], ['rifle', 'assaultRifle', 'shotgun']);
 
-    // Базовая таблица WEAPONS не изменилась.
+    // The base WEAPONS table is unchanged.
     assert.equal(WEAPONS.rifle.damage, 55);
     assert.equal(WEAPONS.assaultRifle.damage, 10);
     assert.equal(WEAPONS.shotgun.damage, 5);

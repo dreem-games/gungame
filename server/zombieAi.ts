@@ -26,7 +26,7 @@ import { findBossPath, isCirclePathClear, isSegmentBlocked } from './bossAi.ts';
 const EPS_MS = 1e-4;
 const TARGET_SWITCH_HYSTERESIS = 1.35;
 const MELEE_STOP_RATIO = 0.9;
-const LOS_PAD = 2; // тот же pad, что у melee-урона и останова в stepZombieMelee (World.ts)
+const LOS_PAD = 2; // Same pad as melee damage and stopping in stepZombieMelee (World.ts).
 const STEER_OFFSETS_RAD = [0, 0.45, -0.45, 0.95, -0.95, 1.5, -1.5] as const;
 const ESCAPE_ANGLE_OFFSET = 1.35;
 
@@ -69,10 +69,10 @@ export interface ZombieAiInput {
     dtSeconds: number;
     worldSize: number;
     obstacles: readonly ColliderShape[];
-    targets: readonly ZombieTargetState[]; // живые подключённые игроки; босс/зомби игнорируются внутри
-    gunshots?: readonly ZombieGunshotSound[]; // только выстрелы людей, созданные за этот тик
-    moveSpeed?: number; // скорость бега px/s (по умолчанию ZOMBIE_MOVE_SPEED = 315)
-    hordeAggro?: boolean; // фаза орды: преследует живого человека без условия зрения 1000/LOS, сброс цели при потере (по умолчанию false)
+    targets: readonly ZombieTargetState[]; // Living connected players; boss and zombies are ignored internally.
+    gunshots?: readonly ZombieGunshotSound[]; // Only human shots created this tick.
+    moveSpeed?: number; // Running speed in px/s (default ZOMBIE_MOVE_SPEED = 315).
+    hordeAggro?: boolean; // Horde phase: pursue living humans without the 1000/LOS vision requirement, clear lost targets (default false).
 }
 
 export interface ZombieAiDecision {
@@ -155,7 +155,7 @@ export function stepZombieAi(ai: ZombieAiState, input: ZombieAiInput): ZombieAiD
     let liveGoal = false;
 
     if (input.hordeAggro === true) {
-        // Фаза орды: наступаем на ближайшего живого человека без требования зрения 1000/LOS, без накопления скрытой памяти.
+        // Horde phase: pursue the nearest living human without the 1000/LOS vision requirement or hidden memory.
         ai.lastKnownX = null;
         ai.lastKnownY = null;
         ai.memoryUntilMs = 0;
@@ -184,7 +184,7 @@ export function stepZombieAi(ai: ZombieAiState, input: ZombieAiInput): ZombieAiD
     } else {
         const visionSq = ZOMBIE_VISION_RANGE * ZOMBIE_VISION_RANGE;
 
-        // Дешёвая проверка квадрата дистанции раньше LOS: isSegmentBlocked вызывается только для целей в радиусе зрения.
+        // Check squared distance before LOS: call isSegmentBlocked only for targets within vision range.
         let nearestVis: { t: ZombieTargetState; d: number } | null = null;
         let currentVis: { t: ZombieTargetState; d: number } | null = null;
         for (const t of input.targets) {
@@ -205,7 +205,7 @@ export function stepZombieAi(ai: ZombieAiState, input: ZombieAiInput): ZombieAiD
             }
         }
 
-        // Слух: только реальные выстрелы живых людей в радиусе слуха. Запоминает позицию выстрела, но не текущую позицию скрывшегося игрока.
+        // Hearing: only actual shots by living humans within hearing range. Remember the shot position, not the hidden player's current position.
         let bestShot: { id: string; x: number; y: number; d: number } | null = null;
         for (const g of input.gunshots ?? []) {
             if (!isHumanId(g.playerId)) continue;
@@ -265,7 +265,7 @@ export function stepZombieAi(ai: ZombieAiState, input: ZombieAiInput): ZombieAiD
             }
             gx = lkx;
             gy = lky;
-            // Дошёл до последней известной точки и никого не увидел — цель сбрасывается, зомби стоит на месте.
+            // Reached the last known position without seeing anyone: clear the target and stand still.
             if (Math.hypot(gx - x, gy - y) <= ZOMBIE_MEMORY_ARRIVE_RADIUS) {
                 clearZombieTarget(ai, x, y);
                 return { vx: 0, vy: 0, rotation: canonicalAngle(rotation) };
@@ -279,7 +279,7 @@ export function stepZombieAi(ai: ZombieAiState, input: ZombieAiInput): ZombieAiD
     const targetAngle = Math.atan2(dy, dx);
     const nextRotation = turnTowards(rotation, targetAngle, ZOMBIE_TURN_RAD_PER_SEC * dt);
 
-    // Останавливаемся для удара только по реальной видимой цели (не по точке памяти) и при чистом простреле.
+    // Stop to attack only an actually visible target (not a remembered position) with clear LOS.
     if (
         liveGoal &&
         dist <= ZOMBIE_ATTACK_RANGE * MELEE_STOP_RATIO &&

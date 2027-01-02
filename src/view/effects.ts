@@ -43,7 +43,7 @@ export function computeShotVolume(distance: number, interestRadius: number): num
     return volume >= MIN_PLAY_VOLUME ? volume : 0;
 }
 
-// Плавная адаптивная громкость без потолка 2200 px: 1 при d ≤ 0, линейно до farRatio на 0.85*maxDist и далее до 0 на maxDist.
+// Smooth adaptive volume without a 2200 px cap: 1 at d ≤ 0, linear to farRatio at 0.85*maxDist, then to 0 at maxDist.
 export function computeAdaptiveVolume(distPx: number, maxDistPx: number, farRatio: number): number {
     if (!Number.isFinite(distPx) || !Number.isFinite(maxDistPx) || maxDistPx <= 0) return 0;
     if (distPx >= maxDistPx) return 0;
@@ -68,7 +68,7 @@ export function computeExplosionFeedback(
     return { play, volume: play ? volume : 0, shakeIntensity, shakeMs: 400 };
 }
 
-// Моки без валидного worldView (или без числовых x/y/width/height) не отсекаются — сохраняем прежнее поведение.
+// Do not cull mocks without a valid worldView (or numeric x/y/width/height), preserving existing behavior.
 export function isInPaddedWorldView(scene: Phaser.Scene, x: number, y: number, pad: number): boolean {
     const wv = scene.cameras?.main?.worldView;
     if (
@@ -87,9 +87,9 @@ export function isBloodExplosionEvent(event: GameEvent): boolean {
     return event.type === 'explosion' && event.kind === 'blood';
 }
 
-// Проверка, что звук действительно лежит в game.cache.audio и пригоден для play/add на активном бэкенде.
-// Старые тестовые моки без свойства cache считаются загруженными (обратная совместимость адаптеров).
-// Для WebAudio значение кэша — AudioBuffer, для HTML5 Audio — массив тегов (у неразблокированного на touch тега dataset.locked === 'true').
+// Check that sound is present in game.cache.audio and playable via play/add on the active backend.
+// Old test mocks without a cache property count as loaded (adapter backward compatibility).
+// WebAudio cache values are AudioBuffers; HTML5 Audio values are tag arrays (a touch-locked tag has dataset.locked === 'true').
 export function isSfxCached(
     scene: {
         cache?: { audio?: { exists(k: string): boolean; get?(k: string): unknown } | null } | null;
@@ -128,7 +128,7 @@ export function playServerEventsFeedback(
             }
             if (event.playerId === selfId) scene.cameras.main.shake(spec.shakeMs, spec.shakeIntensity);
         } else if (event.type === 'explosion') {
-            // Кровавый взрыв смерти зомби-босса озвучивается и рисуется отдельно (без огненного шара и barrel_explosion).
+            // The zombie boss blood death explosion is rendered and sounded separately (without fireball or barrel_explosion).
             if (event.kind === 'blood') continue;
             if (isInPaddedWorldView(scene, event.x, event.y, event.radius)) {
                 const sprite = scene.add
@@ -173,7 +173,7 @@ export function computeDamageSoundVolume(
     return best;
 }
 
-// Дробь/AR дают пачку playerDamaged в один снимок: звучит не больше одного клипа урона и не чаще интервала.
+// Shotgun/AR produce a batch of playerDamaged events per snapshot: play at most one damage clip, no more often than the interval.
 export function stepDamageSound(
     lastPlayedAtMs: number,
     nowMs: number,
@@ -243,7 +243,7 @@ const IMPACT_SOUND_KEY: Record<ImpactSurface, string> = {
 };
 const IMPACT_RATES = [0.96, 1.04, 1, 0.92, 1.08] as const;
 
-// Удар босса по игроку (id BOSS_ID, flesh без damage и не пробитие пулей) — отдельный от пульного flesh канал.
+// A boss strike on a player (id BOSS_ID, flesh without damage and not bullet piercing) uses a separate channel from bullet flesh.
 function isBossStrikeImpact(ev: GameEvent): boolean {
     return (
         ev.type === 'impact' &&
@@ -254,14 +254,14 @@ function isBossStrikeImpact(ev: GameEvent): boolean {
     );
 }
 
-// До 1 звука каждой поверхности за снимок (ближайший к слушателю), независимый троттлинг и детерминированный rate.
-// Чужие flesh (id ≠ selfId, кроме ударов босса) играют из общего пула lastAtMs.flesh; свой flesh (id === selfId) из общего
-// пула исключён, чтобы не смешиваться с чужими попаданиями и не звучать дважды за снимок, а идёт каналом selfBullet ниже.
-// Попадание пули в нашего героя (id === selfId, surface === 'flesh', включая pierce) играет impact_flesh (как по зомби)
-// в дополнение к голосовому stepDamageSound через свой таймер selfBulletAtMs (интервал IMPACT_FLESH_INTERVAL_MS, ≤ 1 за снимок):
-// ни чужие flesh пули, ни общий пул flesh не съедают и не сбивают звук попадания по нам.
-// Удар босса по игроку имеет свой таймер bossStrikeAtMs (≤ 1 за снимок по ближайшему к слушателю): пули в босса его не съедают,
-// а у каждого клиента свой слушатель — жертва всегда слышит удар по себе.
+// Up to one sound per surface per snapshot (nearest to the listener), with independent throttling and deterministic rate.
+// Other flesh impacts (id ≠ selfId, except boss strikes) use the shared lastAtMs.flesh pool; own flesh (id === selfId)
+// is excluded so it does not mix with other hits or play twice per snapshot, and uses the selfBullet channel below.
+// A bullet hitting our hero (id === selfId, surface === 'flesh', including pierce) plays impact_flesh (as for zombies)
+// in addition to the stepDamageSound voice through its own selfBulletAtMs timer (IMPACT_FLESH_INTERVAL_MS, ≤ 1 per snapshot):
+// neither other flesh bullets nor the shared flesh pool consume or interrupt the sound of a hit on us.
+// A boss strike has its own bossStrikeAtMs timer (≤ 1 per snapshot, nearest listener): bullets hitting the boss do not consume it,
+// and each client has its own listener, so the victim always hears the strike on themselves.
 export function stepImpactSounds(
     events: readonly GameEvent[],
     selfId: string | null,
@@ -296,7 +296,7 @@ export function stepImpactSounds(
         state.playCount[surface] += 1;
     }
 
-    // Без ранних return, чтобы не перепрыгивать независимый канал bossStrike ниже.
+    // No early return: do not skip the independent bossStrike channel below.
     if (selfId !== null && nowMs - state.selfBulletAtMs >= IMPACT_FLESH_INTERVAL_MS) {
         let bestSelfD2 = Number.POSITIVE_INFINITY;
         for (const ev of events) {
@@ -348,7 +348,7 @@ export function initialZombieAggroSoundState(): ZombieAggroSoundState {
 
 const AGGRO_SCREAM_RATES = [0.95, 1.02, 1.06] as const;
 
-// Крик аггро зомби (zombieAggro): играет даже вне экрана, не чаще 1 в ZOMBIE_AGGRO_SCREAM_INTERVAL_MS и не больше 1 за снимок.
+// Zombie aggro scream (zombieAggro): plays even off-screen, at most once per ZOMBIE_AGGRO_SCREAM_INTERVAL_MS and per snapshot.
 export function stepZombieAggroSounds(
     events: readonly GameEvent[],
     listenerX: number,
@@ -387,7 +387,7 @@ export interface DeathSoundState {
     remoteDead: Map<string, boolean>;
 }
 
-// Смерть звучит один раз на переход isDead false→true (не на каждом снимке смерти и не догоняюще на baseline).
+// Death sounds once on isDead false→true (not on every death snapshot or retroactively on baseline).
 export function stepDeathSounds(
     prev: DeathSoundState,
     selfId: string,
@@ -425,7 +425,7 @@ export interface ReloadSoundState {
     playing: boolean;
 }
 
-// Звук стартует только по подтверждённой сервером перезарядке; reload.ogg (2.76 с) доигрывает финал сам.
+// Sound starts only for server-confirmed reload; reload.ogg (2.76 s) plays out its ending on its own.
 export function stepReloadSound(
     prev: ReloadSoundState | null,
     self: SelfState,
@@ -484,8 +484,8 @@ export interface HordeMusicCallbacks {
     playRoar: () => void;
 }
 
-// Чистый планировщик музыки орды: стартует трек только при активной серверной фазе И готовности обоих аудио в кэше,
-// рык — ровно один раз через HORDE_ROAR_DELAY_MS от локального старта трека, стоп — по окончании фазы сервера.
+// Pure horde music scheduler: starts the track only during an active server phase AND when both audio files are cached;
+// roar plays exactly once after HORDE_ROAR_DELAY_MS from local track start; stop when the server phase ends.
 export function stepHordeMusic(
     hordeRemainingMs: number | undefined,
     nowMs: number,

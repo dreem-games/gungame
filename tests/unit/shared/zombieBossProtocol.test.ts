@@ -88,13 +88,13 @@ test('bossKind в PlayerState: zombie на BOSS_ID -> 10 ключей, робо�
         assert.equal(parsePlayerState({ ...BASE_BOSS, ...bad }), null, JSON.stringify(bad));
     }
 
-    // Даже злонамеренный bossKind в self срезается: базовый self остаётся ровно из 16 прежних ключей.
+    // Even a malicious bossKind in self is stripped: basic self retains exactly its original 16 keys.
     const selfParsed = parseSelfState(validSelfInput({ bossKind: 'zombie' }));
     assert.ok(selfParsed !== null);
     assert.equal(Object.keys(selfParsed).length, 16);
     assert.equal('bossKind' in selfParsed, false);
 
-    // Полный snapshot round-trip через parseServerMessage(JSON.parse(JSON.stringify(...))).
+    // Full snapshot round-trip through parseServerMessage(JSON.parse(JSON.stringify(...))).
     const wire = JSON.parse(
         JSON.stringify(validSnapshot({ players: [{ ...BASE_BOSS, bossKind: 'zombie' }] }))
     ) as Record<string, unknown>;
@@ -183,7 +183,7 @@ test("explosion kind 'blood' принимается ровно с 6 ключам
 
     const atk = parseGameEvent({ type: 'zombieAttack', id: BOSS_ID, x: 100, y: 200, angle: 0.123, damage: 99 });
     assert.deepEqual(atk, { type: 'zombieAttack', id: BOSS_ID, x: 100, y: 200, angle: 0.123 });
-    // Новых GameEvent.type не добавлено: fire/blood не являются типами событий.
+    // No new GameEvent.type values were added: fire/blood are not event types.
     assert.equal(parseGameEvent({ type: 'fire', id: BOSS_ID, x: 1, y: 2 }), null);
     assert.equal(parseGameEvent({ type: 'blood', id: BOSS_ID, x: 1, y: 2, radius: 500 }), null);
 
@@ -212,7 +212,7 @@ test('RemoteInterpolator проносит bossKind только когда он 
     for (const sample of [early, mid, late]) {
         assert.ok(sample !== null);
         assert.equal(sample.bossKind, 'zombie');
-        assert.equal(Object.keys(sample).length, 9); // 8 ключей RemoteSample + bossKind (id в сэмпле не хранится)
+        assert.equal(Object.keys(sample).length, 9); // 8 RemoteSample keys + bossKind (the sample does not store id)
     }
 
     const plain = new RemoteInterpolator();

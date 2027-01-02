@@ -44,7 +44,7 @@ test('при движении внутри одного гейта фаза и �
     const b = new HeroWalkAnimator();
     for (let k = 0; k < 120; k++) {
         const sa = a.update(0, 300, 0, 1 / 60, false, 1);
-        const sb = b.update(0.4 + k * 0.004, 300, 0, 1 / 60, false, 1); // aim 0.4..0.88 внутри fwd (<1.0)
+        const sb = b.update(0.4 + k * 0.004, 300, 0, 1 / 60, false, 1); // aim 0.4..0.88 within fwd (<1.0)
         assert.equal(sa.gait, 'fwd');
         assert.equal(sb.gait, 'fwd');
         assert.deepEqual(sa, sb, 'ни gait, ни phase, ни speedNorm шага не дёргаются от поворота мыши');
@@ -98,7 +98,7 @@ test('покой, упор в периметр и стрейф вдоль сте
     const afterWall = anim.update(0, pressed.vx, pressed.vy, 1 / 60, false, 1);
     assert.deepEqual(afterWall, { gait: 'idle', phase: 0, speedNorm: 0 }, 'упор в стену из покоя даёт строгий idle');
 
-    // Скольжение вдоль периметра: плечи идут вверх (движение по -Y).
+    // Sliding along the perimeter: shoulders move up (movement along -Y).
     const vy = -212.13;
     for (let k = 0; k < 60; k++) {
         const v = slideVelocity(wallX, 2000 - k * 3.5, -212.13, vy, 1 / 60, []);

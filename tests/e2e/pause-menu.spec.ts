@@ -158,7 +158,7 @@ test('1. Esc открывает/закрывает меню, стрелки и E
     await tapKey(page, 'ArrowDown');
     await expect.poll(async () => (await readMenuUi(page))?.body ?? '').toBe(rootBody(4));
 
-    // Проверяем цикличность перехода по всем 5 пунктам и обратно вверх.
+    // Check navigation wraps through all 5 items and back upward.
     await tapKey(page, 'ArrowDown');
     await expect.poll(async () => (await readMenuUi(page))?.body ?? '').toBe(rootBody(0));
     await tapKey(page, 'ArrowUp');
@@ -177,7 +177,7 @@ test('1. Esc открывает/закрывает меню, стрелки и E
         })
         .toEqual({ lineCount: 9, missing: [] });
 
-    // Esc на справке возвращает в корень меню с выделением «Управление», меню не закрывается.
+    // Esc on the help page returns to the menu root with "Controls" selected; the menu stays open.
     await tapKey(page, 'Escape');
     await expect
         .poll(async () => {
@@ -190,7 +190,7 @@ test('1. Esc открывает/закрывает меню, стрелки и E
             body: rootBody(4)
         });
 
-    // Повторный Esc из корня закрывает меню.
+    // A second Esc at the root closes the menu.
     await tapKey(page, 'Escape');
     await expect
         .poll(async () => {
@@ -218,7 +218,7 @@ test('2. Открытое меню глушит движение, огонь, д
     await tapKey(page, 'Escape');
     await expectMenuOpen(page);
 
-    // Даём герою остановиться после возможного предсказанного сдвига, затем замеряем базовую точку.
+    // Let the hero stop after any predicted movement, then measure the baseline position.
     await waitBrowserMs(page, 250);
     const base = await requireSelf(page);
     const sentOffset = (await readWsTrace(page)).sent.length;
@@ -259,7 +259,7 @@ test('2. Открытое меню глушит движение, огонь, д
     await tapKey(page, 'Escape');
     await expect.poll(async () => (await readMenuUi(page))?.bgVisible ?? true).toBe(false);
 
-    // После закрытия управление возвращается: идём влево по чистому коридору спавна.
+    // Control returns after closing: move left along the clear spawn corridor.
     const closedPos = await requireSelf(page);
     await page.keyboard.down('KeyA');
     try {
@@ -317,7 +317,7 @@ test('3. В меню 5 пунктов и ни одно действие меню
     await expect.poll(async () => (await readMenuUi(page))?.body ?? '').toBe(rootBody(4));
     await expectSameConnection('Esc из справки в корень');
 
-    // Сначала закрываем по Esc, затем повторно открываем и закрываем Enter на «Продолжить».
+    // First close with Esc, then reopen and close with Enter on "Continue".
     await tapKey(page, 'Escape');
     await expect.poll(async () => (await readMenuUi(page))?.bgVisible ?? true).toBe(false);
     await expectSameConnection('Esc в корне закрыл меню');
@@ -398,11 +398,11 @@ test('4. Геймпад: Start (9) открывает/закрывает мен�
         await tapPadButton(page, 0);
         await expect.poll(async () => (await readMenuUi(page))?.title ?? '').toBe('Управление');
         expect((await readMenuUi(page))?.bgVisible).toBe(true);
-        // A не вызвал игровой retryNow/confirm: сокет остался прежним и подключённым.
+        // A did not trigger the game's retryNow/confirm: the same socket remains connected.
         expect(await isNetworkReady(page)).toBe(true);
         expect((await readWsTrace(page)).welcomeTimes.length).toBe(welcomeCountBeforeA);
 
-        // B на странице справки возвращает в корень меню, а не закрывает его и не запускает дэш.
+        // B on the help page returns to the menu root rather than closing it or starting a dash.
         await tapPadButton(page, 1);
         await expect
             .poll(async () => {
@@ -418,7 +418,7 @@ test('4. Геймпад: Start (9) открывает/закрывает мен�
         await tapPadButton(page, 9);
         await expect.poll(async () => (await readMenuUi(page))?.bgVisible ?? true).toBe(false);
 
-        // Повторно открываем по Start и закрываем в корне кнопкой B (она же dash): рывка быть не должно.
+        // Reopen with Start and close at the root with B (also dash): no dash should occur.
         const posBeforeB = await requireSelf(page);
         const sentBeforeB = (await readWsTrace(page)).sent.length;
         await tapPadButton(page, 9);
@@ -468,7 +468,7 @@ test('5. Под открытым меню отпускание уже заряж
     try {
         await expect.poll(() => countSent('grenadeStart')).toBe(startsBefore + 1);
 
-        // Меню открывается прямо во время удержания G.
+        // Open the menu while G is held.
         await tapKey(page, 'Escape');
         await expectMenuOpen(page);
         await page.keyboard.up('KeyG');
@@ -479,7 +479,7 @@ test('5. Под открытым меню отпускание уже заряж
         await page.keyboard.up('KeyG');
     }
 
-    // Повторное нажатие G уже под открытым меню не начинает новую зарядку.
+    // Pressing G again while the menu is open does not start a new charge.
     await tapKey(page, 'KeyG');
     await waitBrowserMs(page, 200);
     expect(await countSent('grenadeStart')).toBe(startsBefore + 1);
@@ -629,7 +629,7 @@ test('6. Справка «Управление» чёткая (кегль ≥ 18
     await expectMenuOpen(page);
     await expect.poll(async () => (await readMenuUi(page))?.body ?? '').toBe(rootBody(0));
 
-    // Корень меню из 5 пунктов тоже укладывается на узком окне без перекрытий и с чётким кеглем.
+    // The 5-item menu root also fits in a narrow window without overlaps and with a crisp font size.
     await expect
         .poll(async () => {
             const m = await readMenuBounds(page);
@@ -667,7 +667,7 @@ test('6. Справка «Управление» чёткая (кегль ≥ 18
     expectPauseMenuGeometry(narrow, 480, 640);
     expectMenuSharpness(await readMenuSharpness(page), '480×640 справка');
 
-    // Меню остаётся открытым: перерисовка на resize должна перецентрировать фон в (512, 384) и переложить текст.
+    // The menu stays open: resizing should recenter the background at (512, 384) and lay out the text again.
     await page.setViewportSize({ width: 1024, height: 768 });
     await expect
         .poll(
@@ -694,7 +694,7 @@ test('6. Справка «Управление» чёткая (кегль ≥ 18
     expectPauseMenuGeometry(wide, 1024, 768);
     expectMenuSharpness(await readMenuSharpness(page), '1024×768 справка');
 
-    // Нечётный размер окна 1367×773: целые координаты всех 4 объектов, непересечение и вписывание в окно.
+    // Odd window size 1367×773: all 4 objects have integer coordinates, do not overlap, and fit in the window.
     await page.setViewportSize({ width: 1367, height: 773 });
     await expect
         .poll(
@@ -717,7 +717,7 @@ test('6. Справка «Управление» чёткая (кегль ≥ 18
     expectPauseMenuGeometry(odd, 1367, 773);
     expectMenuSharpness(await readMenuSharpness(page), '1367×773 справка');
 
-    // Esc на странице справки возвращает в корень (меню открыто), повторный Esc закрывает меню.
+    // Esc on the help page returns to the root (menu open); another Esc closes the menu.
     await tapKey(page, 'Escape');
     await expect.poll(async () => (await readMenuUi(page))?.title ?? '').toBe(MENU_TITLE);
     expect((await readMenuUi(page))?.bgVisible).toBe(true);
@@ -759,7 +759,7 @@ test('7. Громкость эффектов и музыки регулируе�
         music: 50
     });
 
-    // Музыка стоит на 50%, но дэш (SFX) звучит с громкостью эффектов 80%.
+    // Music is at 50%, but dash (SFX) plays at the effects volume of 80%.
     await tapKey(page, 'Escape');
     await expect.poll(async () => (await readMenuUi(page))?.bgVisible ?? true).toBe(false);
     const markBeforeDash = (await readSoundCalls(page)).length;
@@ -773,7 +773,7 @@ test('7. Громкость эффектов и музыки регулируе�
         })
         .toBeCloseTo(0.8, 5);
 
-    // Громкость эффектов в 0%: стрельба реально тратит патроны, но звук выстрела не создаётся.
+    // Effects volume at 0%: shooting still consumes ammo, but no shot sound is created.
     await tapKey(page, 'Escape');
     await expectMenuOpen(page);
     await tapKey(page, 'ArrowDown');
@@ -797,7 +797,7 @@ test('7. Громкость эффектов и музыки регулируе�
     const shotCalls = (await readSoundCalls(page)).slice(markBeforeShoot).filter((c) => c.key === WEAPONS.rifle.sound);
     expect(shotCalls, 'при громкости эффектов 0% звуки выстрелов не играют').toHaveLength(0);
 
-    // F5: сохранённые значения подхватываются в новой сцене и показываются в меню.
+    // F5: the new scene picks up the saved values and displays them in the menu.
     await page.reload();
     await expect
         .poll(async () =>
@@ -881,7 +881,7 @@ test('8. «Графика: Обычная / Низкая» переключае�
         await tapKey(page, 'ArrowDown');
         await expect.poll(async () => (await readMenuUi(page))?.body ?? '').toBe(rootBody(3));
 
-        // Стрелка → сразу переводит в «Низкая» без перезагрузки страницы.
+        // The right arrow immediately switches to "Low" without reloading the page.
         await tapKey(page, 'ArrowRight');
         await expect.poll(async () => (await readMenuUi(page))?.body ?? '').toBe(rootBody(3, 100, 100, 'Низкая'));
         await expect
@@ -907,7 +907,7 @@ test('8. «Графика: Обычная / Низкая» переключае�
                 stored: 'low'
             });
 
-        // Подсветка мира и управление после смены буфера продолжают работать: закрываем меню и идём влево по коридору спавна.
+        // World lighting and controls still work after changing the buffer: close the menu and move left along the spawn corridor.
         await tapKey(page, 'Escape');
         await expect.poll(async () => (await readMenuUi(page))?.bgVisible ?? true).toBe(false);
         const xBefore = (await requireSelf(page)).x;
@@ -918,7 +918,7 @@ test('8. «Графика: Обычная / Низкая» переключае�
             await page.keyboard.up('KeyA');
         }
 
-        // Повторно открываем, выбираем «Графика» и переключаем обратно клавишей Enter — живьём восстанавливаются и пул, и DPR.
+        // Reopen, select "Graphics" and switch back with Enter: both the pool and DPR are restored live.
         await tapKey(page, 'Escape');
         await expectMenuOpen(page);
         await tapKey(page, 'ArrowDown');
@@ -933,7 +933,7 @@ test('8. «Графика: Обычная / Низкая» переключае�
             })
             .toEqual([2560, true, 512, 256, 'normal']);
 
-        // Переключаем обратно в «Низкая» и проверяем применение на свежей сцене после F5.
+        // Switch back to "Low" and check that it applies to the fresh scene after F5.
         await tapKey(page, 'ArrowLeft');
         await expect.poll(async () => (await readMenuUi(page))?.body ?? '').toBe(rootBody(3, 100, 100, 'Низкая'));
         await tapKey(page, 'Escape');
@@ -976,7 +976,7 @@ test('9. В корне меню видны живой пинг и серверн
         .toMatch(statsLineRe);
     expect((await readMenuUi(page))?.footerVisible, 'футер с диагностикой виден').toBe(true);
 
-    // Живое обновление БЕЗ клавиатурных событий: меняем отдаваемые значения и ждём периодический pushMenu из GameScene.update.
+    // Live update WITHOUT keyboard events: change the returned values and wait for the periodic pushMenu from GameScene.update.
     await page.evaluate(() => {
         const w = window as unknown as {
             savedMenuDiag?: GameScene['network']['getMenuDiagnostics'];
@@ -1022,7 +1022,7 @@ test('9. В корне меню видны живой пинг и серверн
     await expect.poll(isLaidOutCleanly).toBe(true);
     expectMenuSharpness(await readMenuSharpness(page), 'корень с диагностикой');
 
-    // На узком окне 480×640 ждём реального пересчёта ширины фона (720 → 456) и проверяем отсутствие наложений.
+    // On a narrow 480×640 window, wait for the background width to be recalculated (720 → 456) and check for overlaps.
     await page.setViewportSize({ width: 480, height: 640 });
     await expect
         .poll(
@@ -1036,7 +1036,7 @@ test('9. В корне меню видны живой пинг и серверн
     await expect.poll(isLaidOutCleanly, { timeout: 5000 }).toBe(true);
     expectMenuSharpness(await readMenuSharpness(page), '480×640 корень с диагностикой');
 
-    // Страница «Управление» остаётся с однострочным футером, обратно в корень — строка диагностики на месте.
+    // The "Controls" page retains its single-line footer; back at the root, the diagnostics line is present.
     await tapKey(page, 'ArrowUp');
     await tapKey(page, 'Enter');
     await expect.poll(async () => (await readMenuUi(page))?.title ?? '').toBe('Управление');

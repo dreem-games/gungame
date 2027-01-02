@@ -222,7 +222,7 @@ export class WorldObjectsSystem {
         return out;
     }
 
-    // Тела периметра не входят в Matter: возвращаем динамические объекты внутрь borderWallShapes и гасим скорость в стену.
+    // Perimeter bodies are not in Matter: return dynamic objects inside borderWallShapes and cancel velocity into the wall.
     constrainObjectsToArena(): void {
         for (const obj of this.worldObjects.values()) {
             if (obj.body.isStatic) continue;
@@ -309,8 +309,8 @@ export class WorldObjectsSystem {
                 playerShapes.some(
                     (p) => Math.hypot(p.x - entry.template.x, p.y - entry.template.y) < BARREL_RESPAWN_MIN_PLAYER_DIST
                 );
-            // Разрушаемые объекты (бочки, баки, стены и будущие с respawnMs > 0) обязаны дождаться невидимости:
-            // ни один подключённый зритель (включая мёртвых у экрана трупа) не видит центр и габарит объекта с запасом.
+            // Destructible objects (barrels, tanks, walls and future objects with respawnMs > 0) must wait until unseen:
+            // no connected viewer (including dead players at the corpse screen) sees the object's center or footprint plus margin.
             const preview = colliderFromRecord(entry.template);
             const footprintR = preview
                 ? preview.kind === 'circle'
@@ -341,8 +341,8 @@ export class WorldObjectsSystem {
         if (!preview) return false;
         for (const shape of shapes) {
             if (shape.id.startsWith('border')) continue;
-            // gap = 0 (без зазора): соседние сегменты thinWall стоят вплотную с шагом 32 px — касание не препятствие,
-            // иначе отложенный невидимостью сегмент навсегда блокировался бы уже вставшим соседом.
+            // gap = 0 (no gap): adjacent thinWall segments touch at 32 px spacing, and touching is not an obstacle;
+            // otherwise a segment delayed by visibility would be permanently blocked by an already spawned neighbor.
             if (collidersOverlap(preview, shape, 0)) return true;
         }
         return false;
@@ -353,7 +353,7 @@ function pushBoxOutOfWall(box: ColliderShape, wall: ColliderShape): { x: number;
     if (wall.kind !== 'box') return null;
     const dx = box.x - wall.x;
     const dy = box.y - wall.y;
-    // Консервативный AABB без тригонометрии (halfW+halfH ≥ любой проекции повёрнутого бокса): отсекает стены далеко от ящика.
+    // Conservative AABB without trigonometry (halfW+halfH ≥ any projection of a rotated box): reject walls far from the box.
     const reach = box.halfW + box.halfH + wall.halfW + wall.halfH;
     if (Math.abs(dx) > reach || Math.abs(dy) > reach) return null;
 
@@ -364,7 +364,7 @@ function pushBoxOutOfWall(box: ColliderShape, wall: ColliderShape): { x: number;
     let minOverlap = Infinity;
     let nx = 0;
     let ny = 0;
-    // 4 оси SAT без массивов-кортежей на каждую проверку (те же значения ux/uy и та же формула overlap).
+    // Four SAT axes without allocating tuple arrays per check (same ux/uy values and overlap formula).
     for (let axis = 0; axis < 4; axis++) {
         let ux: number;
         let uy: number;

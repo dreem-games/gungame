@@ -24,7 +24,7 @@ test(
 
             await waitFor(() => c.self !== null && other.self !== null, 5000, 10);
 
-            // Поддельный playerId чужой сессии в теле команды срезается валидатором и не влияет на чужого игрока.
+            // A forged playerId for another session is stripped by the validator and does not affect that player.
             for (const cheat of CHEAT_IDS) {
                 c.sendJson({ v: 3, type: 'cheat', cheat, enabled: true, playerId: other.id, targetId: other.id });
             }
@@ -34,7 +34,7 @@ test(
             assert.ok(c.self && !('cheats' in c.self), 'self не несёт флагов читов');
             assert.equal(c.self && Object.keys(c.self).length === 16, true, 'базовый self остаётся 16 ключами');
 
-            // Бежим: серверный self.stamina остаётся 100 на серии снимков.
+            // Run: server self.stamina remains 100 across a series of snapshots.
             c.sendJson({
                 v: 3,
                 type: 'input',
@@ -57,7 +57,7 @@ test(
             }
             assert.equal(p.stamina, 100, 'серверная player.stamina === 100 после серии снимков бега');
 
-            // Невалидные команды cheat после сессии игнорируются без закрытия сокета и без смены флагов.
+            // Invalid cheat commands after session creation are ignored without closing the socket or changing flags.
             const badPayloads: unknown[] = [
                 { v: 3, type: 'cheat', cheat: 'godMode', enabled: true },
                 { v: 3, type: 'cheat', cheat: 'infiniteStamina', enabled: 1 },
@@ -78,14 +78,14 @@ test(
                 'невалидные пакеты не изменили серверные флаги'
             );
 
-            // После невалидных валидное выключение одного чита работает на том же сокете.
+            // After invalid commands, a valid command disables one cheat on the same socket.
             c.sendJson({ v: 3, type: 'cheat', cheat: 'oneShot', enabled: false });
             await waitFor(() => !p.cheats.oneShot, 5000, 10);
             assert.equal(p.cheats.infiniteStamina, true);
             assert.equal(c.closed, false);
             assert.equal(c.parseFailures, 0, 'все серверные снимки проходят валидатор клиента');
 
-            // Закрытие сокета сбрасывает читы на сервере (setConnected(false)).
+            // Closing the socket resets cheats on the server (setConnected(false)).
             c.ws.close(1000);
             await waitFor(() => !p.connected, 5000, 10);
             assert.deepEqual(p.cheats, createDefaultCheatFlags(), 'после дисконнекта читы сброшены на сервере');

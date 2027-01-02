@@ -85,7 +85,7 @@ test('Винтовка+: магазин 8, ручная перезарядка 6
 
     assert.deepEqual(w.buildSelfState(p, 0).upgradedWeaponIds, ['rifle']);
 
-    // Ручная перезарядка при частичном улучшенном магазине 6/8 запускается (6 < 8, а не базовый лимит 5) и заряжает до 8.
+    // Manual reload starts with a partially filled upgraded magazine at 6/8 (6 < 8, not the base limit of 5) and fills it to 8.
     p.ammoByWeapon.rifle = 6;
     w.queueReload(p);
     stepOnce(w, STEP_MS);
@@ -96,7 +96,7 @@ test('Винтовка+: магазин 8, ручная перезарядка 6
     stepOnce(w, STEP_MS + 2700);
     assert.equal(p.ammoByWeapon.rifle, 8, 'после reload магазин винтовки+ равен 8');
 
-    // Боевой выстрел в открытом месте: параметры пули, события и self проходят parseServerMessage.
+    // Live shot in the open: bullet parameters, events and self pass parseServerMessage.
     const open = makeCleanWorld(21);
     const sp = placePlayer(open, 'shooter', 3000, 3000 - BARREL_LOCAL_Y);
     sp.upgradedByWeapon.rifle = true;
@@ -133,7 +133,7 @@ test('Винтовка+: магазин 8, ручная перезарядка 6
     assert.equal(parsedBullet?.upgraded, true);
     assert.equal(parsedBullet?.weaponId, 'rifle');
 
-    // Урон ровно 120: одиночное попадание убивает игрока 100 HP и снимает ровно 120 HP у босса.
+    // Damage is exactly 120: one hit kills a 100 HP player and removes exactly 120 HP from the boss.
     const target = placePlayer(open, 'target', 3000 + 600, 3000);
     let now = STEP_MS;
     for (let i = 0; i < 20 && !target.isDead; i++) {
@@ -162,7 +162,7 @@ test('Винтовка+: магазин 8, ручная перезарядка 6
     }
     assert.equal(bossRef.hp, BOSS_MAX_HP - 120, 'по боссу ровно -120 HP от пули винтовки+');
 
-    // Пробитие: сквозь thinWall проходит и поражает цель за ней, а о bunker останавливается.
+    // Piercing: passes through thinWall and hits the target behind it, but stops at a bunker.
     const tw = makeCleanWorld(31);
     const wall = tw.spawnObject('thinWall', 3200, 3000, 0, 0);
     const behindTarget = placePlayer(tw, 'behind', 3600, 3000);
@@ -232,7 +232,7 @@ test('Базовая винтовка без флага стреляет пре�
     }
     assert.equal(target.hp, 100 - 55, 'базовая винтовка наносит прежний урон 55');
 
-    // Полный цикл базовой перезарядки возвращает ровно 5 патронов, self без upgradedWeaponIds.
+    // A full base reload restores exactly 5 rounds; self has no upgradedWeaponIds.
     shootInput(w, p, false, { seq: 1 });
     w.queueReload(p);
     stepOnce(w, now + STEP_MS);
@@ -268,7 +268,7 @@ function measureArShots(upgraded: boolean, ticks: number): { times: number[]; sp
 
 test('ПП+ (assaultRifle): магазин 42, скорость 2250, урон 15 по боссу, темп 12 выстр./с (5 тиков) против базовых 10 (6 тиков)', () => {
     const measureShots = measureArShots;
-    const up = measureShots(true, 120); // ровно 2 с виртуального времени
+    const up = measureShots(true, 120); // exactly 2 s virtual time
     assert.equal(up.times.length, 24, 'ПП+ за 2 с делает 24 выстрела (12 выстр./с), патронов 42 хватает');
     assert.equal(up.speed, 2250);
     assert.equal(up.ammoAfter, 42 - 24);
@@ -287,7 +287,7 @@ test('ПП+ (assaultRifle): магазин 42, скорость 2250, урон 1
         );
     }
 
-    // Перезарядка до 42 и точный урон 15 по боссу.
+    // Reload to 42 and deal exactly 15 damage to the boss.
     const w = makeCleanWorld(52);
     const p = placePlayer(w, 'p', 3000, 3000 - BARREL_LOCAL_Y);
     p.selectedWeapon = 'assaultRifle';
@@ -330,7 +330,7 @@ test('Дробовик+: 16 дробин по 6 урона, скорости 900
     p.selectedWeapon = 'shotgun';
     p.upgradedByWeapon.shotgun = true;
     p.ammoByWeapon.shotgun = 1;
-    // Сначала проверим, что ручная перезарядка базового остатка 1 добирает до улучшенного магазина 12.
+    // First check that manually reloading the base remainder of 1 fills the upgraded magazine to 12.
     w.queueReload(p);
     stepOnce(w, STEP_MS);
     stepOnce(w, STEP_MS + 2700);
@@ -363,7 +363,7 @@ test('Дробовик+: 16 дробин по 6 урона, скорости 900
         assert.equal(o.weaponId, 'shotgun');
     }
 
-    // Базовый дробовик: 32 дроби, магазин 1, повторный выстрел после автоперезарядки при зажатом триггере.
+    // Base shotgun: 32 pellets, magazine 1, another shot after auto-reload while the trigger is held.
     const bw = makeCleanWorld(62);
     const bp = placePlayer(bw, 'p', 3000, 3000);
     bp.selectedWeapon = 'shotgun';
@@ -392,7 +392,7 @@ test('Полуавтомат дробовика+: удержание ≥8 с (в
         p.ammoByWeapon.shotgun = startAmmo;
         let totalShots = 0;
         for (let t = 1; t <= 540; t++) {
-            // Уровень trigger держится true и подтверждается новыми seq каждый тик.
+            // The trigger level remains true and is confirmed with new seq every tick.
             w.applyInput(p, baseInput({ seq: t, trigger: true, aimAngle: 0 }));
             stepOnce(w, t * STEP_MS);
             totalShots += countShotEvents(w);
@@ -425,7 +425,7 @@ test('Полуавтомат дробовика+: быстрый клик true�
     assert.equal(countShotEvents(w), 1, 'быстрый клик между тиками пойман счётчиком фронтов в applyInput');
     assert.equal(p.ammoByWeapon.shotgun, 2);
 
-    // Повторные тики без нового фронта не дают второго выстрела.
+    // Subsequent ticks without a new edge do not fire a second shot.
     for (let t = 2; t <= 120; t++) stepOnce(w, t * STEP_MS);
     assert.equal(countShotEvents(w), 0);
     assert.equal(p.ammoByWeapon.shotgun, 2);
@@ -438,7 +438,7 @@ test('Полуавтомат дробовика+: клик во время пе�
     p.upgradedByWeapon.shotgun = true;
     p.ammoByWeapon.shotgun = 3;
 
-    // Первый выстрел 3→2 и ручная перезарядка.
+    // First shot 3→2 and manual reload.
     w.applyInput(p, baseInput({ seq: 1, trigger: true, aimAngle: 0 }));
     stepOnce(w, STEP_MS);
     assert.equal(countShotEvents(w), 1);
@@ -447,7 +447,7 @@ test('Полуавтомат дробовика+: клик во время пе�
     stepOnce(w, 2 * STEP_MS);
     assert.ok(p.reloadUntilMs > 0, 'ручная перезарядка при частичном магазине идёт');
 
-    // Короткий клик true→false между тиками во время перезарядки + отпущенная кнопка.
+    // A short true→false click between ticks during reload, with the button released.
     w.applyInput(p, baseInput({ seq: 3, trigger: true, aimAngle: 0 }));
     w.applyInput(p, baseInput({ seq: 4, trigger: false, aimAngle: 0 }));
     let now = 2 * STEP_MS;
@@ -459,7 +459,7 @@ test('Полуавтомат дробовика+: клик во время пе�
     assert.equal(p.ammoByWeapon.shotgun, 12);
     assert.equal(countShotEvents(w), 0, 'после окончания перезарядки сгоревший клик НЕ выстрелил (+60 тиков запаса)');
 
-    // Клик, поданный ещё и удержанный 3 тика во время следующей перезарядки, тоже сгорает.
+    // A click held for 3 ticks during the next reload is also consumed.
     w.applyInput(p, baseInput({ seq: 5, trigger: true, aimAngle: 0 }));
     stepOnce(w, (now += STEP_MS));
     assert.equal(countShotEvents(w), 1);
@@ -475,7 +475,7 @@ test('Полуавтомат дробовика+: клик во время пе�
     assert.equal(p.reloadUntilMs, 0);
     assert.equal(countShotEvents(w), 0, 'удержанный 3 тика в перезарядке клик тоже не стреляет после неё');
 
-    // Новый фронт ПОСЛЕ перезарядки срабатывает ровно один раз.
+    // A new edge AFTER reload fires exactly once.
     w.applyInput(p, baseInput({ seq: 9, trigger: true, aimAngle: 0 }));
     w.applyInput(p, baseInput({ seq: 10, trigger: false, aimAngle: 0 }));
     stepOnce(w, (now += STEP_MS));
@@ -489,7 +489,7 @@ test('Полуавтомат дробовика+: макро-спам фронт
     p.upgradedByWeapon.shotgun = true;
     p.ammoByWeapon.shotgun = 3;
 
-    // 30 тиков (500 мс): по 2 фронта true→false за каждый тик = 30 фронтов пришло, уровень на step всегда false.
+    // 30 ticks (500 ms): 2 true→false edges per tick = 30 edges received, with the level always false at step.
     let seq = 0;
     let shotsFirst500 = 0;
     for (let t = 1; t <= 30; t++) {
@@ -502,7 +502,7 @@ test('Полуавтомат дробовика+: макро-спам фронт
     }
     assert.ok(shotsFirst500 >= 1 && shotsFirst500 <= 3, `за 500 мс при 30 фронтах выстрелов ${shotsFirst500} (≤ 3)`);
 
-    // Полные 2 с спама с докидыванием патронов (чистый тест антимакро-кулдауна без перезарядки).
+    // Full 2 s of spam while replenishing ammo (isolated anti-macro cooldown test without reload).
     const w2 = makeCleanWorld(75);
     const p2 = placePlayer(w2, 'p2', 3000, 3000);
     p2.selectedWeapon = 'shotgun';
@@ -529,14 +529,14 @@ test('Полуавтомат: клик во время смены оружия �
     p.selectedWeapon = 'rifle';
     p.ammoByWeapon.shotgun = 3;
 
-    // Переключаемся на дробовик+ (semiAuto): consumeCommands в первом step ставит switchUntilMs = now + SWITCH_DELAY_MS.
+    // Switch to upgraded shotgun (semiAuto): consumeCommands in the first step sets switchUntilMs = now + SWITCH_DELAY_MS.
     w.queueSwitchWeapon(p, 'shotgun');
     let now = STEP_MS;
     stepOnce(w, now);
     assert.equal(p.selectedWeapon, 'shotgun');
     assert.ok(p.switchUntilMs >= now + SWITCH_DELAY_MS - 1);
 
-    // Клик во время окна смены оружия (уже после начала switchUntilMs).
+    // Click during the weapon switch window (after switchUntilMs starts).
     w.applyInput(p, baseInput({ seq: 1, trigger: true, aimAngle: 0 }));
     w.applyInput(p, baseInput({ seq: 2, trigger: false, aimAngle: 0 }));
     for (let t = 2; t <= 30; t++) {
@@ -546,7 +546,7 @@ test('Полуавтомат: клик во время смены оружия �
     assert.equal(countShotEvents(w), 0, 'клик во время смены оружия не выстрелил новым оружием после SWITCH_DELAY_MS');
     assert.equal(p.consumedTriggerPressSeq, p.triggerPressSeq);
 
-    // Смена обратно на rifle+, потом на shotgun+ — старый неконсумированный фронт не всплывёт.
+    // Switch back to rifle+, then to shotgun+: the old unconsumed edge must not reappear.
     w.queueSwitchWeapon(p, 'rifle');
     stepOnce(w, (now += STEP_MS));
     w.applyInput(p, baseInput({ seq: 3, trigger: true, aimAngle: 0 }));
@@ -560,13 +560,13 @@ test('Полуавтомат: клик во время смены оружия �
         'фронт на не-semiAuto стволе не превращается в выстрел при возврате на shotgun+'
     );
 
-    // Снапшот с активными улучшениями и частичным магазином валиден по протоколу v: 3.
+    // A snapshot with active upgrades and a partial magazine is valid under protocol v: 3.
     const beforeSnap = makeSnapshotMsg(w, p, now);
     const parsedBefore = parseServerMessage(JSON.parse(JSON.stringify(beforeSnap)));
     assert.ok(parsedBefore !== null && parsedBefore.type === 'snapshot');
     assert.deepEqual(parsedBefore.self.upgradedWeaponIds, ['rifle', 'shotgun']);
 
-    // Смерть и респавн: все флаги false, базовые магазины {5, 24, 1}, self без upgradedWeaponIds (16 ключей).
+    // Death and respawn: all flags false, base magazines {5, 24, 1}, self without upgradedWeaponIds (16 keys).
     p.ammoByWeapon.rifle = 2;
     p.ammoByWeapon.assaultRifle = 9;
     w.killPlayer(p, now);

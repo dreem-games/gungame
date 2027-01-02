@@ -52,7 +52,7 @@ async function expectHmrConnected(port: number, hmrPath: string, bag: SocketBag,
                     }
                 }
             } catch {
-                // Не JSON — пропускаем, ждём connected.
+                // Not JSON: skip and wait for connected.
             }
         };
         const timer = setTimeout(() => {
@@ -110,7 +110,7 @@ test(
         assert.ok(upgradesBeforeRestart >= 1);
         const hmrPath = hmrPathFor(vite);
 
-        // Настоящий Vite HMR получает {"type":"connected"} — игра не перехватывает "/"
+        // Real Vite HMR receives {"type":"connected"}; the game does not intercept "/".
         await expectHmrConnected(port1, hmrPath, bag);
 
         const game1 = await connectWelcomed(`ws://127.0.0.1:${port1}/ws`, {}, bag);
@@ -122,7 +122,7 @@ test(
         const t1 = game1.lastSnapshot!.tick;
         await waitFor(() => (game1.lastSnapshot?.tick ?? 0) > t1);
 
-        // Рестарт Vite 8: старый http.Server закрывается, старый GameServer останавливается
+        // Restart Vite 8: the old http.Server closes and the old GameServer stops.
         await vite.restart();
         const http2 = vite.httpServer!;
         assert.ok(http2.listening, 'new httpServer must be listening after restart');
@@ -139,7 +139,7 @@ test(
         await waitFor(() => game1.closed, 4000);
         assert.equal(game1.closed, true, 'old GameServer instance stopped and closed its game sockets on restart');
 
-        // После рестарта ОБА подключения снова работают на актуальном httpServer порту
+        // After restart both connections work again on the current httpServer port.
         await expectHmrConnected(port2, hmrPath, bag);
 
         const game2 = await connectWelcomed(`ws://127.0.0.1:${port2}/ws`, {}, bag);
@@ -151,7 +151,7 @@ test(
         const t2 = game2.lastSnapshot!.tick;
         await waitFor(() => (game2.lastSnapshot?.tick ?? 0) > t2);
 
-        // Закрываем Vite и проверяем снятие всех upgrade listeners и закрытие порта по TCP
+        // Close Vite and verify all upgrade listeners are removed and the TCP port is closed.
         await bag.cleanup();
         await vite.close();
 

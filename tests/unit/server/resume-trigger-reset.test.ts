@@ -50,7 +50,7 @@ test('P2-1: resume на новый сокет без офлайна (замен�
             'предусловие: фронт нажатия ещё не потреблён step'
         );
 
-        // Новый сокет делает hello с тем же токеном, пока старый сокет ещё активен (без onSocketClose / офлайна).
+        // The new socket sends hello with the same token while the old socket is still active (no onSocketClose / offline).
         const newSocket = makeMockSocket();
         callHello(newSocket, token);
         assert.equal(p.connected, true, 'игрок не переходил в офлайн');
@@ -59,7 +59,7 @@ test('P2-1: resume на новый сокет без офлайна (замен�
         assert.equal(gs.world.shotsFired, 0, 'после активного resume до первого step нет выстрела (shotsFired = 0)');
         assert.equal(p.ammoByWeapon.shotgun, UPGRADED_WEAPONS.shotgun.maxAmmo, 'ammo остаётся 12 (не 11)');
 
-        // Свежий клик после resume штатно стреляет ровно 1 раз.
+        // A fresh click after resume fires exactly once.
         gs.world.applyInput(p, baseInput({ seq: 1, trigger: true }));
         gs.world.step(STEP_SECONDS, 1000);
         assert.equal(gs.world.shotsFired, 1, 'свежий клик после resume стреляет ровно 1 раз');

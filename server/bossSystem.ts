@@ -196,7 +196,7 @@ export class BossSystem {
             this.explodeZombieBossCorpse();
         }
         if (!boss.inWorld) {
-            // Жёсткий предохранитель: до окончания саундтрека орды босс не возрождается ни при каких boss.respawnAtMs.
+            // Hard guard: the boss cannot respawn before the horde soundtrack ends, regardless of boss.respawnAtMs.
             if (this.ctx.hordes.hordeEndMs > 0 && nowMs < this.ctx.hordes.hordeEndMs) return;
             if (!boss.everSpawned || nowMs + EPS_MS >= boss.respawnAtMs) this.spawnBossBody(nowMs);
             return;
@@ -266,8 +266,8 @@ export class BossSystem {
         Matter.Composite.remove(this.ctx.engine.world, boss.body);
 
         if (boss.kind === 'zombie') {
-            // Смерть зомби-босса: тело горит ZB_DEATH_BURN_MS (isDead: true в снимках), затем 1 кровавый взрыв без AoE/копоти/орды;
-            // робот возрождается через BOSS_RESPAWN_MS после этого взрыва.
+            // Zombie boss death: the body burns for ZB_DEATH_BURN_MS (isDead: true in snapshots), then one blood explosion without AoE/scorch/horde;
+            // the robot respawns BOSS_RESPAWN_MS after that explosion.
             boss.zbDeathExplodeAtMs = nowMs + ZB_DEATH_BURN_MS;
             boss.respawnAtMs = boss.zbDeathExplodeAtMs + BOSS_RESPAWN_MS;
             boss.zbAi = createZombieBossAiState(nowMs, center.x, center.y);
@@ -292,15 +292,15 @@ export class BossSystem {
         });
         this.ctx.explosions.applyBlast(center, BOSS_ID, nowMs);
 
-        // После взрыва босса начинается фаза орды: спавн первые 156 с (2.6 мин), саундтрек/блок респавна босса 181.2 с.
+        // After the boss explosion the horde phase starts: spawns for the first 156 s (2.6 min), soundtrack/boss respawn lock for 181.2 s.
         this.ctx.hordes.beginHorde(nowMs);
         boss.respawnAtMs = this.ctx.hordes.hordeEndMs;
-        boss.kind = 'zombie'; // следующий босс после орды — зомби-босс
+        boss.kind = 'zombie'; // The next boss after the horde is the zombie boss.
         boss.zbAi = createZombieBossAiState(nowMs, center.x, center.y);
     }
 
-    // Завершение разгорания мёртвого зомби-босса: ровно 1 кровавый взрыв с углом корпуса, без AoE и смены respawnAtMs.
-    // Не усекаем this.events (как и у робота): проводной потолок 256 держит RecipientDelta (slice(-256) оставляет свежие в конце).
+    // End of the dead zombie boss's burn: exactly one blood explosion with body angle, without AoE or changing respawnAtMs.
+    // Do not truncate this.events (as with the robot): RecipientDelta enforces the wire limit of 256 (slice(-256) keeps the newest).
     private explodeZombieBossCorpse(): void {
         const boss = this.boss;
         if (!boss || boss.zbDeathExplodeAtMs <= 0) return;
@@ -330,8 +330,8 @@ export class BossSystem {
 
         const stage = zombieBossStage(boss.hp / this.currentBossMaxHp());
         const allShapes = this.ctx.mapObjects.physicalColliderShapes();
-        // Бочки barrel исключены из препятствий навигации/LOS во всех стадиях (зомби-босс идёт сквозь них и расталкивает);
-        // ящики box исключаются в стадиях >= 2. bunker, thinWall, weaponBench, oilTank и прочие остаются препятствиями.
+        // Barrels are excluded from navigation/LOS obstacles in all stages (the zombie boss walks through and pushes them);
+        // boxes are excluded at stages >= 2. bunker, thinWall, weaponBench, oilTank and others remain obstacles.
         const excludedIds = new Set<string>();
         for (const obj of this.ctx.mapObjects.worldObjects.values()) {
             if (obj.type === 'barrel' || (stage >= 2 && obj.type === 'box')) excludedIds.add(obj.id);
@@ -371,7 +371,7 @@ export class BossSystem {
             });
         }
 
-        // Бык сносит thinWall и взрывает barrel в капсуле движения тика ДО Engine.update (иначе их тела тормозят рывок).
+        // The bull destroys thinWall and explodes barrels in the tick's movement capsule BEFORE Engine.update (otherwise their bodies slow it).
         if (ai.mode === 'bullCharge') {
             const endX = pos.x + decision.vx * dtSeconds;
             const endY = pos.y + decision.vy * dtSeconds;
@@ -418,22 +418,22 @@ export class BossSystem {
         Matter.Body.setAngle(boss.body, decision.rotation);
     }
 
-    // Попадания выпада/быка по фактическим позициям после Engine.update, разброс ящиков и огненный след рывка быка.
+    // Lunge/bull hits at actual positions after Engine.update, box scattering and the bull charge's fire trail.
     stepZombieBossPostStep(nowMs: number): void {
         const boss = this.boss;
         if (!boss || !boss.inWorld || boss.kind !== 'zombie') return;
         const ai = boss.zbAi;
         const pos = boss.body.position;
-        // Фактический сдвиг корпуса за Engine.update этого тика (ai.zbLastX/Y поставлены до Engine.update).
+        // Actual body displacement during this tick's Engine.update (ai.zbLastX/Y were set before Engine.update).
         const dGroundPx = Math.hypot(pos.x - ai.zbLastX, pos.y - ai.zbLastY);
-        // Фаза походки/суржа — только от реального пути в сурженых режимах, период режима, задавшего velocity ЭТОГО тика.
+        // Gait/surge phase uses only actual travel in surge modes, with the period of the mode that set THIS tick's velocity.
         advanceZombieBossStridePhase(ai, ai.mode, dGroundPx);
 
         const stage = zombieBossStage(boss.hp / this.currentBossMaxHp());
         if (stage >= 2) this.scatterZombieBossBoxes(pos.x, pos.y);
         this.pushZombieBossBarrels(pos.x, pos.y);
 
-        // Укрытия для проверки попаданий — те же, что у melee зомби-босса: в стадиях >= 2 разбрасываемые box не блокируют.
+        // Cover for hit checks is the same as zombie boss melee: scattered boxes do not block at stages >= 2.
         let hitObstacles: ColliderShape[] | null = null;
         const coverBlocks = (tx: number, ty: number): boolean => {
             if (!hitObstacles) {
@@ -451,9 +451,9 @@ export class BossSystem {
             return isSegmentBlocked(pos.x, pos.y, tx, ty, hitObstacles, 2);
         };
 
-        // Широкий cleave melee в активном окне по фактической позиции после Engine.update: конус ±85° + ближний круг у корпуса.
-        // Окно действует только в режиме chase: при уходе в dodge/замах другой атаки остаток окна урона не наносит.
-        // Ящики box и бочки barrel не блокируют удар вблизи (бочку можно ударить сквозь/рядом, не «съедая» замах); стены/бункеры/периметр блокируют.
+        // Wide melee cleave during the active window at the actual position after Engine.update: ±85° cone + close body circle.
+        // The window applies only in chase mode: switching to dodge/another attack windup stops damage for the remainder.
+        // Boxes and barrels do not block nearby strikes (a barrel can be struck through/near without consuming the swing); walls/bunkers/perimeter do.
         if (ai.mode === 'chase' && nowMs + EPS_MS < ai.meleeSwingUntilMs) {
             const meleeIgnoreIds = new Set<string>();
             for (const obj of this.ctx.mapObjects.worldObjects.values()) {
@@ -567,7 +567,7 @@ export class BossSystem {
         }
     }
 
-    // Расталкивает бочки строго радиально от центра корпуса до физического контакта с ногами/корпусом (во всех стадиях и режимах).
+    // Push barrels strictly radially from the body center before physical contact with legs/body (in all stages and modes).
     private pushZombieBossBarrels(bx: number, by: number): void {
         for (const obj of this.ctx.mapObjects.worldObjects.values()) {
             if (obj.type !== 'barrel' || !obj.inWorld) continue;

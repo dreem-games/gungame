@@ -5,8 +5,8 @@ import { mulberry32 } from '../../shared/rng.ts';
 
 import { DEPTHS } from './depths.ts';
 
-// Статический бэкдроп выпекается один раз на две CanvasTexture (разрешение 0.5 под зум камеры 0.5), а в DisplayList
-// лежат только 2 Image: иначе ~80 перекрывающихся TileSprite и ~290 Image душат программный рендер (SwiftShader в CI).
+// Static backdrop is baked once into two CanvasTextures (resolution 0.5 for camera zoom 0.5), with only 2 Images in
+// the DisplayList: otherwise ~80 overlapping TileSprites and ~290 Images overwhelm software rendering (SwiftShader in CI).
 const GROUND_BAKE_KEY = 'arena-ground-baked';
 const PERIMETER_BAKE_KEY = 'arena-perimeter-baked';
 const BACKDROP_BAKE_SCALE = 0.5;
@@ -50,7 +50,7 @@ export function drawArenaBackdrop(scene: Phaser.Scene, worldSize: number): void 
     const atlasImg = atlas.getSourceImage();
     if (!(atlasImg instanceof HTMLImageElement)) throw new Error('level1 image required for arena backdrop');
 
-    // Кадры земли нетримованные и неповёрнутые (проверено по level1.json): тинт = multiply + восстановление альфы.
+    // Ground frames are untrimmed and unrotated (verified in level1.json): tint = multiply + alpha restoration.
     const tileCache = new Map<string, HTMLCanvasElement>();
     const frameCanvas = (f: string, tint?: number): HTMLCanvasElement => {
         const cacheKey = tint === undefined ? f : `${f}:${tint}`;
@@ -78,7 +78,7 @@ export function drawArenaBackdrop(scene: Phaser.Scene, worldSize: number): void 
     type PaintCmd = { depth: number; draw: (ctx: CanvasRenderingContext2D) => void };
     const cmds: PaintCmd[] = [];
 
-    // Тайловый слой в локальных осях прямоугольника (как TileSprite: UV (0,0) в левом верхнем углу, tileScale, поворот).
+    // Tiled layer in rectangle-local axes (like TileSprite: UV (0,0) at top left, tileScale, rotation).
     const ts = (
         x: number,
         y: number,
@@ -143,7 +143,7 @@ export function drawArenaBackdrop(scene: Phaser.Scene, worldSize: number): void 
     };
 
     const pts: number[] = [];
-    // Сухие декали на DEPTHS.groundDetail (ниже scorch 0.3 и oilPuddle 0.7): радиус круга + 18 px от внутренних граней стен.
+    // Dry decals at DEPTHS.groundDetail (below scorch 0.3 and oilPuddle 0.7): circle radius + 18 px from inner wall faces.
     const dec = (f: string, x: number, y: number, s: number, rot = rng() * 6.28): void => {
         const tr = f === 'decal_tracks';
         const sy = tr ? s * 0.62 : s;
@@ -162,7 +162,7 @@ export function drawArenaBackdrop(scene: Phaser.Scene, worldSize: number): void 
         pts.push(x, y);
     };
 
-    // 1. Базовая бесшовная тёмная олива-трава и грунтовые районы спавнов с мягкими кромками ground_verge.
+    // 1. Base seamless dark olive grass and dirt spawn areas with soft ground_verge edges.
     ts(half, half, worldSize + 512, worldSize + 512, 'ground_grass_dark', 1.05);
     const vh = 270 * k;
     for (const sx of [-1, 1]) {
@@ -180,7 +180,7 @@ export function drawArenaBackdrop(scene: Phaser.Scene, worldSize: number): void 
         }
     }
 
-    // 2. Грунтовые плечи и мягкие кромки плеч; подъездной асфальт ложится под плиту oilTank.
+    // 2. Dirt shoulders and soft shoulder edges; access asphalt lies under the oilTank pad.
     const span = 2 * (half - 490 * k);
     for (const [w, h] of [
         [span, 500 * k],
@@ -196,7 +196,7 @@ export function drawArenaBackdrop(scene: Phaser.Scene, worldSize: number): void 
     }
     ts(1680 * k, 3500 * k, 300 * k, 920 * k, 'ground_asphalt', 0.9);
 
-    // 3. Бетонные плиточные площадки POI под танком и бункерами (плиты с швами 11 px, не заходят на магистрали).
+    // 3. Concrete tiled POI pads under the tank and bunkers (slabs with 11 px seams, clear of main roads).
     const pads: Array<[number, number, number, number, number, number]> = [
         [1680 * k, 3950 * k, 660 * k, 660 * k, 2, 2]
     ];
@@ -221,11 +221,11 @@ export function drawArenaBackdrop(scene: Phaser.Scene, worldSize: number): void 
         for (let n = 0; n < 3; n++) dec('decal_crack', x + R(-w * 0.36, w * 0.36), y + R(-h * 0.36, h * 0.36), 1.45);
     }
 
-    // Непрерывные главные асфальтовые магистрали поверх грунтовых плеч: дорога единой ширины 380 px.
+    // Continuous main asphalt roads over dirt shoulders: uniform road width 380 px.
     ts(half, half, span, 380 * k, 'ground_asphalt', 0.9);
     ts(half, half, 380 * k, span, 'ground_asphalt', 0.9);
 
-    // 4. Внешний индустриальный пояс: 8 тёмных асфальтовых отмосток до краёв [0..6144] (уходят под непрозрачные стены).
+    // 4. Outer industrial belt: 8 dark asphalt aprons to the [0..6144] edges (extending under opaque walls).
     for (const b of walls) {
         const w = 2 * Math.max(b.halfW, b.halfH),
             h = 2 * Math.min(b.halfW, b.halfH),
@@ -246,7 +246,7 @@ export function drawArenaBackdrop(scene: Phaser.Scene, worldSize: number): void 
         ).setTint(0xd4d4d4);
     }
 
-    // Мягкие макро-пятна тона ground_wear на groundNoise (выше земли и декалей; Y земли остаётся 57–84 — не масло).
+    // Soft ground_wear macro tone patches on groundNoise (above ground and decals; ground Y remains 57–84, not oil).
     const tints = [0x645d4e, 0x423d2f, 0x5c5942, 0x3e3b2d];
     for (let i = 0; i < 20; i++) {
         const wx = R(220 * k, worldSize - 220 * k),
@@ -256,7 +256,7 @@ export function drawArenaBackdrop(scene: Phaser.Scene, worldSize: number): void 
         pushSprite('ground_wear', wx, wy, 256 * ws, 256 * ws, wrot, 0.45, false, DEPTHS.groundNoise, tints[i % 4]);
     }
 
-    // Внешние модульные блоки в угловых клиньях внешнего пояса: на groundDetail, ниже копоти, луж и стен периметра.
+    // Outer modular blocks in the belt's corner wedges: on groundDetail, below scorch, puddles and perimeter walls.
     for (const sx of [-1, 1])
         for (const sy of [-1, 1]) {
             for (const o of [-34, 0, 34])
@@ -273,7 +273,7 @@ export function drawArenaBackdrop(scene: Phaser.Scene, worldSize: number): void 
                 );
         }
 
-    // Следы шин на магистралях и разреженный детерминированный рассып сухих декалей (≥ 108 px между центрами).
+    // Tire tracks on main roads and sparse deterministic scatter of dry decals (≥ 108 px between centers).
     for (let i = 0; i < 24; i++) {
         const a = R(560 * k, worldSize - 560 * k),
             b = half + R(-105, 105) * k;
@@ -285,7 +285,7 @@ export function drawArenaBackdrop(scene: Phaser.Scene, worldSize: number): void 
         dec(sFrames[k5], R(170, worldSize - 170), R(170, worldSize - 170), [1.5, 0.85, 1.5, 0.85, 1.9][k5]);
     }
 
-    // 5. Периметр строго по borderWallShapes: сначала срезы, затем базовые поверх стыков; hazard вверху кадра к центру.
+    // 5. Perimeter strictly follows borderWallShapes: cuts first, then base strips over joints; hazard at frame top toward center.
     for (const pass of [1, 0])
         for (const b of walls) {
             if ((b.angle === 0 ? 0 : 1) !== pass) continue;
@@ -302,7 +302,7 @@ export function drawArenaBackdrop(scene: Phaser.Scene, worldSize: number): void 
             );
         }
 
-    // Стабильная сортировка по depth сохраняет порядок наложения слоёв внутри одной текстуры.
+    // Stable depth sorting preserves layer stacking order within a texture.
     cmds.sort((a, b) => a.depth - b.depth);
     const runRange = (ctx: CanvasRenderingContext2D, lo: number, hi: number): void => {
         ctx.save();

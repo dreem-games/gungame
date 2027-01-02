@@ -2,7 +2,7 @@ import { defaultLocalStorage, type TokenStorage } from '../../shared/sessionEnv.
 
 export const BLOOD_STORAGE_KEY = 'gungame.blood';
 
-// URL-параметр ?blood=0|1 (или off/on) действует на текущую загрузку поверх localStorage и не перезаписывает его.
+// The ?blood=0|1 URL parameter (or off/on) overrides localStorage for the current load without overwriting it.
 export function loadBloodEnabled(storage?: TokenStorage, search?: string): boolean {
     const query =
         search !== undefined
@@ -20,8 +20,8 @@ export function loadBloodEnabled(storage?: TokenStorage, search?: string): boole
             return true;
         }
     }
-    // Чтение напрямую из localStorage без пробной setItem-записи defaultLocalStorage: при переполненной квоте
-    // пробная запись бросает, а уже сохранённое значение '0' валидно и должно быть прочитано.
+    // Read localStorage directly without the defaultLocalStorage setItem probe: when the quota is full,
+    // the probe throws, but an existing '0' is valid and must still be read.
     try {
         const ls = (globalThis as { localStorage?: { getItem(key: string): string | null } }).localStorage;
         return ls ? ls.getItem(BLOOD_STORAGE_KEY) !== '0' : true;
@@ -43,7 +43,7 @@ export function setBloodEnabled(enabled: boolean, storage?: TokenStorage, persis
         try {
             (storage ?? defaultLocalStorage()).setItem(BLOOD_STORAGE_KEY, enabled ? '1' : '0');
         } catch {
-            // Отказ storage не должен мешать живому переключению крови в текущей сессии.
+            // Storage failure must not prevent toggling blood during the current session.
         }
     }
 }

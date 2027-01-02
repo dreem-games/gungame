@@ -103,12 +103,12 @@ function simStep(
     pose.y += d.vy * STEP_SECONDS;
     pose.rotation = d.rotation;
     const movedPx = Math.hypot(pose.x - prevX, pose.y - prevY);
-    // Как в World после Engine.update: фаза идёт от фактического пути за этот тик по периоду режима, задавшего velocity.
+    // As in World after Engine.update: advance phase by actual distance this tick using the period of the mode that set velocity.
     advanceZombieBossStridePhase(ai, d.mode, movedPx);
     return { d, movedPx };
 }
 
-// Средняя скорость по пройденной земле за N полных фазовых циклов (Δphase = N), с линейной интерполяцией пересечения фазы.
+// Average ground speed over N full phase cycles (Δphase = N), linearly interpolating the phase crossing.
 function measureDistanceMeanOverCycles(
     ai: ZombieBossAiState,
     pose: Pose,
@@ -222,7 +222,7 @@ test('Стадия 1: средняя скорость ходьбы между ш
         `удар после замаха: ${strikeAtMs - windupAtMs} мс`
     );
 
-    // Подшагивание во время замаха направлено к цели на открытом поле и блокируется стеной на пути.
+    // Windup stepping heads toward the target in the open and is blocked by a wall in its path.
     {
         const subAi = createZombieBossAiState(0);
         const startD = stepZombieBossAi(subAi, inputAt(0, { targets: [{ id: 'p1', x: 150, y: 50 }] }));
@@ -254,7 +254,7 @@ test('Стадия 1: средняя скорость ходьбы между ш
         );
     }
 
-    // Каденс melee: старт следующего замаха через ZB_MELEE_INTERVAL_MS (680 мс) от старта предыдущего (не 240+680).
+    // Melee cadence: next windup starts ZB_MELEE_INTERVAL_MS (680 ms) after the previous start, not 240+680.
     const cadAi = createZombieBossAiState(0);
     const cPose: Pose = { x: 0, y: 0, rotation: 0 };
     let cMoved = 0;
@@ -279,7 +279,7 @@ test('Стадия 1: средняя скорость ходьбы между ш
         );
     }
 
-    // Закрытый укрытием путь melee не начинает замах через стену.
+    // A melee path blocked by cover does not start a windup through the wall.
     const blockedAi = createZombieBossAiState(0);
     const wall: ColliderShape = makeBoxShape('bunker-1', 60, 0, 20, 60, 0);
     const dBlocked = stepZombieBossAi(
@@ -291,7 +291,7 @@ test('Стадия 1: средняя скорость ходьбы между ш
 });
 
 test('chase стоп в ZB_CHASE_STOP_DIST только при чистом melee LOS; при закрытом LOS босс идёт в обход по navDirection', () => {
-    // (а) LOS открыт, melee на кулдауне (изолируем остановку погони от замаха): внутри ZB_CHASE_STOP_DIST стоим.
+    // (a) LOS clear, melee on cooldown (isolate chase stop from windup): stand within ZB_CHASE_STOP_DIST.
     const stopAi = createZombieBossAiState(0);
     stopAi.nextMeleeAtMs = 1_000_000;
     const dStop = stepZombieBossAi(
@@ -308,7 +308,7 @@ test('chase стоп в ZB_CHASE_STOP_DIST только при чистом mele
     assert.equal(dStop.vy, 0, 'при чистом LOS внутри ZB_CHASE_STOP_DIST босс не двигается по Y');
     assert.equal(dStop.windupAngle, null);
 
-    // Чуть дальше стоп-дистанции при чистом LOS — обычная погоня с ненулевой скоростью.
+    // Just beyond stop distance with clear LOS, normal chase has nonzero speed.
     const dOutside = stepZombieBossAi(
         stopAi,
         inputAt(STEP_MS, {
@@ -320,8 +320,8 @@ test('chase стоп в ZB_CHASE_STOP_DIST только при чистом mele
     );
     assert.ok(Math.hypot(dOutside.vx, dOutside.vy) > 0, 'за пределами ZB_CHASE_STOP_DIST погоня двигается');
 
-    // (б) Тонкая стена 32×256 между боссом (в 54 px от грани стены — физически без перекрытия корпуса) и целью (dist 119 <= 122):
-    // остановки по chaseStop НЕТ, melee не стартует сквозь стену, скорость ненулевая и идёт по A* пути navDirection.
+    // (b) A 32×256 thin wall between boss (54 px from its face, no body overlap) and target (dist 119 <= 122):
+    // NO chaseStop, no melee through the wall, nonzero velocity follows the A* navDirection path.
     const wall: ColliderShape = makeBoxShape('thinWall-test', 2070, 2000, 16, 128, 0);
     const navAi = createZombieBossAiState(0);
     const pose: Pose = { x: 2000, y: 2000, rotation: 0 };
@@ -368,7 +368,7 @@ test('Run lockout: после бега ни выпад, ни уворот не �
         `рывок идёт ровно на ZOMBIE_BOSS_RUN_SPEED=${ZOMBIE_BOSS_RUN_SPEED}: ${burstSpeed0.toFixed(3)}`
     );
 
-    // Burst не замирает у цели: даже внутри ZB_CHASE_STOP_DIST (цель в 80 px) на каждом тике burst скорость в сурже 656..984.
+    // Burst does not stop at the target: even inside ZB_CHASE_STOP_DIST (80 px), each burst tick surges at 656..984.
     const closeAi = createZombieBossAiState(0);
     closeAi.mode = 'burst';
     closeAi.modeUntilMs = ZB_BURST_MS;
@@ -408,7 +408,7 @@ test('Run lockout: после бега ни выпад, ни уворот не �
     assert.ok(lockUntil > nowMs, `runLockUntilMs (${lockUntil}) ещё в будущем (now=${nowMs})`);
     assert.ok(lockUntil <= nowMs + ZB_POST_RUN_NO_DASH_MS);
 
-    // Держим цель на дистанции 280 (зона выпада, вне melee и вне burst), крупный стимул и граната рядом каждый тик.
+    // Keep target at 280 (lunge zone, outside melee and burst), with a big-hit stimulus and nearby grenade each tick.
     while (nowMs < lockUntil) {
         const r = stepZombieBossAi(
             ai,
@@ -427,7 +427,7 @@ test('Run lockout: после бега ни выпад, ни уворот не �
         assert.ok(ai.zbLastDodgeAtMs < 0, 'уворот не выполнялся');
         nowMs += STEP_MS;
     }
-    // Первый тик на/после runLockUntilMs: готовые стимулы срабатывают — уворот или выпад.
+    // First tick at/after runLockUntilMs: ready stimuli trigger a dodge or lunge.
     recordZombieBossBigHit(ai, ZB_BIG_HIT_DAMAGE, nowMs, { x: 1, y: 0 });
     const unlocked = stepZombieBossAi(
         ai,
@@ -445,7 +445,7 @@ test('Run lockout: после бега ни выпад, ни уворот не �
         `после снятия локаута доступен dodge или lunge: ${unlocked.mode}`
     );
 
-    // Отдельно выпад без гранат/крупного хита: ровно на границе runLockUntilMs.
+    // Separately test a lunge without grenades/big hits exactly at runLockUntilMs.
     const lAi = createZombieBossAiState(0);
     lAi.runLockUntilMs = 500;
     lAi.dodgeReadyAtMs = 5000;
@@ -456,7 +456,7 @@ test('Run lockout: после бега ни выпад, ни уворот не �
     assert.equal(afterLock.mode, 'lungeWindup');
     assert.notEqual(afterLock.windupAngle, null);
 
-    // Уворот НЕ прерывает активный burst, даже когда runLockUntilMs уже прошёл и стимул свежий.
+    // Dodge does NOT interrupt an active burst, even after runLockUntilMs with a fresh stimulus.
     const bAi = createZombieBossAiState(0);
     bAi.mode = 'burst';
     bAi.modeUntilMs = 1000;
@@ -476,7 +476,7 @@ test('Боковой уворот: поперёк пули на большой �
     assert.equal(dBullet.rotation, 0, 'корпус остаётся развёрнут к цели во время бокового уворота');
     assert.equal(bulletAi.dodgeReadyAtMs, 100 + ZB_DODGE_COOLDOWN_MS);
 
-    // Кулдаун блокирует повторный уворот сразу после окончания рывка уворота.
+    // Cooldown blocks another dodge immediately after the dodge dash ends.
     const afterAi = createZombieBossAiState(0);
     afterAi.dodgeReadyAtMs = 100 + ZB_DODGE_COOLDOWN_MS;
     afterAi.mode = 'dodge';
@@ -496,7 +496,7 @@ test('Боковой уворот: поперёк пули на большой �
         inputAt(200, {
             stage: 3,
             targets: [{ id: 'p1', x: 800, y: 0 }],
-            grenades: [{ x: 200, y: 0 }] // граната справа (+X) -> уходим влево (-X)
+            grenades: [{ x: 200, y: 0 }] // grenade on the right (+X) -> move left (-X)
         })
     );
     assert.equal(dGrenade.mode, 'dodge');
@@ -520,7 +520,7 @@ test('Боковой уворот: поперёк пули на большой �
     assert.equal(dBlast.mode, 'dodge');
     assert.ok(dBlast.vx * away.x + dBlast.vy * away.y > 0, 'от взрыва босс уходит от эпицентра, а не поперёк');
 
-    // Стадии 1 и 2 не уворачиваются от стимулов.
+    // Stages 1 and 2 do not dodge stimuli.
     for (const st of [1, 2] as const) {
         const lowAi = createZombieBossAiState(0);
         recordZombieBossBigHit(lowAi, 100, 10, { x: 1, y: 0 });
@@ -541,7 +541,7 @@ test('Выпад стадии 3: замах с событием один раз,
     let lockedAngle: number | null = null;
 
     for (let i = 0; i < 60; i++) {
-        // Цель стартует справа, в середине второй половины замаха уходит вбок — выпад должен уйти по старому локу.
+        // Target starts on the right, then moves sideways midway through the second half of windup; lunge follows the old lock.
         const target: ZombieBossTarget =
             ai.mode === 'lungeWindup' && nowMs - ai.windupStartMs >= ZB_LUNGE_WINDUP_MS / 2
                 ? { id: 'p1', x: 300, y: 220 }
@@ -599,7 +599,7 @@ test('Бык (стадия 4): жёсткий лок bullDir в последни
 
     for (let i = 0; i < 220; i++) {
         const target: ZombieBossTarget = { id: 'p1', x: pose.x + 800, y: pose.y };
-        // С первого тика лок-окна уводим цель с линии на 600 px вбок: bullDir и rotation уже не должны меняться.
+        // From the first lock-window tick, move the target 600 px sideways; bullDir and rotation must no longer change.
         const inLockWindow =
             ai.mode === 'bullWindup' && nowMs + 1e-4 >= ai.windupStartMs + (ZB_BULL_WINDUP_MS - ZB_BULL_LOCK_MS);
         const tgt: ZombieBossTarget =
@@ -620,7 +620,7 @@ test('Бык (стадия 4): жёсткий лок bullDir в последни
             const expectedBull = ZB_BULL_SPEED * strideSurgeMultiplier(phaseBefore, ZOMBIE_BOSS_BULL_SURGE_AMP);
             assert.ok(Math.abs(speed - expectedBull) < 1e-6, `сурж скорости быка: ${speed} ≈ ${expectedBull}`);
             assert.ok(speed >= 1290 - 1e-6 && speed <= 1710 + 1e-6, `скорость быка в [1290, 1710]: ${speed}`);
-            // Скорость строго вдоль локнутого bullDir (сурж меняет только модуль, ни наведения на цель вбок, ни поворота).
+            // Velocity follows locked bullDir exactly (surge changes magnitude only, with no sideways aiming or rotation).
             assert.ok(Math.abs(r.d.vx * bullDirAtLock.y - r.d.vy * bullDirAtLock.x) < 1e-6);
         }
         if (ai.mode === 'bullRecover') {
@@ -633,14 +633,14 @@ test('Бык (стадия 4): жёсткий лок bullDir в последни
     }
     assert.ok(lockCheckedFrom !== null && sawCharge, 'замах с локом и рывок быка состоялись');
 
-    // Стенной стоп: 2 тика почти нулевого фактического сдвига -> stagger, лок бега, кулдаун быка, скорость 0.
+    // Wall stop: 2 ticks of almost no actual movement -> stagger, run lock, bull cooldown, zero speed.
     const wallAi = createZombieBossAiState(0);
     wallAi.mode = 'bullCharge';
     wallAi.modeUntilMs = 5000;
     wallAi.bullDirX = 1;
     wallAi.bullDirY = 0;
-    wallAi.bullLastSpeedPxPerSec = ZB_BULL_SPEED * 1.14; // предыдущий тик был на сурженом пике 1710 px/s
-    const blockedMovedPx = 20 * STEP_SECONDS; // фактический сдвиг всего 20 px/s — далеко ниже 35% любой сурженой скорости
+    wallAi.bullLastSpeedPxPerSec = ZB_BULL_SPEED * 1.14; // previous tick was at the surge peak of 1710 px/s
+    const blockedMovedPx = 20 * STEP_SECONDS; // actual displacement only 20 px/s, far below 35% of any surged speed
     const t1 = stepZombieBossAi(wallAi, inputAt(100, { stage: 4, movedSinceLastStepPx: blockedMovedPx }));
     assert.equal(t1.mode, 'bullCharge', 'один тик замедления ещё не останов');
     const t2 = stepZombieBossAi(wallAi, inputAt(100 + STEP_MS, { stage: 4, movedSinceLastStepPx: blockedMovedPx }));
@@ -650,7 +650,7 @@ test('Бык (стадия 4): жёсткий лок bullDir в последни
     assert.ok(wallAi.runLockUntilMs > 100 + STEP_MS);
     assert.ok(wallAi.bullReadyAtMs >= 100 + STEP_MS + ZB_BULL_COOLDOWN_MS - 1e-3);
 
-    // На ровном месте при точном попадании фактического пути в сурженый expectedPx стенной стоп не срабатывает ни на пике, ни на впадине.
+    // In the open, when actual distance exactly matches surged expectedPx, wall stop triggers at neither peak nor trough.
     const freeAi = createZombieBossAiState(0);
     freeAi.mode = 'bullCharge';
     freeAi.modeUntilMs = 5000;
@@ -673,7 +673,7 @@ test('Бык (стадия 4): жёсткий лок bullDir в последни
         `цикл прошёл и пик и впадину суржа: ${minSeenSpeed}..${maxSeenSpeed}`
     );
 
-    // Обрыв быка/бега при потере последней живой цели не сбрасывает кулдаун быка/бега и пост-беговой локаут.
+    // Interrupting bull/run after losing the last living target does not reset bull/run cooldown or the post-run lockout.
     const abortBull = createZombieBossAiState(0);
     abortBull.mode = 'bullCharge';
     abortBull.modeUntilMs = 1000;
@@ -702,7 +702,7 @@ test('strideSurgeMultiplier: период 0.5 (1 сурж на шаг обеих
     assert.ok(Math.abs(strideSurgeMultiplier(0, amp) - 1) <= 1e-15);
     assert.ok(Math.abs(strideSurgeMultiplier(0.5, amp) - 1) <= 1e-15);
     assert.ok(Math.abs(strideSurgeMultiplier(1.0, amp) - 1) <= 1e-15);
-    // Положительная производная сразу после обоих liftoff (и левой, и правой ноги).
+    // Positive derivative immediately after both liftoffs (left and right foot).
     assert.ok(strideSurgeMultiplier(0.05, amp) > 1, 'после liftoff 0 скорость растёт выше базы');
     assert.ok(strideSurgeMultiplier(0.55, amp) > 1, 'после liftoff 0.5 скорость растёт выше базы');
     assert.ok(strideSurgeMultiplier(0.01, amp) > 1);
@@ -714,7 +714,7 @@ test('strideSurgeMultiplier: период 0.5 (1 сурж на шаг обеих
         assert.ok(Math.abs(strideSurgeMultiplier(p, amp) - (1 - amp)) < 1e-12, `впадина 1-amp при phase=${p}`);
     }
 
-    // Среднее = 1 по 1 полуциклу (0.5) и 1, 3, 10 полным циклам — точное среднее синуса на целых периодах (средние точки).
+    // Mean = 1 over one half-cycle (0.5) and 1, 3, 10 full cycles: exact sine mean over whole periods (midpoints).
     for (const span of [0.5, 1, 3, 10]) {
         const n = 200_000;
         let sum = 0;
@@ -722,7 +722,7 @@ test('strideSurgeMultiplier: период 0.5 (1 сурж на шаг обеих
         assert.ok(Math.abs(sum / n - 1) < 1e-12, `среднее по Δphase=${span} равно 1: ${(sum / n).toFixed(15)}`);
     }
 
-    // Средняя по земле за полный цикл: 1 / mean(1/mult) = sqrt(1 - amp²) -> V_base * sqrt(1 - amp²) (гармоническая к суржу).
+    // Ground average over a full cycle: 1 / mean(1/mult) = sqrt(1 - amp²) -> V_base * sqrt(1 - amp²) (harmonic surge mean).
     {
         const n = 200_000;
         let invSum = 0;
@@ -753,10 +753,10 @@ test('stridePhaseCycles: init из REST_PHASE_U, продвигается тол
         assert.equal(ai.stridePhaseCycles, before, `режим ${m} не двигает фазу шага`);
     }
 
-    // 76 px земли в chase (период 152) = ровно +0.5 цикла фазы (один шаг / одна нога).
+    // 76 px of ground in chase (period 152) = exactly +0.5 phase cycles (one step / one foot).
     advanceZombieBossStridePhase(ai, 'chase', ZOMBIE_BOSS_WALK_STRIDE_PERIOD_PX / 2);
     assert.ok(Math.abs(ai.stridePhaseCycles - (ZOMBIE_BOSS_REST_PHASE_U + 0.5)) < 1e-12);
-    // Смена периода walk(152) -> run(176): фаза не сбрасывается, следующие 88 px (полуцикл run) дают ещё +0.5.
+    // Period change walk(152) -> run(176): phase is not reset; the next 88 px (half a run cycle) add another +0.5.
     advanceZombieBossStridePhase(ai, 'burst', ZOMBIE_BOSS_RUN_STRIDE_PERIOD_PX / 2);
     assert.ok(Math.abs(ai.stridePhaseCycles - (ZOMBIE_BOSS_REST_PHASE_U + 1.0)) < 1e-12);
     advanceZombieBossStridePhase(ai, 'bullCharge', ZOMBIE_BOSS_RUN_STRIDE_PERIOD_PX);
@@ -764,7 +764,7 @@ test('stridePhaseCycles: init из REST_PHASE_U, продвигается тол
 });
 
 test('Чистая скорость/сурж walk, chase, burst, bullCharge: диапазоны скалярной скорости и средняя скорость по земле V*sqrt(1-a²)', () => {
-    // Walk stage 1 (350) и chase stages 2–4 (460) — оба на шаге 152 с амплитудой 0.2.
+    // Walk stage 1 (350) and chase stages 2–4 (460) both use stride 152 with amplitude 0.2.
     for (const [stage, base] of [
         [1, ZOMBIE_BOSS_WALK_SPEED],
         [2, ZOMBIE_BOSS_CHASE_SPEED]
@@ -776,7 +776,7 @@ test('Чистая скорость/сурж walk, chase, burst, bullCharge: д�
         const speedSamples: number[] = [];
         let nowMs = 0;
         for (let i = 0; i < 600; i++) {
-            // Цель на 240 px: вне melee (175), ниже порога burst (300) для стадии 2 и вне стоп-дистанции (122) — чистый chase.
+            // Target at 240 px: outside melee (175), below stage 2 burst threshold (300), beyond stop distance (122): pure chase.
             const r = simStep(ai, pose, nowMs, 0, { stage, targets: [{ id: 'p1', x: pose.x + 240, y: pose.y }] });
             assert.equal(r.d.mode, 'chase');
             const sp = Math.hypot(r.d.vx, r.d.vy);
@@ -789,8 +789,8 @@ test('Чистая скорость/сурж walk, chase, burst, bullCharge: д�
             minV >= base * 0.8 - 1e-6 && maxV <= base * 1.2 + 1e-6,
             `base ${base}: диапазон [${minV.toFixed(2)}, ${maxV.toFixed(2)}]`
         );
-        // Фаза интегрируется по земле, поэтому за длинное окно и средняя скорость (путь/время), и гармоническая по земле
-        // близки к V_base * sqrt(1 - amp²) = base * 0.9798 (ниже арифметического среднего по фазе base).
+        // Phase integrates over ground, so over a long window both average speed (distance/time) and harmonic ground mean
+        // approach V_base * sqrt(1 - amp²) = base * 0.9798 (below the arithmetic phase mean base).
         const meanGroundRate = speedSamples.reduce((a, b) => a + b, 0) / speedSamples.length;
         const expectedLongMean = base * Math.sqrt(1 - ZOMBIE_BOSS_WALK_SURGE_AMP ** 2);
         assert.ok(
@@ -823,7 +823,7 @@ test('Чистая скорость/сурж walk, chase, burst, bullCharge: д�
         `chase mean by ground ${chaseMean}`
     );
 
-    // Burst (stage 2): цель всегда на 600 px впереди, чтобы идти burst на сурже 0.2 вокруг 820.
+    // Burst (stage 2): target always 600 px ahead to sustain burst with 0.2 surge around 820.
     const burstAi = createZombieBossAiState(0);
     const bPose: Pose = { x: 0, y: 0, rotation: 0 };
     let bMin = Infinity;
@@ -844,7 +844,7 @@ test('Чистая скорость/сурж walk, chase, burst, bullCharge: д�
         `burst диапазон [${bMin.toFixed(2)}, ${bMax.toFixed(2)}] ⊂ [656, 984]`
     );
 
-    // BullCharge (stage 4): фаза 0.25 старта, режим напрямую bullCharge на длинном таймере.
+    // BullCharge (stage 4): initial phase 0.25, directly set bullCharge mode with a long timer.
     const bullAi = createZombieBossAiState(0);
     bullAi.mode = 'bullCharge';
     bullAi.modeUntilMs = 60_000;
@@ -854,7 +854,7 @@ test('Чистая скорость/сурж walk, chase, burst, bullCharge: д�
     let bullMin = Infinity;
     let bullMax = -Infinity;
     let bNow2 = 0;
-    let bullPrevMoved = ZB_BULL_SPEED * STEP_SECONDS; // на init phase 0.25 множитель ровно 1
+    let bullPrevMoved = ZB_BULL_SPEED * STEP_SECONDS; // at init phase 0.25 the multiplier is exactly 1
     for (let i = 0; i < 300; i++) {
         const r = simStep(bullAi, bullPose, bNow2, bullPrevMoved, {
             stage: 4,
@@ -873,13 +873,13 @@ test('Чистая скорость/сурж walk, chase, burst, bullCharge: д�
         `bull диапазон [${bullMin.toFixed(2)}, ${bullMax.toFixed(2)}] ⊂ [1290, 1710]`
     );
 
-    // Не-сурженые режимы: lunge остаётся ровной ZB_LUNGE_SPEED независимо от фазы шага (поставим фазу в пик суржа).
+    // Non-surging modes: lunge remains exactly ZB_LUNGE_SPEED regardless of stride phase (set phase at surge peak).
     const lAi = createZombieBossAiState(0);
     lAi.mode = 'lunge';
     lAi.modeUntilMs = 10_000;
     lAi.lungeDirX = 1;
     lAi.lungeDirY = 0;
-    lAi.stridePhaseCycles = 0.125; // пиковая фаза суржа
+    lAi.stridePhaseCycles = 0.125; // peak surge phase
     const lR = stepZombieBossAi(
         lAi,
         inputAt(50, { x: 0, y: 0, rotation: 0, stage: 3, targets: [{ id: 'p1', x: 1000, y: 0 }] })

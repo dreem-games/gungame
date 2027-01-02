@@ -34,7 +34,7 @@ import { mulberry32 } from '../../../shared/rng.ts';
 test('segmentBoxT: попадание в торец и в грань с точной долей пути t', () => {
     assert.equal(segmentBoxT(-100, 0, 100, 0, 0, 0, 50, 20, 0), 0.25);
     assert.equal(segmentBoxT(0, 100, 0, -100, 0, 0, 50, 20, 0), 0.4);
-    // Отрезок заканчивается до стены — промах.
+    // The segment ends before the wall: miss.
     assert.equal(segmentBoxT(-100, 0, -60, 0, 0, 0, 50, 20, 0), null);
 });
 
@@ -43,13 +43,13 @@ test('segmentBoxT: OBB повёрнут на angle ≠ 0 — угол и гра�
     const c = Math.cos(angle);
     const s = Math.sin(angle);
     const toWorld = (lx: number, ly: number) => ({ x: lx * c - ly * s, y: lx * s + ly * c });
-    // Луч через локальный угол (40, 10): из (120, 30) в (-40, -30), вход ровно на 0.5 пути.
+    // Ray through local corner (40, 10): from (120, 30) to (-40, -30), entering exactly halfway.
     const from = toWorld(120, 30);
     const to = toWorld(-40, -30);
     const tCorner = segmentBoxT(from.x, from.y, to.x, to.y, 0, 0, 40, 10, 0, angle);
     assert.ok(tCorner !== null);
     assert.ok(Math.abs(tCorner - 0.5) < 1e-9, `corner t=${tCorner}`);
-    // Тот же луч против AABB (angle=0) дал бы другую точку входа — проверяем, что поворот учитывается.
+    // The same ray against an AABB (angle=0) would enter elsewhere; verify rotation is accounted for.
     const tAabb = segmentBoxT(from.x, from.y, to.x, to.y, 0, 0, 40, 10, 0, 0);
     assert.ok(tAabb !== null && Math.abs(tAabb - tCorner) > 0.05);
 });
@@ -57,7 +57,7 @@ test('segmentBoxT: OBB повёрнут на angle ≠ 0 — угол и гра�
 test('segmentBoxT: старт внутри даёт t=0, промах на 0.5px учитывает pad, pad=0 касается грани точно', () => {
     assert.equal(segmentBoxT(0, 0, 10, 0, 0, 0, 50, 20, 0), 0);
     assert.equal(segmentBoxT(52, 0, 80, 0, 0, 0, 50, 20, 4), 0);
-    // Грань y=20, pad=4 -> эффективная граница y=24. При y=24.5 промах на 0.5px, при y=24 касание.
+    // Face y=20, pad=4 -> effective boundary y=24. At y=24.5 it misses by 0.5px; at y=24 it touches.
     assert.equal(segmentBoxT(-100, 24.5, 100, 24.5, 0, 0, 50, 20, BULLET_RADIUS), null);
     assert.ok(segmentBoxT(-100, 24, 100, 24, 0, 0, 50, 20, BULLET_RADIUS) !== null);
     assert.equal(segmentBoxT(-100, 20.5, 100, 20.5, 0, 0, 50, 20, 0), null);
@@ -70,7 +70,7 @@ test('segmentCircleT: попадание, pad через radiusPlusPad, стар
     assert.equal(segmentCircleT(0, 0, 50, 0, 0, 0, 20), 0);
     assert.equal(segmentCircleT(10, 0, 50, 0, 0, 0, 20), 0);
     assert.equal(segmentCircleT(-100, 24.5, 100, 24.5, 0, 0, 20 + BULLET_RADIUS), null);
-    // Касание дискриминантом 0.
+    // Tangency with discriminant 0.
     const tangent = segmentCircleT(-100, 20, 100, 20, 0, 0, 20);
     assert.ok(tangent !== null && Math.abs(tangent - 0.5) < 1e-9);
 });
@@ -130,7 +130,7 @@ test('castRay: внутренние грани полос [0..128] и [worldSize
 });
 
 test('Лазер (pad=0) заканчивается на ближней грани препятствий, лужи и копоть луч не держат', () => {
-    // pad=0 бьёт ровно в грань x=-50, pad=4 останавливается на 4px раньше.
+    // pad=0 hits exactly at face x=-50; pad=4 stops 4px earlier.
     const withLaserPad = castRay(-100, 0, 1, 0, 500, [makeBoxShape('w', 0, 0, 50, 50, 0)], 0);
     const withBulletPad = castRay(-100, 0, 1, 0, 500, [makeBoxShape('w', 0, 0, 50, 50, 0)], BULLET_RADIUS);
     assert.ok(Math.abs(withLaserPad.dist - 50) < 1e-9);
@@ -164,14 +164,14 @@ test('laserEndpoint с muzzleIgnoreIds: лазер из дула проходи�
     const farBox = makeBoxShape('box-far', 2600, 1000, 64, 64, 0);
     const shapes = [box, farBox];
 
-    // angle = 0: смещение дула берётся из muzzlePosition(0, 0, angle). Ставим дуло на 4 px внутрь ближней грани ящика (x = 1936 + 4).
+    // angle = 0: the muzzle offset comes from muzzlePosition(0, 0, angle). Place the muzzle 4 px inside the near face (x = 1936 + 4).
     const angle = 0;
     const mRef = muzzlePosition(0, 0, angle);
     const m = { x: 1940, y: 1000 };
     const px = m.x - mRef.x;
     const py = m.y - mRef.y;
 
-    // Без ignoreIds луч стартует внутри ящика и схлопывается в точку (t = 0).
+    // Without ignoreIds the ray starts inside the box and collapses to a point (t = 0).
     assert.ok(Math.abs(laserEndpoint(m.x, m.y, angle, 2000, shapes).x - m.x) < 1e-9);
 
     const ignoreIds = muzzleIgnoreIds(m, shapes);
@@ -179,16 +179,16 @@ test('laserEndpoint с muzzleIgnoreIds: лазер из дула проходи�
     assert.deepEqual([...ignoreIds].toSorted(), [...spawn.ignoreIds].toSorted());
     assert.deepEqual([...ignoreIds], ['box-under']);
 
-    // Лазер проходит ящик под дулом и останавливается на ближней грани следующего ящика.
+    // The laser passes through the box under the muzzle and stops at the near face of the next box.
     const end = laserEndpoint(m.x, m.y, angle, 2000, shapes, ignoreIds);
     assert.ok(Math.abs(end.x - (2600 - 64)) < 1e-9, `end.x=${end.x}`);
     assert.ok(Math.abs(end.y - m.y) < 1e-9);
 
-    // Без дальнего ящика лазер не гаснет и доходит до maxDist.
+    // Without the far box the laser remains visible and reaches maxDist.
     const endOpen = laserEndpoint(m.x, m.y, angle, 2000, [box], ignoreIds);
     assert.ok(Math.abs(endOpen.x - (m.x + 2000)) < 1e-9);
 
-    // Дуло перед ящиком (вне зоны дула) — ни пуля, ни лазер ящик не игнорируют.
+    // The muzzle is before the box (outside the muzzle zone): neither bullet nor laser ignores the box.
     const mOut = { x: 2000 - 64 - 30, y: 1000 };
     const idsOut = muzzleIgnoreIds(mOut, shapes);
     assert.equal(idsOut.size, 0);
@@ -205,13 +205,13 @@ test('collidersOverlap: box/box, circle/box, circle/circle и повёрнуты
     assert.equal(collidersOverlap(a, makeCircleShape('c', 80, 0, 25), 0), false);
     assert.equal(collidersOverlap(makeCircleShape('c1', 0, 0, 30), makeCircleShape('c2', 55, 0, 30), 0), true);
 
-    // Два повёрнутых на 45° бруска: AABB пересекаются, но OBB нет.
+    // Two boxes rotated 45 degrees: their AABBs overlap, but their OBBs do not.
     const angle = Math.PI / 4;
     const barA = makeBoxShape('barA', 0, 0, 100, 10, angle);
     const barB = makeBoxShape('barB', -35.35533905932738, 35.35533905932738, 100, 10, angle);
     assert.equal(collidersOverlap(barA, barB, 0), false);
     assert.equal(collidersOverlap(barA, barB, 35), true);
-    // Sanity: их мировые AABB при этом пересекаются.
+    // Sanity: their world AABBs do overlap.
     const aabbHalf = 100 * Math.cos(angle) + 10 * Math.sin(angle);
     assert.ok(Math.abs(barA.x - barB.x) < aabbHalf * 2 && Math.abs(barA.y - barB.y) < aabbHalf * 2);
 });
@@ -230,14 +230,14 @@ test('resolveCircle: выталкивание из box, круга, углов �
         assert.equal(collidersOverlap(makeCircleShape('p', r.x, r.y, radius - 0.5), box, 0), false);
     }
 
-    // Точное совпадение центра с кругом (d = 0): детерминированно и без NaN.
+    // Circle and center coincide exactly (d = 0): deterministic and without NaN.
     const c0 = resolveCircle(900, 900, radius, [circle]);
     const c0Again = resolveCircle(900, 900, radius, [circle]);
     assert.deepEqual(c0, c0Again);
     assert.ok(Number.isFinite(c0.x) && Number.isFinite(c0.y));
     assert.equal(collidersOverlap(makeCircleShape('p', c0.x, c0.y, radius - 0.5), circle, 0), false);
 
-    // Углы арены: центр попадает в [128+r, worldSize-128-r], перекрытия полос стен 0.
+    // Arena corners: the center falls in [128+r, worldSize-128-r], with no overlap of wall strips.
     const minB = WALL_THICKNESS + radius;
     const maxB = WORLD_SIZE - WALL_THICKNESS - radius;
     const walls = borderWallShapes();
@@ -254,7 +254,7 @@ test('resolveCircle: выталкивание из box, круга, углов �
         }
     }
 
-    // ≥200 случайных позиций вокруг граней и углов OBB.
+    // At least 200 random positions around OBB faces and corners.
     const rng = mulberry32(1234);
     for (let i = 0; i < 240; i++) {
         const x = 500 + (rng() - 0.5) * 200;
@@ -277,7 +277,7 @@ test('muzzlePosition: локальная точка (BARREL_LOCAL_X, BARREL_LOCA
         const m = muzzlePosition(100, 200, angle);
         assert.ok(Math.abs(Math.hypot(m.x - 100, m.y - 200) - radius) < 1e-9);
         const m90 = muzzlePosition(100, 200, angle + Math.PI / 2);
-        // Вектор смещения при +π/2 поворачивается ровно на +π/2.
+        // The displacement vector rotates exactly +π/2 for a +π/2 rotation.
         const rx = -(m.y - 200);
         const ry = m.x - 100;
         assert.ok(Math.abs(m90.x - 100 - rx) < 1e-9 && Math.abs(m90.y - 200 - ry) < 1e-9);

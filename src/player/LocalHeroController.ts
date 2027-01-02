@@ -91,7 +91,7 @@ export class LocalHeroController {
             this.legGait = createHeroLegGaitState();
             return;
         }
-        // Единая плавная коррекция в predictor.reconcile: visual() в момент снимка не прыгает (ADR 001).
+        // Single smooth correction in predictor.reconcile: visual() does not jump on snapshot receipt (ADR 001).
         this.predictor.reconcile(p.self, ageMs ?? p.ageMs, p.ackInputSeq);
     }
 
@@ -138,7 +138,7 @@ export class LocalHeroController {
                 ? deadRotation
                 : this.predictor.renderAngle;
         const pose = frameOpts.rigPose ?? IDLE_RIG_POSE;
-        // updateVisual вызывается только в игре (не в лобби) — корпус всегда возвращается в видимое состояние.
+        // updateVisual is only called in game (not in the lobby), so the body always becomes visible again.
         this.sprite.setVisible(true);
         applyRigPose(
             {
@@ -163,7 +163,7 @@ export class LocalHeroController {
             }
         );
 
-        // Только визуальные трансформы ног живого героя; поза рига без dtSec (legacy) и смерть идут прежним путём.
+        // Visual transforms for the living hero's legs only; legacy rig poses without dtSec and death follow the old path.
         this.legGait ??= createHeroLegGaitState();
         if (!isDead && frameOpts.dtSec !== undefined) {
             const legPose = stepHeroLegGait(this.legGait, {

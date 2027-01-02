@@ -52,7 +52,7 @@ export class BallisticsSystem {
             let tStartFrac = 0;
             let stopped = false;
 
-            // Пули без запаса рикошета выполняют ровно один проход (passIndex = 0), идентичный прежнему циклу.
+            // Bullets without ricochets remaining make exactly one pass (passIndex = 0), identical to the old loop.
             for (let passIndex = 0; passIndex < 2; passIndex++) {
                 const hits = this.collectBulletHits(bullet, ex, ey, tStartFrac, nowMs, prevPositions);
                 hits.sort((a, b) => a.t - b.t || a.targetId.localeCompare(b.targetId));
@@ -79,7 +79,7 @@ export class BallisticsSystem {
                             break;
                         }
                     }
-                    // Точка удара на текущем swept-отрезке прохода (bullet.x,y → ex,ey уже обновлены после рикошета).
+                    // Impact point on this pass's swept segment (bullet.x,y → ex,ey already reflect any ricochet).
                     const hitX = bullet.x + (ex - bullet.x) * hit.t;
                     const hitY = bullet.y + (ey - bullet.y) * hit.t;
                     if (hit.kind === 'grenade') {
@@ -98,13 +98,13 @@ export class BallisticsSystem {
                         break;
                     }
                     if (hit.kind === 'bunker') {
-                        // Укреплённый неподвижный ящик bunker — металлический звон при остановке пули (не рикошете); урон/рикошет прежние.
+                        // The fixed reinforced bunker produces a metal impact when stopping a bullet (not on ricochet); damage and ricochets are unchanged.
                         this.ctx.tickEvents.pushImpact(hit.targetId, hitX, hitY, 'metal');
                         stopped = true;
                         break;
                     }
                     if (hit.kind === 'weaponBench' && hit.object) {
-                        // Неуязвимость, остановка пули и отсутствие рикошета у станка не меняются — только металлический звук удара.
+                        // The bench remains invulnerable, stops bullets and does not ricochet them; only the metal impact sound is added.
                         this.ctx.tickEvents.pushImpact(hit.object.id, hitX, hitY, 'metal');
                         stopped = true;
                         break;
@@ -142,7 +142,7 @@ export class BallisticsSystem {
                         if (pierceAngle !== undefined) {
                             bullet.hitIds.add(target.id);
                             bullet.pierceBodiesLeft = (bullet.pierceBodiesLeft ?? 0) - 1;
-                            continue; // пробитие одного героя/зомби: пуля летит дальше вдоль того же отрезка
+                            continue; // Penetrating one player/zombie: the bullet continues along the same segment.
                         }
                         stopped = true;
                         break;
@@ -238,8 +238,8 @@ export class BallisticsSystem {
             if (t !== null) hits.push({ targetId: wall.id, t, kind: 'border', shape: wall });
         }
 
-        // Broadphase по консервативному мировому AABB (охватывает prev на отрезке basePrev→next и circumradius фигуры):
-        // отсекает далёкие укрытия/цели без аллокаций prev и без вызова точной геометрии пересечения.
+        // Broadphase using a conservative world AABB (covering prev on basePrev→next and the shape's circumradius):
+        // reject distant cover/targets without allocating prev or calling exact intersection geometry.
         for (const obj of this.ctx.mapObjects.worldObjects.values()) {
             if (!obj.inWorld) continue;
             if (bullet.ignoreIds?.has(obj.id)) continue;
@@ -268,7 +268,7 @@ export class BallisticsSystem {
             if (t !== null) hits.push({ targetId: obj.id, t, kind: obj.type, object: obj });
         }
 
-        // Блок сохраняет отступы иглы M-tunnel из tests/load/mutants.test.ts без её правки (16 пробелов у вызова segmentCircleT(, 20 у аргументов).
+        // This block preserves the M-tunnel needle indentation in tests/load/mutants.test.ts (16 spaces for segmentCircleT(, 20 for arguments).
         {
             for (const player of this.ctx.playerLife.players.values()) {
                 if (!player.connected || player.isDead || !player.inWorld || player.id === bullet.ownerId) continue;
@@ -322,7 +322,7 @@ export class BallisticsSystem {
             if (t !== null) hits.push({ targetId: boss.id, t, kind: 'boss', boss });
         }
 
-        // Пули игроков и босса (любой владелец не из зомби) ранят живых зомби; пули самих зомби зомби не бьют.
+        // Player and boss bullets (any non-zombie owner) damage living zombies; zombie bullets do not.
         if (!isZombieId(bullet.ownerId)) {
             const zReach = ZOMBIE_RADIUS + BULLET_RADIUS;
             for (const z of this.ctx.hordes.zombies) {
@@ -359,7 +359,7 @@ export class BallisticsSystem {
         return hits;
     }
 
-    // Проверяет скользящий удар в bunker/border и считает остаток прохода после отскока без мутации пули.
+    // Checks a glancing hit on bunker/border and computes the remaining pass after ricochet without mutating the bullet.
     private tryBulletRicochet(
         bullet: ServerProjectile,
         hit: HitCandidate,

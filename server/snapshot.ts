@@ -115,8 +115,8 @@ export function buildPlayerStates(
     if (boss && ((boss.inWorld && boss.hp > 0) || boss.zbDeathExplodeAtMs > 0)) {
         out.push(buildBossState(boss, bossMaxHp));
     }
-    // Люди и босс (живой или горящий до взрыва — одна запись на BOSS_ID), затем живые зомби, а трупы зомби — в конце
-    // (условия alive/corpse взаимоисключающи: ровно 1 запись на слот зомби, бюджет не вытесняет труп вместо живого).
+    // Humans and boss (alive or burning before explosion, one entry per BOSS_ID), then living zombies, then zombie corpses
+    // (alive/corpse conditions are mutually exclusive: exactly one entry per zombie slot; the budget does not displace a corpse instead of a living zombie).
     for (const z of zombies) {
         if (z.inWorld && z.hp > 0) out.push(buildZombieState(z, zombieMaxHp));
     }
@@ -214,7 +214,7 @@ export function buildObjectStates(
             y: r1(f.y),
             vx: 0,
             vy: 0,
-            // Стабильный угол по id (без RNG и без изменений во времени): JSON огня неизменен всю жизнь пятна.
+            // Stable angle by id (no RNG or changes over time): fire JSON is unchanged throughout the patch's lifetime.
             rotation: (hashStringId(f.id) % 6283) / 1000,
             radius: r1(f.radius)
         });
@@ -222,7 +222,7 @@ export function buildObjectStates(
     return out;
 }
 
-// FNV-1a 32-bit беззнаковый хэш id для стабильного джиттера бочек/угла огня без вызовов RNG.
+// FNV-1a 32-bit unsigned id hash for stable barrel jitter/fire angle without RNG calls.
 export function hashStringId(id: string): number {
     let h = 2166136261;
     for (let i = 0; i < id.length; i++) {

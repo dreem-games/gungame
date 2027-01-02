@@ -1,7 +1,7 @@
 'use strict';
 
-// Детерминированный конвертер libGDX .atlas → Phaser JSON (входы в tools/atlases/, выходы в public/assets/).
-// Использование: node scripts/convert_atlas.js [--check] [atlasKey ...]
+// Deterministic libGDX .atlas → Phaser JSON converter (inputs in tools/atlases/, outputs in public/assets/).
+// Usage: node scripts/convert_atlas.js [--check] [atlasKey ...]
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -27,7 +27,7 @@ function parsePair(value, fallback) {
     return parts;
 }
 
-// Разбор текстового содержимого libGDX .atlas без привязки к порядку полей региона.
+// Parse libGDX .atlas text independently of region field order.
 function convertAtlasContent(text) {
     const lines = text.split(/\r?\n/);
     const frames = {};
@@ -39,7 +39,7 @@ function convertAtlasContent(text) {
         i++;
         if (!line) continue;
 
-        // Пропускаем заголовочный блок страницы (строки вида key: value) до имени первого кадра.
+        // Skip the page header block (key: value lines) before the first frame name.
         if (line.includes(':')) continue;
 
         const name = line;
@@ -64,7 +64,7 @@ function convertAtlasContent(text) {
         const index = props.index !== undefined ? Number(props.index) : -1;
         const rotated = props.rotate === 'true' || props.rotate === '90';
 
-        // libGDX хранит offset снизу вверх, Phaser — сверху вниз.
+        // libGDX stores offsets bottom-up; Phaser stores them top-down.
         const offsetYFromTop = orig[1] - offsetBottom[1] - size[1];
         const frameKey = Number.isInteger(index) && index !== -1 ? `${name}_${index}` : name;
 
@@ -80,7 +80,7 @@ function convertAtlasContent(text) {
     return { frames };
 }
 
-// Полный прогон всех атласов или подмножества; в режиме checkOnly файлы не перезаписываются.
+// Process all atlases or a subset; checkOnly mode does not overwrite files.
 function generateAtlases(options = {}) {
     const baseDir = options.rootDir || rootDir;
     const only = options.only || null;

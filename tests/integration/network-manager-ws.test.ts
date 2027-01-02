@@ -28,9 +28,9 @@ type NmInstance = InstanceType<NmExports['NetworkManager']>;
 let moduleCache: Promise<{ mod: NmExports; dir: string }> | null = null;
 
 /**
- * Node 26 определяет формат .ts по ближайшему package.json: в корне стоит "type": "commonjs",
- * поэтому src/core/NetworkManager.ts напрямую импортировать в ESM-тесте нельзя.
- * Копируем НЕИЗМЕНЁННЫЕ исходники src/core + shared в временную ESM-директорию и грузим нативно.
+ * Node 26 determines the .ts format from the nearest package.json: the root uses "type": "commonjs",
+ * so src/core/NetworkManager.ts cannot be imported directly by an ESM test.
+ * Copy the UNMODIFIED src/core + shared sources into a temporary ESM directory and load them natively.
  */
 function loadRealNetworkManager(): Promise<{ mod: NmExports; dir: string }> {
     if (moduleCache) return moduleCache;
@@ -61,7 +61,7 @@ after(async () => {
             const { dir } = await moduleCache;
             fs.rmSync(dir, { recursive: true, force: true });
         } catch {
-            // Временная директория уже удалена.
+            // The temporary directory has already been removed.
         }
     }
 });
@@ -119,7 +119,7 @@ test(
         });
         t.after(() => nm.destroy());
 
-        // До welcome сокет не готов: команды не отправляются и возвращают false
+        // Before welcome the socket is not ready: commands are not sent and return false.
         assert.equal(nm.isReady(), false);
         assert.equal(nm.sendInput(idleInput(1, 0)), false);
         assert.equal(nm.sendReload(), false);
@@ -189,7 +189,7 @@ test(
         const tok1 = nm1.sessionToken!;
         const player = server.world.players.get(idA)!;
 
-        // Шлём 35 input кадров с растущим seq, чтобы lastInputSeq на сервере стал >= 30
+        // Send 35 input frames with increasing seq so server lastInputSeq reaches >= 30.
         for (let i = 0; i < 35; i += 1) nm1.sendInput(idleInput(1, 0));
         await waitFor(() => player.lastInputSeq >= 30, 3000);
         nm1.sendInput(idleInput(0, 0));
@@ -198,7 +198,7 @@ test(
         const yA = player.body.position.y;
         const sizeBefore = server.world.players.size;
 
-        // F5: закрываем сокет БЕЗ destroy() и БЕЗ очистки sessionStorage
+        // F5: close the socket without destroy() and without clearing sessionStorage.
         nm1.closeSocketForReload();
         assert.equal(nm1.isReady(), false);
         assert.equal(storage.getItem(TOKEN_STORAGE_KEY), tok1, 'closeSocketForReload keeps sessionToken in storage');
@@ -219,11 +219,11 @@ test(
         );
         assert.equal(player.lastInputSeq, -1, 'server lastInputSeq reset to -1 on new socket attach');
 
-        // Первый input нового сокета nm2 имеет seq = 1 — сервер обязан принять и применить
+        // The first input on the new nm2 socket has seq = 1; the server must accept and apply it.
         assert.equal(nm2.sendInput(idleInput(1, 0)), true);
         await waitFor(() => player.lastInputSeq === 1 && player.body.position.x > xA + 10, 3000);
 
-        // seq на одном сокете строго растёт: старые/дублирующие seq игнорируются сервером
+        // seq strictly increases on one socket: the server ignores old or duplicate seq values.
         const raw = await connectWelcomed(url, {}, bag);
         const rawPlayer = server.world.players.get(raw.id!)!;
         raw.sendJson(inputPayload(10, { moveX: 1 }));
@@ -249,7 +249,7 @@ test(
         const { mod } = await loadRealNetworkManager();
         const { url } = await startTestServer({}, bag);
 
-        // destroy() очищает токен -> следующий NetworkManager с тем же storage получает нового игрока
+        // destroy() clears the token, so the next NetworkManager with the same storage gets a new player.
         const storageA = makeMapStorage();
         const recA: FactoryRecorder = { urls: [], count: 0 };
         const nmA = new mod.NetworkManager({ url, wsFactory: makeFactory(recA, bag), storage: storageA });
@@ -269,7 +269,7 @@ test(
         await waitFor(() => nmB.isReady(), 5000);
         assert.notEqual(nmB.playerId, oldId, 'after destroy() token cleared so next client starts a fresh session');
 
-        // Настоящее 4001 от сервера при перехвате сессии вторым клиентом: состояние replaced и ноль реконнектов
+        // A real server 4001 when a second client takes over the session: replaced state and zero reconnects.
         const storageB = makeMapStorage();
         const recB: FactoryRecorder = { urls: [], count: 0 };
         const nm1 = new mod.NetworkManager({ url, wsFactory: makeFactory(recB, bag), storage: storageB });
@@ -324,7 +324,7 @@ test(
         await sleep(600);
         assert.equal(rec.count, 1, 'no automatic reconnect earlier than 5s after 1013');
 
-        // destroy() отменяет запланированный таймер переподключения server-full и закрывает клиент навсегда
+        // destroy() cancels the scheduled server-full reconnect timer and closes the client permanently.
         nm.destroy();
         assert.equal(nm.isReady(), false);
         assert.equal(nm.sendInput(idleInput(1, 0)), false);

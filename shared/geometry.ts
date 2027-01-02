@@ -45,7 +45,7 @@ export interface RayHit {
     hit: ColliderShape | null;
 }
 
-// sign = -1 — верхний на экране при rotation = 0 ствол (локальный y < 0, armL), sign = +1 — нижний (armR).
+// sign = -1 is the upper barrel on screen at rotation = 0 (local y < 0, armL); sign = +1 is the lower barrel (armR).
 export function bossMuzzlePosition(x: number, y: number, angle: number, sign: -1 | 1): Point {
     const ly = sign * BOSS_MUZZLE_LOCAL_Y;
     const c = Math.cos(angle);
@@ -64,7 +64,7 @@ export function bossShoulderPosition(x: number, y: number, bodyAngle: number, si
     return { x: x + lx * cos - ly * sin, y: y + lx * sin + ly * cos };
 }
 
-// Мировая позиция дула фактически повёрнутой руки: плечо на корпусе (x, y, bodyAngle), ствол длиной BOSS_ARM_MUZZLE_DIST.
+// World muzzle position of the actually rotated arm: shoulder on body (x, y, bodyAngle), barrel length BOSS_ARM_MUZZLE_DIST.
 export function bossArmMuzzlePosition(
     x: number,
     y: number,
@@ -115,7 +115,7 @@ export function borderWallShapes(worldSize: number = WORLD_SIZE): ColliderShape[
         const sy = CUT_SIGNS[i][1];
         const midX = sx < 0 ? mOff : worldSize - mOff;
         const midY = sy < 0 ? mOff : worldSize - mOff;
-        // Локальная ось (-Y) направлена вдоль (sin angle, -cos angle) — к центру арены.
+        // The local (-Y) axis points along (sin angle, -cos angle), toward the arena center.
         out.push(
             boxShape(
                 `border-cut-${i}`,
@@ -156,7 +156,7 @@ export function makeCircleShape(id: string, x: number, y: number, r: number): Co
     return circleShape(id, x, y, r);
 }
 
-// Slab-метод в локальных осях бокса: общий расчёт tmin/tmax и локальной нормали входа (0,0 при старте внутри).
+// Slab method in box-local axes: shared calculation of tmin/tmax and local entry normal (0,0 when starting inside).
 function slabBoxLocalEntry(
     x0: number,
     y0: number,
@@ -175,7 +175,7 @@ function slabBoxLocalEntry(
     const dy0 = y0 - cy;
     const dx1 = x1 - cx;
     const dy1 = y1 - cy;
-    // Поворот в локальную систему координат коробки на -angle.
+    // Rotate by -angle into the box's local coordinate system.
     const lx0 = dx0 * c + dy0 * s;
     const ly0 = -dx0 * s + dy0 * c;
     const lx1 = dx1 * c + dy1 * s;
@@ -232,7 +232,7 @@ function slabBoxLocalEntry(
     return { t: tmin, lnx, lny, c, s };
 }
 
-// Slab-метод для отрезка против OBB с радиусом расширения pad. Возвращает t ∈ [0, 1] или null.
+// Slab method for a segment against an OBB expanded by pad. Returns t ∈ [0, 1] or null.
 export function segmentBoxT(
     x0: number,
     y0: number,
@@ -248,10 +248,10 @@ export function segmentBoxT(
     return slabBoxLocalEntry(x0, y0, x1, y1, cx, cy, halfW, halfH, pad, angle)?.t ?? null;
 }
 
-// Тот же slab-метод, что segmentBoxT, плюс внешняя нормаль грани входа в мировых осях (t идентичен segmentBoxT).
-// Для shape.kind !== 'box' возвращает null (отскок применяется только к box-формам bunker и border).
-// При старте внутри раздутого на pad бокса (tmin не поднялся выше 0) возвращает { t: 0, nx: 0, ny: 0 }:
-// нулевая нормаль и t <= 1e-6 означают, что сервер рикошет не выполняет, а просто останавливает пулю.
+// Same slab method as segmentBoxT, plus the entry face's outward normal in world axes (t matches segmentBoxT).
+// Returns null for shape.kind !== 'box' (ricochet applies only to bunker and border box shapes).
+// When starting inside the box expanded by pad (tmin did not rise above 0), returns { t: 0, nx: 0, ny: 0 }:
+// a zero normal and t <= 1e-6 mean the server stops the bullet instead of ricocheting.
 export function segmentBoxHitWithNormal(
     shape: ColliderShape,
     x0: number,
@@ -345,7 +345,7 @@ export function castRay(
     return { x: ox + ux * bestT * maxDist, y: oy + uy * bestT * maxDist, dist: bestT * maxDist, hit: bestHit };
 }
 
-// Лазер стартует в дуле и, как и пуля, пропускает преграды под дулом (ignoreIds = muzzleIgnoreIds).
+// The laser starts at the muzzle and, like the bullet, ignores cover under it (ignoreIds = muzzleIgnoreIds).
 export function laserEndpoint(
     ox: number,
     oy: number,
@@ -390,7 +390,7 @@ function pushOutOfCollider(px: number, py: number, radius: number, s: ColliderSh
         pushLx = ex * k;
         pushLy = ey * k;
     } else {
-        // Центр внутри OBB: выталкиваем по оси минимального проникновения.
+        // Center inside OBB: push out along the axis of minimum penetration.
         const penLeft = lx + s.halfW;
         const penRight = s.halfW - lx;
         const penTop = ly + s.halfH;
@@ -536,7 +536,7 @@ export function muzzlePosition(px: number, py: number, angle: number): Point {
 
 export type BulletSpawn = Point & { ignoreIds: Set<string> };
 
-// Укрытия под дулом: общий набор ignoreIds для пули сервера и лазера указателя на клиенте.
+// Cover under the muzzle: shared ignoreIds for the server bullet and client aiming laser.
 export function muzzleIgnoreIds(m: Point, shapes: readonly ColliderShape[]): Set<string> {
     const mCircle = makeCircleShape('bullet-muzzle', m.x, m.y, MUZZLE_IGNORE_RADIUS);
     const ignoreIds = new Set<string>();
@@ -546,7 +546,7 @@ export function muzzleIgnoreIds(m: Point, shapes: readonly ColliderShape[]): Set
     return ignoreIds;
 }
 
-// Пуля рождается в дуле без отката за укрытие; преграды под дулом (muzzleIgnoreIds) пуля игнорирует.
+// The bullet spawns at the muzzle without backing out of cover; it ignores cover under the muzzle (muzzleIgnoreIds).
 export function bulletSpawnPoint(
     px: number,
     py: number,

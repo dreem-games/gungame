@@ -47,7 +47,7 @@ export interface MusicThreat {
     isDead: boolean;
 }
 
-// Косметическая настройка музыки: сервером не используется, поэтому константы живут здесь, а не в shared/constants.ts.
+// Cosmetic music tuning: unused by the server, so the constants live here rather than in shared/constants.ts.
 export const MUSIC = {
     lowHpStartHp: 60,
     lowHpFullHp: 10,
@@ -94,7 +94,7 @@ export function initialMusicMood(): MusicMoodState {
     return { adrenaline: 0, fatigue: 0, lowHp: 0, master: 0, impulse: 0 };
 }
 
-// Максимум весов, а не сумма: дробь из 32 пуль и частота рассылки 30 Гц не насыщают адреналин сами по себе.
+// Maximum weight, not the sum: 32 shotgun pellets and the 30 Hz broadcast rate do not saturate adrenaline on their own.
 export function computeMusicEventPeak(input: MusicEventInput): number {
     if (!input.ready || input.isDead) return 0;
     let peak = 0;
@@ -154,7 +154,7 @@ export function stepMusicMood(prev: MusicMoodState, input: MusicMoodInput): Musi
     const fatigueTarget = clamp01(1 - stamina / STAMINA_MAX);
     const lowHpTarget = clamp01((MUSIC.lowHpStartHp - hp) / (MUSIC.lowHpStartHp - MUSIC.lowHpFullHp));
 
-    // Удержание Shift без фактического движения (упёрся в стену) бегом не считается.
+    // Holding Shift without actual movement (against a wall) does not count as running.
     const runAmount = input.running ? clamp01((speed - WALK_SPEED) / (RUN_SPEED - WALK_SPEED)) : 0;
     const activity = RUN_ACTIVITY_WEIGHT * runAmount + (input.trigger ? TRIGGER_ACTIVITY_WEIGHT : 0);
     const nearbyThreat = clamp01(input.nearbyThreat);

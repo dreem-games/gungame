@@ -152,12 +152,12 @@ test('World зомби: преследуют игрока и наносят mele
     z0.nextAttackAtMs = nowMs;
     world.drainEvents();
 
-    nowMs = runTicks(world, 30, nowMs); // 0.5 с — после первого удара кулдаун ещё не истёк
+    nowMs = runTicks(world, 30, nowMs); // 0.5 s: cooldown has not expired after the first hit
     assert.equal(p.hp, 100 - ZOMBIE_DAMAGE, 'первый удар попал, второй внутри кулдауна — нет');
     const firstHits = world.drainEvents().filter((e) => e.type === 'playerDamaged' && e.id === p.id);
     assert.equal(firstHits.length, 1);
 
-    nowMs = runTicks(world, 180, nowMs); // суммарно 3.5 с контакта
+    nowMs = runTicks(world, 180, nowMs); // 3.5 s total contact
     assert.ok(p.hp < 100 - ZOMBIE_DAMAGE, `зомби продолжает кусать игрока: hp=${p.hp}`);
     const dist = Math.hypot(z0.body.position.x - p.body.position.x, z0.body.position.y - p.body.position.y);
     assert.ok(
@@ -189,14 +189,14 @@ test('World зомби: укус имеет серверный телеграф 
     assert.equal(Object.keys(ev).length, 5);
     assert.ok(Math.cos(ev.angle) < -0.99, 'угол события направлен от зомби (3060) влево на игрока (3000)');
 
-    // До истечения замаха урона нет, затем укус попадает в неподвижную цель.
+    // No damage before windup ends, then the bite hits the stationary target.
     const preWindupTicks = Math.max(1, Math.floor((ZOMBIE_WINDUP_MS - 30) / STEP_MS) - 1);
     nowMs = runTicks(world, preWindupTicks, nowMs);
     assert.equal(p.hp, 100, 'до конца замаха урон не наносится');
     nowMs = runTicks(world, Math.ceil(ZOMBIE_WINDUP_MS / STEP_MS), nowMs);
     assert.equal(p.hp, 100 - ZOMBIE_DAMAGE, 'после замаха укус нанёс урон');
 
-    // Уворот бегом во время замаха: цель успевает выйти из ZOMBIE_ATTACK_RANGE -> промах.
+    // Running away during windup: the target exits ZOMBIE_ATTACK_RANGE in time -> miss.
     const world2 = makeZombieWorld(0, 1);
     clearObjects(world2);
     const p2 = placePlayer(world2, 'p1', 3000, 3000);
@@ -210,7 +210,7 @@ test('World зомби: укус имеет серверный телеграф 
     runTicks(world2, Math.ceil((ZOMBIE_WINDUP_MS + 120) / STEP_MS), t2);
     assert.equal(p2.hp, 100, 'увернувшийся во время замаха игрок не получил урон');
 
-    // Смерть зомби на замахе отменяет укус.
+    // Zombie death during windup cancels the bite.
     const world3 = makeZombieWorld(0, 1);
     clearObjects(world3);
     const p3 = placePlayer(world3, 'p1', 3000, 3000);
@@ -225,7 +225,7 @@ test('World зомби: укус имеет серверный телеграф 
     runTicks(world3, Math.ceil((ZOMBIE_WINDUP_MS + 300) / STEP_MS), t3);
     assert.equal(p3.hp, 100, 'убитый на замахе зомби не нанёс урона');
 
-    // Укрытие появилось между началом замаха и щелчком при неизменных позициях: промах по LOS на момент удара.
+    // Cover appears between windup and strike while positions remain unchanged: LOS causes a miss at impact.
     const world4 = makeZombieWorld(0, 1);
     clearObjects(world4);
     const pp4 = { x: 3125, y: 2934 };
@@ -306,7 +306,7 @@ test('World зомби: пули игроков ранят и останавли
         'по зомби не шлётся playerDamaged (звуки человеческой боли молчат)'
     );
 
-    // Пуля с владельцем BOSS_ID летит в z0: раньше она не ранила зомби — теперь снимает ровно BOSS_BULLET_DAMAGE и исчезает.
+    // A bullet owned by BOSS_ID hits z0: it now deals exactly BOSS_BULLET_DAMAGE and disappears.
     const hpBeforeBossBullet = z0.hp;
     injectBullet(world, {
         x: z0.body.position.x - 120,
@@ -354,7 +354,7 @@ test('World зомби: смерть убирает тело из Matter сра�
     assert.ok(corpseStates.every((s) => s.isDead && s.hp === 0 && s.vx === 0 && s.vy === 0));
     assertValidSnapshot(world, p.id);
 
-    // Дельта получателя через RecipientDelta: на TTL трупы присутствуют, после истечения TTL (300 мс) приходят в removedPlayers.
+    // RecipientDelta: corpses remain during TTL, then appear in removedPlayers after TTL expires (300 ms).
     const delta = new RecipientDelta();
     const selfPlayer = world.players.get(p.id);
     assert.ok(selfPlayer);
@@ -384,7 +384,7 @@ test('World зомби: смерть убирает тело из Matter сра�
     );
     delta.commitAfterSend(inBefore);
 
-    nowMs = runTicks(world, Math.ceil(300 / STEP_MS) + 3, nowMs); // ~350 мс > 300 мс, но < 8000 мс волны
+    nowMs = runTicks(world, Math.ceil(300 / STEP_MS) + 3, nowMs); // ~350 ms > 300 ms, but < 8000 ms wave delay
     assert.equal(
         world.buildPlayerStates().filter((s) => isZombieId(s.id)).length,
         0,
@@ -429,7 +429,7 @@ test('World зомби: дефолтный ZOMBIE_CORPSE_SNAPSHOT_MS = 30 с —
     const world = makeZombieWorld(0, 3);
     const p = placePlayer(world, 'p1', 1200, 1200);
     let nowMs = runTicks(world, 3, 0);
-    // Разводим остальных зомби далеко, чтобы не мешали укусами при прыжках часов.
+    // Move the other zombies far away so their bites do not interfere during time jumps.
     Matter.Body.setPosition(world.zombies[1].body, { x: 5200, y: 5200 });
     Matter.Body.setPosition(world.zombies[2].body, { x: 500, y: 5000 });
     const z0 = world.zombies[0];
@@ -438,10 +438,10 @@ test('World зомби: дефолтный ZOMBIE_CORPSE_SNAPSHOT_MS = 30 с —
     world.step(1 / 60, (nowMs += STEP_MS));
     world.drainEvents();
 
-    world.damageZombie(z0, ZOMBIE_MAX_HP * 2, nowMs); // точный момент смерти diedAt = nowMs
+    world.damageZombie(z0, ZOMBIE_MAX_HP * 2, nowMs); // exact death time diedAt = nowMs
     assert.equal(z0.corpseUntilMs, nowMs + ZOMBIE_CORPSE_SNAPSHOT_MS);
 
-    // Продвигаем часы тиками по 500 мс виртуального времени (физический dt остаётся 1/60, труп не сдвигается).
+    // Advance the clock in 500 ms virtual ticks (physics dt stays 1/60; the corpse does not move).
     const advanceTo = (targetMs: number): void => {
         while (nowMs + 500 < targetMs) nowMs = runTicks(world, 1, nowMs + 500 - STEP_MS);
         nowMs = targetMs;
@@ -458,7 +458,7 @@ test('World зомби: дефолтный ZOMBIE_CORPSE_SNAPSHOT_MS = 30 с —
     assert.equal(beforeBoundary.teleportSeq, 1, 'teleportSeq трупа остаётся от этой жизни');
     assertValidSnapshot(world, p.id);
 
-    advanceTo(z0.corpseUntilMs); // ровно diedAt + 30000 (nowMs >= diedAt + zombieCorpseMs)
+    advanceTo(z0.corpseUntilMs); // exactly diedAt + 30000 (nowMs >= diedAt + zombieCorpseMs)
     assert.equal(
         world.buildPlayerStates().some((s) => s.id === z0.id),
         false,
@@ -468,7 +468,7 @@ test('World зомби: дефолтный ZOMBIE_CORPSE_SNAPSHOT_MS = 30 с —
 });
 
 test('World зомби: волна спавнится через 8 с НЕ ДОЖИДАЯСЬ 30-секундного TTL трупов — на тех же слотах, без дублей и с ростом teleportSeq', () => {
-    const world = makeZombieWorld(0, 3); // дефолт zombieCorpseMs = 30000 мс
+    const world = makeZombieWorld(0, 3); // default zombieCorpseMs = 30000 ms
     const p = placePlayer(world, 'p1', 3072, 3072);
     let nowMs = runTicks(world, 3, 0);
     for (const z of world.zombies) {
@@ -481,7 +481,7 @@ test('World зомби: волна спавнится через 8 с НЕ ДО�
         'TTL трупов 30 с длиннее таймера волны 8 с'
     );
 
-    // До 8 с все три слота мёртвые и лежат в players.
+    // Before 8 s all three slots are dead and remain in players.
     nowMs = runTicks(world, Math.ceil((ZOMBIE_WAVE_DELAY_MS - 200) / STEP_MS), nowMs);
     assert.ok(
         world.zombies.every((z) => !z.inWorld),
@@ -489,7 +489,7 @@ test('World зомби: волна спавнится через 8 с НЕ ДО�
     );
     assert.equal(world.buildPlayerStates().filter((s) => isZombieId(s.id) && s.isDead).length, 3);
 
-    // Перешагиваем ровно момент волны — старые трупы ещё имели бы TTL, но слоты заняты живыми новой волны.
+    // Cross the wave deadline: old corpses would still have TTL, but their slots now hold living zombies from the new wave.
     nowMs = runTicks(world, 20, nowMs);
     assert.ok(nowMs < oldCorpseUntil[0], 'волна возникла раньше истечения TTL прежних трупов');
     const states = world.buildPlayerStates().filter((s) => isZombieId(s.id));
@@ -518,7 +518,7 @@ test('World зомби: труп не сталкивается с игрокам
     const [z0, z1] = world.zombies;
     Matter.Body.setPosition(z0.body, { x: 2200, y: 3000 });
     Matter.Body.setAngle(z0.body, 0.35);
-    // z1 и человека держим далеко, чтобы босс не переключался на живую зомби-цель.
+    // Keep z1 and the human far away so the boss does not switch to a living zombie target.
     Matter.Body.setPosition(z1.body, { x: 5000, y: 5000 });
     Matter.Body.setPosition(p1.body, { x: 600, y: 600 });
     runTicks(world, 1, world.lastNowMs);
@@ -528,7 +528,7 @@ test('World зомби: труп не сталкивается с игрокам
     world.damageZombie(z0, ZOMBIE_MAX_HP * 2, world.lastNowMs);
     world.drainEvents();
 
-    // Подводим босса в 300 px к лежащему трупу (близко для атаки живого) и пускаем пулю прямо через точку трупа.
+    // Move the boss within 300 px of the corpse (close enough to attack a living zombie) and fire directly through it.
     Matter.Body.setPosition(boss.body, { x: corpseX + 300, y: corpseY });
     boss.ai.nextShotAtMs = Number.POSITIVE_INFINITY;
     const bullet = injectBullet(world, {
@@ -543,7 +543,7 @@ test('World зомби: труп не сталкивается с игрокам
     });
     let nowMs = world.lastNowMs;
     for (let i = 0; i < 120; i++) {
-        // Человека держим вне радиуса босса, z1 далеко — босс не должен выбрать труп z0 целью ни на одном тике.
+        // Keep the human outside boss range and z1 far away; the boss must never target corpse z0.
         Matter.Body.setPosition(p1.body, { x: 600, y: 600 });
         Matter.Body.setVelocity(p1.body, { x: 0, y: 0 });
         Matter.Body.setPosition(z1.body, { x: 5000, y: 5000 });
@@ -551,7 +551,7 @@ test('World зомби: труп не сталкивается с игрокам
         world.step(1 / 60, (nowMs += STEP_MS));
         assert.notEqual(boss.ai.targetId, z0.id, `босс не целится в мёртвый труп зомби (тик ${i})`);
     }
-    // Пуля пролетела насквозь через точку трупа (за 120 тиков ушла далеко, не остановилась о труп и не нанесла impact по нему).
+    // The bullet passed through the corpse location (traveled far in 120 ticks without stopping or producing an impact).
     assert.equal(
         world.projectiles.has(bullet.id),
         false,
@@ -564,7 +564,7 @@ test('World зомби: труп не сталкивается с игрокам
     assert.ok(Math.abs(corpseState.rotation - Math.round(deathRot * 1000) / 1000) < 1e-6, 'угол трупа не меняется');
     assert.equal(countBodyInEngine(world, z0.body), 0, 'тела трупа в физическом мире нет');
 
-    // Стреляем свежей пулей сквозь позицию трупа на 6 тиков — пуля пролетает сквозь, не останавливаясь и без impact по зомби.
+    // Fire a fresh bullet through the corpse position for 6 ticks: it passes through without stopping or impacting the zombie.
     world.drainEvents();
     const b2 = injectBullet(world, {
         x: corpseX - 200,
@@ -593,7 +593,7 @@ test('World зомби: порядок players — сначала живые, в
     runTicks(world, 4, 0);
     assert.ok(world.boss?.inWorld);
 
-    // Убиваем 20 из 32 зомби (12 живых зомби остаются — волна не стартует, 20 трупов лежат в 30 с окне).
+    // Kill 20 of 32 zombies (12 remain alive, so no new wave; 20 corpses remain in the 30 s window).
     for (let i = 0; i < 20; i++) world.damageZombie(world.zombies[i], ZOMBIE_MAX_HP * 2, world.lastNowMs);
     runTicks(world, 1, world.lastNowMs);
 
@@ -625,7 +625,7 @@ test('World зомби: порядок players — сначала живые, в
     assert.ok(msg !== null && msg.type === 'snapshot', 'снимок проходит валидатор');
     assert.ok(msg.players.length <= MAX_PLAYERS_PER_SNAPSHOT);
 
-    // Живых в сумме 99 чужих людей + босс + 12 живых зомби = 112 < бюджета MAX_PLAYERS_PER_SNAPSHOT — ВСЕ живые обязаны попасть, трупы берут только остаток.
+    // Living total: 99 other humans + boss + 12 zombies = 112 < MAX_PLAYERS_PER_SNAPSHOT; ALL living fit, corpses use the remainder.
     const gotIds = new Set(msg.players.map((p) => p.id));
     for (const st of states) {
         if (!st.isDead && st.id !== selfP.id) {
@@ -638,7 +638,7 @@ test('World зомби: порядок players — сначала живые, в
         `без переполнения (${112 + 20} < ${MAX_PLAYERS_PER_SNAPSHOT}) все живые и все 20 трупов переданы`
     );
 
-    // Отдельный получатель с переполненным входом (112 живых + 50 трупов = 162 записи > бюджета): живые идут первыми по порядку buildPlayerStates.
+    // Separate recipient with overflowing input (112 living + 50 corpses = 162 > budget): buildPlayerStates orders living entries first.
     const livingNonSelf = states.filter((s) => !s.isDead && s.id !== selfP.id);
     assert.equal(livingNonSelf.length, 112);
     const extraCorpses = Array.from({ length: 50 }, (_, i) => {
@@ -770,7 +770,7 @@ test('World зомби: таймер волны, истёкший без жив�
     );
 
     world.setConnected(p, true);
-    // Штатный клиент после reconnect сразу присылает input с viewRadius (снимает гейт ожидания первого viewRadius).
+    // A standard client sends input with viewRadius immediately after reconnect, clearing the first-viewRadius gate.
     world.applyInput(p, baseInput({ seq: p.lastInputSeq + 1, viewRadius: p.viewRadius }));
     Matter.Body.setPosition(p.body, { x: 3072, y: 3072 });
     nowMs = runTicks(world, 1, nowMs);
@@ -800,7 +800,7 @@ test('zombieCount и zombieCountFromEnv ограничивают размер п
     assert.equal(zombieCountFromEnv({ GUNGAME_ZOMBIES: '99' }), ZOMBIE_MAX_GROUP_SIZE);
     assert.equal(zombieCountFromEnv({ GUNGAME_ZOMBIES: '-5' }), 0);
     assert.equal(zombieCountFromEnv({ GUNGAME_ZOMBIES: 'мусор' }), ZOMBIE_GROUP_SIZE);
-    // Пустая/пробельная/нечисловая строка трактуется как незаданная: дефолт зависит от GUNGAME_BOSSES, явный '0' — выключает.
+    // Empty/whitespace/non-numeric strings count as unset: default depends on GUNGAME_BOSSES; explicit '0' disables it.
     for (const raw of ['', '   ', '\t', 'abc', 'NaN', 'Infinity']) {
         for (const bosses of [undefined, '1']) {
             const env = {
@@ -874,7 +874,7 @@ test('World autoScaleZombies: пачки 3/6/9/12 и паузы 8/7/6/5 с по 
     ];
     const players: ServerPlayer[] = [];
     players.push(placePlayer(world, 'p1', spots[0].x, spots[0].y));
-    world.step(STEP_SECONDS, STEP_MS); // первая волна соло — 3 зомби
+    world.step(STEP_SECONDS, STEP_MS); // first solo wave: 3 zombies
     assert.equal(world.zombies.filter((z) => z.inWorld).length, 3);
 
     const cases: Array<[number, number, number]> = [
@@ -891,7 +891,7 @@ test('World autoScaleZombies: пачки 3/6/9/12 и паузы 8/7/6/5 с по 
         killAllAndMeasureNextWave(world, targetPlayers, size, delay);
     }
 
-    // Снижение числа игроков с 4 до 3: следующая волна снова 9 и 6 с, а лишние слоты вычищаются после TTL трупа вне орды.
+    // Player count drops from 4 to 3: next wave is 9 and 6 s again; extra slots are cleared after corpse TTL outside the horde.
     world.setConnected(players[3], false);
     killAllAndMeasureNextWave(world, 3, 9, 6000);
     for (const z of world.zombies) {
@@ -906,7 +906,7 @@ test('World autoScaleZombies: пачки 3/6/9/12 и паузы 8/7/6/5 с по 
         'дополнительные слоты (slot >= baseZombieCount) после смерти и TTL трупа вне орды удалены, базовые 3 остаются'
     );
 
-    // Программный API по умолчанию без autoScaleZombies сохраняет явный zombieCount = 3 и паузу 8 с даже при 4 игроках.
+    // The default programmatic API without autoScaleZombies keeps explicit zombieCount = 3 and an 8 s delay even with 4 players.
     const fixedWorld = new World({ seed: 11, mapSeed: 42, bossCount: 0, zombieCount: 3 });
     clearObjects(fixedWorld);
     for (let i = 0; i < 4; i++) placePlayer(fixedWorld, `f${i + 1}`, spots[i].x, spots[i].y);
@@ -925,7 +925,7 @@ function makeZombieHearingScenario() {
         for (let i = 0; i < ticks; i++) {
             Matter.Body.setPosition(z.body, { x: 3000, y: 3000 });
             Matter.Body.setVelocity(z.body, { x: 0, y: 0 });
-            Matter.Body.setPosition(p.body, { x: 3000 + ZOMBIE_VISION_RANGE + 600, y: py }); // вне зрения, внутри слуха
+            Matter.Body.setPosition(p.body, { x: 3000 + ZOMBIE_VISION_RANGE + 600, y: py }); // outside vision, within hearing
             Matter.Body.setVelocity(p.body, { x: 0, y: 0 });
             world.applyInput(p, baseInput({ seq: seqStart + i, aimAngle: Math.PI, trigger }));
             world.step(1 / 60, (nowMs += STEP_MS));
@@ -935,20 +935,20 @@ function makeZombieHearingScenario() {
 }
 
 test('World зомби: слух в World срабатывает на реальный выстрел человека, но не на пустой магазин или перезарядку', () => {
-    // 1. Без выстрелов на 1600 px зомби не видит и не идёт.
+    // 1. Without shots at 1600 px, the zombie cannot see the player and does not move.
     const quiet = makeZombieHearingScenario();
     quiet.hold(40, 1, false);
     assert.equal(quiet.z.ai.targetId, null);
     assert.ok(Math.abs(quiet.z.body.position.x - 3000) < 1);
 
-    // 2. Пустой магазин + удержание спуска: выстрела нет (shotsFired = 0), перезарядка идёт, зомби не слышит.
+    // 2. Empty magazine + held trigger: no shot (shotsFired = 0), reload in progress, zombie hears nothing.
     const empty = makeZombieHearingScenario();
     empty.p.ammoByWeapon[empty.p.selectedWeapon] = 0;
     empty.hold(30, 1, true);
     assert.equal(empty.world.shotsFired, 0, 'при пустом магазине пули не создаются');
     assert.equal(empty.z.ai.targetId, null, 'пустой курок и перезарядка не дают звукового стимула зомби');
 
-    // 3. Явная перезарядка с полным магазином — тоже тишина для зомби.
+    // 3. Explicit reload with a full magazine is also silent to the zombie.
     const reloading = makeZombieHearingScenario();
     reloading.p.reloadUntilMs = reloading.getNow() + 10_000;
     reloading.p.reloadForWeapon = reloading.p.selectedWeapon;
@@ -956,7 +956,7 @@ test('World зомби: слух в World срабатывает на реаль
     assert.equal(reloading.world.shotsFired, 0, 'во время перезарядки выстрела нет');
     assert.equal(reloading.z.ai.targetId, null);
 
-    // 4. Реальный выстрел на тех же координатах — зомби слышит и запоминает позицию выстрела.
+    // 4. A real shot at the same coordinates is heard and its position remembered by the zombie.
     const shot = makeZombieHearingScenario();
     shot.hold(1, 1, true);
     assert.equal(shot.world.shotsFired, 1, 'реальный выстрел создан ровно один');
@@ -970,7 +970,7 @@ test('World зомби: слух в World срабатывает на реаль
         'y в пределах смещения дула'
     );
 
-    // 5. После выстрела игрок бесшумно смещается в тёмную точку — lastKnown не следует за ним сквозь туман войны.
+    // 5. After firing, the player silently moves into darkness; lastKnown does not follow through fog of war.
     const lkyAfterShot = shot.z.ai.lastKnownY;
     shot.hold(30, 10, false, 3450);
     assert.equal(shot.z.ai.targetId, shot.p.id, 'память цели ещё жива');
@@ -1010,7 +1010,7 @@ test('World зомби: зомби не реагируют на босса — �
     let sawZombieHurt = false;
     let zombieDamagedEvents = 0;
     for (let t = 0; t < 180; t++) {
-        // Игрок далеко (~5.6 тыс. px — вне слуха и зрения) и не стреляет; держим его на месте.
+        // Keep the distant player (~5.6k px, outside hearing and vision) stationary and silent.
         Matter.Body.setPosition(p.body, { x: 500, y: 500 });
         Matter.Body.setVelocity(p.body, { x: 0, y: 0 });
         world.step(1 / 60, (nowMs += STEP_MS));
@@ -1031,10 +1031,10 @@ test('World зомби: зомби не реагируют на босса — �
 });
 
 test('World зомби: босс стреляет по близкому зомби, а за далёким зомби не охотится и не целится', () => {
-    // 1. Близкий зомби: босс переключается с далёкого человека на близкого зомби и наносит ему урон именно своими пулями (26).
+    // 1. Nearby zombie: the boss switches from the distant human and damages the zombie with its own bullets (26).
     const nearWorld = makeZombieWorld(1, 2);
     clearObjects(nearWorld);
-    placePlayer(nearWorld, 'p1', 600, 600); // человек далеко от босса (3072, 3072)
+    placePlayer(nearWorld, 'p1', 600, 600); // human far from boss (3072, 3072)
     let nowMs = runTicks(nearWorld, 4, 0);
     const boss = nearWorld.boss;
     assert.ok(boss && boss.inWorld);
@@ -1054,7 +1054,7 @@ test('World зомби: босс стреляет по близкому зомб
         const evs = nearWorld.drainEvents();
         bossShotCount += evs.filter((e) => e.type === 'playerShot' && e.playerId === BOSS_ID).length;
         if (!zb.inWorld) break;
-        // Держим целевого зомби в разумной близости (1500 px > AGGRO не делаем — держим в 700 px впереди босса на LOS).
+        // Keep the target zombie nearby (700 px ahead of the boss with LOS, not 1500 px beyond AGGRO).
         if (Math.hypot(zb.body.position.x - boss.body.position.x, zb.body.position.y - boss.body.position.y) > 850) {
             Matter.Body.setPosition(zb.body, { x: boss.body.position.x + 700, y: boss.body.position.y });
             Matter.Body.setVelocity(zb.body, { x: 0, y: 0 });
@@ -1071,7 +1071,7 @@ test('World зомби: босс стреляет по близкому зомб
         );
     }
 
-    // 2. Далёкий зомби (1800 px > BOSS_ZOMBIE_AGGRO_RANGE = 1200): босс никогда не берёт его целью и не ранит.
+    // 2. Distant zombie (1800 px > BOSS_ZOMBIE_AGGRO_RANGE = 1200): the boss never targets or damages it.
     const farWorld = makeZombieWorld(1, 1);
     clearObjects(farWorld);
     placePlayer(farWorld, 'p1', 600, 600);
@@ -1083,7 +1083,7 @@ test('World зомби: босс стреляет по близкому зомб
     let farNow = farWorld.lastNowMs;
     let targetedFarZombie = false;
     for (let t = 0; t < 180; t++) {
-        // Зомби стоит на фиксированной точке в 1800 px от босса; игрок далеко и молчит.
+        // The zombie stays at a fixed point 1800 px from the boss; the player is distant and silent.
         Matter.Body.setPosition(fz.body, { x: 3072 + 1800, y: 3072 });
         Matter.Body.setVelocity(fz.body, { x: 0, y: 0 });
         fb.body.position.x = 3072;
@@ -1145,12 +1145,12 @@ test('World зомби: укус идёт через damagePlayer и сбрас�
     let nowMs = runTicks(world, 3, 0);
     const z = world.zombies[0];
 
-    // Заранее раним игрока, чтобы до первой порции регена оставалось всего ~350 мс.
+    // Damage the player in advance so only ~350 ms remains until the first regeneration tick.
     world.damagePlayer(p, 40, nowMs);
     assert.equal(p.hp, 60);
     p.nextRegenAtMs = nowMs + 350;
 
-    // Держим зомби в 60 px с прострелом, пока не начнётся замах, затем дожидаемся щелчка укуса.
+    // Keep the zombie at 60 px with clear LOS until windup starts, then wait for the bite strike.
     let biteDone = false;
     for (let t = 0; t < 60 && !biteDone; t++) {
         Matter.Body.setPosition(z.body, { x: 3060, y: 3000 });
@@ -1173,7 +1173,7 @@ test('World зомби: укус идёт через damagePlayer и сбрас�
         'таймер регенерации сброшен укусом на полные HEALTH_REGEN_DELAY_MS'
     );
 
-    // Держим игрока далеко от зомби: старый таймер (nowMs+350) сработал бы уже через ~350 мс — после сброса регенерации нет.
+    // Keep the player far from the zombie: the old timer (nowMs+350) would fire in ~350 ms, but regeneration was reset.
     for (let t = 0; t < Math.ceil((HEALTH_REGEN_DELAY_MS - 300) / STEP_MS); t++) {
         Matter.Body.setPosition(p.body, { x: 800, y: 800 });
         Matter.Body.setVelocity(p.body, { x: 0, y: 0 });
@@ -1199,7 +1199,7 @@ test('World + RecipientDelta: 100 людей + босс + 32 зомби (жив�
     assert.ok(world.boss?.inWorld, 'босс жив и в мире');
     assert.equal(world.zombies.filter((z) => z.inWorld).length, ZOMBIE_MAX_GROUP_SIZE);
 
-    // Убиваем 12 из 32 зомби: часть слотов в окне трупа (isDead: true), часть живые — оба вида одновременно в players снимка мира.
+    // Kill 12 of 32 zombies: some slots are corpses (isDead: true), others alive; both appear in snapshot players.
     for (let i = 0; i < 12; i++) world.damageZombie(world.zombies[i], ZOMBIE_MAX_HP * 2, world.lastNowMs);
     const worldStates = world.buildPlayerStates();
     assert.equal(worldStates.length, MAX_PLAYERS + 1 + ZOMBIE_MAX_GROUP_SIZE);
@@ -1218,7 +1218,7 @@ test('World + RecipientDelta: 100 людей + босс + 32 зомби (жив�
         self: world.buildSelfState(selfP, world.lastNowMs),
         centerX: 3072,
         centerY: 3072,
-        radius: MAX_VIEW_RADIUS, // покрывает всю арену 6144×6144 из центра
+        radius: MAX_VIEW_RADIUS, // covers the entire 6144×6144 arena from the center
         players: entries,
         objects: [],
         events: [],
@@ -1226,7 +1226,7 @@ test('World + RecipientDelta: 100 людей + босс + 32 зомби (жив�
         serverTimeMs: world.lastNowMs
     };
 
-    // Два подряд кадра (baseline + delta без изменений) обязаны проходить валидатор (раньше players=132 > 128 давал null).
+    // Two consecutive frames (baseline + unchanged delta) must pass validation (previously players=132 > 128 returned null).
     for (const step of [1, 2]) {
         const built = delta.buildJson(input);
         assert.ok(built !== null);
@@ -1252,16 +1252,16 @@ test('World + RecipientDelta: 100 людей + босс + 32 зомби (жив�
 
 test('P1-2 гейт первого viewRadius: до input.viewRadius стартовая группа НЕ ставится по дефолтному 2715, после viewRadius встаёт сразу и вне клампнутого worldView', () => {
     const world = new World({ seed: 7, mapSeed: 42, bossCount: 0, zombieCount: 3 });
-    const p = placeRawPlayer(world, 'p1', 1100, 1100); // позиция у края, worldView = [0, 0, 5120, 2880]
+    const p = placeRawPlayer(world, 'p1', 1100, 1100); // position near edge, worldView = [0, 0, 5120, 2880]
     let now = world.lastNowMs;
     const aliveZombies = (): number => world.buildPlayerStates().filter((s) => isZombieId(s.id) && !s.isDead).length;
 
-    // Первые ~200 мс (< ZOMBIE_VIEW_INPUT_WAIT_MAX_MS) клиент шлёт input БЕЗ viewRadius — гейт держит спавн:
+    // For the first ~200 ms (< ZOMBIE_VIEW_INPUT_WAIT_MAX_MS), the client sends input WITHOUT viewRadius; the gate holds spawning:
     let seq = 0;
     const steps200ms = Math.round(200 / STEP_MS);
     for (let i = 0; i < steps200ms; i++) {
         now += STEP_MS;
-        world.applyInput(p, baseInput({ seq: ++seq })); // viewRadius отсутствует в input
+        world.applyInput(p, baseInput({ seq: ++seq })); // viewRadius absent from input
         world.step(STEP_SECONDS, now);
     }
     assert.equal(p.hasViewRadiusInput, false, 'input без viewRadius не выставляет hasViewRadiusInput');
@@ -1271,7 +1271,7 @@ test('P1-2 гейт первого viewRadius: до input.viewRadius старт�
         `до получения viewRadius живых зомби 0, а не 3 по дефолту 2715 (фактически ${aliveZombies()})`
     );
 
-    // Реальный клиентский расчёт viewRadius от клампнутого worldView текущего кадра:
+    // Actual client viewRadius calculation from the current frame's clamped worldView:
     const rect = computeClampedWorldViewRect(p.body.position.x, p.body.position.y, 2560, 1440, world.worldSize);
     const vr = Math.max(DEFAULT_VIEW_RADIUS, computeRequiredViewRadius(rect, p.body.position.x, p.body.position.y));
     assert.equal(vr, 4672, `viewRadius для worldView [0,0,5120,2880] от (1100,1100) = 4672, получено ${vr}`);
@@ -1279,13 +1279,13 @@ test('P1-2 гейт первого viewRadius: до input.viewRadius старт�
     world.applyInput(p, baseInput({ seq: ++seq, viewRadius: vr }));
     assert.equal(p.hasViewRadiusInput, true);
     now += STEP_MS;
-    world.step(STEP_SECONDS, now); // ровно один следующий тик — спавн сразу, без ожидания 8 с
+    world.step(STEP_SECONDS, now); // exactly one next tick: spawn immediately, without waiting 8 s
 
     const spawnedZombies = world.zombies.filter((z) => z.inWorld && z.hp > 0);
     assert.equal(aliveZombies(), 3, 'после получения viewRadius группа встаёт на ближайшем тике (3 особи)');
     for (const z of world.zombies) assert.equal(z.teleportSeq, 1, 'стартовый телепорт слота teleportSeq = 1');
 
-    // Проверка по КЛАМПНУТОМУ реальному worldView прямоугольнику без margin, а не по старому |dx| < hw вокруг self:
+    // Check the CLAMPED actual worldView rectangle without margin, not the old |dx| < hw around self:
     const rNow = computeClampedWorldViewRect(p.body.position.x, p.body.position.y, 2560, 1440, world.worldSize);
     for (const z of spawnedZombies) {
         const x = z.body.position.x;
@@ -1297,7 +1297,7 @@ test('P1-2 гейт первого viewRadius: до input.viewRadius старт�
         assert.ok(Math.hypot(x - p.body.position.x, y - p.body.position.y) >= p.viewRadius, 'и вне круга viewRadius');
     }
 
-    // Служебные поля только на сервере: self 16 ключей, player.input 7 ключей:
+    // Internal fields are server-only: self has 16 keys, player.input has 7:
     const self = world.buildSelfState(p, world.lastNowMs);
     assert.equal(Object.keys(self).length, 16);
     assert.equal('hasViewRadiusInput' in self, false);
@@ -1314,7 +1314,7 @@ test('P1-2 гейт viewRadius: дедлайн ZOMBIE_VIEW_INPUT_WAIT_MAX_MS д�
     const maxTicks = Math.ceil((ZOMBIE_VIEW_INPUT_WAIT_MAX_MS * 3) / STEP_MS);
     for (let t = 0; t < maxTicks; t++) {
         now += STEP_MS;
-        world.applyInput(p, baseInput({ seq: t + 1 })); // молчащий по viewRadius клиент
+        world.applyInput(p, baseInput({ seq: t + 1 })); // client sending no viewRadius
         world.step(STEP_SECONDS, now);
         if (p.viewRadiusWaitStartMs !== null && firstWaitStart === null) firstWaitStart = p.viewRadiusWaitStartMs;
         const alive = world.zombies.filter((z) => z.inWorld && z.hp > 0).length;
@@ -1330,7 +1330,7 @@ test('P1-2 гейт viewRadius: дедлайн ZOMBIE_VIEW_INPUT_WAIT_MAX_MS д�
         'спавн сразу после дедлайна (мягкая деградация по текущему viewRadius)'
     );
 
-    // Reconnect: сброс флага и таймера ожидания; до нового viewRadius волна ждёт заново в пределах дедлайна.
+    // Reconnect resets the flag and wait timer; the wave waits again for a new viewRadius within the deadline.
     world.applyInput(p, baseInput({ seq: maxTicks + 1, viewRadius: DEFAULT_VIEW_RADIUS }));
     assert.equal(p.hasViewRadiusInput, true);
     for (const z of world.zombies) world.damageZombie(z, ZOMBIE_MAX_HP * 2, now);
@@ -1341,7 +1341,7 @@ test('P1-2 гейт viewRadius: дедлайн ZOMBIE_VIEW_INPUT_WAIT_MAX_MS д�
     world.setConnected(p, true);
     assert.equal(p.hasViewRadiusInput, false, 'после reconnect ждём свежий viewRadius от клиента');
 
-    // Даже прямой applyInput с NaN/Infinity viewRadius флаг не ставит:
+    // Even direct applyInput with NaN/Infinity viewRadius does not set the flag:
     now += STEP_MS;
     world.applyInput(p, baseInput({ seq: 900_001, viewRadius: Number.NaN }));
     world.step(STEP_SECONDS, now);
@@ -1350,7 +1350,7 @@ test('P1-2 гейт viewRadius: дедлайн ZOMBIE_VIEW_INPUT_WAIT_MAX_MS д�
     const beforeDeadlineTicks = Math.floor((ZOMBIE_VIEW_INPUT_WAIT_MAX_MS - 150) / STEP_MS);
     for (let i = 0; i < beforeDeadlineTicks; i++) {
         now += STEP_MS;
-        world.applyInput(p, baseInput({ seq: 900_100 + i })); // input без viewRadius
+        world.applyInput(p, baseInput({ seq: 900_100 + i })); // input without viewRadius
         world.step(STEP_SECONDS, now);
     }
     assert.equal(

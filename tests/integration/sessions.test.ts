@@ -1,4 +1,4 @@
-/* oxlint-disable eslint/no-await-in-loop -- сессии в этом тесте подключаются и закрываются строго последовательно */
+/* oxlint-disable eslint/no-await-in-loop -- sessions in this test connect and close strictly sequentially */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
@@ -35,7 +35,7 @@ test(
         const sessionA = sessionForPlayer(server, idA);
         const aServerWs = sessionA.socket!;
 
-        // Двигаем A реальным input по WS до смещения > 30 px
+        // Move A by more than 30 px using real WS input.
         const startX = playerA.body.position.x;
         a.sendJson(inputPayload(1, { moveX: 1, moveY: 0 }));
         await waitFor(() => Math.abs(playerA.body.position.x - startX) > 30, 3000);
@@ -45,7 +45,7 @@ test(
         const xA = playerA.body.position.x;
         const yA = playerA.body.position.y;
 
-        // Наблюдатель D рядом с A видит idA в списке players
+        // Observer D near A sees idA in players.
         const d = await connectWelcomed(url, {}, bag);
         const playerD = server.world.players.get(d.id!)!;
         placePlayerAt(server.world, playerD, xA + 220, yA + 80);
@@ -53,7 +53,7 @@ test(
         const sessionD = sessionForPlayer(server, d.id!);
         assert.ok(sessionD.delta.prevPlayers.has(idA), 'observer D delta state tracks A');
 
-        // B приходит с tok1: тот же id, новый токен, A получает close 4001
+        // B connects with tok1: same id, new token, and A receives close 4001.
         const b = await connectWelcomed(url, { sessionToken: tok1 }, bag);
         assert.equal(b.id, idA);
         assert.notEqual(b.token, tok1);
@@ -73,7 +73,7 @@ test(
             `B first snapshot position (${firstB.self.x}, ${firstB.self.y}) differs from saved (${xA}, ${yA})`
         );
 
-        // Поздний close старого сокета A уже полностью обработан сервером — сессия остаётся за B
+        // The server has fully handled the late close of old socket A; B still owns the session.
         await waitFor(() => !server.socketToSession.has(aServerWs));
         await flushClientSocket(b);
         const bServerWs = sessionA.socket;
@@ -81,19 +81,19 @@ test(
         assert.equal(server.socketToSession.get(bServerWs), sessionA);
         assert.equal(sessionA.player.connected, true);
 
-        // Виртуальный прогон истечения grace не должен удалять активную сессию B
+        // Advancing virtual time through grace expiry must not remove B’s active session.
         server.pruneExpiredSessions(server.simulationTimeMs + server.sessionGraceMs + 60_000);
         assert.equal(server.world.players.has(idA), true);
         assert.equal(playerA.connected, true);
         assert.equal(b.ws.readyState, 1);
 
-        // B двигается по своим командам после чужого close
+        // B moves according to its own commands after the other socket closes.
         const bxBefore = playerA.body.position.x;
         b.sendJson(inputPayload(1, { moveX: 1, moveY: 0 }));
         await waitFor(() => playerA.body.position.x - bxBefore > 20);
         b.sendJson(inputPayload(2, { moveX: 0, moveY: 0 }));
 
-        // C со старым выведенным из индекса токеном tok1 получает нового игрока и не закрывает B
+        // C using old, deindexed token tok1 gets a new player and does not close B.
         const c = await connectWelcomed(url, { sessionToken: tok1 }, bag);
         assert.notEqual(c.id, idA);
         assert.notEqual(c.token, tok1);
@@ -101,17 +101,17 @@ test(
         assert.equal(b.ws.readyState, 1, 'current owner B stays open when old token presented');
         assert.equal(playerA.connected, true);
 
-        // B продолжает двигаться и после попытки входа по старому токену C
+        // B continues moving after C attempts to connect with the old token.
         const byBeforeC = playerA.body.position.y;
         b.sendJson(inputPayload(3, { moveX: 0, moveY: 1 }));
         await waitFor(() => playerA.body.position.y - byBeforeC > 15, 3000);
         b.sendJson(inputPayload(4, { moveX: 0, moveY: 0 }));
         assert.equal(b.ws.readyState, 1);
 
-        // C отодвигаем подальше, чтобы не мешать проверкам
+        // Move C farther away to avoid interfering with checks.
         placePlayerAt(server.world, server.world.players.get(c.id!)!, 5200, 5200);
 
-        // Закрытие текущего владельца B: тело/игрок пропадают из buildPlayerStates, grace-сессия жива, D получает removedPlayers
+        // Close current owner B: the body/player disappears from buildPlayerStates, the grace session survives, D receives removedPlayers.
         b.ws.close();
         await waitFor(() => !playerA.connected && sessionA.socket === null);
         assert.equal(server.sessionsByToken.get(sessionA.token), sessionA, 'grace session remains in sessionsByToken');
@@ -151,13 +151,13 @@ test(
 
         assert.equal(server.onlineCount, 2, 'two persistent online players still connected');
 
-        // После 8 последовательных входов с закрытием два самых старых idle-токена уже вытеснены автоматически
+        // After 8 sequential logins and closes, the two oldest idle tokens have already been evicted automatically.
         assert.equal(server.sessionsByToken.has(closedInfo[0].token), false);
         assert.equal(server.world.players.has(closedInfo[0].id), false);
         assert.equal(server.sessionsByToken.has(closedInfo[1].token), false);
         assert.equal(server.world.players.has(closedInfo[1].id), false);
 
-        // Детерминированная проверка критерия выселения: минимальное expiresAtMs (ближайшее к истечению)
+        // Deterministically check the eviction criterion: minimum expiresAtMs (closest to expiry).
         const idleEntries = [...server.sessionsByToken.values()].filter((e) => e.socket === null);
         assert.equal(idleEntries.length, 5, 'idle cap enforced on close');
         const extraPlayer = server.world.addPlayer('synthetic-idle-probe', { x: 450, y: 450 });
@@ -187,9 +187,9 @@ test(
         assert.equal(server.onlineCount, 2, 'online sessions untouched by idle eviction');
         assert.equal(online1.ws.readyState, 1);
         assert.equal(online2.ws.readyState, 1);
-        assert.equal(server.world.players.size, 7); // 2 онлайн + 5 idle
+        assert.equal(server.world.players.size, 7); // 2 online + 5 idle
 
-        // Новый игрок без токена входит нормально (лимит idle не вызывает 1013)
+        // A new player without a token connects normally (the idle limit does not cause 1013).
         const newcomer = await connectWelcomed(url, {}, bag);
         assert.ok(newcomer.id);
         assert.equal(server.onlineCount, 3);
@@ -300,7 +300,7 @@ test(
         const player = session.player;
         assert.equal(player.lastInputSeq, -1);
 
-        // Даже если старый сокет ещё шлёт кадры до обработки close-фрейма, сервер их полностью игнорирует.
+        // Even if the old socket sends frames before its close frame is processed, the server ignores them completely.
         const rawHandler = (
             server as unknown as {
                 handleRawMessage(ws: WebSocket, data: Buffer, isBinary: boolean): void;
@@ -342,7 +342,7 @@ test(
         await waitFor(() => deadWelcomed && server.onlineCount === 2, 3000);
         assert.equal(good.closed, false);
 
-        // Сервер сначала отправляет ping, на следующем интервале без pong вызывает terminate().
+        // The server first sends ping, then calls terminate() on the next interval without pong.
         await waitFor(() => deadWs.readyState === WebSocket.CLOSED, 2500);
         await waitFor(() => server.onlineCount === 1, 2000);
         assert.equal(sessionForPlayer(server, good.id!).socket !== null, true);

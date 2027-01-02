@@ -161,7 +161,7 @@ for (const shootSmg of [true, false]) {
         const startDist = 195;
         const p = placePlayerWithViewRadius(world, 'p1', bossX + startDist, bossY);
         assert.equal(WEAPONS.assaultRifle.damage, 10);
-        p.selectedWeapon = 'assaultRifle'; // ПП (assaultRifle), 10 урона < ZB_BIG_HIT_DAMAGE — стимула уворота нет
+        p.selectedWeapon = 'assaultRifle'; // SMG (assaultRifle), 10 damage < ZB_BIG_HIT_DAMAGE: no dodge stimulus
         let now = STEP_MS;
         world.step(STEP_SECONDS, now);
         const boss = spawnZombieBossAt(world, bossX, bossY, 1);
@@ -186,7 +186,7 @@ for (const shootSmg of [true, false]) {
             const dx = px - bx;
             const dy = py - by;
             const d = Math.hypot(dx, dy) || 1;
-            // Касательное движение по дуге вокруг босса с мягким удержанием радиуса около стартовых 195 px.
+            // Tangential movement around the boss, gently maintaining the initial radius of about 195 px.
             const tx = -dy / d;
             const ty = dx / d;
             const radialBias = Math.max(-0.6, Math.min(0.6, ((startDist - d) / startDist) * 2));
@@ -264,7 +264,7 @@ for (const shootSmg of [true, false]) {
 }
 
 test('Melee: доворот корпусом на 90° за замах 240 мс, широкая дуга по 4 целям, ближний круг сзади, пределы конуса/радиуса', () => {
-    // 1) Чистый ИИ: цель уходит на 90° вбок после старта замаха — корпус доворачивается на неё к щелчку с ZB_MELEE_TURN_RAD_PER_SEC.
+    // 1) Pure AI: target moves 90° sideways after windup starts; body turns toward it by strike time at ZB_MELEE_TURN_RAD_PER_SEC.
     const turnAi = createZombieBossAiState(0);
     const start = stepZombieBossAi(turnAi, pureAiInput(0, { targets: [{ id: 'p1', x: 150, y: 0 }] }));
     assert.equal(start.mode, 'meleeWindup');
@@ -295,11 +295,11 @@ test('Melee: доворот корпусом на 90° за замах 240 мс,
         'шаг выпада направлен по довороту вдоль +Y'
     );
 
-    // 2) Реальный World: одиночный cleave по дуге после шага корпуса.
+    // 2) Real World: one cleave across the arc after the body step.
     const world = makeBossWorld();
     const bx = 3000;
     const by = 3072;
-    const pAim = placePlayer(world, 'pAim', bx + 240, by); // 0°, 240 px (> старого 205, < 285)
+    const pAim = placePlayer(world, 'pAim', bx + 240, by); // 0°, 240 px (> old 205, < 285)
     const pMinus60 = placePlayer(
         world,
         'pMinus60',
@@ -307,9 +307,9 @@ test('Melee: доворот корпусом на 90° за замах 240 мс,
         by + 240 * Math.sin(-Math.PI / 3)
     );
     const pPlus60 = placePlayer(world, 'pPlus60', bx + 240 * Math.cos(Math.PI / 3), by + 240 * Math.sin(Math.PI / 3));
-    const pFar = placePlayer(world, 'pFar', bx + ZB_MELEE_HIT_RANGE + 40, by); // дальше радиуса удара
-    const pBackFar = placePlayer(world, 'pBackFar', bx - 180, by); // сзади вне конуса и вне ближнего круга (119)
-    const pBackNear = placePlayer(world, 'pBackNear', bx - 92, by); // на пятке внутри ближнего круга (после шага ~113 <= 119)
+    const pFar = placePlayer(world, 'pFar', bx + ZB_MELEE_HIT_RANGE + 40, by); // beyond hit range
+    const pBackFar = placePlayer(world, 'pBackFar', bx - 180, by); // behind, outside the cone and close circle (119)
+    const pBackNear = placePlayer(world, 'pBackNear', bx - 92, by); // at the heel inside the close circle (after step ~113 <= 119)
 
     let now = STEP_MS;
     world.step(STEP_SECONDS, now);
@@ -328,7 +328,7 @@ test('Melee: доворот корпусом на 90° за замах 240 мс,
     let strikeKnockbacksOk = true;
     let strikeBossImpacts = 0;
     for (let t = 0; t < 30; t++) {
-        // Держим pFar строго за пределами ZB_MELEE_HIT_RANGE от движущегося на шаге босса в течение всего окна свинга.
+        // Keep pFar strictly outside ZB_MELEE_HIT_RANGE of the moving boss throughout the swing window.
         pin(pFar.body, boss.body.position.x + ZB_MELEE_HIT_RANGE + 40, boss.body.position.y);
         now += STEP_MS;
         world.step(STEP_SECONDS, now);
@@ -364,13 +364,13 @@ test('Melee: доворот корпусом на 90° за замах 240 мс,
 });
 
 test('Melee LOS: barrel не съедает удар рядом с ним, а bunker блокирует удар сквозь него', () => {
-    // (а) Бочка прямо на линии между боссом и игроком внутри радиуса — игрок получает урон, бочка остаётся цела.
+    // (a) Barrel directly between boss and player within range: player takes damage, barrel remains intact.
     {
         const world = makeBossWorld();
         const bx = 3000;
         const by = 3072;
-        const barrel = world.spawnObject('barrel', bx + 140, by, 0); // 3076..3204 по X: вне тела босса (3054), на луче удара
-        const p = placePlayer(world, 'p1', bx + 260, by); // 260 px (< 285), луч к игроку проходит через бочку
+        const barrel = world.spawnObject('barrel', bx + 140, by, 0); // 3076..3204 on X: outside boss body (3054), on strike ray
+        const p = placePlayer(world, 'p1', bx + 260, by); // 260 px (< 285), ray to player crosses the barrel
         let now = STEP_MS;
         world.step(STEP_SECONDS, now);
         const boss = spawnZombieBossAt(world, bx, by, 1);
@@ -378,7 +378,7 @@ test('Melee LOS: barrel не съедает удар рядом с ним, а bu
         const barrelRightEdge = barrel.body.position.x + BARREL_RADIUS;
         assert.ok(barrelLeftEdge > bx + BOSS_RADIUS, 'бочка не перекрывает тело босса до удара');
         assert.ok(barrelRightEdge < p.body.position.x - PLAYER_RADIUS, 'бочка целиком между боссом и игроком');
-        // Бочку фиксируем на месте на тик удара (иначе расталкивание отодвинет её с луча до щелчка — проверяем именно LOS через неё).
+        // Hold the barrel in place on the strike tick (otherwise pushing moves it off the ray; this checks LOS through it).
         pin(barrel.body, bx + 140, by);
 
         armMeleeStrike(world, boss, p.id);
@@ -395,13 +395,13 @@ test('Melee LOS: barrel не съедает удар рядом с ним, а bu
         assert.equal(p.hp, HEALTH_MAX - ZB_MELEE_DAMAGE);
     }
 
-    // (б) Неразрушимый bunker между боссом и игроком — удар сквозь него НЕ проходит.
+    // (b) An indestructible bunker between boss and player blocks the strike.
     {
         const world = makeBossWorld();
         const bx = 3000;
         const by = 3072;
-        const bunker = world.spawnObject('bunker', bx + 120, by, 0); // 3056..3184 по X (BUNKER_SIZE/2 = 64)
-        const p = placePlayer(world, 'p1', bx + 240, by); // 240 px (< 285), за бункером
+        const bunker = world.spawnObject('bunker', bx + 120, by, 0); // 3056..3184 on X (BUNKER_SIZE/2 = 64)
+        const p = placePlayer(world, 'p1', bx + 240, by); // 240 px (< 285), behind bunker
         assert.ok(bunker.body.position.x - BUNKER_SIZE / 2 > bx + BOSS_RADIUS, 'бункер не перекрывает корпус босса');
         let now = STEP_MS;
         world.step(STEP_SECONDS, now);
@@ -422,7 +422,7 @@ test('Melee LOS: barrel не съедает удар рядом с ним, а bu
 });
 
 test('Melee LOS: thinWall между боссом и целью блокирует melee-удар во все тики активного окна meleeSwingUntilMs', () => {
-    // (а) Сегмент thinWall (32×32, полутолщина 16) ровно на луче босс→игрок на дистанции 240 px (< 285, > круга 119).
+    // (a) A thinWall segment (32×32, half-thickness 16) directly on the boss→player ray at 240 px (< 285, > 119 circle).
     const world = makeBossWorld();
     const bx = 3000;
     const by = 3072;
@@ -474,7 +474,7 @@ test('Melee LOS: thinWall между боссом и целью блокируе
     assert.equal(bossStrikeImpacts, 0, 'сквозь thinWall нет melee impact звука удара');
     assert.equal(p.hp, HEALTH_MAX);
 
-    // (б) Контроль без стены при тех же координатах: цель в зоне удара получает ровно 1 melee-урон и 1 impact в окне свинга.
+    // (b) Control without the wall at the same coordinates: target in range receives exactly 1 melee hit and 1 impact during swing.
     {
         const ctrlWorld = makeBossWorld();
         const ctrlP = placePlayer(ctrlWorld, 'p1', bx + 240, by);
@@ -513,14 +513,14 @@ test('Melee окно meleeSwingUntilMs: при реальном уходе в do
         const world = makeBossWorld();
         const bx = 3000;
         const by = 3100;
-        // Бункер снизу гранью на y = by-56: перекрывает путь шага melee (clearR = 54+6 = 60 > 56), но не луч LOS по y = by (pad 2).
+        // Bunker bottom face at y = by-56 blocks the melee step (clearR = 54+6 = 60 > 56), but not LOS along y = by (pad 2).
         world.spawnObject('bunker', bx + 40, by - 120, 0);
         const pTarget = placePlayer(world, 'pTarget', bx + 180, by);
         const shooter = placePlayer(world, 'shooter', bx - 1000, by);
         const pVictim = placePlayer(world, 'pVictim', bx - 1000, by + 500);
         let now = STEP_MS;
         world.step(STEP_SECONDS, now);
-        const boss = spawnZombieBossAt(world, bx, by, 0.4); // стадия 3 (dodge доступен)
+        const boss = spawnZombieBossAt(world, bx, by, 0.4); // stage 3 (dodge available)
         assert.ok(Math.abs(boss.hp / expectedEnemyMaxHp(ZOMBIE_BOSS_MAX_HP, world) - 0.4) < 1e-6);
         world.drainEvents();
 
@@ -542,12 +542,12 @@ test('Melee окно meleeSwingUntilMs: при реальном уходе в do
             const b = boss.body.position;
             const isStrikeTick = ai.mode === 'meleeWindup' && now + 1e-4 >= ai.modeUntilMs;
             if (strikeNow < 0) {
-                // На щелчке цель чуть дальше 285, чтобы урон по ней самому не смешивался с проверкой окна после щелчка.
+                // At the strike, keep the target just beyond 285 so damage to it does not interfere with the post-strike window check.
                 pin(pTarget.body, isStrikeTick ? bx + 320 : bx + 180, by);
                 pin(pVictim.body, bx - 1000, by + 500);
             } else {
                 pin(pTarget.body, b.x + 340, b.y);
-                // Живой второй игрок в ~105 px от корпуса (внутри ближнего круга 119, конуса и радиуса 285) на тиках после щелчка.
+                // Living second player ~105 px from the body (inside the 119 close circle, cone and 285 range) after the strike.
                 pin(pVictim.body, b.x + 100, b.y + 32);
             }
             for (const p of [pTarget, pVictim, shooter]) {
@@ -561,7 +561,7 @@ test('Melee окно meleeSwingUntilMs: при реальном уходе в do
                     dirX: 1,
                     dirY: 0,
                     speedPxPerSec: 6000,
-                    damage: 55, // > ZB_BIG_HIT_DAMAGE (45) — реальный стимул уворота в стадии 3
+                    damage: 55, // > ZB_BIG_HIT_DAMAGE (45): real stage 3 dodge stimulus
                     ownerId: shooter.id
                 });
             }
@@ -641,7 +641,7 @@ test('Melee окно meleeSwingUntilMs: старт lungeWindup/bullWindup/burst 
         const world = makeBossWorld();
         const bx = 3000;
         const by = 3100;
-        world.spawnObject('bunker', bx + 40, by - 120, 0); // блокирует шаг melee (meleeStepUntilMs = 0), луч к 180 открыт
+        world.spawnObject('bunker', bx + 40, by - 120, 0); // blocks melee step (meleeStepUntilMs = 0), ray to 180 is clear
         const p = placePlayer(world, 'p1', bx + 180, by);
         let now = STEP_MS;
         world.step(STEP_SECONDS, now);
@@ -661,7 +661,7 @@ test('Melee окно meleeSwingUntilMs: старт lungeWindup/bullWindup/burst 
             if (strikeNow < 0) {
                 pin(p.body, bx + 180, by);
             } else {
-                // Уводим цель на дистанцию атаки cfg.mode (lunge 130..460 / bull >= 220 / burst > 300) в чистом направлении от бункера.
+                // Move the target to cfg.mode attack distance (lunge 130..460 / bull >= 220 / burst > 300), clear of the bunker.
                 pin(p.body, boss.body.position.x + cfg.postX, boss.body.position.y + cfg.postY);
             }
             p.knockback = { x: 0, y: 0 };
@@ -742,7 +742,7 @@ test('Melee выпад вперёд на открытом поле сильне�
     let bossShift = 0;
     for (let t = 0; t < 120; t++) {
         const nextNow = now + STEP_MS;
-        // На тике щелчка уводим цель далеко по оси X (угол тот же), чтобы Matter-корпус игрока не тормозил шаг босса.
+        // On the strike tick move the target far along X (same angle), so the player's Matter body does not slow the boss step.
         if (
             windupSeen &&
             strikeNow < 0 &&
@@ -757,7 +757,7 @@ test('Melee выпад вперёд на открытом поле сильне�
         if (!windupSeen && boss.zbAi.mode === 'meleeWindup') windupSeen = true;
         if (windupSeen && strikeNow < 0 && boss.zbAi.meleeSwingUntilMs > 0) {
             strikeNow = now;
-            // Позиция корпуса до Engine.update тика щелчка = zbLastX, выставленному в pre-step этого тика.
+            // Body position before Engine.update on the strike tick equals zbLastX, set in that tick's pre-step.
             bossXBeforeStrikeTick = boss.zbAi.zbLastX;
         } else if (strikeNow >= 0 && bossShift === 0 && now + 1e-4 >= strikeNow + ZB_MELEE_STEP_MS) {
             bossShift = boss.body.position.x - bossXBeforeStrikeTick;
@@ -780,15 +780,15 @@ test('Бык сносит деревянный забор thinWall наскво�
     const lineY = 3072;
     const bossStartX = 1600;
     const fenceX = 2400;
-    const p = placePlayer(world, 'p1', fenceX + 80, lineY); // 880 px от босса: стадия 4 входит в bullWindup по линии X
-    const boss = spawnZombieBossAt(world, bossStartX, lineY, 0.2); // стадия 4
+    const p = placePlayer(world, 'p1', fenceX + 80, lineY); // 880 px from boss: stage 4 enters bullWindup along X
+    const boss = spawnZombieBossAt(world, bossStartX, lineY, 0.2); // stage 4
     world.drainEvents();
 
     const segments = [];
     for (let k = -7; k <= 7; k++) {
         segments.push(world.spawnObject('thinWall', fenceX, lineY + k * THIN_WALL_SEGMENT_SIZE, 0));
     }
-    const sideBunker = world.spawnObject('bunker', fenceX, lineY + 320, 0); // в стороне от рывка — цел
+    const sideBunker = world.spawnObject('bunker', fenceX, lineY + 320, 0); // away from the charge, unharmed
     world.drainEvents();
 
     let now = world.lastNowMs;
@@ -804,7 +804,7 @@ test('Бык сносит деревянный забор thinWall наскво�
         const m = boss.zbAi.mode;
         const lockAtMs = boss.zbAi.windupStartMs + (ZB_BULL_WINDUP_MS - ZB_BULL_LOCK_MS);
         if (m === 'bullCharge' || (m === 'bullWindup' && now >= lockAtMs)) {
-            // После лока bullDir уводим игрока с линии огня, чтобы изолировать снос забора от урона игроку.
+            // After bullDir locks, move the player off the line of fire to isolate fence destruction from player damage.
             pin(p.body, bossStartX + 500, lineY + 900);
         }
 
@@ -842,7 +842,7 @@ test('Бык сносит деревянный забор thinWall наскво�
         `бык пересёк линию забора x=${fenceX} в режиме bullCharge (текущий режим: ${boss.zbAi.mode})`
     );
 
-    // Все сегменты в полосе корпуса (|dy| <= BOSS_RADIUS) снесены, далёкие сегменты забора целы.
+    // All segments in the body corridor (|dy| <= BOSS_RADIUS) are destroyed; distant fence segments remain intact.
     const corridorSegs = segments.filter((s) => Math.abs(s.body.position.y - lineY) <= BOSS_RADIUS);
     const outerSegs = segments.filter((s) => Math.abs(s.body.position.y - lineY) >= 160);
     assert.ok(corridorSegs.length >= 3, 'в полосе корпуса есть сегменты забора');
@@ -879,13 +879,13 @@ test('Бык взрывает 3 бочки строго на линии рывк
     const world = makeBossWorld();
     const lineY = 3072;
     const bossStartX = 1400;
-    // Свидетель взрыва у второй бочки на смещении 220 px от оси (> ZB_BULL_HIT_RANGE 130): радиальный отброс всех бочек на оси
-    // толкает его строго от оси в +Y, поэтому прямого тарана быка у него быть не может ни на одном тике.
+    // Explosion witness near the second barrel is 220 px off-axis (> ZB_BULL_HIT_RANGE 130): radial knockback from the on-axis barrels
+    // pushes them away from the axis in +Y, so a direct bull hit cannot occur on any tick.
     const p = placePlayer(world, 'p1', bossStartX + 520, lineY + 220);
-    // Дальний живой якорь-цель: даже если свидетель погибнет от серии взрывов, цель у ИИ остаётся и bullCharge не сбросится по !target.
+    // A distant living anchor target keeps AI targeting active even if the witness dies in the explosions, preventing !target reset.
     const anchor = placePlayer(world, 'pAnchor', bossStartX - 2000, lineY + 2000);
     anchor.nextRegenAtMs = Number.POSITIVE_INFINITY;
-    const boss = spawnZombieBossAt(world, bossStartX, lineY, 0.2); // стадия 4, HP = 1920*0.2 = 384
+    const boss = spawnZombieBossAt(world, bossStartX, lineY, 0.2); // stage 4, HP = 1920*0.2 = 384
     world.drainEvents();
 
     const barrelOffsets = [260, 520, 780] as const;
@@ -938,7 +938,7 @@ test('Бык взрывает 3 бочки строго на линии рывк
 
         if (crossedThirdBarrelInCharge) break;
     }
-    // 60+ тиков после прохода третьей бочки: проверяем, что ни одна запись explosionQueue не дала повторного взрыва.
+    // After 60+ ticks past the third barrel, check that no explosionQueue entry caused a repeated explosion.
     for (let extra = 0; extra < 75; extra++) {
         postRunExtraTicks += 1;
         now += STEP_MS;
@@ -989,12 +989,12 @@ test('Бык при гибели от взрыва бочки: корректн�
     const world = makeBossWorld();
     const lineY = 3072;
     const bossStartX = 2000;
-    const p = placePlayer(world, 'p1', bossStartX - 1200, lineY + 800); // далеко от взрыва — остаётся живым
+    const p = placePlayer(world, 'p1', bossStartX - 1200, lineY + 800); // far from explosion, remains alive
     let now = STEP_MS;
     world.step(STEP_SECONDS, now);
     const boss = spawnZombieBossAt(world, bossStartX, lineY, 0.2);
-    boss.hp = 40; // мало HP: один близкий взрыв бочки (~93 урона на ~130 px) смертелен
-    const barrel = world.spawnObject('barrel', bossStartX + 130, lineY, 0); // капсула касается на 1-м же тике рывка
+    boss.hp = 40; // low HP: one nearby barrel explosion (~93 damage at ~130 px) is lethal
+    const barrel = world.spawnObject('barrel', bossStartX + 130, lineY, 0); // capsule makes contact on the first charge tick
     boss.zbAi.mode = 'bullCharge';
     boss.zbAi.modeUntilMs = now + 1250;
     boss.zbAi.bullDirX = 1;
@@ -1045,16 +1045,16 @@ test('Расталкивание бочек: пеший зомби-босс ст
     const world = makeBossWorld();
     const lineY = 3072;
     const bossStartX = 2400;
-    const playerX = 3000; // 600 px от босса по прямой +X
+    const playerX = 3000; // 600 px from boss along +X
     const p = placePlayer(world, 'p1', playerX, lineY);
     world.applyInput(p, baseInput({ seq: 0, moveX: 0, moveY: 0, running: false, trigger: false }));
     let now = STEP_MS;
     world.step(STEP_SECONDS, now);
-    const boss = spawnZombieBossAt(world, bossStartX, lineY, 1); // стадия 1, полное HP
+    const boss = spawnZombieBossAt(world, bossStartX, lineY, 1); // stage 1, full HP
     assert.ok(boss.hp / ZOMBIE_BOSS_MAX_HP > ZOMBIE_BOSS_STAGE2_RATIO, 'босс на стадии 1');
 
-    const b1 = world.spawnObject('barrel', bossStartX + 160, lineY, 0); // первая бочка прямо на луче погони
-    const b2 = world.spawnObject('barrel', bossStartX + 320, lineY, 0); // вторая бочка на том же луче
+    const b1 = world.spawnObject('barrel', bossStartX + 160, lineY, 0); // first barrel directly on chase ray
+    const b2 = world.spawnObject('barrel', bossStartX + 320, lineY, 0); // second barrel on the same ray
     world.drainEvents();
     const startPos = new Map([
         [b1.id, { x: b1.body.position.x, y: b1.body.position.y }],
@@ -1081,7 +1081,7 @@ test('Расталкивание бочек: пеший зомби-босс ст
             const gap = Math.hypot(b.body.position.x - boss.body.position.x, b.body.position.y - boss.body.position.y);
             minBarrelGapSeen = Math.min(minBarrelGapSeen, gap);
         }
-        if (t === 180) break; // 3 с погони стадии 1 достаточно, чтобы пройти линию бочек
+        if (t === 180) break; // 3 s of stage 1 chase is enough to pass the barrel line
     }
 
     const b1Move = Math.hypot(b1.body.position.x - startPos.get(b1.id)!.x, b1.body.position.y - startPos.get(b1.id)!.y);
@@ -1096,15 +1096,15 @@ test('Расталкивание бочек: пеший зомби-босс ст
         `босс существенно сократил дистанцию до игрока (с ${startDistToPlayer} до ${minDistToPlayer.toFixed(1)} px), не застрял на бочках`
     );
 
-    // Отдельная проверка ближней бочки (120 px от центра босса): за несколько тиков откатывается строго дальше от центра.
+    // Separate check for a nearby barrel (120 px from boss center): it rolls strictly farther away over several ticks.
     {
         const w2 = makeBossWorld();
-        const p2 = placePlayer(w2, 'p1', 4500, lineY); // игрок вне melee, босс идёт к нему, бочка позади босса
+        const p2 = placePlayer(w2, 'p1', 4500, lineY); // player outside melee, boss approaches, barrel behind boss
         void p2;
         w2.step(STEP_SECONDS, STEP_MS);
         const boss2 = spawnZombieBossAt(w2, 4200, lineY, 1);
         boss2.zbAi.nextMeleeAtMs = 1e12;
-        const closeBarrel = w2.spawnObject('barrel', 4200 - 120, lineY, 0); // 120 px сзади от центра босса (радиус пуша 132)
+        const closeBarrel = w2.spawnObject('barrel', 4200 - 120, lineY, 0); // 120 px behind boss center (push radius 132)
         w2.drainEvents();
         nearPushStartDist = Math.hypot(
             closeBarrel.body.position.x - boss2.body.position.x,
@@ -1112,7 +1112,7 @@ test('Расталкивание бочек: пеший зомби-босс ст
         );
         let maxD = nearPushStartDist;
         for (let i = 0; i < 10; i++) {
-            // Держим позицию босса неизменной, изолируя откат бочки от движения босса.
+            // Hold the boss position fixed to isolate barrel movement from boss movement.
             pin(boss2.body, 4200, lineY);
             w2.step(STEP_SECONDS, w2.lastNowMs + STEP_MS);
             w2.drainEvents();
@@ -1141,7 +1141,7 @@ test('Расталкивание бочек: 120 тиков рядом с игр
     const world = makeBossWorld();
     const bx = 3072;
     const by = 3072;
-    // Игрок внутри ZB_CHASE_STOP_DIST (122) — босс стоит на месте в chaseStop (melee отключён nextMeleeAtMs), бочки вокруг обоих.
+    // Player inside ZB_CHASE_STOP_DIST (122): boss stands in chaseStop (melee disabled by nextMeleeAtMs), barrels around both.
     const p = placePlayer(world, 'p1', bx + 115, by);
     let now = STEP_MS;
     world.step(STEP_SECONDS, now);

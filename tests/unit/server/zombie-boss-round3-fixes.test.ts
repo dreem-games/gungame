@@ -55,7 +55,7 @@ function spawnZombieBossAt(world: World, x: number, y: number, hpRatio = 1): Ser
     return boss;
 }
 
-// Знаковое расстояние от точки до OBB/круга коллайдера: >= 0 снаружи, < 0 внутри.
+// Signed distance from a point to an OBB/circle collider: >= 0 outside, < 0 inside.
 function shapeSignedDistance(s: ColliderShape, x: number, y: number): number {
     if (s.kind !== 'box') return Math.hypot(x - s.x, y - s.y) - s.r;
     const c = Math.cos(s.angle);
@@ -88,8 +88,8 @@ interface ChaseRunResult {
     ticksRun: number;
 }
 
-// Реальные World.step тики со стационарным живым игроком и честным nowMs += STEP_MS.
-// Останавливается на первом melee-уроне (ZB_MELEE_DAMAGE), проверяя каждый тик, что корпус не входит в укрытия.
+// Real World.step ticks with a stationary living player and actual nowMs += STEP_MS.
+// Stop at the first melee damage (ZB_MELEE_DAMAGE), checking every tick that the body does not enter cover.
 function runMeleeChase(
     world: World,
     p: ServerPlayer,
@@ -111,7 +111,7 @@ function runMeleeChase(
         now += STEP_MS;
         world.step(STEP_SECONDS, now);
         ticksRun = t;
-        // Актуальные позиции коллайдеров каждого тика: расталкиваемые бочки уезжают с исходных точек.
+        // Current collider positions each tick: pushed barrels move away from their initial positions.
         const shapes = world.physicalColliderShapes();
         const bx = boss.body.position.x;
         const by = boss.body.position.y;
@@ -129,7 +129,7 @@ function runMeleeChase(
                 damageEvents += 1;
                 if (firstDamageTick < 0) {
                     firstDamageTick = t;
-                    // Паритет с melee LOS в World: удар проходит рядом с box/barrel, но блокируется стенами, бункерами и периметром.
+                    // Match melee LOS in World: strikes pass by box/barrel but are blocked by walls, bunkers and perimeter.
                     const meleeLosShapes = shapes.filter(
                         (s) => !s.id.startsWith('box-') && !s.id.startsWith('barrel-')
                     );
@@ -200,7 +200,7 @@ test('P1-A Round-3: точные репродукции ревьюера bunker-
             label: 'seed-7 thinWall-123 oscillation',
             mapSeed: 7,
             bx: 1984,
-            by: 0, // заполняется от реальной координаты стены ниже
+            by: 0, // populated from the actual wall coordinate below
             px: 2010,
             py: 0,
             seed7Wall: true
@@ -219,16 +219,16 @@ test('P1-A Round-3: точные репродукции ревьюера bunker-
             assert.ok(wall && wall.type === 'thinWall', 'на seed 7 существует thinWall-123');
             const wallY = wall.body.position.y;
             bx = 1984;
-            by = wallY - 200; // ровно 200 px выше стены
+            by = wallY - 200; // exactly 200 px above the wall
             px = 2010;
-            py = wallY + 150; // чистая точка за стеной: до правки босс бесконечно осциллировал у (1984, 1472), HP игрока 100
+            py = wallY + 150; // clear point behind the wall: before the fix, the boss oscillated indefinitely near (1984, 1472), player HP 100
         }
         const shapes = world.physicalColliderShapes();
         assert.ok(!isSegmentBlocked(px, py, px, py, shapes, PLAYER_RADIUS), `${c.label}: игрок на чистой точке`);
         assert.ok(!isSegmentBlocked(bx, by, bx, by, shapes, BOSS_RADIUS), `${c.label}: босс стартует вне укрытий`);
 
         const p = makeStationaryPlayer(world, px, py);
-        const boss = spawnZombieBossAt(world, bx, by, 1); // стадия 1: без ланса/быка
+        const boss = spawnZombieBossAt(world, bx, by, 1); // stage 1: no lunge/bull
         const r = runMeleeChase(world, p, boss, 1800);
         assert.ok(
             r.firstDamageTick > 0 && r.firstDamageTick <= 1800,
@@ -247,8 +247,8 @@ test('P1-A Round-3: точные репродукции ревьюера bunker-
     console.log(`[P1-A repro measured] ${measured.join(' | ')}`);
 });
 
-// Независимый BFS на сетке 24 px с точными slab-проверками сегментов на BOSS_RADIUS (без Matter и без часов):
-// находит хотя бы одну физически достижимую от старта босса точку в радиусе замаха ZB_MELEE_RANGE с melee LOS до цели.
+// Independent BFS on a 24 px grid with exact slab segment checks at BOSS_RADIUS (without Matter or clocks):
+// finds at least one physically reachable point from the boss start within ZB_MELEE_RANGE and with melee LOS to the target.
 function hasReachableMeleeSpot(
     shapes: readonly ColliderShape[],
     bx: number,
@@ -264,7 +264,7 @@ function hasReachableMeleeSpot(
     const cy0 = Math.round(by / step);
     const gx0 = cx0 - half;
     const gy0 = cy0 - half;
-    const memo = new Int8Array(total); // 0 неизвестно, 1 свободна, -1 занята
+    const memo = new Int8Array(total); // 0 unknown, 1 free, -1 occupied
     const isFree = (ix: number, iy: number): boolean => {
         if (ix < gx0 || iy < gy0 || ix >= gx0 + n || iy >= gy0 + n) return false;
         const k = (iy - gy0) * n + (ix - gx0);
@@ -275,7 +275,7 @@ function hasReachableMeleeSpot(
         memo[k] = free ? 1 : -1;
         return free;
     };
-    const queue = new Int32Array(total); // локальные индексы 0..total-1 внутри окна [gx0, gy0]
+    const queue = new Int32Array(total); // local indices 0..total-1 within the [gx0, gy0] window
     const seen = new Uint8Array(total);
     let head = 0;
     let tail = 0;
@@ -403,15 +403,15 @@ test('P1-A Round-3: широкий свип по бункерам и thinWall н
         else if (r.firstDamageTick > maxFirstDamageTick) maxFirstDamageTick = r.firstDamageTick;
     }
 
-    // Небольшой контроль стадии 2 (погоня 460 + burst, без боксов в obstacles).
+    // Small stage 2 control (chase 460 + burst, without boxes in obstacles).
     const stage2Sample = placements.filter((_, i) => i % 5 === 0).slice(0, 24);
     let stage2Ok = 0;
     for (const p of stage2Sample) {
         const world = new World({ seed: 7, mapSeed: p.mapSeed, bossCount: 1, zombieCount: 0 });
         const player = makeStationaryPlayer(world, p.px, p.py);
         const boss = spawnZombieBossAt(world, p.bx, p.by, 0.6);
-        // В стадии 2 босс разбрасывает ящики box сквозь себя (scatterZombieBossBoxes) и не считает их укрытиями,
-        // поэтому корпусную непроницаемость проверяем по устойчивым препятствиям (bunker/thinWall/barrel/border и т.д.).
+        // In stage 2 the boss scatters boxes through its body (scatterZombieBossBoxes) and does not treat them as cover,
+        // so check body non-penetration against persistent obstacles (bunker/thinWall/barrel/border etc.).
         const r = runMeleeChase(world, player, boss, 1800, true);
         if (r.firstDamageTick > 0) stage2Ok += 1;
     }
@@ -477,7 +477,7 @@ test('P1-B Round-3 delta unit: пули не вытесняют grenade/fire/sco
         return parsed;
     };
 
-    // 1) 2200 пуль первыми (как при переполнении) и важные объекты в конце, как grenades/fires в buildObjectStates.
+    // 1) 2200 bullets first (as under overflow), important objects last, like grenades/fires in buildObjectStates.
     const important: ObjectState[] = [
         makeObjectState('world-box-1', 'box', 3020, 3000),
         makeObjectState('world-bunker-1', 'bunker', 3100, 3000),
@@ -506,10 +506,10 @@ test('P1-B Round-3 delta unit: пули не вытесняют grenade/fire/sco
     assert.equal(client.size, delta.prevObjects.size, 'после commit prevObjects равен набору у клиента');
     for (const id of client.keys()) assert.ok(delta.prevObjects.has(id), `prevObjects содержит ${id}`);
 
-    // 2) Часть пуль сдвинулась (изменился JSON) + часть ушла за viewRadius + новые объекты: non-baseline дельта.
+    // 2) Some bullets moved (JSON changed), some left viewRadius, and new objects appeared: non-baseline delta.
     const bullets2: ObjectState[] = [];
     for (let i = 200; i < 2400; i++) bullets2.push(makeObjectState(`s${i + 1}`, 'projectile', 3000 + (i % 100), 2950));
-    const farBox = makeObjectState('far-box', 'box', 3000 + 5000, 3000); // вне radius
+    const farBox = makeObjectState('far-box', 'box', 3000 + 5000, 3000); // outside radius
     const in2 = makeDeltaInput(
         self,
         [...bullets2.map(toObjectEntry), ...important.map(toObjectEntry), toObjectEntry(farBox)],
@@ -532,7 +532,7 @@ test('P1-B Round-3 delta unit: пули не вытесняют grenade/fire/sco
     }
     for (const o of important) assert.ok(client.has(o.id), `важный ${o.id} остаётся у клиента после дельты`);
 
-    // 3) Пост-насыщение: пули исчезли -> небыло-sent ранее объекты доставляются дельтой, никаких призраков пуль.
+    // 3) After saturation: bullets disappear -> previously unsent objects arrive by delta, with no ghost bullets.
     const newBox = makeObjectState('late-box', 'box', 3050, 3050);
     const in3 = makeDeltaInput(
         self,
@@ -551,8 +551,8 @@ test('P1-B Round-3 delta unit: пули не вытесняют grenade/fire/sco
     assert.equal(client.size, important.length + 1, 'у клиента ровно все не-пулевые объекты и ни одного призрака пули');
     assert.equal(delta.prevObjects.size, important.length + 1, 'prevObjects тоже очищен от пуль');
 
-    // 4) Вытесненные бюджетом не-пулевые объекты НЕ помечаются отправленными в prevObjects и доходят позже дельтой,
-    // когда освобождается место (не коммитятся «отправленными» то, что реально не вошло в JSON).
+    // 4) Non-bullet objects displaced by the budget are NOT marked sent in prevObjects and arrive later by delta
+    // when space becomes available (objects absent from JSON are not committed as sent).
     const d2 = new RecipientDelta();
     const manyBoxes: ObjectState[] = [];
     for (let i = 0; i < MAX_OBJECTS_PER_SNAPSHOT + 25; i++)
@@ -570,7 +570,7 @@ test('P1-B Round-3 delta unit: пули не вытесняют grenade/fire/sco
         'невошедший в бюджет b-2000 НЕ записан в prevObjects как отправленный'
     );
 
-    const remainingBoxes = manyBoxes.slice(25); // первые 25 уничтожены — b-2000..b-2024 теперь входят в бюджет
+    const remainingBoxes = manyBoxes.slice(25); // first 25 destroyed: b-2000..b-2024 now fit the budget
     const f2 = makeDeltaInput(self, remainingBoxes.map(toObjectEntry), 2, 20, 3000, 3000, 1400);
     const r2 = d2.buildJson(f2);
     assert.ok(r2 && !r2.isBaseline);
@@ -622,7 +622,7 @@ test('P1-B Round-3 World: 8 игроков с infiniteAmmo базовым дро
         world.drainEvents();
         if (world.projectiles.size > maxProjectiles) maxProjectiles = world.projectiles.size;
         if (t === 120 || t === 180) {
-            // Non-baseline кадры прямо в разгар насыщения: вытесненные пули уходят через removedObjects, не-пулевые не дребезжат.
+            // Non-baseline frames during saturation: displaced bullets leave via removedObjects; non-bullets do not churn.
             const objsMid = world.buildObjectStates().map(toObjectEntry);
             const inMid = makeDeltaInput(world.buildSelfState(rec, now), objsMid, world.tick, now, cx, cy, 3600);
             const builtMid = deltaMid.buildJson(inMid);
@@ -646,7 +646,7 @@ test('P1-B Round-3 World: 8 игроков с infiniteAmmo базовым дро
     );
     assert.equal(rec.hp, HEALTH_MAX, 'касательная стрельба не задевает центрального получателя пулями');
 
-    // Огонь прямо под получателем (1 тик огня = -7 HP, как у ревьюера 100 -> 93) и настоящий бросок гранаты командой.
+    // Fire directly beneath the recipient (1 fire tick = -7 HP, as in the reviewer case 100 -> 93) and a real grenade throw command.
     const fireId = 'sat-fire-under-recipient';
     world.fires.set(fireId, { id: fireId, x: cx, y: cy, radius: ZOMBIE_BOSS_FIRE_RADIUS, expiresAtMs: now + 120_000 });
     world.queueGrenadeStart(rec);
@@ -696,12 +696,12 @@ test('P1-B Round-3 World: 8 игроков с infiniteAmmo базовым дро
     assert.equal(delta.prevObjects.size, MAX_OBJECTS_PER_SNAPSHOT);
     for (const o of parsed.objects) assert.ok(delta.prevObjects.has(o.id), `prevObjects содержит отправленный ${o.id}`);
 
-    // Клиентское зеркало объектов: проверяем отсутствие призраков и потерь через всю последовательность commitAfterSend.
+    // Client object mirror: check for ghosts and missing objects throughout the commitAfterSend sequence.
     const client = new Map<string, ObjectState>();
     for (const o of parsed.objects) client.set(o.id, o);
 
-    // Прекращаем огонь: ждём естественного TTL пуль до < 50 активных, затем отправляем non-baseline дельту.
-    world.queueCheat(rec, 'invincible', true); // получатель не умирает от огня за время догорания пуль
+    // Stop firing: wait for bullets to expire naturally until fewer than 50 remain, then send a non-baseline delta.
+    world.queueCheat(rec, 'invincible', true); // recipient survives the fire while remaining bullets expire
     for (const sp of world.players.values()) {
         if (sp.id !== rec.id) world.applyInput(sp, baseInput({ seq: 5, trigger: false, aimAngle: sp.input.aimAngle }));
     }
@@ -743,7 +743,7 @@ test('P1-B Round-3 World: 8 игроков с infiniteAmmo базовым дро
         `removedObjects удалил старые пули (${postParsed.removedObjects.length})`
     );
 
-    // Ни одной застрявшей пули-призрака у клиента, все живые persistent объекты и огонь на месте, prevObjects == client.
+    // No stuck ghost bullets on the client; all live persistent objects and fire remain, prevObjects == client.
     for (const o of client.values()) {
         assert.notEqual(o.type, 'projectile', `у клиента не осталось пули ${o.id} после окончания насыщения`);
     }
@@ -795,11 +795,11 @@ test('P2 Round-3 infiniteAmmo off->on: перезарядка отменяетс
         drainShots(tickNum);
     };
 
-    // 1) Ровно кейс ревьюера: обычный залп на тике 1, включение чита на тике 2 -> второй залп НЕ раньше чем через 15 тиков (250 мс).
-    stepOnce(); // тик 1: обычный выстрел дробовика
+    // 1) Exact reviewer case: normal volley on tick 1, enable cheat on tick 2 -> second volley NO sooner than 15 ticks (250 ms).
+    stepOnce(); // tick 1: normal shotgun shot
     assert.deepEqual(volleyTicks, [1], 'тик 1 — первый обычный залп');
     world.queueCheat(p, 'infiniteAmmo', true);
-    stepOnce(); // тик 2: infiniteAmmo включён, релоад отменён, но кулдаун 250 от lastShotAtMs держит
+    stepOnce(); // tick 2: infiniteAmmo enabled, reload canceled, but 250 ms cooldown from lastShotAtMs remains
     assert.equal(volleyTicks.length, 1, 'тик 2 НЕ даёт второй залп на следующий тик после обычного');
     assert.equal(p.reloadUntilMs, 0, 'infiniteAmmo по-прежнему мгновенно отменяет перезарядку');
     assert.equal(p.ammoByWeapon.shotgun, WEAPONS.shotgun.maxAmmo, 'магазин полон от чита');
@@ -810,7 +810,7 @@ test('P2 Round-3 infiniteAmmo off->on: перезарядка отменяетс
         `интервал между обычным и чит-залпом >= 15 тиков (250 мс): факт ${volleyTicks[1] - volleyTicks[0]} тиков`
     );
 
-    // 2) 30 быстрых циклов off->on длительностью 1..6 тиков (с периодическими паузами 170 тиков, чтобы успевал обычный релоад и обычный залп).
+    // 2) 30 rapid off->on cycles lasting 1..6 ticks, with periodic 170-tick pauses for normal reload and volley.
     for (let c = 0; c < 30; c++) {
         world.queueCheat(p, 'infiniteAmmo', true);
         const onTicks = 1 + (c % 4);
@@ -833,7 +833,7 @@ test('P2 Round-3 infiniteAmmo off->on: перезарядка отменяетс
     assert.equal(minGapTicks, 15, 'ограничитель не пере-душит стрельбу: минимальный интервал ровно 15 тиков (250 мс)');
     assert.equal(Object.keys(world.buildSelfState(p, now)).length, 16, 'self остаётся прежними 16 ключами');
 
-    // 3) После простоя > 250 мс первое включение чита стреляет немедленно; setConnected сбрасывает lastShotAtMs.
+    // 3) After > 250 ms idle, first enabling the cheat fires immediately; setConnected resets lastShotAtMs.
     world.applyInput(p, baseInput({ seq: 50, trigger: false, aimAngle: 0 }));
     for (let k = 0; k < 30; k++) stepOnce();
     const beforeIdleEnable = volleyTicks.length;

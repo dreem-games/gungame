@@ -39,7 +39,7 @@ interface MockImage {
     alpha: number;
     visible: boolean;
     flipY: boolean;
-    flipX: boolean; // метод setFlipX намеренно НЕ реализован — любая попытка flipX трупа упадёт в тесте
+    flipX: boolean; // setFlipX intentionally NOT implemented: any attempt to flipX the corpse fails the test
     depth: number;
     name: string;
     destroyed: boolean;
@@ -270,7 +270,7 @@ test('ZombieView вход в труп варианта a (zombie-1, seq=0): тр
     const r0 = { ...baseState, teleportSeq: 0 };
     assert.equal(variantsMod.pickZombieVariantId('zombie-1', 0), 'a');
     view.update(r0, 1 / 60, 1000);
-    view.queueBite(1010); // незавершённый замах в очереди должен быть очищен при смерти
+    view.queueBite(1010); // unfinished queued windup must be cleared on death
 
     const dead = { ...r0, x: 1020, y: 2010, hp: 0, isDead: true };
     const bloodBeforeDeath = bloodBatches.length;
@@ -415,8 +415,8 @@ test('ZombieView появление сразу мёртвым: (1,3) cHelmet с�
     assert.equal(view.helmet.x, hx, 'у поздней каски нет анимации полёта — позиция не меняется');
     assert.equal(view.helmet.y, hy);
 
-    // dead→dead с другим (даже уменьшенным) teleportSeq — сброс жизни, новая поза трупа, без крика/крови/полёта.
-    view.update({ ...dead, teleportSeq: 1 }, 1 / 60, 5300); // seq 1 → вариант b (без каски)
+    // dead→dead with a different (even decreased) teleportSeq resets life and corpse pose without scream/blood/flight.
+    view.update({ ...dead, teleportSeq: 1 }, 1 / 60, 5300); // seq 1 → variant b (no helmet)
     assert.equal(sounds.length, 0, 'dead→dead нового seq без крика');
     assert.equal(bloodBatches.length, 0, 'dead→dead нового seq без крови');
     assert.equal(view.helmet.visible, false, 'у трупа b каска скрыта');
@@ -435,7 +435,7 @@ test('ZombieView появление сразу мёртвым: (1,3) cHelmet с�
 
 test('ZombieView респавн слота новой волной и same-seq dead→alive: труп и каска скрыты, без фантомной крови, новая виденная смерть снова кричит', () => {
     const { view, graphics, bloodBatches, sounds } = setup({ x: 1000, y: 2000 });
-    // Начнём с cHelmet (seq=3), чтобы проверить скрытие и трупа, и каски.
+    // Start with cHelmet (seq=3) to check that both corpse and helmet hide.
     const r3 = { ...baseState, teleportSeq: 3 };
     view.update(r3, 1 / 60, 1000);
     view.update({ ...r3, hp: 0, isDead: true }, 1 / 60, 1100);
@@ -465,7 +465,7 @@ test('ZombieView респавн слота новой волной и same-seq d
     assert.equal(graphics.length, 0);
     assert.equal(sounds.length, 1, 'респавн не играет крик смерти и звуки замаха');
 
-    // Повторная виденная смерть в новой жизни — снова 1 крик и поза трупа нового teleportSeq.
+    // Another observed death in a new life produces one more scream and a corpse pose for the new teleportSeq.
     view.update({ ...revived, hp: 0, isDead: true }, 1 / 60, 3000);
     assert.equal(sounds.filter((s) => s.key === 'zombie_scream').length, 2);
     assert.equal(view.corpse.visible, true);
@@ -475,9 +475,9 @@ test('ZombieView респавн слота новой волной и same-seq d
     );
     assert.ok(bloodBatches.length > bloodAtDeath);
 
-    // Same-seq dead→alive тоже даёт свежий живой показ без фантомной крови, и последующая виденная смерть снова кричит.
+    // Same-seq dead→alive also gives a fresh living view without phantom blood, and a subsequent observed death screams again.
     const bloodBeforeSameSeqRevive = bloodBatches.length;
-    view.update({ ...revived, hp: 100, isDead: false }, 1 / 60, 4100); // тот же teleportSeq=4
+    view.update({ ...revived, hp: 100, isDead: false }, 1 / 60, 4100); // same teleportSeq=4
     assert.equal(view.corpse.visible, false);
     assert.equal(view.helmet.visible, false);
     for (const part of livingSix(view)) assert.equal(part.visible, true);
@@ -524,7 +524,7 @@ test('ZombieView: очередь укусов ограничена 4, проту
     stale.view.update(baseState, 1 / 60, 1500);
     assert.equal(stale.sounds.length, 0, 'протухший после фоновой вкладки замах молчит');
 
-    // Активный замах старой жизни не доигрывает после смены teleportSeq.
+    // An active windup from the old life does not continue after teleportSeq changes.
     const switched = setup({ x: 1000, y: 2000 });
     switched.view.update(baseState, 1 / 60, 1000);
     switched.view.queueBite(1010);
@@ -534,14 +534,14 @@ test('ZombieView: очередь укусов ограничена 4, проту
 
 test('ZombieView destroy() уничтожает все 8 Image и идемпотентен; после destroy update isDead и queueBite не воскрешают каску и не играют звук', () => {
     const { view, images, graphics, sounds } = setup();
-    view.destroy(); // destroy до первого dead — ни одна из 8 картинок не должна потом появиться
+    view.destroy(); // destroy before first dead state: none of the 8 images should appear afterward
     assert.equal(images.length, 8);
     assert.ok(
         images.every((i) => i.destroyed),
         'все 8 Image (4 слоя + труп + 2 ноги + каска) уничтожены'
     );
     assert.equal(graphics.length, 0);
-    view.destroy(); // повторный вызов безопасен
+    view.destroy(); // a repeated call is safe
     assert.ok(images.every((i) => i.destroyed));
     view.update({ ...baseState, teleportSeq: 3, isDead: true, hp: 0 }, 1 / 60, 2000);
     view.queueBite(2001);
@@ -549,7 +549,7 @@ test('ZombieView destroy() уничтожает все 8 Image и идемпот
     assert.equal(images.filter((i) => !i.destroyed).length, 0, 'все 8 Image остаются уничтоженными');
     assert.equal(sounds.length, 0, 'после destroy() ни звук укуса, ни крик смерти не играют');
 
-    // destroy() после показанной каски тоже уничтожает все 8 ровно по одному разу и гасит последующие update.
+    // destroy() after showing the helmet also destroys all 8 exactly once and disables subsequent updates.
     const deadView = setup();
     deadView.view.update({ ...baseState, teleportSeq: 3 }, 1 / 60, 1000);
     deadView.view.update({ ...baseState, teleportSeq: 3, isDead: true, hp: 0 }, 1 / 60, 1100);
@@ -583,7 +583,7 @@ test('ZombieView каска: бочка перекрывает touch/сегме�
     assert.ok(Math.hypot(startSpec.land.x - 3165, startSpec.land.y - 3000) < 1e-5);
     assert.ok(Math.hypot(startSpec.touch.x - 3132, startSpec.touch.y - 3000) < 1e-5);
 
-    // Бочка близ touch: перекрывает touch (и отрезок touch→land), но НЕ перекрывает land.
+    // A barrel near touch blocks touch (and the touch→land segment) but does NOT block land.
     const touchBarrel = makeCircleBarrel('barrel-touch', 3120, 2912);
     assert.equal(variantsMod.isZombieHelmetLandingClear(startSpec.land, [touchBarrel]), true, 'land свободна');
     assert.equal(
@@ -592,7 +592,7 @@ test('ZombieView каска: бочка перекрывает touch/сегме�
         'маршрут (touch/сегмент) перекрыт — старая проверка только по land его пропускала бы'
     );
 
-    // Случай перекрытия именно отрезка touch→land при свободных land и touch (предикат общего маршрута).
+    // Case where only the touch→land segment is blocked, while land and touch are clear (full route predicate).
     const longRoute = { touch: { x: 3000, y: 3000 }, land: { x: 3165, y: 3000 } };
     const segBarrel = makeCircleBarrel('barrel-seg', 3075, 2920);
     assert.equal(variantsMod.isZombieHelmetLandingClear(longRoute.land, [segBarrel]), true);
@@ -603,7 +603,7 @@ test('ZombieView каска: бочка перекрывает touch/сегме�
         'отрезок touch→land перекрыт при свободных концах → маршрут нечист'
     );
 
-    // Живая перепроверка в полёте: бочка ставится на 9-м кадре после смерти (полёт ещё идёт).
+    // Live recheck during flight: place a barrel on the ninth frame after death (flight is still active).
     const colliders: ColliderShape[] = [];
     const { view, bloodBatches, sounds } = setup({ x: 3000, y: 3000 }, colliders);
     try {
@@ -623,7 +623,7 @@ test('ZombieView каска: бочка перекрывает touch/сегме�
         let maxFrameStep = 0;
         let retargetStep = Number.NaN;
         for (let k = 1; k <= 70; k++) {
-            if (k === 9) colliders.push(touchBarrel); // t = 1000 + 150 мс — середина полёта
+            if (k === 9) colliders.push(touchBarrel); // t = 1000 + 150 ms, midway through flight
             const t = 1000 + (k * 1000) / 60;
             view.update(dead, 1 / 60, t);
             assert.ok(
@@ -655,7 +655,7 @@ test('ZombieView каска: бочка перекрывает touch/сегме�
         assert.equal(sounds.filter((s) => s.key === 'zombie_scream').length, 1, 'повторного крика при пересчёте нет');
         assert.equal(bloodBatches.length, 1, 'повторной крови при пересчёте нет');
 
-        // Защита от NaN/Infinity в таймерах/часах каски.
+        // Guard against NaN/Infinity in helmet timers/clocks.
         view.update(dead, 1 / 60, Number.NaN);
         view.update(dead, 1 / 60, Number.POSITIVE_INFINITY);
         assert.ok(Number.isFinite(view.helmet.x) && Number.isFinite(view.helmet.y));
@@ -677,19 +677,19 @@ test('ZombieView каска на земле после helmetLandedDone: ста�
         );
         const dead = { ...r, hp: 0, isDead: true };
         view.update(dead, 1 / 60, 1000);
-        view.update(dead, 1 / 60, 1000 + 800); // полёт завершён, helmetLandedDone = true
+        view.update(dead, 1 / 60, 1000 + 800); // flight complete, helmetLandedDone = true
         assert.equal(view.helmet.depth, DEPTHS.zombieHelmet);
         const land0 = { x: view.helmet.x, y: view.helmet.y };
         assert.ok(Math.hypot(land0.x - 3165, land0.y - 3000) < 1e-5);
 
-        // Бочка накрывает только touch (маршрут уже пройден) — на устоявшейся земле каска стоит на прежнем land.
+        // A barrel covers only touch (route already completed): the settled helmet stays at its original land point.
         colliders.push(makeCircleBarrel('barrel-touch-only', 3120, 2912));
         view.update(dead, 1 / 60, 1850);
         assert.equal(view.helmet.x, land0.x, 'land не перекрыт — лежащая каска не сдвигается по пересчёту touch');
         assert.equal(view.helmet.y, land0.y);
         assert.equal(view.helmet.depth, DEPTHS.zombieHelmet);
 
-        // Бочка наезжает прямо на land — каска сразу занимает новый свободный land без перезапуска полёта.
+        // A barrel moves directly onto land: the helmet immediately takes a new clear landing point without restarting flight.
         colliders.push(makeCircleBarrel('barrel-on-land', land0.x, land0.y));
         view.update(dead, 1 / 60, 1900);
         assert.equal(view.helmet.visible, true);
@@ -698,7 +698,7 @@ test('ZombieView каска на земле после helmetLandedDone: ста�
         const land1 = { x: view.helmet.x, y: view.helmet.y };
         assert.equal(variantsMod.isZombieHelmetLandingClear(land1, colliders), true, 'новый land свободен от бочек');
 
-        // Следующие кадры (в т.ч. внутри бывшего окна полёта 480 мс) каска уже лежит неподвижно на land1.
+        // On subsequent frames (including inside the former 480 ms flight window), the helmet remains stationary at land1.
         for (const t of [1900 + 16, 1900 + 100, 1900 + 300, 1900 + 1000, 1900 + 60_000]) {
             view.update(dead, 1 / 60, t);
             assert.equal(view.helmet.x, land1.x);
@@ -722,7 +722,7 @@ function makeLivelockCornerRing(): { center: { x: number; y: number }; colliders
         const a = (k * 2 * Math.PI) / 6;
         const c = Math.cos(a);
         const s = Math.sin(a);
-        // Поворот квадрата halfW=halfH=50 на угол a — та же OBB, что makeBoxShape(..., a).
+        // Rotating a square with halfW=halfH=50 by angle a gives the same OBB as makeBoxShape(..., a).
         colliders.push({
             id: `ring-${k}`,
             kind: 'box',
@@ -777,7 +777,7 @@ test('ZombieView каска без лайвлока на тесном углов
         );
         assert.equal(variantsMod.ZOMBIE_HELMET_FLIGHT_DEADLINE_MS, 1500);
 
-        // Статичный карман с валидным местом — каска уже на land на земле.
+        // Static pocket with a valid spot: the helmet is already on the ground at land.
         assert.equal(view.helmet.visible, true);
         assert.equal(view.helmet.depth, DEPTHS.zombieHelmet);
         assert.equal(view.helmet.scaleX, 0.5);
@@ -797,7 +797,7 @@ test('ZombieView каска без лайвлока на тесном углов
         view.destroy();
     }
 
-    // Если чистого места нет и после дедлайна — каска скрыта, а при открытии места ПОСЛЕ дедлайна встаёт сразу на землю (без полёта).
+    // If no clear spot exists after the deadline, the helmet is hidden; when a spot opens AFTER the deadline it appears on the ground immediately (no flight).
     const sealedCenter = { x: 3000, y: 3000 };
     const sealedShapes: ColliderShape[] = [
         { id: 'sealed', kind: 'box', x: 3000, y: 3000, halfW: 400, halfH: 400, angle: 0, r: 0 }
@@ -824,7 +824,7 @@ test('ZombieView каска без лайвлока на тесном углов
         assert.equal(fxFrames, 0, 'в закрытой области каска не висит в полёте');
         assert.equal(lateOpen.view.helmet.visible, false, 'после дедлайна без чистого места каска скрыта');
 
-        // Открываем место уже после дедлайна — каска сразу лежит на land (глубина 0.76), без повторного полёта.
+        // Open a spot after the deadline: the helmet immediately rests at land (depth 0.76), without another flight.
         sealedShapes.length = 0;
         lateOpen.view.update({ ...r, hp: 0, isDead: true }, 1 / 60, 4000);
         assert.equal(lateOpen.view.helmet.visible, true);
@@ -861,7 +861,7 @@ test('ZombieView каска при частом перекрытии маршр�
         for (let k = 1; k <= 180; k++) {
             const t = 1000 + (k * 1000) / 60;
             if (k % 6 === 1 || colliders.length === 0) {
-                // Каждые 100 мс (6 кадров) бочка перепрыгивает к текущей каске — перекрывает маршрут, но место рядом всегда есть.
+                // Every 100 ms (6 frames), a barrel jumps to the current helmet position and blocks the route, but a nearby spot always exists.
                 const ang = Math.floor(k / 6) * 1.7;
                 const ax = view.helmet.visible ? view.helmet.x : r.x;
                 const ay = view.helmet.visible ? view.helmet.y : r.y;
@@ -892,14 +892,14 @@ test('ZombieView каска при частом перекрытии маршр�
         view.destroy();
     }
 
-    // Новая жизнь (смена teleportSeq на другой cHelmet seq=7) полностью сбрасывает дедлайн — полёт снова возможен.
+    // A new life (teleportSeq changes to another cHelmet seq=7) fully resets the deadline, allowing flight again.
     {
         const { view: v2 } = setup({ x: 3000, y: 3000 });
         try {
             const r3 = { id: 'zombie-1', x: 3000, y: 3000, rotation: 0, hp: 100, isDead: false, teleportSeq: 3 };
             v2.update(r3, 1 / 60, 1000);
             v2.update({ ...r3, hp: 0, isDead: true }, 1 / 60, 1010);
-            // Перематываем далеко за дедлайн первой жизни в постоянном поле помех/пустоты — первая жизнь уже settled.
+            // Advance far beyond the first life’s deadline amid persistent obstacles/empty space; the first life is already settled.
             for (let k = 1; k <= 150; k++) v2.update({ ...r3, hp: 0, isDead: true }, 1 / 60, 1010 + k * (1000 / 60));
             assert.equal(v2.helmet.depth, DEPTHS.zombieHelmet);
 
@@ -937,7 +937,7 @@ test('ZombieView каска до дедлайна при перенацелив�
         let fxStepsTotal = 0;
 
         for (let k = 1; k <= 75; k++) {
-            // 6 гарантированных перенацеливаний до дедлайна (1500 мс = 90 кадров): бочка накрывает land или touch текущего маршрута.
+            // 6 guaranteed retargets before the deadline (1500 ms = 90 frames): barrel covers land or touch on the current route.
             if (k % 12 === 0) {
                 const spec = (
                     view as unknown as {
@@ -948,10 +948,10 @@ test('ZombieView каска до дедлайна при перенацелив�
                 colliders.length = 0;
                 colliders.push(makeCircleBarrel(`dyn-${k}`, target.x, target.y));
             } else if (k % 12 === 6) {
-                colliders.length = 0; // убираем бочку на следующих кадрах — место снова широко открыто
+                colliders.length = 0; // remove the barrel on subsequent frames; the area opens up again
             }
 
-            const t = 1000 + (k * 1000) / 60; // максимум 1250 мс — все кадры строго ДО дедлайна 1500 мс
+            const t = 1000 + (k * 1000) / 60; // at most 1250 ms; all frames strictly BEFORE the 1500 ms deadline
             view.update({ ...r, hp: 0, isDead: true }, 1 / 60, t);
             assert.ok(
                 Number.isFinite(view.helmet.x) &&
@@ -985,7 +985,7 @@ test('ZombieView каска до дедлайна при перенацелив�
         );
         assert.ok(fxStepsTotal > 30, 'выборка обычных кадров полёта непустая');
 
-        // Защита часов/таймеров от нечисловых входов на лету — ни NaN, ни Infinity в позе.
+        // Guard clocks/timers against nonnumeric input during flight: no NaN or Infinity in the pose.
         view.update({ ...r, hp: 0, isDead: true }, 1 / 60, Number.NaN);
         view.update({ ...r, hp: 0, isDead: true }, 1 / 60, Number.NEGATIVE_INFINITY);
         view.update({ ...r, hp: 0, isDead: true }, 1 / 60, Number.POSITIVE_INFINITY);

@@ -262,7 +262,7 @@ test('computeRigPose: инвариант лазера, отдача вдоль �
         computeRigPose({ gait: 'idle', phase: 0, speedNorm: 0, isDead: false, weaponId: w, recoil: 1 }).weaponBack;
     assert.ok(kick('shotgun') > kick('rifle') && kick('rifle') > kick('assaultRifle') && kick('rifle') > 0);
 
-    // Дуло в текстуре оружия (211, 112) относительно origin HERO_ANCHOR_PX (95, 76):
+    // Muzzle in the weapon texture (211, 112) relative to origin HERO_ANCHOR_PX (95, 76):
     const dxM = 211 - HERO_ANCHOR_PX.x;
     const dyM = 112 - HERO_ANCHOR_PX.y;
     const checkMuzzleInFrame = (p: ReturnType<typeof computeRigPose>): void => {
@@ -334,20 +334,20 @@ test('applyRigPose: вращение от центра головы, дуло = 
             assert.equal(rig.base.rotation, angle, 'в покое торс смотрит ровно в угол прицела');
             assert.deepEqual([rig.base.originX, rig.base.originY], [HERO_ORIGIN.x, HERO_ORIGIN.y]);
 
-            // Центр головы (пиксель HERO_ANCHOR_PX) на экране ровно в серверной точке (x, y) и не смещается от угла:
+            // The head center (HERO_ANCHOR_PX pixel) is exactly at the server point (x, y) on screen and does not shift with angle:
             const headWorld = worldPointOfPixel(rig.base, HERO_ANCHOR_PX.x, HERO_ANCHOR_PX.y, 212, 152);
             assert.ok(
                 Math.hypot(headWorld.x - 1000, headWorld.y - 2000) < 1e-9,
                 'центр головы совпадает с позицией без орбиты'
             );
 
-            // Дуло (211, 112) ровно совпадает с muzzlePosition (лазер и пули выходят из дула):
+            // The muzzle (211, 112) exactly matches muzzlePosition (laser and bullets emerge from it):
             const muzzlePix = worldPointOfPixel(rig.weapon, 211, 112, 212, 152);
             const m = muzzlePosition(1000, 2000, angle);
             assert.ok(Math.hypot(muzzlePix.x - m.x, muzzlePix.y - m.y) < 1e-9, 'дуло совпадает с muzzlePosition');
         }
 
-        // На всех фазах ходьбы, отдаче, перезарядке и смене перчатки разделяют трансформ ствола, ноги не расходятся с торсом на 360°:
+        // Throughout walking, recoil, reload, and switching, gloves share the weapon transform and legs remain aligned with the torso over 360°:
         for (const gait of ['idle', 'fwd', 'back', 'strafeUp', 'strafeDown'] as const) {
             for (let k = 0; k < 16; k++) {
                 const pose = computeRigPose({
@@ -398,7 +398,7 @@ test('applyRigPose: вращение от центра головы, дуло = 
             }
         }
 
-        // Перезарядка: перчатки продолжают лежать на стволе (тот же origin/позиция/угол), луч скрывается через laserVisible=false:
+        // Reload: gloves stay on the weapon (same origin/position/angle), and laserVisible=false hides the beam:
         const reloadPose = computeRigPose({
             gait: 'idle',
             phase: 0,
@@ -423,7 +423,7 @@ test('applyRigPose: вращение от центра головы, дуло = 
         const gripOnGloves = worldPointOfPixel(rig.gloves, 155, 110, 212, 152);
         assert.ok(Math.hypot(gripOnWeapon.x - gripOnGloves.x, gripOnWeapon.y - gripOnGloves.y) < 1e-9);
 
-        // Смерть скрывает все живые слои кроме кадра трупа, респавн возвращает их все:
+        // Death hides all living layers except the corpse frame; respawn restores them:
         applyRigPose(rig, {
             x: 100,
             y: 200,

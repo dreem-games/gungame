@@ -195,7 +195,7 @@ test('createSfxAudioPrefetch: stop() одного экземпляра и isCach
     const first = createSfxAudioPrefetch(deps);
     first.start();
     first.stop();
-    first.start(); // после stop — строгий no-op
+    first.start(); // after stop: strict no-op
     gateControl.release();
     await flushTasks(15);
     assert.equal(
@@ -207,7 +207,7 @@ test('createSfxAudioPrefetch: stop() одного экземпляра и isCach
     const second = createSfxAudioPrefetch({ ...deps, registry });
     assert.equal(second.isReady(), true);
 
-    // Отдельный реестр с isCacheAlive -> false в полёте: запись в разрушенный кэш отменяется.
+    // Separate registry with isCacheAlive -> false in flight: writing to the destroyed cache is cancelled.
     const cache2 = new Set<string>();
     let alive2 = true;
     const deps2: Deps = {
@@ -311,7 +311,7 @@ test('playServerEventsFeedback и GameScene.playSfx при отсутствии 
     assert.equal(sprites, 1, 'спрайт взрыва создан');
     assert.ok(shakes > 0, 'тряска камеры сработала');
 
-    // GameScene.playSfx (включая reload): пока ключа нет в кэше — молчит, после добавления AudioBuffer — играет.
+    // GameScene.playSfx (including reload): silent until the key is cached, then plays after adding the AudioBuffer.
     const gsPlayed: Array<{ key: string; volume?: number }> = [];
     const buffers = new Map<string, unknown>();
     const gsMock = Object.assign(Object.create(GameScene.prototype) as object, {
@@ -410,7 +410,7 @@ test('createHtml5AudioPrefetch: пакетная очередь loader без fe
         now: () => nowMs
     });
 
-    // reload уже лежит в кэше, но locked — в очередь НЕ ставится повторно, isReady false до unlock.
+    // reload is cached but locked: do NOT enqueue it again; isReady stays false until unlock.
     prefetch.start();
     assert.equal(
         audioCalls.length,
@@ -423,11 +423,11 @@ test('createHtml5AudioPrefetch: пакетная очередь loader без fe
     assert.equal(prefetch.isReady(), false);
     assert.equal(isSfxCached({ cache: { audio: cache.api } } as never, 'reload'), false);
 
-    // Повторный start в busy не дублирует пакет.
+    // Repeated start while busy does not duplicate the batch.
     prefetch.start();
     assert.equal(audioCalls.length, 21);
 
-    // Эмулируем завершение пакета: 21 новый ключ в кэше, но все теги ещё locked на touch.
+    // Simulate batch completion: 21 new keys are cached, but all touch tags remain locked.
     for (const a of audioCalls) {
         cache.store.set(a.key, [{ dataset: { locked: 'true' }, error: null }]);
     }
@@ -441,14 +441,14 @@ test('createHtml5AudioPrefetch: пакетная очередь loader без fe
         'готовность для play требует разблокированных тегов, не просто cache.exists'
     );
 
-    // После жеста пользователя Phaser разблокировал теги — готовность наступает без повторной постановки.
+    // After a user gesture Phaser unlocks the tags; readiness follows without re-enqueueing.
     for (const tags of cache.store.values()) tags[0].dataset.locked = 'false';
     assert.equal(prefetch.isReady(), true);
     assert.equal(isSfxCached({ cache: { audio: cache.api } } as never, 'reload'), true);
     prefetch.start();
     assert.equal(audioCalls.length, 21, 'locked-теги в кэше повторно не ставятся в очередь');
 
-    // Чужой работающий loader не перезапускается.
+    // A loader already running elsewhere is not restarted.
     cache.store.delete('impact_metal');
     const m = makeMockLoader();
     m.setExternalLoading(true);
@@ -462,7 +462,7 @@ test('createHtml5AudioPrefetch: пакетная очередь loader без fe
     assert.equal(m.startCalls, 0);
     other.stop();
 
-    // loaderror и retry ровно по одному ключу через HORDE_AUDIO_RETRY_MS.
+    // loaderror and retry affect exactly one key after HORDE_AUDIO_RETRY_MS.
     const c2 = makeHtml5Cache(items.slice(0, 21).map((i) => i.key));
     const m2 = makeMockLoader();
     const p2 = createHtml5AudioPrefetch(items, {
@@ -474,7 +474,7 @@ test('createHtml5AudioPrefetch: пакетная очередь loader без fe
     const lastKey = items[21].key; // robot_turn
     p2.start();
     assert.deepEqual(m2AudioKeys(m2), [lastKey], 'ставится в очередь только 1 отсутствующий ключ');
-    m2.loader.emit('loaderror', { key: 'someone-else' }); // чужой loaderror игнорируется
+    m2.loader.emit('loaderror', { key: 'someone-else' }); // unrelated loaderror is ignored
     m2.loader.emit('loaderror', { key: lastKey });
     m2.loader.emit('complete');
     assert.equal(p2.isReady(), false);
@@ -485,7 +485,7 @@ test('createHtml5AudioPrefetch: пакетная очередь loader без fe
     nowMs += 1;
     p2.start();
     assert.deepEqual(m2AudioKeys(m2), [lastKey], 'после кулдауна перезапрошен ровно 1 упавший ключ');
-    // Неподдерживаемый формат: complete без ключа в кэше — тоже ошибка с кулдауном.
+    // Unsupported format: complete without a cached key is also an error with cooldown.
     m2.loader.emit('complete');
     p2.stop();
     assert.equal(m2.loader.count('loaderror'), 0);
@@ -510,7 +510,7 @@ test('GameScene: бэкенд resolveAudioBackend, NoAudio без fetch/loader, 
     assert.equal(resolveAudioBackend({ disableWebAudio: true }, { webAudio: true, audioData: true }), 'html5');
     assert.equal(resolveAudioBackend({}, { webAudio: false, audioData: true }), 'html5');
 
-    // 1. NoAudio: ноль fetch, ноль this.load.audio/start, оба поля null, update в лобби ничего не качает.
+    // 1. NoAudio: no fetch or this.load.audio/start, both fields null, lobby update downloads nothing.
     let fetchCalls = 0;
     const origFetch = globalThis.fetch;
     globalThis.fetch = (async () => {
@@ -537,7 +537,7 @@ test('GameScene: бэкенд resolveAudioBackend, NoAudio без fetch/loader, 
         assert.equal(loadMock.audioCalls.length, 0);
         assert.equal(loadMock.startCalls, 0);
 
-        // 2. WebAudio: реальная сборка deps в GameScene качает 2 хорды + 22 SFX (критические 3 уже в кэше и не качаются).
+        // 2. WebAudio: real GameScene dependencies fetch 2 horde tracks + 22 SFX (the 3 critical sounds are already cached).
         const cacheStore = new Map<string, unknown>();
         for (const k of CRITICAL_AUDIO_KEYS) cacheStore.set(k, { critical: true });
         const audioCache = {
@@ -589,7 +589,7 @@ test('GameScene: бэкенд resolveAudioBackend, NoAudio без fetch/loader, 
         (waMock.hordeAudioPrefetch as { stop(): void }).stop();
         (waMock.sfxAudioPrefetch as { stop(): void }).stop();
 
-        // 3. HTML5 через GameScene: оба списка идут через локальный this.load.audio + load.start без fetch.
+        // 3. HTML5 through GameScene: both lists use local this.load.audio + load.start without fetch.
         fetchCalls = 0;
         const hCache = makeHtml5Cache([...CRITICAL_AUDIO_KEYS]);
         const hLoad = makeMockLoader();
@@ -628,7 +628,7 @@ test('GameScene: бэкенд resolveAudioBackend, NoAudio без fetch/loader, 
             '2 ключа хорды готовы после пакета'
         );
 
-        // update в лобби вызывает kickBackgroundAudioPrefetch до раннего return (после HORDE_AUDIO_RETRY_MS).
+        // Lobby update calls kickBackgroundAudioPrefetch before the early return (after HORDE_AUDIO_RETRY_MS).
         let sfxStarts = 0;
         let hordeStarts = 0;
         hMock.hordeAudioPrefetch = {

@@ -189,7 +189,7 @@ export class World implements SimulationContext {
         return this.mapObjects.worldObjects;
     }
 
-    // Меняет только шкалу HP врагов (босса и зомби) пропорционально текущему HP: нормализованный hp в снимке не прыгает.
+    // Rescales only enemy HP (boss and zombies) proportionally, so normalized snapshot HP does not jump.
     syncEnemyHpScale(): void {
         const next = enemyHpMultiplierForPlayers(this.playerLife.connectedHumanCount());
         if (next === this.enemyHpScale) return;
@@ -382,7 +382,7 @@ export class World implements SimulationContext {
 
         this.explosions.stepGrenades(dtSeconds, time);
         this.ballistics.stepBullets(dtSeconds, time, prevPositions);
-        // До processExplosions: бочки, чей порог горения наступил на этом тике, взрываются в этом же processExplosions.
+        // Before processExplosions: barrels reaching their burn threshold this tick explode in the same processExplosions call.
         this.explosions.stepFires(dtSeconds, time);
         this.explosions.processExplosions(time);
         this.explosions.processGrenadeExplosions(time);

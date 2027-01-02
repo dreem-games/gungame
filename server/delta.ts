@@ -40,18 +40,18 @@ export interface DeltaBuildInput {
     tick: number;
     serverTimeMs: number;
     ackInputSeq?: number;
-    /** Предсериализованный общий фрагмент {"p95Ms":...,"p99Ms":...} (считается раз в секунду на всех получателей). */
+    /** Pre-serialized shared fragment {"p95Ms":...,"p99Ms":...} (calculated once per second for all recipients). */
     serverStatsJson?: string;
 }
 
-// Все пули (игроков и босса) имеют type 'projectile' в JSON ObjectState; ObjectEntry не дублирует поле type.
-// Подстрока с кавычками не встречается в серверных id (без кавычек), поэтому совпадает строго с type: 'projectile'.
+// All bullets (players' and boss's) have type 'projectile' in ObjectState JSON; ObjectEntry does not duplicate type.
+// The quoted substring cannot occur in server IDs (which contain no quotes), so it matches only type: 'projectile'.
 function isProjectileObject(entry: ObjectEntry): boolean {
     return entry.json.includes('"type":"projectile"');
 }
 
 interface ObjectClassification {
-    /** 1 — projectile, 0 — остальные; индексы совпадают с input.objects. */
+    /** 1 means projectile, 0 means other; indices match input.objects. */
     flags: Uint8Array;
     hasDuplicates: boolean;
 }
@@ -59,8 +59,8 @@ interface ObjectClassification {
 const objectClassifications = new WeakMap<readonly ObjectEntry[], ObjectClassification>();
 const scratchObjectIds = new Set<string>();
 
-// input.objects общий для всех получателей одного broadcast(): скан JSON и проверка дублей id идут 1 раз на массив,
-// а не на каждого получателя в каждом из двух проходов. WeakMap отпускает массив после завершения кадра.
+// input.objects is shared by all recipients of one broadcast(): scan JSON and check duplicate IDs once per array,
+// not per recipient on each of the two passes. WeakMap releases the array after the frame.
 function classifyObjects(objects: readonly ObjectEntry[]): ObjectClassification {
     const cached = objectClassifications.get(objects);
     if (cached) return cached;
@@ -82,8 +82,8 @@ function classifyObjects(objects: readonly ObjectEntry[]): ObjectClassification 
 }
 
 /**
- * Состояние дельта-снимков одного получателя.
- * Хранит JSON-строки видимых сущностей для O(1) сравнения и Map обновляется только после успешного `send`.
+ * Delta snapshot state for one recipient.
+ * Stores JSON strings of visible entities for O(1) comparison; the Map updates only after a successful `send`.
  */
 export class RecipientDelta {
     needsBaseline = true;
@@ -96,14 +96,14 @@ export class RecipientDelta {
     private readonly budgetObjectEntries: ObjectEntry[] = [];
     private readonly budgetPlayerIds = new Set<string>();
     private readonly budgetPlayerEntries: PlayerEntry[] = [];
-    // Заполняется в buildJson и переиспользуется в commitAfterSend только при том же объекте input.
+    // Filled in buildJson and reused in commitAfterSend only for the same input object.
     private lastSelectedInput: DeltaBuildInput | null = null;
 
     canSend(bufferedAmount: number): boolean {
         return bufferedAmount <= MAX_BUFFERED_BYTES;
     }
 
-    /** При превышении буфера пропускаем кадр, требуем baseline, старые события сбрасываем, previous НЕ трогаем. */
+    /** When the buffer exceeds the limit, skip the frame, require a baseline, discard old events and leave previous untouched. */
     markBackpressureSkipped(): void {
         this.lastSelectedInput = null;
         this.needsBaseline = true;
@@ -131,7 +131,7 @@ export class RecipientDelta {
             const dx = ev.x - centerX;
             const dy = ev.y - centerY;
             const isVictim = ev.type === 'playerDamaged' && ev.id === selfId;
-            // Крик аггро слышен дальше viewRadius (до ZOMBIE_SCREAM_MAX_HEAR_DIST); остальные события — строго по viewRadius.
+            // Aggro screams are audible beyond viewRadius (up to ZOMBIE_SCREAM_MAX_HEAR_DIST); other events use viewRadius strictly.
             const limitR2 = ev.type === 'zombieAggro' ? screamR2 : r2;
             if (isVictim || dx * dx + dy * dy <= limitR2) {
                 this.pendingEvents.push(ev);
@@ -145,8 +145,8 @@ export class RecipientDelta {
         }
     }
 
-    // Стабильная выборка первых MAX_PLAYERS_PER_SNAPSHOT видимых id в порядке input.players (без перетасовки между кадрами).
-    // prevPlayers и removedPlayers согласуются строго через этот набор: вытесненные бюджетом id уходят в removedPlayers.
+    // Stable selection of the first MAX_PLAYERS_PER_SNAPSHOT visible IDs in input.players order (no reshuffling between frames).
+    // prevPlayers and removedPlayers are reconciled strictly through this set: IDs displaced by the budget enter removedPlayers.
     private selectBudgetPlayers(input: DeltaBuildInput): PlayerEntry[] {
         const selected = this.budgetPlayerEntries;
         const budgetIds = this.budgetPlayerIds;
@@ -168,9 +168,9 @@ export class RecipientDelta {
         return selected;
     }
 
-    // Стабильная выборка объектов в бюджет MAX_OBJECTS_PER_SNAPSHOT: сначала ВСЕ не-пулевые объекты
-    // (worldObjects, grenade, oilPuddle, scorch, fire) в исходном порядке, затем пули на оставшийся бюджет.
-    // prevObjects и removedObjects согласуются строго через этот набор (как selectBudgetPlayers для игроков).
+    // Stable object selection within MAX_OBJECTS_PER_SNAPSHOT: first ALL non-bullet objects
+    // (worldObjects, grenade, oilPuddle, scorch, fire) in original order, then bullets in the remaining budget.
+    // prevObjects and removedObjects are reconciled strictly through this set (like selectBudgetPlayers for players).
     private selectBudgetObjects(input: DeltaBuildInput): ObjectEntry[] {
         const selected = this.budgetObjectEntries;
         const budgetIds = this.budgetObjectIds;
@@ -280,9 +280,9 @@ export class RecipientDelta {
         return { json, isBaseline };
     }
 
-    /** Вызывается ТОЛЬКО после успешного синхронного вызова ws.send(text). */
+    /** Called ONLY after a successful synchronous ws.send(text) call. */
     commitAfterSend(input: DeltaBuildInput): void {
-        // В штатном цикле GameServer buildJson(input) уже заполнил выборку и множества id для этого же input.
+        // In the normal GameServer loop, buildJson(input) already populated the selection and ID sets for this same input.
         if (this.lastSelectedInput !== input) {
             this.selectBudgetPlayers(input);
             this.selectBudgetObjects(input);

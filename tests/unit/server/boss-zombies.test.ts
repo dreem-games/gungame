@@ -64,7 +64,7 @@ function runStationaryBoss(opts: {
 test('bossAi против зомби: близкий видимый зомби получает огонь с прострелом дул и упреждением скорости цели', () => {
     const bx = 3000;
     const by = 3000;
-    const dist = 500; // внутри BOSS_ZOMBIE_AGGRO_RANGE (1200) и BOSS_FIRE_RANGE (1250)
+    const dist = 500; // inside BOSS_ZOMBIE_AGGRO_RANGE (1200) and BOSS_FIRE_RANGE (1250)
     assert.ok(dist < BOSS_ZOMBIE_AGGRO_RANGE && dist < BOSS_FIRE_RANGE);
 
     const moving = runStationaryBoss({
@@ -78,7 +78,7 @@ test('bossAi против зомби: близкий видимый зомби �
     const movingShots = moving.decisions.filter((d) => d.shot !== null);
     assert.ok(movingShots.length >= 4, `босс реально стреляет по зомби (выстрелов ${movingShots.length})`);
 
-    // Каждый shot рождается ровно из одного из двух дул в момент выстрела.
+    // Each shot originates from exactly one of the two muzzles at firing time.
     for (const d of movingShots) {
         const s = d.shot;
         assert.ok(s);
@@ -88,8 +88,8 @@ test('bossAi против зомби: близкий видимый зомби �
         assert.ok(nearMuzzle < 1e-6, `выстрел рождается строго в дуле (отклонение ${nearMuzzle})`);
         assert.ok(Math.abs(Math.hypot(s.dirX, s.dirY) - 1) < 1e-9, 'направление выстрела нормализовано');
     }
-    // Упреждение: чередование верхнего/нижнего дула гасит боковой сдвиг дул в среднем по знаку dirY,
-    // поэтому средний dirY у движущегося поперёк зомби (vy=+300) заметно больше, чем у неподвижного.
+    // Leading: alternating upper/lower muzzles averages out their lateral offset in dirY,
+    // so mean dirY for a zombie moving sideways (vy=+300) is noticeably higher than for a stationary one.
     const still = runStationaryBoss({
         bossX: bx,
         bossY: by,
@@ -108,7 +108,7 @@ test('bossAi против зомби: близкий видимый зомби �
         `упреждение скорости зомби смещает средний угол вперёд: ${meanMoving} > ${meanStill}`
     );
 
-    // Честное доказательство попаданий: в реальном World с настоящими телами и пулями зомби получает урон от огня босса.
+    // Verify actual hits: in a real World with real bodies and bullets, boss fire damages the zombie.
     {
         const world = new World({ seed: 5, mapSeed: 42, bossCount: 1, zombieCount: 2 });
         for (const id of world.worldObjects.keys()) world.removeWorldObjectNow(id);
@@ -171,7 +171,7 @@ test('bossAi против зомби: далёкий (> BOSS_ZOMBIE_AGGRO_RANGE)
     }
     assert.equal(far.ai.targetId, null);
 
-    // Близкий по дистанции зомби, но за широким укрытием — босс не видит и не ходит в обход на него.
+    // A nearby zombie behind wide cover: the boss cannot see it and does not navigate around the cover to it.
     const wall = makeBoxShape('bunker-wall', bx + 150, by, 60, 400, 0);
     assert.ok(!hasBossLineOfSight(bx, by, bx + 400, by, [wall, ...baseTargets()]));
     const covered = runStationaryBoss({
@@ -190,7 +190,7 @@ test('bossAi против зомби: выбор по близости види�
     const bx = 3000;
     const by = 3000;
 
-    // Ближний зомби (500) против дальнего видимого человека (1800) — цель зомби.
+    // Nearby zombie (500) versus distant visible human (1800): target the zombie.
     const zCloser = runStationaryBoss({
         bossX: bx,
         bossY: by,
@@ -200,7 +200,7 @@ test('bossAi против зомби: выбор по близости види�
     });
     assert.equal(zCloser.ai.targetId, 'zombie-1', 'ближний видимый зомби перехватывает огонь у дальнего человека');
 
-    // Ближний видимый человек (300) против зомби (800) — человек удерживается.
+    // Nearby visible human (300) versus zombie (800): retain the human target.
     const hCloser = runStationaryBoss({
         bossX: bx,
         bossY: by,
@@ -210,7 +210,7 @@ test('bossAi против зомби: выбор по близости види�
     });
     assert.equal(hCloser.ai.targetId, 'p1', 'более близкий видимый человек приоритетнее зомби');
 
-    // Человек за стеной (нет LOS), зомби на LOS рядом — босс ведёт огонь по зомби, а не бежит в hunt к человеку.
+    // Human behind a wall (no LOS), nearby zombie on LOS: the boss fires at the zombie instead of hunting the human.
     const wall = makeBoxShape('h-cover', bx + 600, by, 50, 500, 0);
     const hiddenHuman = runStationaryBoss({
         bossX: bx,
@@ -222,7 +222,7 @@ test('bossAi против зомби: выбор по близости види�
     });
     assert.equal(hiddenHuman.ai.targetId, 'zombie-1');
 
-    // Зомби цель отпускается в тот же тик при потере LOS (без hunt), и целью становится видимый человек.
+    // The zombie target is dropped on the same tick LOS is lost (without hunt), and the visible human becomes the target.
     const ai = createBossAiState(0);
     const obstacles = [...baseTargets()];
     const t0 = 100;
@@ -245,7 +245,7 @@ test('bossAi против зомби: выбор по близости види�
         x: bx,
         y: by,
         rotation: 0,
-        nowMs: t0 + 20, // меньше BOSS_THINK_INTERVAL_MS — сброс должен произойти вне тика think
+        nowMs: t0 + 20, // less than BOSS_THINK_INTERVAL_MS: reset must occur outside the think tick
         dtSeconds: STEP_SECONDS,
         worldSize: WORLD_SIZE,
         obstacles,
@@ -264,7 +264,7 @@ test('retargetBossOnHit: попадание пули игрока переклю
     const bx = 3000;
     const by = 3000;
 
-    // Стрелок с id зомби игнорируется полностью.
+    // A shooter with a zombie ID is ignored entirely.
     const fromZombie = retargetBossOnHit(ai, 1000, bx, by, 1, 0, 'zombie-9', [
         { id: 'zombie-9', x: bx - 300, y: by, vx: 0, vy: 0 },
         { id: 'p2', x: bx - 600, y: by, vx: 0, vy: 0 }
@@ -272,8 +272,8 @@ test('retargetBossOnHit: попадание пули игрока переклю
     assert.equal(fromZombie, false);
     assert.equal(ai.targetId, 'zombie-1');
 
-    // Пуля игрока p2 с запада (летит на восток dirX=1): конус прилёта на западе. Рядом на западе стоит зомби-ловушка
-    // (в 100 px — ближе любого человека), но retarget обязан выбрать именно человека p2, а не ближнего зомби.
+    // Player p2's bullet comes from the west (traveling east dirX=1), so the incoming cone points west. A decoy zombie
+    // stands nearby to the west (100 px, closer than any human), but retarget must choose human p2, not the zombie.
     const fromPlayer = retargetBossOnHit(ai, 1000, bx, by, 1, 0, 'p2', [
         { id: 'zombie-1', x: bx + 400, y: by, vx: 0, vy: 0 },
         { id: 'zombie-trap', x: bx - 100, y: by, vx: 0, vy: 0 },

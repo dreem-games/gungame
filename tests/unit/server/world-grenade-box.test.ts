@@ -277,7 +277,7 @@ test('grenadeBox НЕ даёт рикошета и пробития винтов
     world.drainEvents();
 
     const yTop = 3000 - GRENADE_BOX_HEIGHT / 2;
-    const angle = 0.12; // ~6.88° к горизонтальной плоскости — в bunker/ricochet окне < 30°
+    const angle = 0.12; // ~6.88° to horizontal plane, within bunker/ricochet window < 30°
     const b = injectBullet(world, {
         x: 3000 - 260,
         y: yTop - 35,
@@ -316,8 +316,8 @@ test('grenadeBox неуязвим и неподвижен: взрывы боче
     runTicks(world, 2, 0);
     world.drainEvents();
 
-    // Поджигаем обе бочки и ставим огонь на ящик: взрывы в нескольких волнах и огонь не должны тронуть grenadeBox.
-    // Мощная пуля (уровня oneShot 3000) тоже не наносит ящику урона.
+    // Ignite both barrels and place fire on the box: multiple explosion waves and fire must not affect grenadeBox.
+    // A powerful bullet (oneShot-level 3000 damage) also does not damage the box.
     injectBullet(world, { x: 3000 - 200, y: 3000, speedPxPerSec: 3600, damage: 3000 });
     world.queueExplosion(nearBarrel.id, 200);
     world.queueExplosion(farBarrel.id, 220);
@@ -326,9 +326,9 @@ test('grenadeBox неуязвим и неподвижен: взрывы боче
         world.fires.set(`fire-test-${k}`, { id: `fire-test-${k}`, x: 3000, y: 3000, radius: 115, expiresAtMs: 50_000 });
         world.step(STEP_SECONDS, 200 + k * STEP_SECONDS * 1000);
     }
-    // Прямая проверка приватного scatterZombieBossBoxes (разброс box зомби-боссом) вблизи grenadeBox.
+    // Directly check private scatterZombieBossBoxes (zombie boss box scattering) near grenadeBox.
     world.bosses.scatterZombieBossBoxes(3000, 3000);
-    // Прямая проверка pushBoxOutOfWall/constrainObjectsToArena: статика пропускается первой проверкой isStatic.
+    // Directly check pushBoxOutOfWall/constrainObjectsToArena: the first isStatic check skips static bodies.
     runTicks(world, 10, 5000);
 
     assert.equal(world.worldObjects.size, 1, 'только grenadeBox остался из объектов мира (бочки взорвались)');
@@ -350,7 +350,7 @@ test('grenadeBox: граната игрока взрывается рядом с
     const box = world.spawnObject('grenadeBox', 3000, 3000, 0);
     const thrower = placePlayer(world, 'thrower', 3000 + 300, 3000);
     thrower.grenadeAmmo = 2;
-    // Зарядка гранаты и бросок в сторону ящика: граната отскочит/взорвётся рядом с неуязвимым ящиком.
+    // Charge and throw a grenade toward the box: it bounces/explodes near the invulnerable box.
     world.queueGrenadeStart(thrower);
     runTicks(world, 2, 0);
     world.applyInput(thrower, {
@@ -438,12 +438,12 @@ test('grenadeBox блокирует героя на сервере и в LocalHe
 test('interact у grenadeBox: 0/1 → ровно GRENADE_AMMO_COUNT (2), supply в objects и self 16 ключей; повтор на кулдауне и полный запас — строгий no-op', () => {
     const world = makeCleanWorld(51);
     const box = world.spawnObject('grenadeBox', 3000, 3000, 0);
-    const p1 = placePlayer(world, 'p1', 3000 + 150, 3000); // дистанция 150 <= 200 от центра, снаружи OBB (56+30=86)
+    const p1 = placePlayer(world, 'p1', 3000 + 150, 3000); // distance 150 <= 200 from center, outside OBB (56+30=86)
     const p2 = placePlayer(world, 'p2', 3000 - 150, 3000);
     p1.grenadeAmmo = 0;
     runTicks(world, 2, 0);
 
-    // Полный запас у p2: interact — строгий no-op, ящик НЕ уходит на кулдаун.
+    // p2 has a full supply: interact is a strict no-op and the box does NOT enter cooldown.
     p2.grenadeAmmo = GRENADE_AMMO_COUNT;
     let t = interactAt(world, p2, 100);
     assert.equal(p2.grenadeAmmo, GRENADE_AMMO_COUNT);
@@ -451,7 +451,7 @@ test('interact у grenadeBox: 0/1 → ровно GRENADE_AMMO_COUNT (2), supply 
     assert.equal(box.grenadeBoxReadyAtMs, 0, 'полный запас не запускает кулдаун');
     assert.equal(mapBoxObjectState(world, box.id).supply, undefined);
 
-    // p1 с 0 гранат пополняется до 2, ящик уходит на кулдаун.
+    // p1 replenishes from 0 grenades to 2, and the box enters cooldown.
     t = interactAt(world, p1, t + 20);
     assert.equal(p1.grenadeAmmo, GRENADE_AMMO_COUNT);
     assert.equal(p1.wantInteract, false);
@@ -465,7 +465,7 @@ test('interact у grenadeBox: 0/1 → ровно GRENADE_AMMO_COUNT (2), supply 
     assert.equal(selfP1.grenadeAmmo, 2);
     assert.equal(Object.keys(selfP1).length, 16, 'self у пополненного игрока остаётся 16 ключей без новых полей');
 
-    // Повторный interact p1 на кулдауне: даже если вручную уменьшить запас, ящик не выдаст и readyAtMs не сдвинет.
+    // p1 interacts again during cooldown: even after manually reducing ammo, the box neither refills nor shifts readyAtMs.
     p1.grenadeAmmo = 1;
     const repeatReadyAt = box.grenadeBoxReadyAtMs;
     t = interactAt(world, p1, t + 500);
@@ -473,19 +473,19 @@ test('interact у grenadeBox: 0/1 → ровно GRENADE_AMMO_COUNT (2), supply 
     assert.equal(box.grenadeBoxReadyAtMs, repeatReadyAt, 'readyAtMs на кулдауне не сбрасывается');
     assert.deepEqual(mapBoxObjectState(world, box.id).supply, { readyAtMs: repeatReadyAt });
 
-    // p2 тоже не может пополниться на общем кулдауне.
+    // p2 also cannot replenish during the shared cooldown.
     p2.grenadeAmmo = 0;
     t = interactAt(world, p2, t + 100);
     assert.equal(p2.grenadeAmmo, 0, 'общий кулдаун блокирует второго игрока');
     assert.equal(box.grenadeBoxReadyAtMs, repeatReadyAt);
 
-    // Кулдаун идёт по nowMs: перед самым концом ещё закрыт, после readyAtMs — снова готов.
+    // Cooldown uses nowMs: still unavailable just before the end, ready again after readyAtMs.
     t = runTicks(world, 1, expectedReadyAt - 2000);
     assert.ok(mapBoxObjectState(world, box.id).supply !== undefined, 'за 2 с до конца кулдаун ещё активен');
     t = runTicks(world, 1, expectedReadyAt + 10);
     assert.equal(mapBoxObjectState(world, box.id).supply, undefined, 'после readyAtMs ключ supply исчезает');
 
-    // Готовый ящик снова работает и задаёт новый кулдаун строго от текущего nowMs шага.
+    // The ready box works again and sets a new cooldown strictly from the current step's nowMs.
     t = interactAt(world, p2, t + 1);
     assert.equal(p2.grenadeAmmo, GRENADE_AMMO_COUNT, 'p2 с 0 гранат пополнился на готовом ящике');
     assert.equal(box.grenadeBoxReadyAtMs, t + GRENADE_BOX_COOLDOWN_MS);
@@ -509,7 +509,7 @@ test('interact у grenadeBox: два игрока в один тик — ров�
     assert.equal(b.grenadeAmmo, 0);
     assert.equal(box.grenadeBoxReadyAtMs, world.lastNowMs + GRENADE_BOX_COOLDOWN_MS, 'ящик ушёл на общий кулдаун');
 
-    // Свежий мир для границ радиуса и мёртвого/офлайн.
+    // Fresh world for range boundaries and dead/offline players.
     const w2 = makeCleanWorld(53);
     const bx2 = w2.spawnObject('grenadeBox', 3000, 3000, 0);
     const far = placePlayer(w2, 'far', 3000 + GRENADE_BOX_INTERACT_RANGE + 1, 3000);
@@ -526,20 +526,20 @@ test('interact у grenadeBox: два игрока в один тик — ров�
     assert.equal(edge.grenadeAmmo, GRENADE_AMMO_COUNT, 'ровно на 200 px (<= INTERACT_RANGE) пополнение срабатывает');
     assert.ok(bx2.grenadeBoxReadyAtMs > 0);
 
-    // Мёртвый игрок (даже при принудительно выставленном wantInteract) не пополняется и не двигает кулдаун.
+    // A dead player (even with wantInteract forcibly set) does not replenish or change the cooldown.
     const deadW = makeCleanWorld(54);
     const deadBox = deadW.spawnObject('grenadeBox', 3000, 3000, 0);
     const deadP = placePlayer(deadW, 'dead', 3000 + 150, 3000);
     deadP.grenadeAmmo = 0;
     deadW.damagePlayer(deadP, 999, 10);
     assert.equal(deadP.isDead, true);
-    deadP.wantInteract = true; // обход queueInteract, проверяем гейт consumeCommands
+    deadP.wantInteract = true; // bypass queueInteract to check consumeCommands gate
     deadW.step(STEP_SECONDS, 50);
     assert.equal(deadP.grenadeAmmo, 0);
     assert.equal(deadP.wantInteract, false, 'wantInteract сброшен у мёртвого');
     assert.equal(deadBox.grenadeBoxReadyAtMs, 0);
 
-    // Офлайн игрок: wantInteract тоже сбрасывается и пополнения нет.
+    // Offline player: wantInteract is also cleared and no replenishment occurs.
     const offlineW = makeCleanWorld(55);
     const offlineBox = offlineW.spawnObject('grenadeBox', 3000, 3000, 0);
     const offP = placePlayer(offlineW, 'off', 3000 + 150, 3000);
@@ -562,7 +562,7 @@ test('interact у grenadeBox: смерть/респавн игрока не сб
     const readyAt = box.grenadeBoxReadyAtMs;
     assert.equal(readyAt, world.lastNowMs + GRENADE_BOX_COOLDOWN_MS);
 
-    // Тратим гранату честным броском (списание при броске grenadeEnd) и убиваем игрока во время кулдауна ящика.
+    // Spend a grenade with a real throw (deducted on grenadeEnd) and kill the player during the box cooldown.
     world.queueGrenadeStart(p);
     t = runTicks(world, 2, world.lastNowMs);
     world.queueGrenadeEnd(p);
@@ -574,8 +574,8 @@ test('interact у grenadeBox: смерть/респавн игрока не сб
     assert.equal(p.isDead, true);
     assert.equal(box.grenadeBoxReadyAtMs, readyAt);
 
-    // Ждём штатного respawnAtMs и респавнимся по queueRespawn вне радиуса ящика? Нет — остаёмся в радиусе: респавн даёт 2 гранаты штатно,
-    // но кулдаун ящика при этом обязан остаться тем же.
+    // Wait for normal respawnAtMs and respawn via queueRespawn while remaining in box range: respawn normally grants 2 grenades,
+    // but the box cooldown must remain unchanged.
     t = runTicks(world, 130, t);
     world.queueRespawn(p);
     t = runTicks(world, 1, t);
@@ -584,7 +584,7 @@ test('interact у grenadeBox: смерть/респавн игрока не сб
     assert.equal(box.grenadeBoxReadyAtMs, readyAt, 'смерть и респавн игрока не сбрасывают кулдаун ящика');
     assert.deepEqual(mapBoxObjectState(world, box.id).supply, { readyAtMs: readyAt });
 
-    // После респавна нажатие E при полном запасе и активном кулдауне остаётся строгим no-op.
+    // After respawn, pressing E with full supply and active cooldown remains a strict no-op.
     const ammoBefore = p.grenadeAmmo;
     interactAt(world, p, t + 30);
     assert.equal(p.grenadeAmmo, ammoBefore);
@@ -599,11 +599,11 @@ test('interact: приоритет weaponBench в его радиусе и по�
         Math.hypot(bench.body.position.x - box.body.position.x, bench.body.position.y - box.body.position.y) >= 600
     );
 
-    // Искусственно ставим оба в одну точку доступности: при радиусе станка ≤ 200 выполняется только логика станка.
+    // Place both artificially in interaction range: within bench radius ≤ 200, only bench logic runs.
     const w2 = makeCleanWorld(57);
     const wb = w2.spawnObject('weaponBench', 3000, 3000, 0);
     const gb = w2.spawnObject('grenadeBox', 3120, 3000, 0);
-    const p = placePlayer(w2, 'p', 3050, 3000); // 50 px до бенча, 70 px до grenadeBox — оба в радиусе
+    const p = placePlayer(w2, 'p', 3050, 3000); // 50 px to bench, 70 px to grenadeBox: both in range
     p.grenadeAmmo = 0;
     runTicks(w2, 2, 0);
     w2.queueInteract(p);
@@ -615,7 +615,7 @@ test('interact: приоритет weaponBench в его радиусе и по�
     assert.equal(p.wantInteract, false);
     assert.equal(WEAPON_BENCH_INTERACT_RANGE, GRENADE_BOX_INTERACT_RANGE);
 
-    // Честная карта: у grenadeBox работает пополнение и не ставит оружие на ближайший станок.
+    // On a real map, grenadeBox replenishes grenades without depositing a weapon at the nearest bench.
     const pNearBox = placePlayer(world, 'near-box', box.body.position.x + 150, box.body.position.y);
     pNearBox.grenadeAmmo = 1;
     world.step(STEP_SECONDS, 10);
@@ -654,7 +654,7 @@ test('grenadeBox: RecipientDelta передаёт объект при появл
     assert.deepEqual(quiet1.objects, [], 'без изменений дельта не шлёт объект ящика');
     assert.deepEqual(quiet1.removedObjects, []);
 
-    // Пополнение → старт кулдауна → ровно одна доставка с supply.
+    // Replenishment → cooldown starts → exactly one delivery with supply.
     world.queueInteract(player);
     world.step(STEP_SECONDS, 1000);
     const cdMsg = makeDelta(3);
@@ -664,7 +664,7 @@ test('grenadeBox: RecipientDelta передаёт объект при появл
     assert.deepEqual(cdMsg.objects[0]?.supply, { readyAtMs: 1000 + GRENADE_BOX_COOLDOWN_MS });
     assert.deepEqual(cdMsg.removedObjects, []);
 
-    // Много тиков кулдауна подряд: JSON не меняется → ни одной повторной доставки.
+    // Many consecutive cooldown ticks: JSON is unchanged → no repeat deliveries.
     for (let k = 1; k <= 30; k++) {
         world.step(STEP_SECONDS, 1000 + k * (1000 / 60));
         const mid = makeDelta(10 + k);
@@ -672,7 +672,7 @@ test('grenadeBox: RecipientDelta передаёт объект при появл
         assert.deepEqual(mid.removedObjects, []);
     }
 
-    // Готовность по nowMs: supply исчезает → дельта шлёт новый ObjectState без ключа supply, НЕ через removedObjects.
+    // Ready by nowMs: supply disappears → delta sends a new ObjectState without supply, NOT via removedObjects.
     world.step(STEP_SECONDS, 1000 + GRENADE_BOX_COOLDOWN_MS);
     const readyMsg = makeDelta(100);
     assert.equal(readyMsg.baseline, false);

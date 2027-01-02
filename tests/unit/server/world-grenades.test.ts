@@ -70,7 +70,7 @@ test('Гранаты: формулы силы и свободной дально
     assert.equal(GRENADE_AMMO_COUNT, 2);
     assert.equal(w.buildSelfState(p, 0).grenadeAmmo, 2);
 
-    // Отпускание без предварительного старта — пустышка (фикс бага throwTimer=0 из Java).
+    // Release without a prior start is a no-op (fix for the Java throwTimer=0 bug).
     for (let i = 0; i < 5; i++) {
         w.queueGrenadeEnd(p);
         step(1);
@@ -78,16 +78,16 @@ test('Гранаты: формулы силы и свободной дально
     assert.equal(w.nextGrenadeSeq, 0);
     assert.equal(p.grenadeAmmo, 2);
 
-    // Полное удержание: зарядка до отпускания не создаёт снаряд и не тратит ammo.
+    // Full hold: charging before release neither creates a projectile nor spends ammo.
     w.queueGrenadeStart(p);
     step(1);
     assert.equal(p.grenadeCharging, true);
     assert.equal(p.grenadeChargeStartMs, nowMs());
-    step(59); // тик 60 -> 1000 мс, отпускания ещё не было
+    step(59); // tick 60 -> 1000 ms, no release yet
     assert.equal(w.grenades.size, 0);
     assert.equal(p.grenadeAmmo, 2);
     w.queueGrenadeEnd(p);
-    step(1); // тик 61, полное заряжание (held > GRENADE_CHARGE_FULL_MS)
+    step(1); // tick 61, full charge (held > GRENADE_CHARGE_FULL_MS)
     assert.equal(p.grenadeCharging, false);
     assert.equal(p.grenadeAmmo, 1);
     assert.equal(w.grenades.size, 1);
@@ -98,7 +98,7 @@ test('Гранаты: формулы силы и свободной дально
     assert.ok(Math.abs(g1.vx - GRENADE_MAX_SPEED_PX_PER_SEC * (1 - STEP_SECONDS)) < 1e-6);
     assert.ok(g1.vx > 0 && Math.abs(g1.vy) < 1, 'бросок идёт по серверному aimAngle');
 
-    // Повторная попытка сразу (кулдаун 1000 мс от броска) — no-op.
+    // An immediate retry (1000 ms cooldown from the throw) is a no-op.
     w.queueGrenadeStart(p);
     step(1);
     assert.equal(p.grenadeCharging, false, 'кулдаун блокирует старт новой зарядки');
@@ -107,7 +107,7 @@ test('Гранаты: формулы силы и свободной дально
     assert.equal(w.nextGrenadeSeq, 1);
     assert.equal(p.grenadeAmmo, 1);
 
-    // После истечения кулдауна — второй бросок средней силы, затем ammo=0 и новые броски невозможны.
+    // After cooldown, a second medium-strength throw leaves ammo=0 and prevents further throws.
     const ticksToReady = Math.max(1, Math.ceil((p.grenadeReadyAtMs - nowMs()) / STEP_MS) + 1);
     step(ticksToReady);
     throwHolding(p, 30);
@@ -143,7 +143,7 @@ test('Гранаты: мин. бросок в один тик, останов н
     const p = placePlayer(w, 'p1', 3000, 3000);
     w.applyInput(p, baseInput({ seq: 1, aimAngle: 0 }));
 
-    // start и end в одном тике дают минимальную силу без деления на ноль и мусорной мощности.
+    // start and end in the same tick give minimum strength without division by zero or invalid power.
     w.queueGrenadeStart(p);
     w.queueGrenadeEnd(p);
     step(1);
@@ -159,7 +159,7 @@ test('Гранаты: мин. бросок в один тик, останов н
 
     const stopTicks = Math.round(GRENADE_STOP_MS / STEP_MS);
     const fuseTicks = Math.round(GRENADE_FUSE_MS / STEP_MS);
-    stepTo(bornTick + stopTicks - 2); // ~2 тика до stopAtMs — ещё движется
+    stepTo(bornTick + stopTicks - 2); // ~2 ticks before stopAtMs, still moving
     assert.ok(Math.hypot(g.vx, g.vy) > 0);
     stepTo(bornTick + stopTicks);
     assert.ok(w.lastNowMs + 1e-6 >= g.stopAtMs);
@@ -167,12 +167,12 @@ test('Гранаты: мин. бросок в один тик, останов н
     assert.equal(g.vy, 0);
     const sx = g.x;
     const sy = g.y;
-    stepTo(bornTick + stopTicks + 40); // лежит неподвижно
+    stepTo(bornTick + stopTicks + 40); // stationary on the ground
     assert.equal(g.x, sx);
     assert.equal(g.y, sy);
     assert.equal(w.grenades.size, 1);
 
-    stepTo(bornTick + fuseTicks - 1); // последний тик строго до фитиля
+    stepTo(bornTick + fuseTicks - 1); // last tick strictly before fuse expires
     assert.ok(w.lastNowMs < g.explodeAtMs - 1);
     assert.equal(w.grenades.has(g.id), true, 'до истечения фитиля граната ещё не взорвалась');
 
@@ -189,7 +189,7 @@ test('Гранаты: мин. бросок в один тик, останов н
 
 test('Гранаты: рикошет от бункера, отскок от периметра арены и пролёт сквозь укрытие под дулом', () => {
     const w = makeCleanWorld(13);
-    const bunker = w.spawnObject('bunker', 3200, 3000, 0); // левая грань 3136
+    const bunker = w.spawnObject('bunker', 3200, 3000, 0); // left face 3136
     const p = placePlayer(w, 'p1', 3000, 3000);
     w.applyInput(p, baseInput({ seq: 1, aimAngle: 0 }));
     w.queueGrenadeStart(p);
@@ -206,7 +206,7 @@ test('Гранаты: рикошет от бункера, отскок от пе
     }
     assert.ok(bounced, 'граната отскочила от бункера с vx < 0');
 
-    // Бросок влево в стену периметра на полной силе: ни одного выхода за контур, рикошет обратно вправо.
+    // Full-strength throw left into the perimeter wall: never leaves the arena and bounces back right.
     const w2 = makeCleanWorld(14);
     const p2 = placePlayer(w2, 'p2', 300, 3000);
     w2.applyInput(p2, baseInput({ seq: 1, aimAngle: Math.PI }));
@@ -226,7 +226,7 @@ test('Гранаты: рикошет от бункера, отскок от пе
     }
     assert.ok(bouncedBack, 'от стены периметра граната отскочила вправо');
 
-    // Бросок с дулом внутри бункера: как пуля, граната игнорирует укрытие под дулом и пролетает его насквозь.
+    // Throw with the muzzle inside a bunker: like a bullet, the grenade ignores cover under the muzzle and passes through it.
     const w3 = makeCleanWorld(19);
     w3.spawnObject('bunker', 3200, 3000, 0);
     const p3 = placePlayer(w3, 'p3', 3070, 3000);
@@ -244,12 +244,12 @@ test('Гранаты: рикошет от бункера, отскок от пе
 });
 
 test('Гранаты из-за укрытия: muzzleIgnoreIds как у пули, отскок от следующего бункера и непробиваемый периметр', () => {
-    // А) Укрытие между центром и дулом, дуло уже за его дальней гранью (вне muzzleIgnoreIds): старт в дуле, не перед укрытием.
+    // A) Cover between center and muzzle, with muzzle beyond its far face (outside muzzleIgnoreIds): start at muzzle, not before cover.
     const a = makeSim(21);
     const pA = placePlayer(a.w, 'p1', 3000, 3000);
     a.w.applyInput(pA, baseInput({ seq: 1, aimAngle: 0 }));
     const muzzleA = muzzlePosition(3000, 3000, 0);
-    const wallA = a.w.spawnObject('thinWall', muzzleA.x - 16 - 20, muzzleA.y, 0); // дальняя грань на 20 px позади дула
+    const wallA = a.w.spawnObject('thinWall', muzzleA.x - 16 - 20, muzzleA.y, 0); // far face 20 px behind muzzle
     a.throwHolding(pA, 1);
     const gA = [...a.w.grenades.values()][0];
     assert.ok(gA);
@@ -259,7 +259,7 @@ test('Гранаты из-за укрытия: muzzleIgnoreIds как у пул�
     assert.ok(gA.vx > 0 && gA.x > muzzleA.x + 30, 'граната полетела дальше от дула и не отскочила от укрытия позади');
     assert.equal(wallA.health, THIN_WALL_HP);
 
-    // Б) Дуло внутри ящика (muzzleIgnoreIds): ящик игнорируется, а следующий за ним бункер отражает гранату.
+    // B) Muzzle inside a box (muzzleIgnoreIds): the box is ignored and the bunker beyond it reflects the grenade.
     const b = makeSim(22);
     const pB = placePlayer(b.w, 'p1', 3000, 3000);
     b.w.applyInput(pB, baseInput({ seq: 1, aimAngle: 0 }));
@@ -289,7 +289,7 @@ test('Гранаты из-за укрытия: muzzleIgnoreIds как у пул�
     assert.ok(bouncedOffBunker, 'о неперекрытом дулом бункере граната отскочила');
     assert.equal(boxB.inWorld, true);
 
-    // В) Контур арены не отключается ignoreIds: дуло внутри стены периметра, граната рождается внутри и отскакивает.
+    // C) ignoreIds never disables the arena border: muzzle inside the perimeter wall, grenade spawns inside and bounces.
     const c = makeSim(23);
     const pC = placePlayer(c.w, 'p1', WALL_THICKNESS + 30, 3000);
     c.w.applyInput(pC, baseInput({ seq: 1, aimAngle: Math.PI }));
@@ -340,7 +340,7 @@ test('Гранаты: пуля детонирует после взведени�
     assert.equal(evs.filter((e) => e.type === 'explosion' && e.kind === 'grenade').length, 1);
     assert.equal(w.projectiles.has(b1.id), false, 'даже piercing-пуля останавливается о гранату');
 
-    // Залп из 16 пуль в одну и ту же остановленную гранату в одном тике: ровно один взрыв и одно событие.
+    // A volley of 16 bullets hits the same stationary grenade in one tick: exactly one explosion and one event.
     const p2 = placePlayer(w, 'p2', 3400, 3400);
     w.applyInput(p2, baseInput({ seq: 1, aimAngle: 0 }));
     w.queueGrenadeStart(p2);
@@ -364,7 +364,7 @@ test('Гранаты: пуля детонирует после взведени�
     assert.equal(volleyEvents.length, 1, '16 пуль (часть piercing) в одном тике дают ровно 1 взрыв гранаты');
     assert.equal(w.grenades.has(g2.id), false);
 
-    // Ящик между пулей и гранатой перехватывает пулю раньше по t — граната за ящиком цела.
+    // A box between the bullet and grenade intercepts the bullet at an earlier t; the grenade behind it survives.
     const p3 = placePlayer(w, 'p3', 4000, 4000);
     w.applyInput(p3, baseInput({ seq: 1, aimAngle: 0 }));
     w.queueGrenadeStart(p3);
@@ -372,7 +372,7 @@ test('Гранаты: пуля детонирует после взведени�
     step(1);
     const g3 = [...w.grenades.values()][0];
     step(Math.round(GRENADE_STOP_MS / STEP_MS));
-    // Левая грань ящика 128×128 на g3.x - 120: g3.x - 120 - 64 = g3.x - 184; пуля пересекает её за 1 тик.
+    // Left face of the 128×128 box at g3.x - 120: g3.x - 120 - 64 = g3.x - 184; the bullet crosses it in one tick.
     w.spawnObject('box', g3.x - 120, g3.y, 0);
     const coverBullet = injectBullet(w, {
         x: g3.x - 230,
@@ -410,7 +410,7 @@ test('Гранаты: смерть/офлайн отменяют зарядку 
     assert.equal(p.isDead, false);
     assert.equal(p.grenadeAmmo, GRENADE_AMMO_COUNT);
 
-    // Выбрасываем 1 гранату, погибаем: ранний respawn отклонён, после 2 с возвращает полный комплект гранат.
+    // Throw one grenade and die: early respawn is rejected; after 2 s respawn restores the full grenade supply.
     w.queueGrenadeStart(p);
     step(1);
     w.queueGrenadeEnd(p);
@@ -426,7 +426,7 @@ test('Гранаты: смерть/офлайн отменяют зарядку 
     assert.equal(p.isDead, false);
     assert.equal(p.grenadeAmmo, GRENADE_AMMO_COUNT);
 
-    // Офлайн во время зарядки сбрасывает зарядку и отложенные команды — при resume нет фантомного броска.
+    // Going offline while charging clears the charge and queued commands, preventing a phantom throw on resume.
     w.queueGrenadeStart(p);
     step(1);
     assert.equal(p.grenadeCharging, true);
@@ -510,7 +510,7 @@ test('Гранаты: взрыв бьёт игроков (включая вла�
     assert.equal(evAfter.filter((e) => e.type === 'explosion' && e.kind === 'grenade').length, 0);
     assert.equal(evAfter.filter((e) => e.type === 'explosion' && e.id === barrel.id).length, 0);
 
-    // Обратная цепь: взрыв бочки подрывает лежащую рядом гранату.
+    // Reverse chain: a barrel explosion detonates a nearby grenade.
     const w2 = makeCleanWorld(18);
     const b2 = w2.spawnObject('barrel', 2500, 2500, 0);
     w2.grenades.set('near-barrel', {

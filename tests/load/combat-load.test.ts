@@ -146,7 +146,7 @@ async function startServerProcess(): Promise<ServerProc> {
                         });
                     }
                 } catch {
-                    // Игнорируем не-JSON строки вывода.
+                    // Ignore output lines that are not JSON.
                 }
             }
         });
@@ -331,7 +331,7 @@ test(
                 );
             }
 
-            // Роботы в движении весь прогрев и окно боя; половина целится в центральное кольцо <= 1200 px.
+            // Bots move throughout warmup and combat; half aim at the central ring <= 1200 px.
             const sendBotInput = (bot: Bot, now: number): void => {
                 if (bot.ws.readyState !== WebSocket.OPEN) return;
                 if (now < bot.nextSendAt) return;
@@ -414,7 +414,7 @@ test(
             }, 2);
 
             await sleep(WARMUP_SEC * 1000);
-            // Балансируем базовые счётчики прямо перед окном измерения.
+            // Balance the baseline counters immediately before the measurement window.
             const cpuStart = readProcCpuSeconds(server.child.pid ?? 0);
             const windowStart = performance.now();
             measureOpen = true;
@@ -422,7 +422,7 @@ test(
                 try {
                     rssSamples.push({ t: performance.now() - windowStart, rss: readRssMb(server.child.pid ?? 0) });
                 } catch {
-                    // Сервер мог завершиться — отразится в assert по пикам.
+                    // The server may have exited; the peak assertions will reflect that.
                 }
             }, 500);
             await sleep(LOAD_WINDOW_SEC * 1000);
@@ -480,7 +480,7 @@ test(
                     allIntervals.push(b.frames[i].wallMs - b.frames[i - 1].wallMs);
             }
 
-            // Полностью внутри окна боёв: окно гистограммы 2 с не захватывает фазу прогрева.
+            // Fully inside the combat window: the 2-second histogram window excludes warmup.
             const inWindowMetrics = server.metrics.filter((m) => m.atMs - 2000 >= windowStart && m.atMs <= windowEnd);
             console.log(
                 `[load-all-windows] ${JSON.stringify(server.metrics.map((m) => ({ rel: Math.round(m.atMs - windowStart), elP95: m.eventLoopP95Ms, bP95: m.broadcastP95Ms, sP95: m.simulateP95Ms })))}`

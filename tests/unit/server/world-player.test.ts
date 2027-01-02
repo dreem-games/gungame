@@ -32,7 +32,7 @@ import {
 const DT_MS = 1000 * STEP_SECONDS;
 
 test('Стамина и скорости: ходьба 300 (300px за 60 тиков), бег 540 с расходом 20/с, стоящий Shift реген 15/с, vx в px/s', () => {
-    // Ходьба 1 с в пустом поле: ровно 300 ± 1 px и vx ≈ 300 px/s (не 5 px/тик).
+    // Walk for 1 s in an empty field: exactly 300 ± 1 px and vx ≈ 300 px/s (not 5 px/tick).
     const w = makeCleanWorld(7);
     const p = placePlayer(w, 'walker', 3000, 3000);
     w.applyInput(p, baseInput({ seq: 1, moveX: 1, moveY: 0, running: false, aimAngle: 0.3 }));
@@ -47,7 +47,7 @@ test('Стамина и скорости: ходьба 300 (300px за 60 тик
     );
     assert.equal(walkState.stamina, 100, 'ходьба не тратит стамину');
 
-    // Бег 60 тиков: стамина 100 -> 80 ± 0.05, скорость 540 px/s.
+    // Run for 60 ticks: stamina 100 -> 80 ± 0.05, speed 540 px/s.
     const wr = makeCleanWorld(7);
     const pr = placePlayer(wr, 'runner', 3000, 3000);
     wr.applyInput(pr, baseInput({ seq: 1, moveX: 1, moveY: 0, running: true }));
@@ -56,7 +56,7 @@ test('Стамина и скорости: ходьба 300 (300px за 60 тик
     const runSelf = wr.buildSelfState(pr, 2000);
     assert.ok(Math.abs(runSelf.vx - RUN_SPEED) < 0.2, `vx бега=${runSelf.vx}`);
 
-    // Стояние с зажатым Shift: не тратит, а восстанавливает +15 за 1с (50 -> 65).
+    // Standing with Shift held restores rather than spends stamina: +15 in 1 s (50 -> 65).
     const ws = makeCleanWorld(7);
     const ps = placePlayer(ws, 'stander', 3000, 3000);
     ps.stamina = 50;
@@ -78,12 +78,12 @@ test('0 стамины при Shift + движении: 30 подряд тико
         assert.ok(Math.abs(vx - WALK_SPEED) < 0.2, `тик ${i}: скорость ${vx} мерцает вместо стабильных 300`);
     }
 
-    // Отпускание Shift при движении запускает регенерацию, скорость остаётся ходовой.
+    // Releasing Shift while moving starts regeneration and keeps walking speed.
     w.applyInput(p, baseInput({ seq: 2, moveX: 1, moveY: 0, running: false }));
     w.step(STEP_SECONDS, 1000 + 31 * DT_MS);
     assert.ok(p.stamina > 0, 'после отпускания Shift стамина начала восстанавливаться');
 
-    // Сервер повторно нормализует moveX=3, moveY=4 -> скорость по модулю остаётся 300, а не 5*300.
+    // The server renormalizes moveX=3, moveY=4 -> speed remains 300, not 5*300.
     w.applyInput(p, baseInput({ seq: 3, moveX: 3, moveY: 4, running: true }));
     w.step(STEP_SECONDS, 2000);
     const s = w.buildSelfState(p, 2000);
@@ -104,7 +104,7 @@ test('Дэш: на месте по aimAngle проходит ~750px по +Y, с�
     assert.equal(p.dashUntilMs, 1000 + DASH_DURATION_MS);
     assert.equal(p.dashReadyAtMs, 1000 + 1000);
 
-    // Шлём dash:true с новыми seq КАЖДЫЙ тик во время кулдауна — повторный дэш не запускается и стамину не списывает повторно.
+    // Send dash:true with new seq EVERY tick during cooldown: no repeated dash or stamina charge.
     for (let tick = 2; tick <= 15; tick++) {
         w.applyInput(p, baseInput({ seq: tick, aimAngle: Math.PI / 2, dash: true }));
         w.step(STEP_SECONDS, 1000 + (tick - 1) * DT_MS);
@@ -116,7 +116,7 @@ test('Дэш: на месте по aimAngle проходит ~750px по +Y, с�
     assert.ok(Math.abs(dy - 750) <= 750 * 0.05, `путь дэша dy=${dy}, ожидалось ~750 (±5%)`);
     assert.equal(p.stamina, STAMINA_MAX - 30, 'стамина за 15 тиков дэша списана один раз (30), без повторных списаний');
 
-    // Пока действует кулдаун (до t0+1000), повторные dash не смещают игрока и не уменьшают стамину ниже 70.
+    // During cooldown (until t0+1000), repeated dashes do not move the player or reduce stamina below 70.
     const posAfterDash = { x: p.body.position.x, y: p.body.position.y };
     for (let tick = 16; tick <= 58; tick++) {
         w.applyInput(p, baseInput({ seq: tick, aimAngle: Math.PI / 2, dash: true }));
@@ -132,12 +132,12 @@ test('Дэш: на месте по aimAngle проходит ~750px по +Y, с�
 test('Дэш кулдаун 1000 мс на целочисленных тиках: на 1000−1 тик не срабатывает, ровно на 1000 мс срабатывает; диагональ', () => {
     const w = makeCleanWorld(7);
     const p = placePlayer(w, 'd', 3072, 2000);
-    // Первый дэш ровно в t0 = 0.
+    // First dash exactly at t0 = 0.
     w.applyInput(p, baseInput({ seq: 1, aimAngle: 0, dash: true }));
     w.step(STEP_SECONDS, 0);
     assert.equal(p.dashReadyAtMs, 1000);
 
-    // Доводим до тика 59 (nowMs = 983.333 мс = 1000 − 1 тик).
+    // Advance to tick 59 (nowMs = 983.333 ms = 1000 − 1 tick).
     for (let tick = 1; tick <= 59; tick++) {
         if (tick === 59) w.applyInput(p, baseInput({ seq: 2, aimAngle: 0, dash: true }));
         w.step(STEP_SECONDS, tick * DT_MS);
@@ -145,7 +145,7 @@ test('Дэш кулдаун 1000 мс на целочисленных тиках
     assert.equal(p.dashReadyAtMs, 1000, 'на тике 59 (983.33 мс) дэш отклонён кулдауном');
     assert.equal(p.dashUntilMs, DASH_DURATION_MS, 'dashUntilMs остался от первого дэша');
 
-    // Ровно на 1000 мс (тик 60) новый импульс запускает дэш.
+    // At exactly 1000 ms (tick 60), a new impulse starts a dash.
     const xBefore = p.body.position.x;
     w.applyInput(p, baseInput({ seq: 3, aimAngle: 0, dash: true }));
     w.step(STEP_SECONDS, 60 * DT_MS);
@@ -153,7 +153,7 @@ test('Дэш кулдаун 1000 мс на целочисленных тиках
     assert.equal(p.dashReadyAtMs, 2000);
     assert.ok(p.body.position.x > xBefore, 'новый дэш начал движение в тик 60');
 
-    // Дэш по диагонали движения фиксирует dashDir по вектору движения, а не по aimAngle (aimAngle=0, движение (1,-1)).
+    // A diagonal dash fixes dashDir to the movement vector, not aimAngle (aimAngle=0, movement (1,-1)).
     const wd = makeCleanWorld(7);
     const pd = placePlayer(wd, 'diag', 3000, 3000);
     wd.applyInput(pd, baseInput({ seq: 1, moveX: 1, moveY: -1, aimAngle: 0, dash: true }));
@@ -162,7 +162,7 @@ test('Дэш кулдаун 1000 мс на целочисленных тиках
     const dy = pd.body.position.y - 3000;
     assert.ok(dx > 500 && dy < -500 && Math.abs(dx + dy) < 5, `диагональный дэш dx=${dx}, dy=${dy}`);
 
-    // Нулевая стамина (<30) не пускает дэш, но импульс всё равно сбрасывается.
+    // Zero stamina (<30) prevents the dash, but the impulse is still cleared.
     const wLow = makeCleanWorld(7);
     const pLow = placePlayer(wLow, 'low', 3000, 3000);
     pLow.stamina = 10;
@@ -180,7 +180,7 @@ test('Масляная лужа: ходьба 135 px/s (300*0.45) и бег 243 
     w.puddles.set(puddleId, { id: puddleId, x: 3000, y: 3000, radius: 420, expiresAtMs: t0 + OIL_PUDDLE_TTL_MS });
     assert.ok(Math.abs(OIL_SLOW_MULTIPLIER - 0.45) < 1e-12);
 
-    // Ходьба 1 с внутри лужи (смещение 135px < радиуса 420 — всё время в луже).
+    // Walk for 1 s inside the puddle (135px displacement < 420 radius, so the player stays inside).
     w.applyInput(p, baseInput({ seq: 1, moveX: 1, moveY: 0, running: false }));
     runTicks(w, 60, t0);
     assert.ok(Math.hypot(p.body.position.x - 3000, p.body.position.y - 3000) < 420, 'всё ещё внутри лужи');
@@ -188,7 +188,7 @@ test('Масляная лужа: ходьба 135 px/s (300*0.45) и бег 243 
     assert.ok(Math.abs(walkSlowedVx - 135) < 0.2, `скорость в луже ходьбой=${walkSlowedVx}, ожидалось 135`);
     assert.ok(Math.abs(p.body.position.x - (3000 + 135)) < 1.5);
 
-    // Бег в луже -> 243 px/s.
+    // Running in the puddle -> 243 px/s.
     p.input.moveX = 0;
     w.applyInput(p, baseInput({ seq: 2, moveX: 1, moveY: 0, running: true }));
     w.step(STEP_SECONDS, t0 + 1100);
@@ -197,7 +197,7 @@ test('Масляная лужа: ходьба 135 px/s (300*0.45) и бег 243 
         `скорость бега в луже=${w.buildSelfState(p, t0 + 1100).vx}`
     );
 
-    // Отдельная короткая лужа для проверки исчезновения: ставим игрока в центр новой лужи с TTL 100 мс.
+    // For expiration, place the player at the center of a separate new puddle with a 100 ms TTL.
     w.puddles.clear();
     Matter.Body.setPosition(p.body, { x: 3000, y: 3000 });
     Matter.Body.setVelocity(p.body, { x: 0, y: 0 });
@@ -205,7 +205,7 @@ test('Масляная лужа: ходьба 135 px/s (300*0.45) и бег 243 
     w.applyInput(p, baseInput({ seq: 3, moveX: 1, moveY: 0, running: false }));
     w.step(STEP_SECONDS, t0 + 5000 + 50);
     assert.ok(Math.abs(w.buildSelfState(p).vx - 135) < 0.5);
-    w.step(STEP_SECONDS, t0 + 5000 + 100); // на тике удаления лужа стирается из карты
+    w.step(STEP_SECONDS, t0 + 5000 + 100); // on the removal tick the puddle is erased from the map
     assert.equal(w.puddles.has('short'), false, 'истёкшая лужа удалена из world.puddles');
     assert.equal(
         w.buildObjectStates().some((o) => o.id === 'short'),
@@ -239,7 +239,7 @@ test('Регенерация HP вне боя: 50 до +7499 мс, 52 на +7500
     w.step(STEP_SECONDS, t0 + 9000);
     assert.equal(p.hp, 58, 'на +9000 мс HP = 58 (скорость ровно 4 HP/с)');
 
-    // Догонка по while при большом скачке nowMs по +2 за интервал и целочисленный потолок ровно 100.
+    // The while loop catches up after a large nowMs jump at +2 per interval, capped at exactly 100.
     w.step(STEP_SECONDS, t0 + 12_000);
     assert.equal(p.hp, 70, 'скачок до +12000 мс догоняет 6 интервалов 9500..12000 по +2 ровно до 70 HP');
     w.step(STEP_SECONDS, t0 + 19_000);
@@ -248,7 +248,7 @@ test('Регенерация HP вне боя: 50 до +7499 мс, 52 на +7500
     assert.equal(p.hp, 100, 'на +19500 мс HP достигает ровно 100');
     assert.ok(Number.isInteger(p.hp), 'hp остаётся целым');
 
-    // Кламп последней порции при нечётном HP: 99 + 2 -> ровно 100, а не 101.
+    // Clamp the last increment for odd HP: 99 + 2 -> exactly 100, not 101.
     w.damagePlayer(p, 1, t0 + 20_000);
     assert.equal(p.hp, 99);
     w.step(STEP_SECONDS, t0 + 20_000 + 7499);
@@ -262,12 +262,12 @@ test('Регенерация HP вне боя: 50 до +7499 мс, 52 на +7500
 test('Регенерация HP: новый урон (прямой, нулевой и пулей) сбрасывает 7,5-секундный таймер', () => {
     const w = makeCleanWorld(7);
     const p = placePlayer(w, 'regenReset', 3000, 3000);
-    w.damagePlayer(p, 40, 1000); // hp 60, первая порция была бы на 8500
-    w.damagePlayer(p, 0, 3000); // нулевой урон — no-op, таймер не сбрасывает
-    w.damagePlayer(p, 10, 5000); // hp 50 в t + 4000: отсчёт заново с 5000 -> первая порция на 12500
+    w.damagePlayer(p, 40, 1000); // hp 60, first increment would occur at 8500
+    w.damagePlayer(p, 0, 3000); // zero damage is a no-op and does not reset the timer
+    w.damagePlayer(p, 10, 5000); // hp 50 at t + 4000: restart timer at 5000 -> first increment at 12500
     assert.equal(p.hp, 50);
 
-    w.step(STEP_SECONDS, 8500); // ровно +7500 от первого удара, но только +3500 от второго
+    w.step(STEP_SECONDS, 8500); // exactly +7500 from first hit, but only +3500 from second
     assert.equal(p.hp, 50, 'на 8500 мс (7,5 с от первого урона) хила нет — таймер сброшен');
     w.step(STEP_SECONDS, 5000 + 7499);
     assert.equal(p.hp, 50, 'на 12499 мс (+7499 от второго урона) хила нет');
@@ -276,7 +276,7 @@ test('Регенерация HP: новый урон (прямой, нулево
     w.step(STEP_SECONDS, 5000 + 8000);
     assert.equal(p.hp, 54, 'на 13000 мс (+8000 от второго урона) приходит вторая порция +2');
 
-    // Повторный сценарий с реальной пулей: урон пули тоже проходит через damagePlayer и сбрасывает таймер.
+    // Repeat with a real bullet: bullet damage also goes through damagePlayer and resets the timer.
     const wb = makeCleanWorld(7);
     const pb = placePlayer(wb, 'bulletRegen', 3000, 3000);
     wb.damagePlayer(pb, 40, 1000);
@@ -291,7 +291,7 @@ test('Регенерация HP: новый урон (прямой, нулево
     }
     assert.ok(hitAtMs > 0 && hitAtMs < 8500, `пуля попала на ${hitAtMs} мс, hp=${pb.hp}`);
     assert.equal(pb.hp, 50, 'пуля нанесла ровно 10 урона');
-    wb.step(STEP_SECONDS, 8500); // момент первой порции от первого урона (1000 + 7500)
+    wb.step(STEP_SECONDS, 8500); // first regeneration time from first damage (1000 + 7500)
     assert.equal(pb.hp, 50, 'после попадания пули первый таймер 1000+7500 уже не лечит');
     wb.step(STEP_SECONDS, hitAtMs + 7499);
     assert.equal(pb.hp, 50, 'после пули до +7499 мс от попадания хила нет');
@@ -313,7 +313,7 @@ test('Регенерация HP: мёртвый не лечится (0 HP на +
     assert.equal(p.hp, 0, 'спустя 30 с после смерти hp остаётся 0');
     assert.equal(p.isDead, true);
 
-    // Респавн после respawnAtMs восстанавливает 100 HP, а последующий урон снова ждёт полные 7,5 с.
+    // Respawn after respawnAtMs restores 100 HP, and subsequent damage again requires the full 7.5 s wait.
     w.queueRespawn(p);
     w.step(STEP_SECONDS, Math.max(respawnAt, 10_000 + 30_000) + 100);
     assert.equal(p.isDead, false);
@@ -386,7 +386,7 @@ test('Смерть идемпотентна: тело сразу из engine.wor
     const eventsAfterFirst = w.drainEvents();
     assert.equal(eventsAfterFirst.filter((e) => e.type === 'playerDamaged').length, 1);
 
-    // Повторные вызовы по уже мёртвому игроку — полный no-op.
+    // Repeated calls on an already dead player are a complete no-op.
     w.damagePlayer(p, 50, t + 100);
     w.killPlayer(p, t + 200);
     w.killPlayer(p, t + 300);
@@ -397,7 +397,7 @@ test('Смерть идемпотентна: тело сразу из engine.wor
 });
 
 test('Античит respawn: живому strict no-op; мёртвому до respawnAtMs no-op, ровно на respawnAtMs полное восстановление', () => {
-    const w = new World({ seed: 5 }); // мир с реальными препятствиями для проверки чистоты позиции
+    const w = new World({ seed: 5 }); // world with real obstacles to check position clearance
     const p = placePlayer(w, 'cheater', MAP_CENTER(), MAP_CENTER());
     w.damagePlayer(p, 20, 1000);
     p.ammoByWeapon.rifle = 2;
@@ -416,19 +416,19 @@ test('Античит respawn: живому strict no-op; мёртвому до r
     assert.ok(Math.hypot(p.body.position.x - before.x, p.body.position.y - before.y) < 1e-6);
     assert.equal(p.teleportSeq, before.teleportSeq, 'teleportSeq живого не увеличился');
 
-    // Убиваем и проверяем ожидание 2000 мс.
+    // Kill the player and check the 2000 ms wait.
     w.damagePlayer(p, 200, 2000);
     assert.equal(p.isDead, true);
     assert.equal(p.respawnAtMs, 4000);
     const seqBeforeDeathRespawn = p.teleportSeq;
 
-    // Многократные respawn до срока — no-op.
+    // Repeated respawn requests before the deadline are no-ops.
     for (let i = 0; i < 5; i++) w.queueRespawn(p);
     w.step(STEP_SECONDS, 3999);
     assert.equal(p.isDead, true, 'до respawnAtMs возрождение не происходит');
     assert.equal(countBodyInEngine(w, p.body), 0);
 
-    // Ровно на respawnAtMs = 4000 — одно возрождение, даже если команда послана несколько раз подряд.
+    // At exactly respawnAtMs = 4000, respawn once even if the command was sent repeatedly.
     for (let i = 0; i < 3; i++) w.queueRespawn(p);
     w.step(STEP_SECONDS, p.respawnAtMs);
     assert.equal(p.isDead, false);
@@ -463,7 +463,7 @@ test('Дисконнект (setConnected false) убирает тело из ф�
     const w = makeCleanWorld(7);
     const p = placePlayer(w, 'off', 2634.5, 2712.3);
     const shooter = placePlayer(w, 'shooter', 3100, 2712.3);
-    w.damagePlayer(p, 30, 1000); // hp 70, чтобы проверить, что офлайн и реконнект не меняют hp
+    w.damagePlayer(p, 30, 1000); // hp 70 to verify offline and reconnect do not change hp
     const savedX = p.body.position.x;
     const savedY = p.body.position.y;
     const savedHp = p.hp;
@@ -480,21 +480,21 @@ test('Дисконнект (setConnected false) убирает тело из ф�
     );
     assert.equal(w.buildPlayerStates().length, 1, 'онлайн стрелок остаётся в списке');
 
-    // Пока офлайн: applyInput игнорируется, 100 тиков стрельбы мимо/сквозь его старую позицию не меняют hp и (x, y).
+    // While offline, applyInput is ignored; 100 ticks of fire past/through the old position leave hp and (x, y) unchanged.
     w.applyInput(p, baseInput({ seq: 99, moveX: 1, trigger: true }));
     assert.equal(p.lastInputSeq, -1, 'input от офлайн игрока игнорируется');
     shooter.selectedWeapon = 'assaultRifle';
     shooter.ammoByWeapon.assaultRifle = 24;
     shooter.nextFireAtMs = 0;
     for (let i = 1; i <= 100; i++) {
-        w.applyInput(shooter, baseInput({ seq: i, trigger: true, aimAngle: Math.PI })); // стреляет в сторону старой позиции p
+        w.applyInput(shooter, baseInput({ seq: i, trigger: true, aimAngle: Math.PI })); // fires toward p's old position
         shooter.nextFireAtMs = 0;
         w.step(STEP_SECONDS, 2000 + i * DT_MS);
     }
     assert.equal(p.hp, savedHp, 'hp офлайн игрока не меняется за 100 тиков обстрела');
     assert.ok(Math.abs(p.body.position.x - savedX) < 1e-9 && Math.abs(p.body.position.y - savedY) < 1e-9);
 
-    // Повторное подключение: тело в той же точке (<1px), hp не изменился, seq сброшен в -1.
+    // Reconnect: body at the same point (<1px), hp unchanged, seq reset to -1.
     w.setConnected(p, true);
     assert.equal(p.connected, true);
     assert.equal(p.inWorld, true);

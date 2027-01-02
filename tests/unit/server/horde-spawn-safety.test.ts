@@ -34,14 +34,14 @@ import { computeClampedWorldViewRect, computeRequiredViewRadius } from '../../..
 
 import { baseInput, placePlayer } from './worldTestUtils.ts';
 
-// Периодическая частичная зачистка, чтобы живые зомби не упирались в потолок 40 и шли новые выбросы (по STEP_MS, 60 Гц):
+// Periodic partial clearing keeps living zombies below the cap of 40 so new batches spawn (using STEP_MS, 60 Hz):
 const CULL_EVERY_MS = 1500;
 const CULL_MIN_ALIVE = 18;
 const CULL_COUNT = 12;
 const CULL_PERIOD_TICKS = Math.max(1, Math.round(CULL_EVERY_MS / STEP_MS));
 
-// Реалистичные половины мирового экрана (старт 1280×720 для окна 1280×720 при зуме 0.5), которые после клампа камеры
-// в границы арены целиком влезают в круг viewRadius игрока (условие computeRequiredViewRadius <= vr, как у клиентского sendInput).
+// Realistic world-screen half-sizes (initially 1280×720 for a 1280×720 window at zoom 0.5) that, after camera clamping
+// to arena bounds, fit entirely within the player's viewRadius circle (computeRequiredViewRadius <= vr, as in client sendInput).
 function halfExtentsFittingViewRadius(x: number, y: number, vr: number, worldSize: number): { hw: number; hh: number } {
     let hw = 1280;
     let hh = 720;
@@ -52,7 +52,7 @@ function halfExtentsFittingViewRadius(x: number, y: number, vr: number, worldSiz
     return { hw: Math.floor(hw), hh: Math.floor(hh) };
 }
 
-// Свободные точки независимой сетки 96 по isSpawnAreaFree — считаются один раз на mapSeed, без вызова кода планировщика.
+// Free points of an independent 96 grid by isSpawnAreaFree, computed once per mapSeed without calling the planner.
 const freeGrid96ByMapSeed = new Map<number, Array<{ x: number; y: number }>>();
 
 function freeGrid96Points(mapSeed: number, worldSize: number): Array<{ x: number; y: number }> {
@@ -74,8 +74,8 @@ function freeGrid96Points(mapSeed: number, worldSize: number): Array<{ x: number
 }
 
 interface PoolMetrics {
-    outVrPool: number; // точки вне круга viewRadius и MIN_DIST всех игроков
-    outRectPoolM320: number; // точки вне всех КЛАМПНУТЫХ worldView с запасом HORDE_VIEW_RECT_MARGIN_PX (гейт яруса 2)
+    outVrPool: number; // points outside every player's viewRadius circle and MIN_DIST
+    outRectPoolM320: number; // points outside all CLAMPED worldViews plus HORDE_VIEW_RECT_MARGIN_PX (tier 2 gate)
     bestGridMinPlayerDist: number;
 }
 
@@ -114,7 +114,7 @@ function gridPoolMetrics(
 
 interface HordeRunResult {
     spawnedLives: number;
-    inRealWorldView: number; // стартовые зомби строго внутри клампнутого реального worldView без margin хотя бы одного игрока
+    inRealWorldView: number; // initial zombies strictly inside at least one player's actual clamped worldView without margin
     insideVrPairs: number;
     belowMinDPairs: number;
     overlapPairs: number;
@@ -138,7 +138,7 @@ function runHordeScenario(opts: {
     viewHalfHeight?: number | readonly number[];
     mapSeed?: number;
     seed?: number;
-    seconds: number; // честные физические секунды при синхронных тиках 60 Гц (now = now0 + (t + 1) * STEP_MS)
+    seconds: number; // actual physics seconds with synchronous 60 Hz ticks (now = now0 + (t + 1) * STEP_MS)
 }): HordeRunResult {
     const { positions, mapSeed = 42, seed = 31, seconds } = opts;
     const world = new World({ seed, mapSeed, bossCount: 1, zombieCount: 0 });
@@ -187,8 +187,8 @@ function runHordeScenario(opts: {
     world.damageBoss(BOSS_MAX_HP + 500, now0);
     assert.equal(world.boss?.inWorld, false, 'босс убит — орда запущена');
 
-    // Проверочный клампнутый worldView строится строго по половинам, сохранённым сервером в Player (p.viewHalfWidth/Height).
-    // Если половины не переданы (null-режим), экран по правилам сервера — весь круг viewRadius (учитывается как d < vr).
+    // The reference clamped worldView uses the half-sizes stored by the server in Player (p.viewHalfWidth/Height).
+    // Without half-sizes (null mode), the server treats the entire viewRadius circle as the screen (counted as d < vr).
     const hasExplicitHalves = players.every((p) => p.viewHalfWidth !== null && p.viewHalfHeight !== null);
     const metaPlayers = players.map((p, idx) => ({
         x: positions[idx].x,
@@ -260,7 +260,7 @@ function runHordeScenario(opts: {
                 if (d < players[pi].viewRadius - 1e-6) stats.insideVrPairs++;
                 if (d < ZOMBIE_RESPAWN_MIN_DIST - 1e-6) stats.belowMinDPairs++;
                 const r = rects[pi];
-                // Реальный клампнутый worldView БЕЗ margin (строго внутри прямоугольника); в null-режиме — круг viewRadius:
+                // Actual clamped worldView WITHOUT margin (strictly inside the rectangle); in null mode, the viewRadius circle:
                 if (hasExplicitHalves) {
                     if (zx > r.x && zx < r.x + r.width && zy > r.y && zy < r.y + r.height) inAnyRealRect = true;
                 } else if (d < players[pi].viewRadius) {
@@ -312,7 +312,7 @@ function ringPositions(
 
 test('isOutsidePlayerScreen и isPointInPlayerViewRect: клампнутый worldView у краёв/углов, margin 320, случай 2*hw > worldSize и null-круг', () => {
     assert.equal(HORDE_VIEW_RECT_MARGIN_PX, 320, 'HORDE_VIEW_RECT_MARGIN_PX = 320');
-    // Проверочный пример из задачи: игрок (1100, 1100), worldView клампится в [0,0,5120,2880], а не вокруг self:
+    // Reference example: player (1100, 1100), worldView clamps to [0,0,5120,2880], not around self:
     const pCorner = { x: 1100, y: 1100, viewRadius: 3200, viewHalfWidth: 2560, viewHalfHeight: 1440 };
     assert.equal(
         isOutsidePlayerScreen(pCorner, 3407, 2717),
@@ -326,7 +326,7 @@ test('isOutsidePlayerScreen и isPointInPlayerViewRect: клампнутый wor
         'ниже реального края 2880 с запасом > 320 — вне экрана с margin'
     );
 
-    // Симметрично по всем 4 сторонам и углам клампнутого прямоугольника: внутренняя точка и зона margin <= 320 → false, дальше margin → true:
+    // Symmetrically for all 4 sides and corners of the clamped rectangle: inside and margin <= 320 → false, beyond margin → true:
     const corners = [
         { x: 1100, y: 1100 },
         { x: WORLD_SIZE - 1100, y: 1100 },
@@ -342,7 +342,7 @@ test('isOutsidePlayerScreen и isPointInPlayerViewRect: клампнутый wor
         const cy = r.y + r.height / 2;
         assert.equal(isOutsidePlayerScreen(p, cx, cy), false);
         assert.equal(isPointInPlayerViewRect(p, cx, cy), true);
-        // Половина margin с каждой стороны (160 px < 320): точка ещё в зоне запаса — «не вне экрана»:
+        // Half the margin on each side (160 px < 320): the point is still within the margin, so not off-screen:
         const halfM = HORDE_VIEW_RECT_MARGIN_PX / 2;
         for (const [x, y] of [
             [r.x - halfM, cy],
@@ -356,7 +356,7 @@ test('isOutsidePlayerScreen и isPointInPlayerViewRect: клампнутый wor
                 `точка (${x},${y}) внутри margin=320 зоны вокруг клампнутого rect`
             );
         }
-        // Строго за пределами margin (margin + 1): вне экрана по этому игроку:
+        // Strictly beyond the margin (margin + 1): off-screen for this player:
         for (const [x, y] of [
             [r.x - HORDE_VIEW_RECT_MARGIN_PX - 1, cy],
             [r.x + r.width + HORDE_VIEW_RECT_MARGIN_PX + 1, cy],
@@ -372,7 +372,7 @@ test('isOutsidePlayerScreen и isPointInPlayerViewRect: клампнутый wor
         }
     }
 
-    // Случай 2*hw > worldSize и 2*hh > worldSize: экран накрывает весь мир — ни одна точка на карте не «вне экрана»:
+    // When 2*hw > worldSize and 2*hh > worldSize, the screen covers the world: no map point is off-screen:
     const pHuge = { x: 3072, y: 3072, viewRadius: 3200, viewHalfWidth: 4000, viewHalfHeight: 3300 };
     for (const [x, y] of [
         [500, 500],
@@ -383,7 +383,7 @@ test('isOutsidePlayerScreen и isPointInPlayerViewRect: клампнутый wor
         assert.equal(isPointInPlayerViewRect(pHuge, x, y), true);
     }
 
-    // Нестандартный worldSize параметр пробрасывается в кламп (rect при worldSize=5000 сдвинут иначе, чем при 6144):
+    // A nonstandard worldSize reaches the clamp (the rectangle at worldSize=5000 shifts differently than at 6144):
     const pWorld = { x: 3000, y: 3000, viewRadius: 3200, viewHalfWidth: 2400, viewHalfHeight: 2400 };
     assert.deepEqual(computeClampedWorldViewRect(3000, 3000, 2400, 2400, 5000), {
         x: 200,
@@ -400,7 +400,7 @@ test('isOutsidePlayerScreen и isPointInPlayerViewRect: клампнутый wor
     assert.equal(isOutsidePlayerScreen(pWorld, 100, 3000, HORDE_VIEW_RECT_MARGIN_PX, 5000), false);
     assert.equal(isOutsidePlayerScreen(pWorld, 100, 3000, HORDE_VIEW_RECT_MARGIN_PX, 6144), true);
 
-    // null-режим: любая точка внутри круга viewRadius (включая границу d == vr) → false, строго за пределами круга → true:
+    // null mode: any point inside the viewRadius circle (including d == vr) → false; strictly outside → true:
     const pNull = { x: 3072, y: 3072, viewRadius: 2715, viewHalfWidth: null, viewHalfHeight: null };
     for (const d of [0, 1000, 2714, 2715]) {
         assert.equal(
@@ -605,7 +605,7 @@ test('P1/P2 орда ярус 1: непустой пул вне viewRadius → 0
 });
 
 test('P1-1 орда ярус 2 у краёв/углов: круговой пул пуст, пул с margin 320 НЕПУСТ → 0 зомби в клампнутом реальном worldView (inRealWorldView=0)', () => {
-    // Независимое предусловие по сетке 96 проверяется внутри: outVrPool === 0 и outRectPoolM320 >= 10 (реально 90 точек).
+    // The independent 96-grid precondition is checked inside: outVrPool === 0 and outRectPoolM320 >= 10 (actually 90 points).
     const positions = [
         { x: 4530, y: 590 },
         { x: 5217, y: 5089 },
@@ -639,11 +639,11 @@ test('P1-1 орда ярус 2 у краёв/углов: круговой пул
     );
 });
 
-// На этих трёх раскладках при vr=3200 пул с margin 320 пуст (outRectPoolM320 = 0), поэтому в Green планировщик идёт в ярус 3
-// (подтверждено инструментированным прогоном: 4/4 вызова t3-return на каждой раскладке). Тест не пустой: при возврате старого
-// неклампнутого предиката (Кейс 9) ошибочный offScreenCands становится НЕПУСТЫМ, включается ярус 2 и ставит зомби внутрь
-// реального клампнутого worldView (фактически 12 в Кейсе 9) — тест падает. Сам путь яруса 2 в Green с непустым пулом
-// margin=320 (outRectPoolM320 = 90) отдельно покрыт предыдущим тестом (clean62).
+// In these three layouts at vr=3200 the margin-320 pool is empty (outRectPoolM320 = 0), so the Green planner uses tier 3
+// (instrumented run: 4/4 t3-return calls per layout). The test is meaningful: restoring the old unclamped predicate
+// (Case 9) makes offScreenCands incorrectly NONEMPTY, activates tier 2, and places zombies inside the actual clamped
+// worldView (12 in Case 9), failing the test. The Green tier-2 path with a nonempty margin=320 pool
+// (outRectPoolM320 = 90) is covered separately by the preceding test (clean62).
 test('P1-1 краевые/угловые раскладки ревьюера А (в Green пул margin 320 пуст → ярус 3; страховка от старого предиката): 0 в клампнутом реальном worldView', () => {
     const layouts = [
         [

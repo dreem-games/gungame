@@ -75,7 +75,7 @@ test('borderWallShapes: 4 исходные осевые полосы неизм�
         assert.ok(Number.isFinite(s.x) && Number.isFinite(s.y));
         assert.ok(s.halfW > 0 && s.halfH > 0);
     }
-    // Все 4 угла срезаны: по одному наклонному OBB на каждый квадрант угла.
+    // All 4 corners are cut: one tilted OBB per corner quadrant.
     assert.equal(angled.length, 4);
 });
 
@@ -118,7 +118,7 @@ test('resolveCircle: круг вне всех border OBB, в квадратно�
         [0, WORLD_SIZE],
         [WORLD_SIZE, WORLD_SIZE]
     ];
-    // Сетка вокруг всех четырёх углов (стыки с базовыми стенами, грань среза и обе её стороны).
+    // A grid around all four corners (base wall junctions, the cut face, and both sides).
     for (const [sx, sy] of [
         [1, 1],
         [-1, 1],
@@ -133,7 +133,7 @@ test('resolveCircle: круг вне всех border OBB, в квадратно�
             }
         }
     }
-    // Точки ровно на внутренней грани каждого наклонного среза (x+y = 128 + BORDER_CUT_LEG для угла (0,0)).
+    // Points exactly on the inner face of each diagonal cut (x+y = 128 + BORDER_CUT_LEG at corner (0,0)).
     const legSum = WALL_THICKNESS + BORDER_CUT_LEG;
     for (let t = -80; t <= 480; t += 20) {
         points.push([t, legSum - t]);
@@ -158,7 +158,7 @@ test('resolveCircle: круг вне всех border OBB, в квадратно�
         const again = resolveCircle(out.x, out.y, r, [], WORLD_SIZE);
         assert.ok(Math.hypot(again.x - out.x, again.y - out.y) < 1e-9, 'повторный resolveCircle идемпотентен (<1e-9)');
 
-        // На точках вне farObjects результат не зависит от того, переданы ли border в shapes и переданы ли объекты.
+        // Outside farObjects, the result is independent of whether shapes contains borders or objects.
         if (pointObbDistance(x, y, farObjects[0]) > 200 && pointObbDistance(x, y, farObjects[1]) > 200) {
             const withObj = resolveCircle(x, y, r, farObjects, WORLD_SIZE);
             const withAll = resolveCircle(x, y, r, withBorders, WORLD_SIZE);
@@ -175,7 +175,7 @@ test('resolveCircle: круг вне всех border OBB, в квадратно�
     }
     assert.ok(checked > 2000);
 
-    // Нестандартный worldSize: кламп и срезы работают без общего изменяемого кэша.
+    // Custom worldSize: clamping and cuts work without a shared mutable cache.
     const small = resolveCircle(0, 0, r, [], 2000);
     assert.ok(small.x >= WALL_THICKNESS + r && small.y >= WALL_THICKNESS + r);
     const smallAgain = resolveCircle(small.x, small.y, r, [], 2000);
@@ -198,13 +198,13 @@ test('castRay / laserEndpoint / muzzleIgnoreIds: диагональный луч
         assert.ok(hit.hit !== null, 'луч в угол попадает в границу');
         assert.ok(hit.hit.id.startsWith('border-cut'), `ожидали border-cut-*, получили ${hit.hit.id}`);
         assert.ok(Math.abs(hit.hit.angle) > 1e-6, 'попадание именно в повёрнутый OBB');
-        // До базовой полосы x=128 или y=128 луч обязан пройти дальше, чем точка попадания в срез.
+        // The ray must travel farther to the base strip x=128 or y=128 than to the cut.
         const distToBasePlane = Math.hypot(mid - WALL_THICKNESS, mid - WALL_THICKNESS);
         assert.ok(
             hit.dist < distToBasePlane - 100,
             `срез (${hit.dist}) должен быть раньше базовой полосы (${distToBasePlane})`
         );
-        // Внутренняя грань top-left среза лежит на прямой x + y = WALL_THICKNESS + BORDER_CUT_LEG (и зеркально).
+        // The inner face of the top-left cut lies on x + y = WALL_THICKNESS + BORDER_CUT_LEG (mirrored for other corners).
         const legSum = WALL_THICKNESS + BORDER_CUT_LEG;
         const innerCoord =
             cx < mid && cy < mid
@@ -219,19 +219,19 @@ test('castRay / laserEndpoint / muzzleIgnoreIds: диагональный луч
             `луч остановился точно на внутренней грани среза: ${innerCoord}`
         );
 
-        // Пуля (pad = BULLET_RADIUS) тоже останавливается срезом раньше базовой полосы.
+        // The bullet (pad = BULLET_RADIUS) also stops at the cut before the base strip.
         const bHit = castRay(mid, mid, dx / len, dy / len, len, [], BULLET_RADIUS);
         assert.ok(bHit.hit !== null && bHit.hit.id === hit.hit.id);
         assert.ok(Math.abs(bHit.dist - (hit.dist - BULLET_RADIUS)) < 1e-6);
 
-        // Даже если id среза передан в ignoreIds, castRay не пропускает внешний контур.
+        // Even if the cut id is in ignoreIds, castRay does not skip the outer boundary.
         const ignored = castRay(mid, mid, dx / len, dy / len, len, [], 0, new Set([hit.hit.id]));
         assert.ok(ignored.hit !== null && ignored.hit.id === hit.hit.id, 'border не пропускается по ignoreIds');
         const end = laserEndpoint(mid, mid, Math.atan2(dy, dx), len, [], new Set([hit.hit.id]));
         assert.ok(Math.hypot(end.x - hit.x, end.y - hit.y) < 1e-6, 'laserEndpoint видит наклонный срез');
     }
 
-    // muzzleIgnoreIds с повёрнутым OBB среза: считает пересечение дула по OBB (angle-aware), но лазер/пуля border не игнорируют.
+    // muzzleIgnoreIds checks the muzzle against the rotated cut OBB, but the laser and bullet do not ignore borders.
     const borders = borderWallShapes();
     const cut0 = borders.find((s) => s.id === 'border-cut-0');
     assert.ok(cut0);
@@ -250,12 +250,12 @@ test('castRay / laserEndpoint / muzzleIgnoreIds: диагональный луч
         idsNearCut
     );
     assert.ok(Number.isFinite(endThroughIgnoredBorder.x) && Number.isFinite(endThroughIgnoredBorder.y));
-    // Луч из игрового поля в сторону среза с id среза в ignoreIds всё равно останавливается на его внутренней грани.
+    // A ray from the arena toward the cut still stops at its inner face when its id is in ignoreIds.
     const hitOut = castRay(500, 500, -Math.SQRT1_2, -Math.SQRT1_2, 2000, [], 0, idsNearCut);
     assert.ok(hitOut.hit !== null && hitOut.hit.id === 'border-cut-0' && hitOut.dist > 100);
     assert.ok(Math.abs(hitOut.x + hitOut.y - (WALL_THICKNESS + BORDER_CUT_LEG)) < 1e-6);
 
-    // muzzleIgnoreIds вне среза не включает его, и лазер доходит до точной грани среза.
+    // Outside the cut, muzzleIgnoreIds excludes it, and the laser reaches its exact face.
     const mClean = { x: 500, y: 500 };
     const cleanIds = muzzleIgnoreIds(mClean, borders);
     assert.equal(cleanIds.has('border-cut-0'), false);
@@ -279,7 +279,7 @@ test('Предиктор LocalHeroPredictor и сервер World не пров�
         let mx = -1;
         let my = -1;
         let aim = (-3 * Math.PI) / 4;
-        // Дэши запускаем с запасом от границы кулдауна (1000 мс), чтобы тики старта совпадали на обеих моделях.
+        // Start dashes safely beyond the cooldown boundary (1000 ms) so both models start on the same tick.
         const dash = k === 1 || k === 75 || k === 145;
         if (k > 60 && k <= 120) {
             mx = 1;
@@ -326,7 +326,7 @@ test('Предиктор LocalHeroPredictor и сервер World не пров�
         `расхождение предиктора и сервера у среза не накапливается (max=${maxDivergence.toFixed(2)} px)`
     );
 
-    // Предиктор даёт идентичную траекторию, передавай в colliders объекты или объекты+ borderWallShapes.
+    // The predictor follows the same trajectory with objects alone or objects plus borderWallShapes in colliders.
     const rng = mulberry32(4242);
     const steps: Array<{ mx: number; my: number; aim: number; dash: boolean }> = [];
     for (let i = 0; i < 150; i++) {

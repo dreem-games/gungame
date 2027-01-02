@@ -125,7 +125,7 @@ test('HUD иконка: выбранный улучшенный ствол да�
     }
     assert.equal(seenIcons.size, 3, 'три улучшенных ствола дают три разных кадра иконки');
 
-    // Другие слоты улучшены, а в руках базовый assaultRifle / shotgun → обычная иконка guns.
+    // Other slots are upgraded, but the equipped assaultRifle / shotgun is basic: use the normal guns icon.
     for (const id of ['assaultRifle', 'shotgun'] as const) {
         pusher.setSelf(makeSelf(id, WEAPONS[id].maxAmmo, ['rifle']));
         pusher.pushHud();
@@ -134,7 +134,7 @@ test('HUD иконка: выбранный улучшенный ствол да�
         assert.equal(icon.frame.name, WEAPONS[id].iconFrame, `${id} базовый в руках → кадр ${WEAPONS[id].iconFrame}`);
     }
 
-    // Возврат на улучшенный слот снова переключает иконку.
+    // Returning to an upgraded slot switches the icon again.
     pusher.setSelf(makeSelf('rifle', 8, ['rifle']));
     pusher.pushHud();
     assert.equal(
@@ -154,7 +154,7 @@ test('HUD иконка: CanvasTexture улучшенных иконок запе
     }
     u1.cleanup();
 
-    // Повторный create на новом экземпляре UIScene с тем же TextureManager не пересоздаёт текстуры.
+    // Calling create on a new UIScene with the same TextureManager does not recreate textures.
     const u2 = makeUiStubScene(UIScene, 1280, 720, tm, sharedEvents);
     u2.ui.create();
     emitHudWeapon(u2.game, { weaponId: 'rifle', iconFrame: 'rifle', ammo: 8, upgraded: true });

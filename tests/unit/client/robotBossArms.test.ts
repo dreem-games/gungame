@@ -33,7 +33,7 @@ const servoMod = await loadSrcModule<typeof import('../../../src/view/robotServo
 const { RB_ARM_L_LAYER, RB_ARM_R_LAYER, RB_EYE_LOCAL } = artMod;
 const { placeLocalOnBody } = animMod;
 
-// Пиксель дула в исходном холсте арта робота (1888.5, 1020.5 + sign*458) — как в robotBossAnim.test.ts.
+// Muzzle pixel in the original robot art canvas (1888.5, 1020.5 + sign*458), as in robotBossAnim.test.ts.
 const MUZZLE_SRC_X = 1888.5;
 const MUZZLE_SRC_Y = 1020.5;
 const MUZZLE_SRC_DY = 458;
@@ -212,12 +212,12 @@ test('паритет плеч арта с BOSS_SHOULDER_LOCAL_X/BOSS_MUZZLE_LOCA
     assert.equal(BOSS_ARM_MUZZLE_DIST, BOSS_MUZZLE_LOCAL_X - BOSS_SHOULDER_LOCAL_X);
     assert.ok(Math.abs(BOSS_ARM_MUZZLE_DIST - 243.45) < 1e-9);
 
-    // Реэкспорты из view-модулей ведут на общую геометрию.
+    // View-module re-exports point to the shared geometry.
     assert.equal(bossViewMod.bossArmMuzzlePosition, bossArmMuzzlePosition);
     assert.equal(bossViewMod.bossMuzzlePosition, bossMuzzlePosition);
     assert.equal(animMod.bossArmMuzzlePosition, bossArmMuzzlePosition);
 
-    // При armAngle === bodyAngle дуло руки совпадает с прежним дулом корпуса bossMuzzlePosition.
+    // When armAngle === bodyAngle, the arm muzzle matches the original body muzzle bossMuzzlePosition.
     for (const angle of [0, 0.7, -1.9, Math.PI / 2, 3.0]) {
         for (const sign of [-1, 1] as const) {
             const armM = bossArmMuzzlePosition(3100, 3000, angle, angle, sign);
@@ -277,7 +277,7 @@ test('BossView: торс ровно r.rotation, голова мгновенно 
             assert.ok(Math.hypot(armR.x - shR.x, armR.y - shR.y) < 1e-9, 'плечо armR на корпусе');
         });
 
-        // Без новых полей (старый 9-ключевой снимок / тест E2E) — прежний fallback на r.rotation.
+        // Without the new fields (old nine-key snapshot / E2E test), fall back to r.rotation as before.
         view.update({ x: 3100, y: 3000, rotation: 1.25, hp: 100, teleportSeq: 1 }, 1200, 1 / 60);
         assert.ok(Math.abs(head.rotation - 1.25) < 1e-12, 'fallback головы без bossAimAngle → r.rotation');
         assert.ok(
@@ -324,8 +324,8 @@ test('aimJump и torsoOmega считаются только от корпуса:
     const dt = 1 / 60;
     let sawVoice = false;
     for (let k = 0; k < 60; k++) {
-        const rotation = canonicalAngle(0.2 + k * 0.01); // корпус плавно 0.6 рад/с (> ENTER 0.35, шаг 0.01 << порога aimJump)
-        const headAngle = k % 2 === 0 ? 2.4 : -2.2; // голова скачет почти на π через кадр
+        const rotation = canonicalAngle(0.2 + k * 0.01); // body turns smoothly at 0.6 rad/s (> ENTER 0.35, step 0.01 << aimJump threshold)
+        const headAngle = k % 2 === 0 ? 2.4 : -2.2; // head jumps nearly π every other frame
         const pose = animMod.stepRobotBossAnim(st, {
             x: 0,
             y: 0,
@@ -362,7 +362,7 @@ test('aimJump и torsoOmega считаются только от корпуса:
     assert.equal(sawVoice, true, 'петля серво стартовала от медленного поворота корпуса 0.6 рад/с');
     assert.equal(handles.length, 1, 'создан ровно один голос петли на всё время');
 
-    // Реальный скачок самого корпуса на 1 рад — aimJump true и серво мгновенно молчит.
+    // An actual 1 rad body jump sets aimJump true and immediately silences the servo.
     const pJump = animMod.stepRobotBossAnim(st, {
         x: 0,
         y: 0,
@@ -410,12 +410,12 @@ test('Отрендеренный пиксель дула Image совпадае�
     let coneMax = 0;
 
     try {
-        // 360 тиков реального stepBossAi с движущейся и рывкающей целью → buildBossState-подобный JSON → parsePlayerState.
+        // 360 ticks of real stepBossAi with a moving, dashing target → buildBossState-like JSON → parsePlayerState.
         for (let tick = 1; tick <= 360; tick++) {
             const t = tick * STEP_SECONDS;
             const bx = x;
             const by = y;
-            const dashBurst = tick % 45 >= 30 && tick % 45 <= 36; // периодические рывки цели вбок
+            const dashBurst = tick % 45 >= 30 && tick % 45 <= 36; // periodic lateral dashes by the target
             const tx = bx + 760 + (dashBurst ? 180 : 40 * Math.sin(t * 3));
             const ty = by + 520 * Math.sin(t * 2.1) + (dashBurst ? (tick % 90 < 45 ? 220 : -220) : 0);
             const d = stepBossAi(ai, {
@@ -451,7 +451,7 @@ test('Отрендеренный пиксель дула Image совпадае�
 
             view.update(r, 50_000 + tick * STEP_MS, STEP_SECONDS);
 
-            // Голова рендерится ровно по серверному bossAimAngle из распарсенного снимка.
+            // The head renders exactly at server bossAimAngle from the parsed snapshot.
             assert.ok(Math.abs(head.rotation - r.bossAimAngle) < 1e-12);
             assert.ok(Math.abs(body.rotation - r.rotation) < 1e-12, 'body.rotation совпадает с r.rotation');
 

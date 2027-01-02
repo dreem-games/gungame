@@ -27,7 +27,7 @@ export function hudWeaponIconTextureKey(weaponId: WeaponId, upgraded: boolean): 
     return upgraded ? UPGRADED_HUD_ICON_TEXTURE_KEYS[weaponId] : GUNS_ATLAS_KEY;
 }
 
-// Координаты в долях кадра: элементы лежат строго на металлическом корпусе/стволе 512px рендера guns, без setTint.
+// Coordinates as fractions of the frame: elements stay on the metal body/barrel of the 512px guns render, without setTint.
 function drawEnergyBand(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number): void {
     ctx.fillStyle = 'rgba(6, 70, 105, 0.95)';
     ctx.fillRect(x - 1, y - 1, w + 2, h + 2);
@@ -68,8 +68,8 @@ function drawUpgradedIconAccents(ctx: CanvasRenderingContext2D, weaponId: Weapon
     for (const fx of [0.4, 0.465]) drawEnergyBand(ctx, w * fx, h * 0.62, w * 0.045, h * 0.055);
 }
 
-// Три высокодетальных кадра 512px не помещаются на страницу 1024×1024 в лимит guns.webp 128 KiB,
-// поэтому иконки запекаются в рантайме из предзагруженного атласа guns (без изменения JSON атласа и бюджетов).
+// Three highly detailed 512px frames do not fit on a 1024×1024 page within the 128 KiB guns.webp limit,
+// so icons are baked at runtime from the preloaded guns atlas (without changing atlas JSON or budgets).
 export function ensureUpgradedHudIcons(textures: GunIconTextureManagerLike): void {
     for (const id of WEAPON_IDS) {
         const key = UPGRADED_HUD_ICON_TEXTURE_KEYS[id];

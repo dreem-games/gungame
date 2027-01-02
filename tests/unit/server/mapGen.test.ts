@@ -131,7 +131,7 @@ test('wallSegmentPositions и шаблоны thinWall: 8 сегментов 32×
         assert.ok(Math.abs(proj - (-112 + i * 32)) < 1e-9, `proj сегмента ${i} = ${proj}`);
         assert.ok(Math.abs(perp) < 1e-9);
     }
-    // Крайние внешние грани симметричны на ±128 от центра стены.
+    // The outermost faces are symmetric at ±128 from the wall center.
     const minOuter = (s0.x - cx) * ux + (s0.y - cy) * uy - 16;
     const maxOuter = (s7.x - cx) * ux + (s7.y - cy) * uy + 16;
     assert.ok(Math.abs(minOuter - -128) < 1e-6 && Math.abs(maxOuter - 128) < 1e-6);
@@ -149,7 +149,7 @@ test('generateMap: ≥1000 seed (включая 0, 1, 0xFFFFFFFF) без пер�
         const generated = generateMap(seed);
         const templates = generated.templates;
         assert.equal(generated.nextObjectSeq, 128 + WEAPON_BENCH_COUNT + GRENADE_BOX_COUNT);
-        assert.equal(templates.length, 128 + WEAPON_BENCH_COUNT + GRENADE_BOX_COUNT); // 128 прежних + weaponBench + grenadeBox
+        assert.equal(templates.length, 128 + WEAPON_BENCH_COUNT + GRENADE_BOX_COUNT); // 128 existing + weaponBench + grenadeBox
 
         const counts: Record<string, number> = {
             oilTank: 0,
@@ -183,15 +183,15 @@ test('generateMap: ≥1000 seed (включая 0, 1, 0xFFFFFFFF) без пер�
 
         for (let i = 0; i < shapes.length; i++) {
             const shape = shapes[i];
-            // 0 пересечений с полосами стен [0..128] и [worldSize-128..worldSize].
+            // Zero intersections with wall strips [0..128] and [worldSize-128..worldSize].
             for (const band of wallBands) {
                 assert.equal(collidersOverlap(shape, band, 0), false, `seed=${seed} overlap wall band`);
             }
-            // 0 пересечений с кругами спавна (с консервативной маржой +100px).
+            // Zero intersections with spawn circles (with a conservative +100px margin).
             for (const spawn of spawnColliders) {
                 assert.equal(collidersOverlap(shape, spawn, 0), false, `seed=${seed} overlap spawn`);
             }
-            // Попарно 0 пересечений внутренностей футпринтов (gap -0.05 исключает касание граней соседних сегментов).
+            // Zero pairwise footprint interior intersections (gap -0.05 excludes touching faces of adjacent segments).
             for (let j = i + 1; j < shapes.length; j++) {
                 assert.equal(
                     collidersOverlap(shape, shapes[j], -0.05),
@@ -237,22 +237,22 @@ test('isSpawnAreaFree и chooseSpawn: максимин до врагов, отк
         { x: 1000, y: 1000 },
         { x: 1000, y: 2900 }
     ];
-    // Без препятствий: minDist к врагам A=0, B=1000, C=100 -> побеждает B (максимин, не spawns[0]).
+    // Without obstacles: enemy minDist A=0, B=1000, C=100 -> B wins (maximin, not spawns[0]).
     const best = chooseSpawn(candidates, enemies, [], 6144);
     assert.deepEqual(best, { x: 2000, y: 1000 });
 
-    // Занимаем лучшую точку B препятствием -> выбирается лучшая из свободных (C).
+    // Occupy the best point B with an obstacle -> choose the best free point (C).
     const blockB = [makeCircleShape('blkB', 2000, 1000, BARREL_RADIUS)];
     assert.equal(isSpawnAreaFree(2000, 1000, PLAYER_RADIUS + 6, blockB), false);
     const nextBest = chooseSpawn(candidates, enemies, blockB, 6144);
     assert.deepEqual(nextBest, { x: 1000, y: 3000 });
 
-    // Все точки перекрыты — возвращает хотя бы максиминную точку из кандидатов без падения.
+    // All points blocked: return at least a maximin candidate without crashing.
     const allBlocked = candidates.map((p) => makeCircleShape('blk', p.x, p.y, 100));
     const fallback = chooseSpawn(candidates, enemies, allBlocked, 6144);
     assert.ok(candidates.some((c) => c.x === fallback.x && c.y === fallback.y));
 
-    // Пустой список кандидатов — безопасный центр мира.
+    // Empty candidate list: safe world center.
     assert.deepEqual(chooseSpawn([], enemies, []), { x: WORLD_SIZE / 2, y: WORLD_SIZE / 2 });
 });
 
@@ -293,7 +293,7 @@ test('World.addPlayer 50 последовательных появлений: н
     }
 });
 
-// ---------------- Дополнительные проверки POI, срезов и гарантий E2E/load (Э3) ----------------
+// ---------------- Additional POI, corner-cut and E2E/load guarantee checks (E3) ----------------
 
 function allTemplateShapes(templates: readonly SpawnTemplate[]): ColliderShape[] {
     return templates.flatMap(templateShapes);
@@ -390,7 +390,7 @@ interface BfsResult {
 function bfsConnectivity(seed: number, step: number): BfsResult {
     const { templates } = generateMap(seed);
     const shapes = [...allTemplateShapes(templates), ...borderWallShapes()];
-    // Предрасчёт радиуса окружения каждого шейпа для дешёвого отсева по квадрату расстояния.
+    // Precompute each shape's bounding radius for cheap squared-distance rejection.
     const reach = shapes.map((s) => {
         const r = (s.kind === 'box' ? Math.hypot(s.halfW, s.halfH) : s.r) + PLAYER_RADIUS + 2;
         return { s, r2: r * r };
@@ -432,7 +432,7 @@ function bfsConnectivity(seed: number, step: number): BfsResult {
         return v;
     };
 
-    // 4-связная компонента (без диагонального прохода сквозь углы), ребро проходимо только при свободной середине.
+    // Four-connected component (no diagonal corner cutting); an edge is traversable only if its midpoint is clear.
     const comp = new Int32Array(n * n).fill(-1);
     const queue = new Int32Array(n * n);
     let nComp = 0;
@@ -470,7 +470,7 @@ function bfsConnectivity(seed: number, step: number): BfsResult {
     }
 
     const nearestComp = (px: number, py: number): number => {
-        // Ближайший проходимый узел сетки в пределах шага, соединённый коротким прямым отрезком без препятствий.
+        // Nearest traversable grid node within one step, connected by a short unobstructed segment.
         const baseIx = Math.round((px - minB) / step);
         const baseIy = Math.round((py - minB) / step);
         for (let r = 0; r <= 2; r++) {
@@ -548,7 +548,7 @@ test('E2E №12/№17/№16/№15: видимость ящиков/объект�
             assert.ok(c >= 5, `после сдвига на 150px меньше 5 объектов для №17: ${c}`);
         }
 
-        // Хотя бы одна простреливаемая бочка в пределах viewRadius (и 1800): позиция стрелка в 350–600 от бочки с чистым лучом.
+        // At least one shootable barrel within viewRadius (and 1800): shooter position 350–600 from it with a clear ray.
         let shootableBarrel = false;
         const barrels = templates.filter(
             (t) => t.type === 'barrel' && Math.hypot(t.x - s.x, t.y - s.y) <= Math.min(1800, DEFAULT_VIEW_RADIUS)
@@ -563,7 +563,7 @@ test('E2E №12/№17/№16/№15: видимость ящиков/объект�
                     const res = resolveCircle(sx, sy, PLAYER_RADIUS, [], WORLD_SIZE);
                     if (Math.hypot(res.x - sx, res.y - sy) > 1e-4) continue;
                     if (!circleFreeOfShapes(sx, sy, PLAYER_RADIUS + 2, [...objShapes, ...borders])) continue;
-                    // Траектория реальной пули от дула (как bulletSpawnPoint + castRay в проверках E2E).
+                    // Actual bullet trajectory from the muzzle (as in bulletSpawnPoint + castRay E2E checks).
                     const ang = Math.atan2(b.y - sy, b.x - sx);
                     const start = bulletSpawnPoint(sx, sy, ang, objColliders);
                     const dist = Math.max(0, Math.hypot(b.x - start.x, b.y - start.y) - 6);
@@ -578,7 +578,7 @@ test('E2E №12/№17/№16/№15: видимость ящиков/объект�
         }
         assert.equal(shootableBarrel, true, `у спавна (${s.x},${s.y}) есть простреливаемая бочка с дистанции 350–600`);
 
-        // Условие bringPlayersToClearLine (№15): чистая линия clearLine, dist и отсутствие barrel/oilTank в 540 от середины.
+        // bringPlayersToClearLine condition (#15): clearLine, dist, and no barrel/oilTank within 540 of the midpoint.
         const clearLine = (px: number, py: number, tx: number, ty: number): boolean => {
             const angle = Math.atan2(ty - py, tx - px);
             const m = muzzlePosition(px, py, angle);
@@ -623,7 +623,7 @@ test('Плотность снапшота: не более 400 ObjectState в р
     }
     assert.ok(maxInRadius < 400, `максимум объектов в радиусе 2900 = ${maxInRadius} (ожидаем < 400)`);
     assert.ok(maxInRadius < MAX_OBJECTS_PER_SNAPSHOT);
-    // У всех шаблонов есть корректный ObjectState-коллайдер для физических типов.
+    // All templates have valid ObjectState colliders for physical types.
     for (const t of templates) {
         assert.ok(colliderFromState({ id: t.id, type: t.type, x: t.x, y: t.y, rotation: t.angle }) !== null);
     }
@@ -665,7 +665,7 @@ test('weaponBench: ровно 1 станция в конце templates на >150
         assert.equal(benches.length, 1, `seed=${seed}: ожидается ровно 1 weaponBench`);
         assert.equal(benches.length, WEAPON_BENCH_COUNT);
 
-        // Станция остаётся шаблоном №128 (после 128 прежних); grenadeBox дописан после него и не сдвигает индексы.
+        // The station remains template #128 (after the previous 128); grenadeBox is appended without shifting indices.
         assert.ok(templates.slice(0, 128).every((t) => t.type !== 'weaponBench'));
         assert.equal(templates[128]?.type, 'weaponBench');
         assert.equal(templates[129]?.type, 'grenadeBox');
@@ -699,13 +699,13 @@ test('isSpawnUnseenByPlayers: клампнутый worldView + габарит и
     assert.equal(isSpawnUnseenByPlayers([v], 2000, 2000), false, 'точка под игроком видна');
     assert.equal(isSpawnUnseenByPlayers([v], 3279, 2000), false, 'внутри правого края экрана (3280) видна');
 
-    // Правая граница респавна с запасом: rect.right + clearanceRadius + SPAWN_UNSEEN_MARGIN_PX (строго >).
+    // Right respawn boundary with margin: rect.right + clearanceRadius + SPAWN_UNSEEN_MARGIN_PX (strictly >).
     const boundary = 2000 + 1280 + 40 + SPAWN_UNSEEN_MARGIN_PX;
     assert.equal(isSpawnUnseenByPlayers([v], boundary, 2000, 40), false, 'ровно на границе запаса ещё не «вне»');
     assert.equal(isSpawnUnseenByPlayers([v], boundary + 1, 2000, 40), true, 'на 1 px дальше запаса — уже вне экрана');
     assert.equal(isSpawnUnseenByPlayers([v], boundary + 1, 2000, 41), false, 'рост габарита объекта расширяет запас');
 
-    // Кламп к границам мира: у левого края rect.x = 0, а не 200 - 1280 = -1080.
+    // Clamp to world bounds: at the left edge rect.x = 0, not 200 - 1280 = -1080.
     const leftEdgeViewer: ZombieSpawnPlayer = { ...v, x: 200, viewHalfWidth: 1280 };
     assert.equal(
         isSpawnUnseenByPlayers([leftEdgeViewer], 10, 2000, 64),
@@ -713,7 +713,7 @@ test('isSpawnUnseenByPlayers: клампнутый worldView + габарит и
         'точка (10,2000) на карте внутри клампнутого экрана'
     );
 
-    // Без половин окна — круг viewRadius + clearanceRadius + margin (margin здесь НЕ отбрасывается).
+    // Without window half-sizes, use the viewRadius + clearanceRadius + margin circle (margin is NOT dropped).
     const circleViewer: ZombieSpawnPlayer = {
         x: 1000,
         y: 1000,
@@ -725,7 +725,7 @@ test('isSpawnUnseenByPlayers: клампнутый worldView + габарит и
     assert.equal(isSpawnUnseenByPlayers([circleViewer], 1000 + r, 1000, 40), false);
     assert.equal(isSpawnUnseenByPlayers([circleViewer], 1000 + r + 1, 1000, 40), true);
 
-    // Точка вне экрана первого, но внутри экрана второго — считается видимой.
+    // A point outside the first player's screen but inside the second's is considered visible.
     const farViewer: ZombieSpawnPlayer = { x: 5000, y: 5000, viewHalfWidth: 1280, viewHalfHeight: 720 };
     assert.equal(isSpawnUnseenByPlayers([v, farViewer], 4900, 4900, 40), false);
 });
@@ -735,7 +735,7 @@ test('chooseSpawn и chooseBossSpawn с viewers: невидимость в пр�
         { x: 1000, y: 1000 },
         { x: 5000, y: 5000 }
     ];
-    const enemies = [{ x: 4900, y: 4900 }]; // без viewers ближайшая к врагу B проигрывает, выбралась бы A
+    const enemies = [{ x: 4900, y: 4900 }]; // without viewers B, closest to the enemy, loses; A would be selected
     const viewerOnA: ZombieSpawnPlayer = {
         x: 1000,
         y: 1000,
@@ -748,10 +748,10 @@ test('chooseSpawn и chooseBossSpawn с viewers: невидимость в пр�
         { x: 5000, y: 5000 },
         'точка A видна зрителю — выбирается невидимая B'
     );
-    // Без viewers выбор бит-в-бит прежний (максимум minDist до врагов).
+    // Without viewers, selection is bit-for-bit unchanged (maximum enemy minDist).
     assert.deepEqual(chooseSpawn(spawns, enemies, [], WORLD_SIZE), { x: 1000, y: 1000 });
 
-    // Если все точки кто-то видит — герой всё равно спавнится (правило игнорируется для героев).
+    // If every point is visible to someone, the player still spawns (the rule is best-effort for players).
     const coverAll: ZombieSpawnPlayer = {
         x: 3000,
         y: 3000,
@@ -765,7 +765,7 @@ test('chooseSpawn и chooseBossSpawn с viewers: невидимость в пр�
         'при полном накрытии карты герой всё равно получает точку спавна'
     );
 
-    // Босс: в ярусе minDist >= BOSS_RESPAWN_MIN_DIST выбирается точка вне экрана зрителя.
+    // Boss: within the minDist >= BOSS_RESPAWN_MIN_DIST tier, select a point outside the viewer's screen.
     const viewerMid: ZombieSpawnPlayer = {
         x: 3072,
         y: 3072,
@@ -791,7 +791,7 @@ test('chooseSpawn и chooseBossSpawn с viewers: невидимость в пр�
         'босс сохранил ярус дальности minDist >= BOSS_RESPAWN_MIN_DIST'
     );
 
-    // Для босса правило тоже best-effort: если карту закрывают экраны — босс всё равно спавнится без наложения на игрока.
+    // The boss rule is also best-effort: if screens cover the map, the boss still spawns without overlapping the player.
     const bossForced = chooseBossSpawn(
         MAP_DATA.spawns,
         [coverAll],

@@ -1,12 +1,12 @@
-// Чистый общий движок двуногой non-slip походки (робот, зомби, герой).
-// Без Phaser и импортов модулей видов C/D — только входные координаты и параметры гейта (px, с, рад).
+// Pure shared bipedal non-slip gait engine (robot, zombie, hero).
+// No Phaser or imports from view modules C/D; only input coordinates and gait parameters (px, s, rad).
 
 export interface BipedPoint {
     x: number;
     y: number;
 }
 
-/** Первые шесть параметров походки из таблицы II.3. */
+/** First six gait parameters from table II.3. */
 export interface BipedGaitParams {
     strideHalf: number;
     fxOffset: number;
@@ -16,7 +16,7 @@ export interface BipedGaitParams {
     liftScaleAmp: number;
 }
 
-/** Остальные параметры походки из таблицы II.3. */
+/** Remaining gait parameters from table II.3. */
 export interface BipedGaitTune {
     hipX: number;
     hipAbsY: number;
@@ -94,7 +94,7 @@ const TWO_PI = Math.PI * 2;
 export function canonicalAngle(a: number): number {
     if (!Number.isFinite(a)) return 0;
     let r = Math.atan2(Math.sin(a), Math.cos(a));
-    // Нормализация строго в [−π, π): ровно π → −π.
+    // Normalize strictly to [−π, π): exactly π → −π.
     if (r >= Math.PI) r -= TWO_PI;
     else if (r < -Math.PI) r += TWO_PI;
     return r;
@@ -156,7 +156,7 @@ export function computeBipedLegBase(uRaw: number, side: number, gait: BipedGaitP
     };
 }
 
-// C(p) = hip + unit(p - hip) * clamp(|p - hip|, L*minScale, L*maxScale); при вырождении unit = R(1, 0).
+// C(p) = hip + unit(p - hip) * clamp(|p - hip|, L*minScale, L*maxScale); when degenerate, unit = R(1, 0).
 function clampToReach(
     hip: BipedPoint,
     heading: number,
@@ -289,7 +289,7 @@ export function stepBipedGait(
     }
 
     if (badDt) {
-        // dt = 0 / < 0 / нечисловой без сдвига: сохраняет позу и активный якорь стойки, обнуляет скорость, без событий.
+        // dt = 0 / < 0 / non-numeric without displacement: preserve pose and active stance anchor, zero speed, emit no events.
         const legs: BipedLegPose[] = [];
         for (let i = 0; i < 2; i++) {
             const q = i === 0 ? -1 : 1;
@@ -315,8 +315,8 @@ export function stepBipedGait(
     const vxAll = dxAll / dtRaw;
     const vyAll = dyAll / dtRaw;
 
-    // Покой (<20 px/s): фаза и курс заморожены даже при вращении корпуса, стопы держатся в мире, якоря сняты,
-    // при накопившемся медленном дрейфе положение стоп ограничивается reach.
+    // Rest (<20 px/s): phase and heading freeze even as the body turns, feet stay in world space, anchors are released;
+    // accumulated slow drift constrains foot position to reach.
     if (speedAll < BIPED_REST_SPEED_PX_PER_SEC) {
         const legs: BipedLegPose[] = [];
         for (let i = 0; i < 2; i++) {
@@ -345,7 +345,7 @@ export function stepBipedGait(
         return makeSimpleResult(legs, vxAll, vyAll, speedAll, false);
     }
 
-    // Dash (speed > maxAnchorSpeed) распознаётся до деления на подшаги: перенос стоп на (dx, dy) без шага и смены курса.
+    // Detect dash (speed > maxAnchorSpeed) before subdivision: translate feet by (dx, dy) without a step or heading change.
     if (speedAll > tune.maxAnchorSpeed) {
         const legs: BipedLegPose[] = [];
         for (let i = 0; i < 2; i++) {
@@ -431,12 +431,12 @@ export function stepBipedGait(
             let anchored = false;
             let released = state.stanceReleased[i];
             if (!b.inStance) {
-                // Мах очищает оба флага.
+                // Swing clears both flags.
                 state.anchorActive[i] = false;
                 released = false;
                 fw = freeStep();
             } else if (enteredPhase) {
-                // Переход мах → стойка: посадка в freeStep() и запоминание фактической точки.
+                // Swing → stance: land in freeStep() and remember the actual point.
                 released = false;
                 fw = freeStep();
                 const r = Math.hypot(fw.x - hip.x, fw.y - hip.y);
@@ -454,7 +454,7 @@ export function stepBipedGait(
                     fw = { x: prevX, y: prevY };
                     anchored = true;
                 } else {
-                    // Выход за reach: отпустить до следующего входа в стойку.
+                    // Out of reach: release until the next stance entry.
                     state.anchorActive[i] = false;
                     released = true;
                     fw = freeStep();

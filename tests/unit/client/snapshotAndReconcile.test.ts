@@ -45,7 +45,7 @@ test('LocalHeroController: живой герой плавно сходится �
     const c = Object.create(mod.LocalHeroController.prototype) as ControllerLike;
     c.predictor = new LocalHeroPredictor();
 
-    // Смоделируем состояние после шагов предиктора: simPos убежал от отрисованной позиции.
+    // Simulate the state after predictor steps: simPos has moved away from the rendered position.
     c.predictor.snapTo(500, 500);
     c.predictor.simPos = { x: 520, y: 505 };
     c.predictor.renderOffset = { x: -20, y: -5 };
@@ -69,13 +69,13 @@ test('LocalHeroController: живой герой плавно сходится �
     assert.ok(Math.hypot(c.predictor.visual().x - 540, c.predictor.visual().y - 510) < 5, 'visual сходится к серверу');
     assert.ok(Math.abs(c.predictor.renderOffset.x) < 1, 'renderOffset затухает, не застывая');
 
-    // Смена teleportSeq: reconcile делает snap, дополнительный pull не сдвигает точку телепорта.
+    // On teleportSeq change, reconcile snaps; an additional pull does not move the teleport point.
     c.applyServerState(selfAt(900, 900, { teleportSeq: 1 }), 16);
     c.applyPendingReconcile();
     assert.deepEqual(c.predictor.simPos, { x: 900, y: 900 });
     assert.deepEqual(c.predictor.visual(), { x: 900, y: 900 });
 
-    // Смерть: advance() не вызывается (enabled=false), поэтому reconcile обязан убрать renderOffset сразу.
+    // On death, advance() is not called (enabled=false), so reconcile must immediately clear renderOffset.
     c.predictor.renderOffset = { x: 37, y: -22 };
     c.applyServerState(selfAt(612, 488, { isDead: true, hp: 0 }), 16);
     c.applyPendingReconcile();
@@ -110,7 +110,7 @@ test('GameScene.handleSnapshot: colliders берутся из объединён
     const mod = await loadSrcModule<typeof import('../../../src/scenes/GameScene.ts')>('src/scenes/GameScene.ts');
     const staticWall = objAt('wall-static', 1000, 1000);
     const newBox = objAt('box-new', 1200, 1000);
-    // NetworkManager уже свёл дельту в network.objects (wall-static остался, msg.objects содержит только изменения).
+    // NetworkManager already merged the delta into network.objects (wall-static remains; msg.objects only contains changes).
     const mergedObjects = new Map<string, ObjectState>([
         [staticWall.id, staticWall],
         [newBox.id, newBox]
@@ -168,7 +168,7 @@ test('GameScene.handleSnapshot: colliders берутся из объединён
     );
     assert.equal(colliders.length, 2);
 
-    // Удаление из объединённой карты (removedObjects в NetworkManager) убирает коллайдер на следующем кадре.
+    // Removing an entry from the merged map (removedObjects in NetworkManager) removes its collider on the next frame.
     mergedObjects.delete(staticWall.id);
     (scene as unknown as { handleSnapshot(msg: SnapshotMessage): void }).handleSnapshot({
         ...deltaMsg,
@@ -386,7 +386,7 @@ test('GameScene.handleSnapshot: пуля в своего героя озвучи
         (scene as unknown as { handleSnapshot(m: SnapshotMessage): void }).handleSnapshot(makeMsg(events, tick));
     };
 
-    // Пуля робота-босса (ownerId BOSS_ID) попадает в нашего героя 'p1'.
+    // A robot boss bullet (ownerId BOSS_ID) hits our hero 'p1'.
     runSnapshot(
         [
             { type: 'playerShot', playerId: BOSS_ID, weaponId: 'assaultRifle', x: 700, y: 900, angle: 0 },
@@ -410,7 +410,7 @@ test('GameScene.handleSnapshot: пуля в своего героя озвучи
     );
     assert.equal(flashes, 1, 'красная вспышка урона от playerDamaged сохранилась');
 
-    // Слайдер громкости эффектов 0%: тот же путь playSfx глушит impact_flesh (и повторный снимок после троттлинга).
+    // At 0% SFX volume, the same playSfx path mutes impact_flesh (including a later snapshot after throttling).
     (scene as { volumes: { sfx: number; music: number } }).volumes = { sfx: 0, music: 100 };
     scene.time.now = 2000;
     runSnapshot([{ type: 'impact', id: 'p1', x: 910, y: 900, surface: 'flesh' }], 2);

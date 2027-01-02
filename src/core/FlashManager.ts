@@ -30,7 +30,7 @@ type FlashSlot = {
 };
 export type OccluderProvider = (cx: number, cy: number, radius: number) => readonly ColliderShape[];
 
-/** Пул из 4 переиспользуемых вспышек дула: фиксированные текстуры и чистая геометрия лучей без физики. */
+/** Pool of 4 reusable muzzle flashes: fixed textures and pure ray geometry without physics. */
 export class FlashManager {
     private readonly scene: Phaser.Scene;
     private readonly getOccluders: OccluderProvider;
@@ -79,7 +79,7 @@ export class FlashManager {
             this.scene.tweens.killTweensOf(slot.sprite);
             slot.sprite.setVisible(false).setActive(false);
             slot.texture.setSize(nextSize, nextSize);
-            // setSize не пересчитывает width и кэшированный displayOrigin спрайта — без setFrame вспышка смещается от дула.
+            // setSize does not update the sprite's width and cached displayOrigin; without setFrame, the flash shifts away from the muzzle.
             slot.sprite.setFrame('__BASE');
             slot.ctx = slot.texture.context;
             slot.dirty = false;
@@ -122,7 +122,7 @@ export class FlashManager {
         ctx.fillRect(0, 0, size, size);
         ctx.restore();
 
-        // Мягкая коническая огибающая: гасит свет до 0 задолго до границ ray-полигона (RAY_SPREAD), оставляя тени стен.
+        // Soft conical envelope: fades light to 0 well before the ray polygon boundaries (RAY_SPREAD), preserving wall shadows.
         ctx.save();
         ctx.globalCompositeOperation = 'destination-in';
         const cone = ctx.createConicGradient(angle - CONE_SPREAD, half, half);

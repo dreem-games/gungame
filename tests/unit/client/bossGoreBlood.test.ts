@@ -194,7 +194,7 @@ test('planBossHitBlood: число и ширина капель и лужа мо
     assert.ok(rifle.drops[0].width < rifleUp.drops[0].width);
     assert.ok(rifle.pool && rifleUp.pool && rifle.pool.width < rifleUp.pool.width);
 
-    // Разброс капель по разным направлениям и разлёт шире у сильного урона, чем у ПП.
+    // Droplets scatter in different directions, with a wider spread for heavy damage than for the SMG.
     const angles = rifleUp.drops.map((d) => d.angle);
     assert.ok(new Set(angles.map((a) => a.toFixed(3))).size === angles.length, 'капли летят в разные стороны');
     assert.ok(Math.max(...angles) - Math.min(...angles) > 5, 'направления капель покрывают почти весь круг 360°');
@@ -219,7 +219,7 @@ test('planBossHitBlood: число и ширина капель и лужа мо
 
 test('BloodFxManager.handleEvents: капли/лужи от damage на BOSS_ID (без EffectsManager — low графика), TTL на земле, удар босса без damage молчит по крови', () => {
     const { scene, images } = makeMockScene();
-    const fx = new mod.BloodFxManager(scene); // напрямую без EffectsManager
+    const fx = new mod.BloodFxManager(scene); // directly, without EffectsManager
     const t0 = 10_000;
 
     fx.handleEvents([bossImpact(10, 1000, 2000)], t0);
@@ -241,7 +241,7 @@ test('BloodFxManager.handleEvents: капли/лужи от damage на BOSS_ID 
         'ни одного setTint'
     );
 
-    // Капли падают на землю и остаются лежать на одном месте со своим размером и alpha=0.95.
+    // Droplets land and remain in place at their own size and alpha=0.95.
     fx.update(t0 + 2000, []);
     const landedPos = images
         .filter((i) => i.name === 'bossHitDrop')
@@ -254,7 +254,7 @@ test('BloodFxManager.handleEvents: капли/лужи от damage на BOSS_ID 
         assert.ok(Math.abs(p.img.alpha - mod.BOSS_HIT_DROP_ALPHA) < 1e-9, 'alpha капли 0.95 вне окна затухания');
     }
 
-    // Лужа damage урона живёт 12 с (затухание 2.5 с): на 11 с ещё видна и тает, после 12 с скрыта.
+    // The damage pool lasts 12 s (2.5 s fade): still visible and fading at 11 s, hidden after 12 s.
     fx.update(t0 + 11_000, []);
     assert.ok(hitPools[0].visible && hitPools[0].alpha < mod.BOSS_HIT_POOL_ALPHA && hitPools[0].alpha > 0);
     fx.update(t0 + mod.BOSS_HIT_DROP_TTL_MS + 100, []);
@@ -268,7 +268,7 @@ test('BloodFxManager.handleEvents: капли/лужи от damage на BOSS_ID 
         'после 12 с лужи урона скрыты'
     );
 
-    // Удар самого босса по игроку (impact id BOSS_ID без damage) НЕ создаёт ни капель на боссе, ни струй/следов пробития.
+    // The boss hitting a player (impact id BOSS_ID without damage) creates NO droplets on the boss or piercing sprays/stains.
     const { scene: sStrike, images: strikeImages } = makeMockScene();
     const fxStrike = new mod.BloodFxManager(sStrike);
     fxStrike.handleEvents(
@@ -283,7 +283,7 @@ test('BloodFxManager.handleEvents: капли/лужи от damage на BOSS_ID 
     );
     assert.equal(strikeImages.length, 0, 'удар босса и невалидный урон не создают ни одного Image крови');
 
-    // Капы пробития (8 струй / 12 пятен) НЕ съедают босс-капли ниже в массиве событий одного вызова.
+    // Piercing caps (8 sprays / 12 stains) do NOT consume boss droplets later in the same call’s event array.
     const { scene: sMix, images: mixImages } = makeMockScene();
     const fxMix = new mod.BloodFxManager(sMix);
     const manyPierce: GameEvent[] = Array.from({ length: 20 }, (_, i) => ({
@@ -304,7 +304,7 @@ test('BloodFxManager.handleEvents: капли/лужи от damage на BOSS_ID 
     );
     assert.equal(mixImages.filter((i) => i.name === 'bossHitPool' && i.visible).length, 1);
 
-    // Собственные лимиты за вызов: ≤ 32 капли и ≤ 8 луж урона, кольца ограничены размерами.
+    // Separate per-call limits: ≤ 32 droplets and ≤ 8 damage pools; ring sizes are bounded.
     const { scene: sCap, images: capImages } = makeMockScene();
     const fxCap = new mod.BloodFxManager(sCap);
     fxCap.handleEvents(
@@ -365,7 +365,7 @@ test('stepImpactSounds: удар босса impact с id BOSS_ID без damage �
     assert.equal(neighborCalls.length, 1, 'сосед в 200 px тоже слышит удар босса');
     assert.ok(neighborCalls[0].volume > 0.5);
 
-    // Прямое попадание пули в своего героя (id === selfId) озвучивается каналом selfBullet, а не ударом босса.
+    // A direct bullet hit on the local hero (id === selfId) uses the selfBullet sound channel, not the boss strike channel.
     const selfBulletState = effectsMod.initialImpactSoundState();
     const selfBulletCalls: Array<{ key: string; volume: number }> = [];
     effectsMod.stepImpactSounds(
@@ -486,7 +486,7 @@ test('computeBossDeathLimbs / computeBossDeathLimbPose: 3 части в 3 сто
         assert.equal(nanPose.x, spec.startX);
     }
 
-    // Пропорции на земле: отдельный кадр головы заметно уже и ниже габарита торса (не больше 65% его ширины).
+    // Ground proportions: the separate head frame is noticeably narrower and shorter than the torso (at most 65% of its width).
     const headGroundW = ZB_HEAD_LAYER.width * mod.BOSS_GORE_LIMB_SCALE;
     const headGroundH = ZB_HEAD_LAYER.height * mod.BOSS_GORE_LIMB_SCALE;
     assert.ok(
@@ -542,7 +542,7 @@ test('spawnBossBurst: 3 части летят и лежат на своих лу
         );
     });
 
-    // Струи реально разлетаются из центра в разные стороны на кадрах blood_pierce_*.
+    // Sprays actually travel outward from the center in different directions using blood_pierce_* frames.
     const sprays = images.filter((i) => i.name === 'bossBloodSpray');
     assert.equal(sprays.length, mod.BOSS_BLOOD_SPRAY_COUNT);
     fx.update(t0 + 250, []);
@@ -551,7 +551,7 @@ test('spawnBossBurst: 3 части летят и лежат на своих лу
         'все 24 струи взрыва сместились наружу от центра (> 20 px)'
     );
 
-    // После посадки: части на bossGorePart в своих точках, их лужи строго под ними и шире части.
+    // After landing: parts are at their positions on bossGorePart, with their pools directly underneath and wider than the parts.
     fx.update(t0 + 1200, []);
     for (const spec of specs) {
         const limbImg = findLimbFor(spec.textureKey);
@@ -577,7 +577,7 @@ test('spawnBossBurst: 3 части летят и лежат на своих лу
         );
     }
 
-    // На 25 с общие 18 луж уже погасли (TTL 18 с), но каждая часть всё ещё лежит на СВОЕЙ луже (TTL 28 с)!
+    // At 25 s the 18 general pools have faded (18 s TTL), but each part still lies on its OWN pool (28 s TTL)!
     fx.update(t0 + 25_000, []);
     for (const spec of specs) {
         const limbImg = findLimbFor(spec.textureKey);
@@ -589,7 +589,7 @@ test('spawnBossBurst: 3 части летят и лежат на своих лу
         );
     }
 
-    // На 26 с (остаток 2 с из 3 с fade → коэффициент ≈ 0.67) оба слоя затухают синхронно одним множителем fade.
+    // At 26 s (2 s remaining of a 3 s fade → factor ≈ 0.67), both layers fade synchronously with the same factor.
     fx.update(t0 + 26_000, []);
     const expectedFade = (mod.BOSS_GORE_LIMB_TTL_MS - 26_000) / mod.BOSS_GORE_LIMB_FADE_MS;
     for (const spec of specs) {
@@ -603,12 +603,12 @@ test('spawnBossBurst: 3 части летят и лежат на своих лу
         );
     }
 
-    // После TTL 28 с обе пары скрыты и неактивны.
+    // After the 28 s TTL both pairs are hidden and inactive.
     fx.update(t0 + mod.BOSS_GORE_LIMB_TTL_MS + 100, []);
     assert.ok(limbImgs.every((i) => !i.visible && !i.active));
     assert.ok(poolImgs.every((p) => !p.visible && !p.active));
 
-    // destroy() идемпотентно уничтожает все созданные Image, после destroy ничего не создаётся.
+    // destroy() idempotently destroys all created Images; nothing is created afterward.
     fx.destroy();
     fx.destroy();
     assert.ok(
@@ -629,7 +629,7 @@ function boxCollider(id: string, x: number, y: number, halfSize: number, angle: 
     return { id, kind: 'box', x, y, halfW: halfSize, halfH: halfSize, angle, r: 0 };
 }
 
-// Знак запаса круга радиуса r до OBB: < 0 — круг пересекает OBB, >= 0 — круг снаружи (как у ревьюера).
+// Signed clearance from a circle of radius r to an OBB: < 0 intersects, >= 0 is outside (as in the review).
 function circleObbClearance(px: number, py: number, radius: number, s: ColliderShape): number {
     const c = Math.cos(s.angle);
     const sn = Math.sin(s.angle);
@@ -647,7 +647,7 @@ test('P2-1 clampBossDeathLimbsToGround: части не падают в стен
     for (const angle of [0, Math.PI]) {
         const raw = mod.computeBossDeathLimbs(230, 3072, angle);
         const snapshot = JSON.stringify(raw);
-        // Босс у левой стены (WALL_THICKNESS = 128, центр x = 230): без защиты хотя бы одна часть падает в стену.
+        // Boss near the left wall (WALL_THICKNESS = 128, center x = 230): without protection at least one part lands in the wall.
         assert.ok(
             raw.some((l) => l.landX < WALL_THICKNESS + 36),
             `исходная раскладка angle=${angle} действительно направляет часть в зону стены (landX=${raw.map((l) => l.landX.toFixed(1))})`
@@ -676,7 +676,7 @@ test('P2-1 clampBossDeathLimbsToGround: части не падают в стен
         );
     }
 
-    // В открытом поле без коллайдеров и вдали от стен точки посадки вообще не меняются.
+    // In open space without colliders and away from walls, landing points do not change at all.
     const openRaw = mod.computeBossDeathLimbs(2000, 3000, 0.7);
     const openClamped = mod.clampBossDeathLimbsToGround(openRaw, [], WORLD_SIZE);
     assert.deepEqual(
@@ -685,7 +685,7 @@ test('P2-1 clampBossDeathLimbsToGround: части не падают в стен
         'на открытой земле посадка остаётся прежней'
     );
 
-    // Реальные OBB укрытия прямо под исходными точками посадки двух частей.
+    // Real OBB cover directly under the original landing points of two parts.
     const rawObb = mod.computeBossDeathLimbs(3000, 3072, 0.3);
     const colliders: ColliderShape[] = [
         boxCollider('bunker-test', rawObb[0].landX, rawObb[0].landY, BUNKER_SIZE / 2, 0.37),
@@ -713,7 +713,7 @@ test('P2-1 spawnBossBurst(x, y, now, angle, colliders): части летят и
     const angle = 0;
     const t0 = 500_000;
     const raw = mod.computeBossDeathLimbs(bx, by, angle);
-    // Бункер на исходной посадке правой руки (она летит от левой стены вправо) + левая стена арены для остальных.
+    // Bunker at the right arm’s original landing point (it flies right from the left wall), plus the left arena wall for the others.
     const colliders: ColliderShape[] = [
         boxCollider('bunker-ground-test', raw[2].landX, raw[2].landY, BUNKER_SIZE / 2, 0.2)
     ];

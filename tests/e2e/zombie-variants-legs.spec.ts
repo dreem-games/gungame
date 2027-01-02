@@ -1,4 +1,4 @@
-// oxlint-disable no-await-in-loop -- rAF-окна ходьбы снимаются последовательно по одному зомби, без наложения окон.
+// oxlint-disable no-await-in-loop -- rAF walking windows are captured sequentially for one zombie at a time, without overlap.
 import { WORLD_SIZE } from '../../shared/constants.ts';
 import { borderWallShapes, collidersOverlap, makeCircleShape } from '../../shared/geometry.ts';
 import type { ColliderShape } from '../../shared/geometry.ts';
@@ -73,7 +73,7 @@ function readProbeInBrowser(): ZombieProbeMap {
         >;
         remoteSprites: Map<string, unknown>;
     };
-    // oxlint-disable-next-line unicorn/consistent-function-scoping -- page.evaluate исполняет функцию в изолированном контексте браузера
+    // oxlint-disable-next-line unicorn/consistent-function-scoping -- page.evaluate runs the function in an isolated browser context
     const toPart = (raw: Record<string, unknown> | undefined): ZombieProbePart => {
         const r = raw ?? {};
         const tex = r.texture as { key?: string } | undefined;
@@ -317,7 +317,7 @@ test('Обычные зомби в браузере: варианты b/cBare/cH
                 'zombie-3': [240, 60],
                 'zombie-4': [240, 180]
             };
-            // Направление от внешней стены к центру арены, зафиксированное один раз на весь маршрут до замеров.
+            // Direction from the outer wall to the arena center, fixed once for the whole route before measurement.
             let routeDirX: number | null = null;
 
             server.onMessage((message) => {
@@ -405,7 +405,7 @@ test('Обычные зомби в браузере: варианты b/cBare/cH
     await openAndWaitReady(page);
     const probe = (): Promise<ZombieProbeMap> => page.evaluate(readProbeInBrowser);
 
-    // 1. Четыре живых варианта при seq=1 → b / cBare / cHelmet / a, по 6 видимых частей, точные текстуры и глубины.
+    // 1. Four living variants at seq=1 → b / cBare / cHelmet / a, each with 6 visible parts, exact textures and depths.
     await expect
         .poll(
             async () => {
@@ -465,9 +465,9 @@ test('Обычные зомби в браузере: варианты b/cBare/cH
         expect(p.helmetVisibleCount).toBe(0);
     }
 
-    // 2. Ход 315 px/s: переступание и неподвижная опора по пикселю стопы leg.position + 66*scaleX*(cos,sin).
+    // 2. Walking at 315 px/s: stepping and stationary stance measured at foot pixel leg.position + 66*scaleX*(cos,sin).
     ctl.speed = 315;
-    await waitBrowserMs(page, 300); // уйти от стартовой постановки фаз/сглаживания
+    await waitBrowserMs(page, 300); // move past initial phase setup/smoothing
     for (const id of ['zombie-1', 'zombie-3'] as const) {
         const frames = await page.evaluate(sampleLegsFramesInBrowser, { id, durationMs: 1800 });
         expect(frames.length, `${id}: собрано достаточно кадров ходьбы`).toBeGreaterThan(40);
@@ -484,7 +484,7 @@ test('Обычные зомби в браузере: варианты b/cBare/cH
             expect(st.holds, `${id} нога ${side}: есть интервалы опоры`).toBeGreaterThanOrEqual(6);
             expect(st.intervals, `${id} нога ${side}: опора держится ≥3 интервалов подряд`).toBeGreaterThanOrEqual(3);
         }
-        // Строгий non-slip реального пикселя (82,20) на парах последовательных кадров с удержанным якорем.
+        // Strict non-slip of actual pixel (82,20) across pairs of consecutive frames with a held anchor.
         for (const side of ['L', 'R'] as const) {
             let anchorPairs = 0;
             let maxAnchorSlip = 0;
@@ -513,9 +513,9 @@ test('Обычные зомби в браузере: варианты b/cBare/cH
         }
     }
 
-    // 3. Остановка: обе точки стоп стоят (после выхода интерполятора на нулевую скорость).
+    // 3. Stop: both foot points stay still (after the interpolator reaches zero speed).
     ctl.speed = 0;
-    await waitBrowserMs(page, 450); // INTERP_DELAY_MS = 100 мс + запас рассылки
+    await waitBrowserMs(page, 450); // INTERP_DELAY_MS = 100 ms plus broadcast margin
     const stopFrames = await page.evaluate(sampleLegsFramesInBrowser, { id: 'zombie-1', durationMs: 650 });
     const settledWindow = stopFrames.filter((f) => f.t >= stopFrames.at(-1)!.t - 400);
     expect(settledWindow.length).toBeGreaterThan(10);
@@ -525,7 +525,7 @@ test('Обычные зомби в браузере: варианты b/cBare/cH
         expect(Math.hypot(f.footRX - firstSettled.footRX, f.footRY - firstSettled.footRY)).toBeLessThan(0.05);
     }
 
-    // 4. Смерть zombie-3 (cHelmet): 6 скрыты, труп, одна каска — сначала полёт, затем неподвижность ≥ 1 с.
+    // 4. Death of zombie-3 (cHelmet): 6 parts hidden, corpse and one helmet visible — flight, then ≥ 1 s at rest.
     ctl.emitImpactBeforeZ3Death = true;
     ctl.z3Dead = true;
 
@@ -583,7 +583,7 @@ test('Обычные зомби в браузере: варианты b/cBare/cH
     expect(landedProbe.corpse.visible).toBe(true);
     expect(landedProbe.visibleCount).toBe(2);
 
-    // Посадка лежит на открытой земле вне реальных укрытий и периметра и не дальше 210 px от трупа.
+    // The landing point is on open ground outside real cover and the perimeter, at most 210 px from the corpse.
     const sceneColliders = await page.evaluate((): ColliderShape[] => {
         const game = window.__GAME__;
         if (!game) throw new Error('Нет window.__GAME__');
@@ -620,7 +620,7 @@ test('Обычные зомби в браузере: варианты b/cBare/cH
         210.5
     );
 
-    // 5. Смерть cBare (zombie-2): труп виден, отдельной каски НЕТ (1 видимая часть, helmet скрыт).
+    // 5. Death of cBare (zombie-2): the corpse is visible, with NO separate helmet (1 visible part, helmet hidden).
     ctl.z2Dead = true;
     await expect
         .poll(
@@ -638,7 +638,7 @@ test('Обычные зомби в браузере: варианты b/cBare/cH
         .toBe(true);
     expect((await probe())['zombie-3'].helmet.visible, 'каска zombie-3 лежит рядом без изменений').toBe(true);
 
-    // 6. Респавн zombie-3 с teleportSeq = 2: и труп, и каска скрыты, живые части снова видны.
+    // 6. Respawn zombie-3 with teleportSeq = 2: both corpse and helmet are hidden, living parts visible again.
     ctl.z3Seq = 2;
     ctl.z3Dead = false;
     await expect
@@ -650,10 +650,10 @@ test('Обычные зомби в браузере: варианты b/cBare/cH
             { timeout: 5000, message: 'Респавн seq=2 скрыл и труп, и каску и вернул 6 живых частей' }
         )
         .toBe(true);
-    // seq=2 у zombie-3: mod(3−1+2, 4) = 0 → вариант a (каски не будет и при следующей смерти этого seq).
+    // zombie-3 at seq=2: mod(3−1+2, 4) = 0 → variant a (no helmet on its next death in this seq either).
     expect((await probe())['zombie-3'].torso.texture).toBe('zombie-torso');
 
-    // 7. Удаление zombie-3 через removedPlayers: ZombieView исчезает из карты, все 8 Image удалены из DisplayList.
+    // 7. Removing zombie-3 via removedPlayers removes ZombieView from the map and all 8 Images from DisplayList.
     expect(await page.evaluate(saveZombie3RefsInBrowser)).toBe(8);
     ctl.activeZ3 = false;
     await expect

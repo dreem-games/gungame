@@ -127,6 +127,7 @@ npm run pack:textures -- --check         # проверка .atlas и разме
 
 ## Тестирование и типизация
 
+- **Комментарии в коде:** писать только на английском языке.
 - **Нативный запуск TS:** в `server/`, `shared/`, `tests/` лежат `package.json` с `{"type": "module"}`; относительные импорты в них пишутся с расширением `.ts`, типы — через `import type` или inline `type`.
 - **`erasableSyntaxOnly`:** запрещены `enum` и parameter properties в конструкторах — только стираемый синтаксис TS.
 - **Без явного `any`:** `typescript/no-explicit-any` в `.oxlintrc.json` стоит в `error`, `npm run lint` запускается с `--deny-warnings`. Внешние данные сужаются через `unknown` и проверки типов (`shared/validators.ts`).

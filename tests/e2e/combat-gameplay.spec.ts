@@ -1,5 +1,5 @@
 // oxlint-disable no-await-in-loop
-// Циклы прицеливания, поиска линии огня и пошагового опроса сервера последовательны по смыслу сценария.
+// Aim, line-of-fire search and stepwise server polling loops are sequential by scenario design.
 import type { Page } from '@playwright/test';
 
 import { GRENADE_AMMO_COUNT, PLAYER_RADIUS, WALL_THICKNESS, WORLD_SIZE } from '../../shared/constants.ts';
@@ -266,7 +266,7 @@ test('13. Геймпад: прицел стиком у левого края к�
     await openAndWaitReady(page);
 
     try {
-        // Доводим героя к левому краю арены, чтобы проверить покой у стены и скольжение вдоль периметра.
+        // Move the hero to the left edge of the arena to check rest against the wall and sliding along the perimeter.
         const start = await requireSelf(page);
         const mySkin = pickSkinVariant(start.id);
         const masked = mySkin === 1;
@@ -374,7 +374,7 @@ test('13. Геймпад: прицел стиком у левого края к�
                     }),
                 ms
             );
-        // В покое/у стены на последовательных кадрах после 200 мс стабилизации пятки в мире не дрейфуют (<0.05 px).
+        // At rest/against the wall, heels do not drift in world space across consecutive frames after 200 ms stabilization (<0.05 px).
         const expectStationaryFeet = (rows: TorsoSample[], label: string): void => {
             expect(rows.length, `${label}: выборка кадров покоя непуста`).toBeGreaterThanOrEqual(10);
             for (let i = 1; i < rows.length; i++) {
@@ -455,7 +455,7 @@ test('13. Геймпад: прицел стиком у левого края к�
         }
         await waitBrowserMs(page, 300);
 
-        // 1) Покой + вращение прицела кругом: вращение от центра головы, перчатки на стволе, ноги держат мировую опору.
+        // 1) Rest + circular aim rotation: rotate around the head center, gloves stay on the gun, feet hold world anchors.
         const screenHero = await page.evaluate(() => {
             const game = window.__GAME__;
             if (!game) throw new Error('no __GAME__');
@@ -473,7 +473,7 @@ test('13. Геймпад: прицел стиком у левого края к�
         await waitBrowserMs(page, 150);
         const idleSpinPromise = recordTorso(2200);
         for (let i = 0; i <= 14; i++) {
-            const a = (i / 14) * Math.PI * 4; // два полных оборота курсора вокруг героя (в пределах вьюпорта)
+            const a = (i / 14) * Math.PI * 4; // two full cursor revolutions around the hero (within the viewport)
             await page.mouse.move(
                 clampScreenX(screenHero.x + Math.cos(a) * 200),
                 clampScreenY(screenHero.y + Math.sin(a) * 200)
@@ -506,8 +506,8 @@ test('13. Геймпад: прицел стиком у левого края к�
         expect(legTravelR, 'В покое ноги не вращаются за прицелом (legR угловой ход < 0.1)').toBeLessThan(0.1);
         expectStationaryFeet(idleRows, 'Покой при круговом прицеле');
 
-        // 2) Вперёд, назад и вбок: плечи прежние, ноги не скользят и переступают с неподвижной мировой опорой по ходу клавиши.
-        // Ближайшая к текущей позиции точка, откуда вдоль направления d есть свободный коридор >= 840 px для обеих фаз окна.
+        // 2) Forward, backward and sideways: shoulders stay unchanged, feet step without slipping on fixed world anchors along the key direction.
+        // Find the nearest point to the current position with a clear corridor >= 840 px along d for both phases of the window.
         const findCorridorStart = (d: { x: number; y: number }): Promise<{ x: number; y: number } | null> =>
             page.evaluate(
                 ({ dx, dy, minB, worldSize, padR }) => {
@@ -607,7 +607,7 @@ test('13. Геймпад: прицел стиком у левого края к�
                         { timeout: 3000 }
                     )
                     .toBeGreaterThan(50);
-                // 350 мс перехода до окна чистого установившегося движения (не короче 350 мс).
+                // Allow 350 ms of transition before the steady-motion window (no less than 350 ms).
                 await waitBrowserMs(page, 350);
                 const rows = await recordTorso(holdMs);
                 const s1 = await requireSelf(page);
@@ -718,7 +718,7 @@ test('13. Геймпад: прицел стиком у левого края к�
         expect(Math.abs(meanOf(fwdU))).toBeLessThan(0.04);
         expect(new Set(fwdU.map((v) => v.toFixed(3))).size).toBeGreaterThanOrEqual(6);
 
-        // Пятится: движение то же (KeyD -> вправо), но прицел влево — ноги переступают по мировому ходу без «лунной походки».
+        // Walking backward: same movement (KeyD -> right), but aim left; feet step along the world path without moonwalking.
         const backG = await runGait('KeyD', -450, 0);
         expect(backG.dx).toBeGreaterThan(80);
         const backU = backG.rows.map((r) => r.armURot);
@@ -732,7 +732,7 @@ test('13. Геймпад: прицел стиком у левого края к�
         expect(meanOf(backB)).toBeLessThan(-0.012);
         expect(corrOf(backU, backB)).toBeLessThan(0.5);
 
-        // Вбок: прицел вправо, движение вертикально к центру карты — шаг ног вдоль фактического пути в мире.
+        // Sideways: aim right, move vertically toward the map center; feet step along the actual world path.
         const curForStrafe = await requireSelf(page);
         const strafeDown = curForStrafe.y < WORLD_SIZE / 2;
         const stG = await runGait(strafeDown ? 'KeyS' : 'KeyW', 450, 0);
@@ -766,7 +766,7 @@ test('13. Геймпад: прицел стиком у левого края к�
             expect(meanOf(stB)).toBeLessThan(-0.013);
         }
 
-        // Мышь специально ставим вправо: правый стик должен иметь приоритет над курсором/камерой.
+        // Place the mouse to the right deliberately: the right stick must take priority over cursor/camera.
         const vp = page.viewportSize() ?? { width: 1280, height: 720 };
         await page.mouse.move(vp.width - 12, Math.floor(vp.height / 2));
 
@@ -800,7 +800,7 @@ test('13. Геймпад: прицел стиком у левого края к�
             pad.axes[3] = 0;
         });
 
-        // Делаем одиночный выстрел мышью, чтобы магазин стал неполным и сервер принял reload.
+        // Fire one mouse shot so the magazine is not full and the server accepts reload.
         const selfBeforeShot = await requireSelf(page);
         await aimMouseAtWorld(page, selfBeforeShot.x + 450, selfBeforeShot.y);
         await page.mouse.down();
@@ -813,7 +813,7 @@ test('13. Геймпад: прицел стиком у левого края к�
         }
         await expect.poll(async () => (await requireSelf(page)).reloadRemainingMs, { timeout: 2000 }).toBe(0);
 
-        // Кнопка Y (buttons[3]) удерживается 300 мс → ровно 1 сообщение type:'reload' по WS.
+        // Hold Y (buttons[3]) for 300 ms → exactly 1 type:'reload' message over WS.
         const reloadMsgsBefore = (await readWsTrace(page)).sent.filter((m) => m.type === 'reload').length;
         await page.evaluate(() => {
             const pad = (window as unknown as { __padState: { buttons: Array<{ pressed: boolean; value: number }> } })[
@@ -842,7 +842,7 @@ test('13. Геймпад: прицел стиком у левого края к�
             .poll(async () => (await requireSelf(page)).reloadRemainingMs, { timeout: 3000 })
             .toBeGreaterThan(0);
 
-        // Потеря связи → оверлей → кнопка A (buttons[0]) на фронте нажатия вызывает retryNow без клавиатуры.
+        // Connection loss → overlay → the A button (buttons[0]) press edge calls retryNow without a keyboard.
         await page.evaluate(() => {
             const game = window.__GAME__!;
             if (!game) throw new Error('no __GAME__');
@@ -936,12 +936,12 @@ test('14. Авторитетный бой: быстрый первый выст�
     const reloadSoundCount = async (): Promise<number> =>
         (await readSoundCalls(page)).filter((c) => c.key === 'reload').length;
 
-    // Полный магазин: сервер отклоняет reload — звук перезарядки не звучит.
+    // Full magazine: the server rejects reload, so no reload sound plays.
     await tapKey(page, 'KeyR');
     await waitBrowserMs(page, 300);
     expect(await reloadSoundCount(), 'R на полном магазине не даёт звука перезарядки').toBe(0);
 
-    // Ручная перезарядка неполного rifle: сервер подтверждает старт, звук звучит ровно один раз.
+    // Manual reload of a partially empty rifle: the server confirms the start and the sound plays exactly once.
     await aimMouseAtWorld(page, initial.x + 400, initial.y);
     await page.mouse.down();
     try {
@@ -957,7 +957,7 @@ test('14. Авторитетный бой: быстрый первый выст�
     expect(await reloadSoundCount(), 'Повторный R во время перезарядки не перезапускает звук').toBe(1);
     const stopsBeforeManualCancel = await reloadStops();
 
-    // 1) Первый выстрел сразу после клика (< 1 с от события mousedown в браузере): сервер принимает и уменьшает ammo на 1.
+    // 1) First shot immediately after click (< 1 s from browser mousedown): the server accepts it and reduces ammo by 1.
     await page.mouse.move(900, 360);
     await page.evaluate(() => {
         window.addEventListener(
@@ -987,7 +987,7 @@ test('14. Авторитетный бой: быстрый первый выст�
     expect(clickPerf, 'Событие mousedown доставлено на страницу').toBeGreaterThan(0);
     expect(ownShotsAfterFirst[0].t - clickPerf, 'Первый выстрел после события клика < 1 с').toBeLessThan(1000);
 
-    // 2) Клавиша 2 → assaultRifle (24 патрона), отменяет идущий reload rifle и обрывает его звук.
+    // 2) Key 2 → assaultRifle (24 rounds), canceling the rifle reload in progress and stopping its sound.
     await switchAndWaitWeapon(page, 'Digit2', 'assaultRifle');
     await expect
         .poll(reloadStops, { timeout: 2000, message: 'Смена оружия обрывает звук отменённой перезарядки' })
@@ -1008,7 +1008,7 @@ test('14. Авторитетный бой: быстрый первый выст�
         )
         .toBe(true);
 
-    // 3) Удержание ЛКМ с автоматом → ammo до 0, серверная перезарядка, ни одного снаряда во время перезарядки.
+    // 3) Hold LMB with the assault rifle → ammo reaches 0, server reloads, no projectile during reload.
     const arPos = await requireSelf(page);
     await aimMouseAtWorld(page, arPos.x + 520, arPos.y);
     await page.mouse.down();
@@ -1016,8 +1016,8 @@ test('14. Авторитетный бой: быстрый первый выст�
         await expect
             .poll(async () => (await requireSelf(page)).ammo, { timeout: 8000, intervals: [25, 50, 100] })
             .toBe(0);
-        // Отпускаем ЛКМ сразу по опустошении магазина (в начале 2.7-с перезарядки), а не после 1.2-с окна опроса:
-        // иначе из-за задержки CDP mouseup мог прийти к самому концу перезарядки, и сервер в тот же тик успевал выстрелить (ammo 23).
+        // Release LMB as soon as the magazine empties (at the start of the 2.7 s reload), not after the 1.2 s polling window:
+        // otherwise CDP delay could deliver mouseup at the end of reload and the server could fire in the same tick (ammo 23).
         await page.mouse.up();
 
         const reloadWindow = await page.evaluate(
@@ -1096,7 +1096,7 @@ test('14. Авторитетный бой: быстрый первый выст�
         );
         expect(shotsInReloadWindow, 'За окно перезарядки от игрока не пришло ни одного playerShot').toEqual([]);
     } finally {
-        // Отпускаем ЛКМ раньше конца 2.7-секундной перезарядки, чтобы проверить возврат магазина к maxAmmo.
+        // Release LMB before the 2.7-second reload ends to check that the magazine returns to maxAmmo.
         await page.mouse.up();
     }
 
@@ -1125,7 +1125,7 @@ test('14. Авторитетный бой: быстрый первый выст�
         )
         .toBe(true);
 
-    // 4) Переключение 3 (shotgun) → выстрел → во время перезарядки переключение 1 (rifle) отменяет перезарядку.
+    // 4) Switch with 3 (shotgun) → shoot → switch with 1 (rifle) during reload cancels the reload.
     await switchAndWaitWeapon(page, 'Digit3', 'shotgun');
     await expect
         .poll(
@@ -1153,7 +1153,7 @@ test('14. Авторитетный бой: быстрый первый выст�
     }
     await expect.poll(async () => (await requireSelf(page)).reloadRemainingMs, { timeout: 3000 }).toBeGreaterThan(0);
 
-    // Переключаемся на rifle прямо в середине перезарядки shotgun — reloadRemainingMs должен стать 0.
+    // Switch to rifle midway through shotgun reload; reloadRemainingMs must become 0.
     await tapKey(page, 'Digit1');
     await expect
         .poll(
@@ -1184,7 +1184,7 @@ test('14. Авторитетный бой: быстрый первый выст�
         )
         .toBe(true);
 
-    // Гильзы рисуются строго ниже тела героя (depth 1.5 < торс 2).
+    // Shell casings render strictly below the hero's body (depth 1.5 < torso 2).
     const shellStart = await requireSelf(page);
     await aimMouseAtWorld(page, shellStart.x + 400, shellStart.y);
     if (shellStart.ammo === 0) {
@@ -1220,7 +1220,7 @@ test('14. Авторитетный бой: быстрый первый выст�
     expectNoErrors(errors);
 });
 
-/** Сближает игроков с гарантированной прямой видимостью между ними (без ящика на луче выстрела). */
+/** Brings players closer with guaranteed direct line of sight (no crate on the shot ray). */
 const clearLine = (px: number, py: number, tx: number, ty: number, objects: ObjectState[]): boolean => {
     const shapes = objects.map((o) => colliderFromState(o)).filter((c): c is ColliderShape => c !== null);
     const angle = Math.atan2(ty - py, tx - px);
@@ -1396,7 +1396,7 @@ test('15. Урон, единый источник HP, смерть и респа
         expect(afterEarly.isDead, 'Сервер проигнорировал ранний respawn и игрок остался мёртв').toBe(true);
         expect(sentAfterEarly - early.sentCount).toBeGreaterThanOrEqual(1);
 
-        // Звук урона звучит жертве в полной громкости, а звук смерти — ровно один раз на смерть.
+        // The victim hears damage at full volume, and the death sound plays exactly once per death.
         const victimCalls = (await readSoundCalls(page2)).filter(
             (c) => c.key === 'death' || c.key === 'damage_1' || c.key === 'damage_2'
         );
@@ -1584,7 +1584,7 @@ test('15. Урон, единый источник HP, смерть и респа
                 return g ? (g.scene.getScene('GameScene') as GameScene).localHero.sprite.scaleX : -1;
             })
         ).toBe(1);
-        // После респавна видны все слои: при начале движения двигаются плечи/ноги при scale=1, перчатки держат ствол.
+        // After respawn all layers are visible: shoulders/legs move on movement start at scale=1, and gloves hold the gun.
         const expectedAliveFrame = p2Skin === 1 ? 'hero_m' : 'hero';
         await page2.keyboard.down('KeyD');
         try {
@@ -1644,7 +1644,7 @@ test('16. Взрывы бочек: звук и тряска камеры у бл
     const second = await openSecondPlayer(browser, projectBaseURL(testInfo));
     const page2 = second.page;
     try {
-        // Большое окно дальнего наблюдателя: динамический viewRadius (~3200+) гарантированно покрывает кольцо 2550–2690 px.
+        // Large window for the distant observer: dynamic viewRadius (~3200+) covers the 2550–2690 px ring.
         await page2.setViewportSize({ width: 2560, height: 1440 });
         await Promise.all([openAndWaitReady(page), openAndWaitReady(page2)]);
 
@@ -1655,7 +1655,7 @@ test('16. Взрывы бочек: звук и тряска камеры у бл
         }
         expect(barrels.length, 'В зоне видимости есть бочки для подрыва').toBeGreaterThan(0);
 
-        // Подбираем ближнюю позицию стрелка в 330–680 px от бочки с прямой простреливаемой линией и вне смертельной зоны урона.
+        // Find a nearby shooter position 330–680 px from the barrel with clear line of fire and outside the lethal damage zone.
         const p1Start = await requireSelf(page);
         const sortedBarrels = [...barrels].toSorted(
             (a, b) => Math.hypot(a.x - p1Start.x, a.y - p1Start.y) - Math.hypot(b.x - p1Start.x, b.y - p1Start.y)
@@ -1680,7 +1680,7 @@ test('16. Взрывы бочек: звук и тряска камеры у бл
                 try {
                     await moveToward(page, sx, sy, 65, 8_000);
                 } catch {
-                    // Точка встания могла быть перекрыта ящиком — пробуем следующую по кругу вокруг бочки.
+                    // The standing point may be blocked by a crate; try the next point around the barrel.
                 }
                 const afterMove = await requireSelf(page);
                 const objsNow = await getVisibleObjects(page);
@@ -1701,8 +1701,8 @@ test('16. Взрывы бочек: звук и тряска камеры у бл
         const barrelId = chosenBarrelId;
         const barrelFallbackPos: { x: number; y: number } = chosenBarrelPos;
 
-        // Дальний наблюдатель (окно 2560×1440, динамический viewRadius >= 3200) уходит на кольцо 2550–2690 px от бочки:
-        // событие взрыва доходит по WS, но расстояние больше EXPLOSION_AUDIBLE_RADIUS (2500) и EXPLOSION_SHAKE_RADIUS (1800).
+        // The distant observer (2560×1440 window, dynamic viewRadius >= 3200) moves to the 2550–2690 px ring around the barrel:
+        // the explosion event arrives over WS, but distance exceeds EXPLOSION_AUDIBLE_RADIUS (2500) and EXPLOSION_SHAKE_RADIUS (1800).
         const farRingRadius = 2620;
         type RingCandidate = { x: number; y: number; walk: number };
         const buildRing = async (): Promise<RingCandidate[]> => {
@@ -1738,7 +1738,7 @@ test('16. Взрывы бочек: звук и тряска камеры у бл
             try {
                 await moveToward(page2, c.x, c.y, 45, 6_000);
             } catch {
-                // Пробуем следующую точку кольца.
+                // Try the next point on the ring.
             }
             const [p2s, objs] = await Promise.all([requireSelf(page2), getVisibleObjects(page2)]);
             const bNow = objs.find((o) => o.id === barrelId);
@@ -1762,7 +1762,7 @@ test('16. Взрывы бочек: звук и тряска камеры у бл
         await installSoundSpy(page2);
         await installShakeSpy(page2);
 
-        // Перепроверяем прицел и линию огня по бочке перед выстрелом.
+        // Recheck aim and line of fire to the barrel before shooting.
         await expect
             .poll(
                 async () => {
@@ -1813,7 +1813,7 @@ test('16. Взрывы бочек: звук и тряска камеры у бл
             'У ближнего наблюдателя сработала тряска камеры от взрыва (shakeMs = 400)'
         ).toBeGreaterThan(0);
 
-        // Тот же взрыв пришёл по WS и на дальнего клиента — клиент сознательно подавил звук и тряску по computeExplosionFeedback.
+        // The same explosion reached the distant client over WS; computeExplosionFeedback deliberately suppressed sound and shake.
         const explosionP2 = await pollForValue(
             () => findExplosionOnPage(page2, explosionP1.x, explosionP1.y, 40, explosionP1.t - 900, explosionP1.t),
             5000,
@@ -1915,7 +1915,7 @@ test('19. Гранаты: G и LB бросают по зарядке, HUD из s
         (await readWsTrace(page)).sent.filter((m) => m.type === type).length;
     expect(await wsCount('grenadeStart')).toBe(0);
 
-    // 1) Удержание G: уходит ровно 1 grenadeStart, граната ещё НЕ брошена.
+    // 1) Hold G: exactly 1 grenadeStart is sent; the grenade has NOT been thrown yet.
     const s0 = await requireSelf(page);
     await aimMouseAtWorld(page, s0.x + 500, s0.y + 120);
     await page.keyboard.down('KeyG');
@@ -1924,7 +1924,7 @@ test('19. Гранаты: G и LB бросают по зарядке, HUD из s
     expect(await wsCount('grenadeEnd')).toBe(0);
     expect((await requireSelf(page)).grenadeAmmo).toBe(2);
 
-    // 2) Отпускание G: ровно 1 grenadeEnd, списание только по серверному self, HUD и спрайт обновляются.
+    // 2) Release G: exactly 1 grenadeEnd, consumption only from server self, HUD and sprite update.
     await page.keyboard.up('KeyG');
     await expect.poll(() => wsCount('grenadeEnd'), { timeout: 3000 }).toBe(1);
     await expect.poll(async () => (await requireSelf(page)).grenadeAmmo, { timeout: 3000 }).toBe(1);
@@ -1961,7 +1961,7 @@ test('19. Гранаты: G и LB бросают по зарядке, HUD из s
     expect(gv.texture).toBe('projectiles');
     expect(Math.abs(gv.scaleX - gv.scaleY), 'Пропорции кадра гранаты не искажены в квадрат').toBeLessThan(1e-6);
 
-    // 3) Взрыв по фитилю: граната исчезает из objectViews, в снимках пришло событие explosion kind='grenade', звук взрыва сыграл.
+    // 3) Fuse explosion: grenade disappears from objectViews, snapshots contain explosion kind='grenade', and explosion sound plays.
     await expect
         .poll(
             async () =>
@@ -1988,7 +1988,7 @@ test('19. Гранаты: G и LB бросают по зарядке, HUD из s
     ).toBeGreaterThanOrEqual(1);
     expect((await requireSelf(page)).grenadeAmmo).toBe(1);
 
-    // 4) Вторая граната бросается кнопкой геймпада LB (индекс 4): удержание → отпускание → ammo 0 и приглушённая иконка.
+    // 4) Throw the second grenade with gamepad LB (index 4): hold → release → ammo 0 and dimmed icon.
     const setLb = (down: boolean): Promise<void> =>
         page.evaluate((isDown) => {
             const w = window as unknown as { padState?: { buttons: Array<{ pressed: boolean; value: number }> } };
@@ -2008,7 +2008,7 @@ test('19. Гранаты: G и LB бросают по зарядке, HUD из s
     await expect.poll(async () => (await readGrenadeHud()).text, { timeout: 3000 }).toBe('0');
     await expect.poll(async () => (await readGrenadeHud()).iconAlpha, { timeout: 3000 }).toBeLessThan(1);
 
-    // 5) При нуле гранат клиент не отправляет новые grenadeStart, счётчик не уходит в минус.
+    // 5) With zero grenades the client sends no new grenadeStart, and the counter never goes negative.
     await tapKey(page, 'KeyG');
     await waitBrowserMs(page, 300);
     expect(await wsCount('grenadeStart'), 'При grenadeAmmo=0 клиент не шлёт grenadeStart').toBe(2);

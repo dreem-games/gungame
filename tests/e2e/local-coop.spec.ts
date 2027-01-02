@@ -1,4 +1,4 @@
-// oxlint-disable unicorn/consistent-function-scoping -- addInitScript сериализуется в браузер без внешних замыканий.
+// oxlint-disable unicorn/consistent-function-scoping -- addInitScript is serialized into the browser without external closures.
 import type { Page } from '@playwright/test';
 
 import type { GameScene } from '../../src/scenes/GameScene.ts';
@@ -113,7 +113,7 @@ test('1. Локальный кооп на одном компе: меню при
     await context.addInitScript(installTwoGamepadsInitScript);
     await page.goto('/');
 
-    // Дожидаемся отрисованного лобби в UIScene.
+    // Wait for the lobby to render in UIScene.
     await expect
         .poll(async () => (await readLobbyText(page))?.title, {
             timeout: 15_000,
@@ -131,20 +131,20 @@ test('1. Локальный кооп на одном компе: меню при
         if (gs.localHero.sprite.visible) throw new Error('герой виден на карте во время лобби');
     });
 
-    // Enter добавляет клавиатурного игрока — ещё без спавна.
+    // Enter adds a keyboard player, still without spawning.
     await tapKey(page, 'Enter');
     const afterEnter = await readLobbyText(page);
     expect(afterEnter?.visible).toBe(true);
     expect(afterEnter?.body).toContain('1. Клавиатура + мышь');
     expect((await readWsTrace(page)).sent.filter((m) => m.type === 'hello').length).toBe(0);
 
-    // A на геймпаде 1 (индекс 1, не первый!) добавляет второго игрока на геймпад 1 — тоже ещё в лобби.
+    // A on gamepad 1 (index 1, not the first!) adds a second player on gamepad 1, still in the lobby.
     await pulsePadButton(page, 1, 0);
     const afterPadA = await readLobbyText(page);
     expect(afterPadA?.body).toContain('2. Геймпад 2');
     expect((await readWsTrace(page)).sent.filter((m) => m.type === 'hello').length).toBe(0);
 
-    // Start на подключённом геймпаде 1 — оба заходят вместе.
+    // Start on connected gamepad 1 makes both players enter together.
     await pulsePadButton(page, 1, 9);
 
     await expect
@@ -196,7 +196,7 @@ test('1. Локальный кооп на одном компе: меню при
     expect(ids.token2).not.toBe(ids.token1);
     expect(ids.storedToken, 'в sessionStorage остался токен первого игрока — F5 продолжит его сессию').toBe(ids.token1);
 
-    // HUD второго игрока появился справа сверху, дубля P2 в remoteSprites нет.
+    // The second player's HUD appears at the top right; there is no duplicate P2 in remoteSprites.
     const hudState = await page.evaluate(() => {
         const game = window.__GAME__;
         if (!game) throw new Error('no __GAME__');
@@ -216,7 +216,7 @@ test('1. Локальный кооп на одном компе: меню при
     expect(hudState.ammo2Text).toMatch(/^\d+ \/ ∞$/);
     expect(hudState.p2InRemoteSprites).toBe(false);
 
-    // Геймпад 1 (индекс 1) двигает ТОЛЬКО своего персонажа P2, клавиатурный P1 стоит: удерживаем стик до фактического смещения.
+    // Gamepad 1 (index 1) moves ONLY its own P2, while keyboard P1 stands still: hold the stick until actual displacement.
     const before = await readCoopPositions(page);
     await page.evaluate(() => {
         const pads = (window as unknown as Record<string, Array<{ axes: number[] }>>)['__coopPads'];
@@ -235,7 +235,7 @@ test('1. Локальный кооп на одном компе: меню при
     const after = await readCoopPositions(page);
     expect(Math.abs(after.x1 - before.x1), 'P1 не сдвинулся от геймпада P2').toBeLessThan(40);
 
-    // Ввод клавиатурного игрока (A — влево) двигает P1 и не сдвигает геймпадного P2.
+    // Keyboard input (A for left) moves P1 without moving gamepad P2.
     const beforeKb = await readCoopPositions(page);
     await page.keyboard.down('KeyA');
     try {
@@ -259,13 +259,13 @@ test('2. Лобби: Backspace убирает добавленного игро�
     await page.goto('/');
     await expect.poll(async () => (await readLobbyText(page))?.visible, { timeout: 15_000 }).toBe(true);
 
-    await tapKey(page, 'Enter'); // добавил клавиатурного
+    await tapKey(page, 'Enter'); // added the keyboard player
     expect((await readLobbyText(page))?.body).toContain('1. Клавиатура + мышь');
-    await tapKey(page, 'Backspace'); // убрал
+    await tapKey(page, 'Backspace'); // removed the player
     expect((await readLobbyText(page))?.body).not.toContain('1. Клавиатура + мышь');
     expect((await readWsTrace(page)).sent.filter((m) => m.type === 'hello').length).toBe(0);
 
-    // Два быстрых Enter: добавить и сразу зайти соло.
+    // Two quick Enter presses: add and immediately enter solo.
     await tapKey(page, 'Enter');
     await tapKey(page, 'Enter');
     await expect
@@ -289,7 +289,7 @@ test('3. Локальный кооп на двух геймпадах без к�
     await page.routeWebSocket(
         (url) => url.pathname.endsWith('/ws'),
         (ws) => {
-            if (blockNewSockets) return; // новый сокет не проксируется к серверу — остаётся в CONNECTING
+            if (blockNewSockets) return; // the new socket is not proxied to the server and remains CONNECTING
             const server = ws.connectToServer();
             ws.onMessage((message) => {
                 server.send(message);
@@ -300,7 +300,7 @@ test('3. Локальный кооп на двух геймпадах без к�
                         const m = JSON.parse(message) as { type?: string; id?: string };
                         if (m.type === 'welcome' && typeof m.id === 'string') routesByPlayerId.set(m.id, ws);
                     } catch {
-                        // Игнорируем не-JSON кадры.
+                        // Ignore non-JSON frames.
                     }
                 }
                 ws.send(message);
@@ -315,7 +315,7 @@ test('3. Локальный кооп на двух геймпадах без к�
     expect((await readLobbyText(page))?.body).toContain('1. Геймпад 1');
     await pulsePadButton(page, 1, 0);
     expect((await readLobbyText(page))?.body).toContain('2. Геймпад 2');
-    await pulsePadButton(page, 0, 9); // Start на геймпаде 0 (уже добавлен) — входят оба.
+    await pulsePadButton(page, 0, 9); // Start on gamepad 0 (already added) makes both enter.
 
     await expect
         .poll(
@@ -346,7 +346,7 @@ test('3. Локальный кооп на двух геймпадах без к�
     expect(ids.id2).not.toBe(ids.id1);
     expect(routesByPlayerId.get(ids.id1)).toBeTruthy();
 
-    // Слот 0 привязан ровно к gamepadIndex 0, слот 1 — к gamepadIndex 1.
+    // Slot 0 is bound to gamepadIndex 0, slot 1 to gamepadIndex 1.
     const indices = await page.evaluate(() => {
         const game = window.__GAME__;
         if (!game) throw new Error('no __GAME__');
@@ -365,7 +365,7 @@ test('3. Локальный кооп на двух геймпадах без к�
     });
     expect(indices).toEqual({ pad0: 0, pad1: 1, kb0: false, kb1: false });
 
-    // Стик геймпада 0 двигает ТОЛЬКО P1; стик геймпада 1 — ТОЛЬКО P2.
+    // Gamepad 0's stick moves ONLY P1; gamepad 1's stick moves ONLY P2.
     const beforeA = await readCoopPositions(page);
     await setPadAxisX(page, 0, 1);
     try {
@@ -388,7 +388,7 @@ test('3. Локальный кооп на двух геймпадах без к�
     }
     expect(Math.abs((await readCoopPositions(page)).x1 - beforeB.x1)).toBeLessThan(40);
 
-    // Метки P1 и P2 видны над героями.
+    // P1 and P2 labels are visible above the heroes.
     const labelInfo = await page.evaluate(() => {
         const game = window.__GAME__;
         if (!game) return [];
@@ -402,7 +402,7 @@ test('3. Локальный кооп на двух геймпадах без к�
         { text: 'P2', visible: true }
     ]);
 
-    // Разрыв ТОЛЬКО сокета P1 и блокировка новых сокетов на окно проверки.
+    // Disconnect ONLY P1's socket and block new sockets for the observation window.
     blockNewSockets = true;
     routesByPlayerId.get(ids.id1)!.close({ code: 1000 });
     await expect
@@ -454,7 +454,7 @@ test('3. Локальный кооп на двух геймпадах без к�
         'P2 реально сдвинулся на геймпаде 1, пока сокет P1 закрыт'
     ).toBeGreaterThan(30);
 
-    // Снимаем блокировку новых сокетов: P1 автоматически переподключается в ту же сессию (тот же id), мир продолжается без дублей.
+    // Unblock new sockets: P1 automatically reconnects to the same session (same id), and the world continues without duplicates.
     blockNewSockets = false;
     await expect
         .poll(

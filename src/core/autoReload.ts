@@ -39,7 +39,7 @@ export class AutoReloader {
     private readonly reload: () => void;
     private readonly isProtocolMismatch: (() => boolean) | undefined;
     private readonly storage: TokenStorage;
-    // Только wall-clock Date.now(): performance.now() после перезагрузки сбрасывается в 0.
+    // Use wall-clock Date.now() only: performance.now() resets to 0 after a reload.
     private readonly now: () => number;
     private readonly setTimeoutFn: (cb: () => void, ms: number) => unknown;
     private readonly clearTimeoutFn: (handle: unknown) => void;
@@ -47,7 +47,7 @@ export class AutoReloader {
     private readonly clearIntervalFn: (handle: unknown) => void;
 
     private running = false;
-    // Токен активного fetch (вместо boolean): finally снимает только свой токен, не затирая чужой из нового запуска.
+    // Active fetch token instead of a boolean: finally clears only its own token, not one from a new run.
     private inFlightToken: object | null = null;
     private runId = 0;
     private lastFetchAtMs: number | null = null;
@@ -92,7 +92,7 @@ export class AutoReloader {
 
     stop(): void {
         this.running = false;
-        // Инвалидируем летящий fetch (runId) и освобождаем слот для будущего запуска; его finally токен не тронет.
+        // Invalidate the in-flight fetch (runId) and free the slot for a future run; its finally will not touch the new token.
         this.runId += 1;
         this.inFlightToken = null;
         if (this.initialTimer !== null) {
@@ -140,7 +140,7 @@ export class AutoReloader {
         } catch {
             return false;
         }
-        // Сам 4002 не перезагружает страницу: перезагружаем только если version.json уже показывает новый build.
+        // Code 4002 alone does not reload the page: reload only if version.json already shows a new build.
         return this.checkVersionNow(false);
     }
 
@@ -166,7 +166,7 @@ export class AutoReloader {
         try {
             this.storage.setItem(AUTO_RELOAD_STORAGE_KEY, JSON.stringify(next));
         } catch {
-            // Даже недоступный storage не должен мешать перезагрузке.
+            // Unavailable storage must not prevent a reload.
         }
         this.lastBlockReason = null;
         this.reload();
@@ -206,8 +206,8 @@ export type CacheRefreshingReloadOptions = {
     clearTimeoutFn?: (handle: unknown) => void;
 };
 
-// fetch с cache:'reload' обновляет HTTP-кэш HTML без If-None-Match: на Nix-store (mtime=1970, ETag=mtime-size)
-// обычная ревалидация location.reload() может получить 304 со старым HTML. Перезагрузка однократная, с таймаутом.
+// fetch with cache:'reload' refreshes the HTML HTTP cache without If-None-Match: on Nix-store (mtime=1970, ETag=mtime-size)
+// ordinary location.reload() revalidation can return 304 with stale HTML. Reload once, with a timeout.
 export function createCacheRefreshingReload(options: CacheRefreshingReloadOptions): () => void {
     const setTimeoutFn = options.setTimeoutFn ?? ((cb: () => void, ms: number): unknown => setTimeout(cb, ms));
     const clearTimeoutFn =

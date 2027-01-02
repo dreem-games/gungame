@@ -237,13 +237,13 @@ test('NetworkManager: старт в connecting, isReady=false до welcome, ко
     assert.equal(nm.sendGrenadeEnd(), false);
     assert.equal(s.sent.length, 1, 'до welcome отправлен только hello');
 
-    // Снапшот до welcome тоже игнорируется.
+    // A snapshot before welcome is also ignored.
     s.receive(makeSnapshot());
     assert.equal(nm.self, null);
     assert.equal(nm.droppedMessages, 1);
 
     welcomeAndReady(sockets, 0);
-    // welcome уже принят на этом сокете второй раз подряд — игнорируется (welcomeAndReady выше вызвал open заново? нет, открыт уже).
+    // A second consecutive welcome on this socket is ignored (welcomeAndReady above did not reopen the already-open socket).
     assert.equal(nm.connectionState, 'ready');
     assert.equal(nm.isReady(), true);
     assert.equal(nm.playerId, 'p1');
@@ -294,17 +294,17 @@ test('NetworkManager: sessionToken из хранилища идёт в теле 
     assert.equal(nm.playerId, 'p7');
     assert.equal(storage.getItem(TOKEN_STORAGE_KEY), 'rotated-token');
 
-    // Повторный welcome на том же сокете игнорируется.
+    // A repeated welcome on the same socket is ignored.
     s.receive({ v: 3, type: 'welcome', id: 'other-id', sessionToken: 'other-token' });
     assert.equal(nm.playerId, 'p7');
     assert.equal(nm.sessionToken, 'rotated-token');
     assert.equal(nm.welcomeCount, 1);
     assert.equal(nm.connectionState, 'ready');
 
-    // Бинарный Uint8Array JSON тоже читается.
+    // Binary Uint8Array JSON is also read.
     const bytes = new TextEncoder().encode(JSON.stringify(makeSnapshot({ tick: 42 })));
     s.onmessage?.({ data: bytes });
-    assert.equal(selfId(nm), undefined); // self.id 'p1' !== playerId 'p7' -> отброшен
+    assert.equal(selfId(nm), undefined); // self.id 'p1' !== playerId 'p7' -> discarded
     s.receive(makeSnapshot({ self: makeSelf('p7'), tick: 43 }));
     assert.equal(selfId(nm), 'p7');
     nm.destroy();
@@ -329,7 +329,7 @@ test('NetworkManager: snapshot чужого self.id и players:[null] дропа
     assert.equal(nm.droppedMessages, droppedBefore + 1);
     assert.equal(callbackCount, 0);
 
-    // Proxy с бросающим геттером data и битый JSON не роняют обработчик.
+    // A Proxy with a throwing data getter and malformed JSON do not crash the handler.
     assert.doesNotThrow(() => {
         const evil = new Proxy(
             { data: '' },
@@ -344,7 +344,7 @@ test('NetworkManager: snapshot чужого self.id и players:[null] дропа
     });
     assert.equal(nm.droppedMessages, droppedBefore + 3);
 
-    // Валидный baseline: self применяется, объекты появляются.
+    // Valid baseline: self is applied and objects appear.
     s.receive(
         makeSnapshot({
             self: makeSelf('p1', { hp: 80 }),
@@ -356,7 +356,7 @@ test('NetworkManager: snapshot чужого self.id и players:[null] дропа
     assert.equal(nm.objects.size, 2);
     assert.equal(callbackCount, 1);
 
-    // Дельта: удаление removedObjects, upsert новых, self.hp берётся ТОЛЬКО из msg.self (событие playerDamaged не меняет hp).
+    // Delta: remove removedObjects, upsert new objects, and take self.hp ONLY from msg.self (playerDamaged does not change hp).
     s.receive(
         makeSnapshot({
             baseline: false,
@@ -372,11 +372,11 @@ test('NetworkManager: snapshot чужого self.id и players:[null] дропа
     assert.equal(nm.objects.get('o2')?.x, 25);
     assert.equal(nm.objects.has('o3'), true);
 
-    // Новый baseline полностью заменяет Map объектов.
+    // A new baseline completely replaces the object Map.
     s.receive(makeSnapshot({ baseline: true, objects: [makeObject('o9')] }));
     assert.deepEqual([...nm.objects.keys()], ['o9']);
 
-    // Новый sendInput после welcome шлёт seq 1,2 и клампит viewRadius в [MIN_VIEW_RADIUS, MAX_VIEW_RADIUS].
+    // After welcome, sendInput sends seq 1,2 and clamps viewRadius to [MIN_VIEW_RADIUS, MAX_VIEW_RADIUS].
     assert.equal(
         nm.sendInput({
             moveX: 1,
@@ -394,7 +394,7 @@ test('NetworkManager: snapshot чужого self.id и players:[null] дропа
     nm.sendInput({ moveX: 0, moveY: 0, aimAngle: 0, running: false, trigger: false, dash: false, viewRadius: 10 });
     assert.equal(s.lastSentJson().viewRadius, MIN_VIEW_RADIUS);
     assert.equal(s.lastSentJson().seq, 2);
-    // Большой промежуточный радиус (больше старого потолка 2900, но меньше нового) уходит без обрезания.
+    // A large intermediate radius (above the old 2900 cap but below the new one) is sent without truncation.
     nm.sendInput({ moveX: 0, moveY: 0, aimAngle: 0, running: false, trigger: false, dash: false, viewRadius: 4500 });
     assert.equal(s.lastSentJson().viewRadius, 4500);
     nm.sendInput({ moveX: 0, moveY: 0, aimAngle: 0, running: false, trigger: false, dash: false, viewRadius: 999_999 });
@@ -448,7 +448,7 @@ test('NetworkManager: close 4001 (replaced) и 4002 (version-mismatch) очищ�
         assert.equal(sockets.length, 1, `для кода ${code} не должно быть новых сокетов`);
         assert.equal(timers.pendingCount(), 0);
 
-        // Новый NetworkManager на том же хранилище стартует без токена.
+        // A new NetworkManager using the same storage starts without a token.
         nm.destroy();
         const next = setupNetwork({ storage });
         assert.equal(next.nm.sessionToken, null);
@@ -472,7 +472,7 @@ test('NetworkManager: close 1013 (server-full) авто-ретрай ≥5с и �
     timers.advance(1100);
     assert.equal(sockets.length, 2, 'после >5с авто-попытка создаёт ровно 1 новый сокет');
 
-    // Повторный 1013 ставит throttle 2 с: ручной retryNow в первые 2 с после 1013 возвращает false и не создаёт сокетов.
+    // A repeated 1013 sets a 2 s throttle: manual retryNow within the first 2 s returns false and creates no sockets.
     const autoSock = sockets[1];
     autoSock.serverClose(1013, 'still full');
     assert.equal(nm.connectionState, 'server-full');
@@ -482,12 +482,12 @@ test('NetworkManager: close 1013 (server-full) авто-ретрай ≥5с и �
     assert.equal(nm.retryNow(), false, 'ручной retryNow < 2000 мс после закрытия 1013 заблокирован');
     assert.equal(sockets.length, beforeManual);
 
-    timers.advance(2000); // теперь ровно 2000 мс с 1013 — throttle истёк, авто-таймер (5000 мс) ещё не срабатывал
+    timers.advance(2000); // exactly 2000 ms since 1013: throttle expired, auto timer (5000 ms) has not fired
     assert.equal(nm.retryNow(), true);
     assert.equal(sockets.length, beforeManual + 1);
     assert.equal(timers.pendingCount(), 0, 'openSocket очистил авто-таймер переподключения');
 
-    // Повторный ручной retryNow < 2000 мс от последней ручной попытки игнорируется (даже после смены состояния на reconnecting).
+    // Repeated manual retryNow < 2000 ms after the last manual attempt is ignored, even after switching to reconnecting.
     assert.equal(
         nm.retryNow(),
         false,
@@ -518,7 +518,7 @@ test('NetworkManager: backoff 0.5→1→2→3с с потолком 3с и сб�
         assert.equal(timers.pendingCount(), 0);
     }
 
-    // После welcome backoff сбрасывается обратно в 500 мс.
+    // After welcome, backoff resets to 500 ms.
     const sock = sockets[sockets.length - 1];
     welcomeAndReady(sockets, sockets.length - 1, 'p1', 'tok2');
     assert.equal(nm.welcomeCount, 1);
@@ -528,7 +528,7 @@ test('NetworkManager: backoff 0.5→1→2→3с с потолком 3с и сб�
     assert.equal(sockets.length, countBefore);
     timers.advance(1);
     assert.equal(sockets.length, countBefore + 1);
-    assert.equal(nm.retryNow(), true); // сбрасывает pending таймер (он уже пуст) и открывает новый немедленно
+    assert.equal(nm.retryNow(), true); // clears the pending timer (already empty) and opens a new socket immediately
     nm.destroy();
 });
 
@@ -538,14 +538,14 @@ test('NetworkManager: retryNow во время reconnecting отменяет т�
     sockets[0].serverClose(1006);
     assert.equal(timers.pendingCount(), 1);
 
-    // На reconnect-таймере открывается ровно один сокет, ручной retryNow до срабатывания таймера чистит его.
+    // The reconnect timer opens exactly one socket; manual retryNow before it fires clears the timer.
     assert.equal(nm.retryNow(), true);
     assert.equal(sockets.length, 2);
     assert.equal(timers.pendingCount(), 0);
     timers.advance(10_000);
     assert.equal(sockets.length, 2, 'старый таймер не должен открыть дубликат сокета');
 
-    // Когда сокет закрыт (ws === null) и висит reconnectTimer, retryNow тоже очищает его.
+    // When the socket is closed (ws === null) with a pending reconnectTimer, retryNow clears it too.
     sockets[1].serverClose(1006);
     assert.equal(timers.pendingCount(), 1);
     nm.retryNow();
@@ -563,7 +563,7 @@ test('NetworkManager: retryNow при CONNECTING/OPEN без welcome отсое�
         if (openOld) oldSock.open();
         assert.equal(nm.connectionState, 'connecting');
 
-        // Сохраняем ссылки на старые колбэки, чтобы вызвать их «из прошлого» после retryNow.
+        // Save references to old callbacks to invoke them after retryNow as stale callbacks.
         const staleOnClose = oldSock.onclose;
         const staleOnOpen = oldSock.onopen;
         const staleOnMessage = oldSock.onmessage;
@@ -576,7 +576,7 @@ test('NetworkManager: retryNow при CONNECTING/OPEN без welcome отсое�
         assert.equal(oldSock.onclose, null);
         assert.equal(oldSock.onmessage, null);
 
-        // Старые сохранённые хендлеры, вызванные позже, не трогают новое состояние (проверка socket !== this.ws).
+        // Saved old handlers invoked later do not touch the new state (socket !== this.ws check).
         staleOnOpen?.({});
         staleOnClose?.({ code: 1006, reason: 'stale close' });
         staleOnMessage?.({ data: JSON.stringify({ v: 3, type: 'welcome', id: 'ghost', sessionToken: 'ghost-tok' }) });
@@ -614,7 +614,7 @@ test('NetworkManager: closeSocketForReload сохраняет токен в па
     const s2 = next.sockets[0];
     s2.open();
     assert.equal(s2.lastSentJson().sessionToken, 'reload-tok');
-    // closeSocketForReload сам токен не стёр — токен в хранилище нетронут.
+    // closeSocketForReload did not clear the token; the stored token remains intact.
     assert.equal(storage.getItem(TOKEN_STORAGE_KEY), 'reload-tok');
     assert.equal(nm.sessionToken, 'reload-tok');
     next.nm.destroy();
@@ -639,7 +639,7 @@ test('NetworkManager: getRemotePlayers интерполирует по серв�
     const s = welcomeAndReady(sockets);
     assert.equal(INTERP_DELAY_MS, 100);
 
-    // Серверные часы опережают локальные на 4000 мс: снапшот 1 local=1000 server=5000, снапшот 2 local=1033 server=5033.
+    // Server clock is 4000 ms ahead of local: snapshot 1 local=1000 server=5000, snapshot 2 local=1033 server=5033.
     timers.nowMs = 1000;
     s.receive(makeSnapshot({ serverTimeMs: 5000, players: [makeRemote('p2', 0)] }));
     timers.nowMs = 1033;
@@ -651,19 +651,19 @@ test('NetworkManager: getRemotePlayers интерполирует по серв�
         })
     );
 
-    // renderTime = localNow + 4000 - 100. Чтобы попасть в середину [5000, 5033] = 5016.5, localNow = 1116.5.
+    // renderTime = localNow + 4000 - 100. To reach the midpoint of [5000, 5033] = 5016.5, localNow = 1116.5.
     timers.nowMs = 1116.5;
     const mid = nm.getRemotePlayers();
     assert.equal(mid.length, 1, 'self (p1) не должен присутствовать среди remote players');
     assert.equal(mid[0].id, 'p2');
     assert.ok(Math.abs(mid[0].x - 50) < 1, `interpolated remote x=${mid[0].x}`);
 
-    // Явный аргумент localNowMs позже окна — экстраполяция в пределах 50 мс, не прыжок.
+    // Explicit localNowMs after the window extrapolates within 50 ms instead of jumping.
     const later = nm.getRemotePlayers(2000);
     assert.equal(later.length, 1);
     assert.ok(Number.isFinite(later[0].x));
 
-    // removedPlayers удаляет игрока из интерполятора.
+    // removedPlayers removes the player from the interpolator.
     s.receive(makeSnapshot({ baseline: false, serverTimeMs: 5066, players: [], removedPlayers: ['p2'] }));
     assert.deepEqual(nm.getRemotePlayers(1116.5), []);
     nm.destroy();
@@ -730,7 +730,7 @@ test('NetworkManager: getEstimatedServerNowMs = serverTimeMs последнег�
     assert.equal(nm.getSnapshotAgeMs(), 250);
     assert.equal(nm.getEstimatedServerNowMs(), 500_250);
 
-    // Спустя 3 с без нового снимка оценка продолжает идти линейно (не обрезается 100 мс как у getSnapshotServerAgeMs).
+    // After 3 s without a new snapshot, the estimate continues linearly (not capped at 100 ms like getSnapshotServerAgeMs).
     timers.nowMs = 13_000;
     assert.equal(nm.getEstimatedServerNowMs(), 503_000);
 
@@ -803,11 +803,11 @@ test('NetworkManager.getMenuDiagnostics: RTT по новому ackInputSeq с EM
         serverP99Ms: 2
     });
 
-    // Старый ack меньше уже виденного игнорируется.
+    // An old ack lower than the last observed ack is ignored.
     s.receive(makeSnapshot({ ackInputSeq: 1 }));
     assert.equal(nm.getMenuDiagnostics().serverP95Ms, 1);
 
-    // Зависший канал: WebSocket остаётся OPEN (isReady=true), но ни ack, ни снимков дольше MENU_DIAGNOSTICS_STALE_MS нет.
+    // Stalled connection: WebSocket remains OPEN (isReady=true), but no ack or snapshots arrive for longer than MENU_DIAGNOSTICS_STALE_MS.
     assert.equal(nm.isReady(), true);
     timers.advance(3001);
     assert.deepEqual(
@@ -821,12 +821,12 @@ test('NetworkManager.getMenuDiagnostics: RTT по новому ackInputSeq с EM
     assert.equal(nm.getMenuDiagnostics().serverP95Ms, 0.9);
     assert.ok(nm.getMenuDiagnostics().pingMs !== null, 'новый ack сразу возвращает числовой пинг');
 
-    // Обрыв сокета: пока не ready — диагностика показывает прочерки (null).
+    // Socket disconnect: while not ready, diagnostics show dashes (null).
     s.serverClose(1006, 'lost');
     assert.equal(nm.isReady(), false);
     assert.deepEqual(nm.getMenuDiagnostics(), { pingMs: null, serverP95Ms: null, serverP99Ms: null });
 
-    // Автопереподключение: новый сокет сбрасывает старый ping и seq.
+    // Automatic reconnect: the new socket resets old ping and seq.
     timers.advance(600);
     const s2 = welcomeAndReady(sockets, 1, 'p1', 'tok2');
     assert.equal(nm.getMenuDiagnostics().pingMs, null);
@@ -856,7 +856,7 @@ test('NetworkManager: getLastInputSeq отслеживает seq отправо�
     assert.equal(getLastInputSeq(), 2);
 
     timers.advance(60);
-    // pingMs станет 60 мс -> one-way оценка pingMs/2 = 30 мс; serverTimeMs = now - 30 (сдвиг часов 0 в терминах снимка).
+    // pingMs becomes 60 ms -> one-way estimate pingMs/2 = 30 ms; serverTimeMs = now - 30 (clock offset 0 in snapshot terms).
     s.receive(makeSnapshot({ serverTimeMs: 1060 - 30, ackInputSeq: 2 }));
     const ageAtReceipt = nm.getSnapshotServerAgeMs();
     assert.ok(
@@ -875,7 +875,7 @@ test('NetworkManager: getLastInputSeq отслеживает seq отправо�
         'потолок возраста снимка MAX_FRAME_MS (250 мс), а не 100 мс'
     );
 
-    // Новый сокет сбрасывает seq отправок в 0:
+    // The new socket resets the send seq to 0:
     s.serverClose(1006);
     timers.advance(500);
     welcomeAndReady(sockets, 1);
@@ -892,23 +892,23 @@ test('NetworkManager.canServerDrainStamina: true, пока сервер може
 
     const s = welcomeAndReady(sockets, 0);
     timers.nowMs = 1000;
-    // 1) Отправили бег с движением (seq=1): до ack tick сервер неизвестен — консервативно true.
+    // 1) Sent running with movement (seq=1): before tick ack, server state is unknown, so conservatively true.
     nm.sendInput({ moveX: 1, moveY: 0, aimAngle: 0, running: true, trigger: false, dash: false });
     assert.equal(check(), true, 'до первого tick-ack бег в пути/на сервере — drain возможен');
 
-    // 2) Серверный тик обработал seq=1 (бег): ack=1 → drain true.
+    // 2) Server tick processed seq=1 (running): ack=1 → drain true.
     s.receive(makeSnapshot({ ackInputSeq: 1 }));
     assert.equal(check(), true, 'tick-ack ввода с running&&moving → сервер бежит');
 
-    // 3) Отправили отпускание Shift (seq=2, running=false, moveX=1 — ходьба не тратит стамину): пока ack=1 сервер ещё может бежать (seq=1) → true.
+    // 3) Sent Shift release (seq=2, running=false, moveX=1; walking does not drain stamina): while ack=1 server may still run (seq=1) → true.
     nm.sendInput({ moveX: 1, moveY: 0, aimAngle: 0, running: false, trigger: false, dash: false });
     assert.equal(check(), true, 'до ack seq=2 серверный тик ещё мог исполнять бег из seq=1');
 
-    // 4) Серверный тик обработал seq=2 (running:false): диапазон [ack=2 .. lastSeq=2] без бега → drain false.
+    // 4) Server tick processed seq=2 (running:false): range [ack=2 .. lastSeq=2] has no running → drain false.
     s.receive(makeSnapshot({ ackInputSeq: 2 }));
     assert.equal(check(), false, 'после tick-ack пакета running=false сервер стамину на бег больше не тратит');
 
-    // 5) Shift на месте без движения (running=true, move=0) НЕ тратит стамину (stepStamina требует running && moving):
+    // 5) Shift held without movement (running=true, move=0) does NOT drain stamina (stepStamina requires running && moving):
     nm.sendInput({ moveX: 0, moveY: 0, aimAngle: 0, running: true, trigger: false, dash: false });
     assert.equal(
         check(),

@@ -149,7 +149,7 @@ test('nextAvailableWeaponId: пропуск 1 и 2 заблокированны�
     );
     assert.equal(nextAvailableWeaponId('rifle', ['rifle'], 1), 'assaultRifle');
 
-    // Прямой выбор цифрой (directSlot = true): заблокированный целевой слот → null (не отправляем), доступный → точный слот.
+    // Direct number selection (directSlot = true): a blocked target slot returns null (do not send), an available one returns the exact slot.
     assert.equal(nextAvailableWeaponId('assaultRifle', ['rifle'], -1, true), null);
     assert.equal(nextAvailableWeaponId('rifle', [], 2, true), 'shotgun');
     assert.equal(nextAvailableWeaponId('shotgun', ['rifle', 'assaultRifle'], -1, true), null);
@@ -198,7 +198,7 @@ test('isBenchBluePixel и benchGlowAlpha: фильтр синих пикселе
     assert.ok(Math.max(...idle) - Math.min(...idle) > 0.4, 'в idle есть плавное дыхание (размах > 0.4)');
     assert.ok(Math.max(...charging) - Math.min(...charging) > 0.25, 'в зарядке есть живая пульсация');
 
-    // Плавность: никаких скачков между соседними кадрами 16 мс (не стробоскоп).
+    // Smoothness: no jumps between consecutive 16 ms frames (no strobing).
     for (const chargingFlag of [false, true]) {
         for (let t = 0; t < 6000; t += 16) {
             const a0 = overlayMod.benchGlowAlpha(chargingFlag, t);
@@ -536,7 +536,7 @@ test('WeaponBenchOverlay: idle — только свечение синих; з�
         ...rects.filter((o) => o.data.benchId === b.id && !o.destroyed)
     ];
 
-    // idle: glow видим, item/progress/halo/arcs скрыты, геометрия glow 1:1 (192×120, origin 0.5, глубина).
+    // idle: glow visible, item/progress/halo/arcs hidden, glow geometry 1:1 (192×120, origin 0.5, depth).
     const idleLayers = layersOf(bIdle);
     const idleGlow = idleLayers.find((o) => o.name === 'benchBlueGlow');
     assert.ok(idleGlow !== undefined, 'у idle бенча есть слой benchBlueGlow');
@@ -556,7 +556,7 @@ test('WeaponBenchOverlay: idle — только свечение синих; з�
         'в idle все служебные слои (кроме свечения синих) скрыты'
     );
 
-    // зарядка: лоток базового оружия с видом сбоку (кадр guns/rifle, ширина 120 px, боковая пропорция 223/512), прогресс ~0.5.
+    // charging: tray shows the base weapon from the side (guns/rifle frame, width 120 px, aspect ratio 223/512), progress ~0.5.
     const chargeLayers = layersOf(bCharge);
     const chargeGlow = chargeLayers.find((o) => o.name === 'benchBlueGlow');
     const item = chargeLayers.find((o) => o.name === 'benchTrayItem');
@@ -591,7 +591,7 @@ test('WeaponBenchOverlay: idle — только свечение синих; з�
         `при ratio=0.5 ширина заливки 60, получено ${fill.displayWidth}`
     );
 
-    // Перебор 1 мс периода зарядки 620 мс: одновременно видно ≤ 2 дуг, и они видны в каждом окне разряда.
+    // Sweep the 620 ms charging period in 1 ms steps: at most 2 arcs are visible simultaneously, with arcs in every discharge window.
     let maxVisibleChargeArcs = 0;
     let sawChargingArc = false;
     for (let t = 0; t < 620; t++) {
@@ -618,7 +618,7 @@ test('WeaponBenchOverlay: idle — только свечение синих; з�
     assert.equal(sawChargingArc, true, 'в зарядке электрические дуги реально видны');
     assert.ok(chargeGlow !== undefined);
 
-    // Готов: боковая улучшенная текстура gun-up-smg на лотке, полоска скрыта, ≤ 1 дуга и окно 110 мс из 1300 мс, ореол 0.18..0.22.
+    // Ready: upgraded side-view gun-up-smg texture on the tray, bar hidden, ≤ 1 arc in a 110 ms window per 1300 ms, halo 0.18..0.22.
     overlay.update([bReady], serverNowMs, 2000, FULL_VIEW);
     const readyLayers = layersOf(bReady);
     const readyItem = readyLayers.find((o) => o.name === 'benchTrayItem');
@@ -650,7 +650,7 @@ test('WeaponBenchOverlay: idle — только свечение синих; з�
     assert.equal(maxReadyArcs, 1, 'в готовом состоянии одновременно не больше 1 дуги');
     assert.equal(arcVisibleMs, 110, `в готовом состоянии дуга горит ровно 110 мс из 1300, получено ${arcVisibleMs}`);
 
-    // Смена типа оружия и базовый ↔ улучшенный на живом бенче переключает текстуру/кадр бокового вида через setTexture.
+    // Changing weapon type or base ↔ upgraded on an active bench switches the side-view texture/frame via setTexture.
     const bCharge2: ObjectState = { ...bCharge, upgrade: { weaponId: 'shotgun', upgraded: false, readyAtMs: 8000 } };
     overlay.update([bCharge2], serverNowMs, 30_000, FULL_VIEW);
     const liveItem = layersOf(bCharge2).find((o) => o.name === 'benchTrayItem');
@@ -674,14 +674,14 @@ test('WeaponBenchOverlay: idle — только свечение синих; з�
     assert.equal(liveItem?.frame.name, 'rifle', 'тот же Image на лотке вернулся к базовому кадру guns/rifle');
     overlay.update([bCharge2], serverNowMs, 30_200, FULL_VIEW);
 
-    // Вне расширенного worldView (+200 мира) доп. слои скрыты.
+    // Outside the expanded worldView (+200 world units), extra layers are hidden.
     overlay.update([bCharge2], serverNowMs, 31_000, { x: 0, y: 0, width: 500, height: 500 });
     assert.ok(
         layersOf(bCharge2).every((o) => !o.visible),
         'вне камеры все доп. слои бенча скрыты'
     );
 
-    // Уход из видимых: все объекты бенча уничтожены и исчезают из внутреннего набора; box и другие бенчи не тронуты.
+    // When no longer visible, all bench objects are destroyed and removed from the internal set; the box and other benches remain untouched.
     const bCharge2Layers = layersOf(bCharge2);
     overlay.update([bIdle], serverNowMs, 32_000, FULL_VIEW);
     assert.ok(
@@ -690,7 +690,7 @@ test('WeaponBenchOverlay: idle — только свечение синих; з�
     );
     assert.equal(overlay.trackedBenches, 1, 'во внутреннем наборе остался только bIdle');
 
-    // Идемпотентный destroy(): всё уничтожено, повтор безопасен, после destroy update не создаёт объекты.
+    // Idempotent destroy(): everything is destroyed, repeat calls are safe, and update creates nothing afterward.
     overlay.destroy();
     assert.equal(overlay.trackedBenches, 0);
     const totalObjects = images.length + rects.length;
@@ -820,7 +820,7 @@ test('GameScene.pushBenchPrompt: позиция из серверного self, 
     h.scene.pushHud();
     assert.deepEqual(h.actions.at(-1), hidden, 'isReady=true, но self === null → подсказки нет');
 
-    // Серверная позиция внутри радиуса, сглаженный visual() далеко: prompt виден и predictor.visual() не вызывается.
+    // Server position inside the radius, smoothed visual() far away: prompt is visible and predictor.visual() is not called.
     h.setSelf(selfAt(1000 + WEAPON_BENCH_INTERACT_RANGE - 1, 1000));
     h.scene.pushHud();
     assert.deepEqual(h.actions.at(-1), {
@@ -830,7 +830,7 @@ test('GameScene.pushBenchPrompt: позиция из серверного self, 
     });
     assert.equal(h.predictorVisualCalls(), 0, 'позиция подсказки не берётся из predictor.visual()');
 
-    // Обратная граница: visual() стоит на ящике, серверный self уже снаружи → скрыто.
+    // Opposite boundary: visual() is on the box, but server self is already outside, so the prompt is hidden.
     h.setSelf(selfAt(1000 + WEAPON_BENCH_INTERACT_RANGE + 1, 1000));
     h.scene.pushHud();
     assert.deepEqual(h.actions.at(-1), hidden);

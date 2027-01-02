@@ -143,7 +143,7 @@ export class ZombieSystem {
     private zombieSpawnObstacles(): ColliderShape[] {
         const obstacles = this.ctx.mapObjects.physicalColliderShapes();
         if (this.ctx.bosses.boss && this.ctx.bosses.boss.inWorld) {
-            // Босс — не worldObject: учитываем его круг, чтобы тела зомби не ставились на босса и не сдвигались Engine.update.
+            // The boss is not a worldObject: include its circle so zombies do not spawn on it and get displaced by Engine.update.
             obstacles.push(
                 makeCircleShape(
                     BOSS_ID,
@@ -239,19 +239,19 @@ export class ZombieSystem {
         for (let i = 0; i < slots.length; i++) {
             const z = slots[i];
             const spot = spots[i];
-            // Точка уже проверена и неподвижна под resolveCircle в chooseZombieSpawns — ставим тело прямо в неё.
+            // chooseZombieSpawns already checked the point and resolveCircle leaves it unchanged; place the body there directly.
             this.placeZombieBody(z, { x: spot.x, y: spot.y }, players, nowMs);
-            z.speedMult = 1; // обычная волна — базовая скорость ZOMBIE_MOVE_SPEED
+            z.speedMult = 1; // Normal wave: base ZOMBIE_MOVE_SPEED.
         }
         this.zombiesEverSpawned = true;
         this.zombiesRespawnAtMs = 0;
     }
 
-    // Выброс орды: кольца зомби внутри радиуса HORDE_SPAWN_CLUSTER_RADIUS с поворотом от rng. Позиции целиком
-    // готовит и проверяет chooseHordeClusterPoints (ярус 1 вне круга max(viewRadius, MIN_DIST)+1; ярус 2 вне всех
-    // прямоугольников worldView через viewHalfWidth/viewHalfHeight; ярус 3 — сначала вне реального worldView, затем по minPlayerDist).
-    // Сколько валидных точек нашлось — столько тел и ставим (меньше batch лучше, чем на экране игрока). Таймер
-    // следующей попытки в stepZombies сдвигается на HORDE_SPAWN_INTERVAL_MS в любом случае — штурма тиков нет.
+    // Horde spawn: rings of zombies within HORDE_SPAWN_CLUSTER_RADIUS rotated by rng. Positions are entirely
+    // prepared and checked by chooseHordeClusterPoints (tier 1 outside max(viewRadius, MIN_DIST)+1; tier 2 outside all
+    // worldView rectangles via viewHalfWidth/viewHalfHeight; tier 3 outside the real worldView first, then by minPlayerDist).
+    // Spawn as many bodies as valid points found (less than batch is better than spawning on a player's screen). The next attempt
+    // timer in stepZombies advances by HORDE_SPAWN_INTERVAL_MS regardless, avoiding a retry storm.
     private spawnHordeCluster(nowMs: number, players: readonly ZombieSpawnPlayer[]): boolean {
         const hordeMult = hordeSizeMultiplierForPlayers(this.ctx.playerLife.connectedHumanCount());
         const maxAlive = Math.round(HORDE_MAX_ALIVE * hordeMult);
@@ -274,7 +274,7 @@ export class ZombieSystem {
         );
         if (points.length === 0) return false;
 
-        // Мёртвые доп. слоты переиспользуются первыми (сохраняем трупы базовых слотов, пока есть мёртвые доп. слоты).
+        // Reuse dead extra slots first (preserve base-slot corpses while dead extra slots exist).
         const reusable = this.zombies
             .filter((z) => !z.inWorld)
             .toSorted(
@@ -307,7 +307,7 @@ export class ZombieSystem {
     stepZombies(dtSeconds: number, nowMs: number): void {
         const hordeInWindow = this.isHordeActive(nowMs);
 
-        // Однократный переход фазы орды -> мир: сброс скрытого аггро/памяти/ускорения выживших и пауза обычной волны ещё на 8 с.
+        // One-time horde -> normal transition: reset survivors' hidden aggro/memory/speed boost and delay the normal wave another 8 s.
         if (this.hordeActive && !hordeInWindow) {
             this.hordeActive = false;
             for (const z of this.zombies) {
@@ -321,17 +321,17 @@ export class ZombieSystem {
         }
 
         if (hordeInWindow && nowMs + EPS_MS >= this.hordeNextSpawnAtMs) {
-            // Таймер сдвигается на интервал от текущего шага — без накопления «долгов» пачек при потолке живых.
+            // Advance the timer by one interval from the current step, without accumulating batch debt at the living cap.
             this.hordeNextSpawnAtMs = nowMs + HORDE_SPAWN_INTERVAL_MS;
             if (nowMs + EPS_MS <= this.hordeSpawnEndMs) {
                 const spawnPlayers = this.collectZombieSpawnPlayers();
-                // В тик постановки нового кластера AI не двигает тела (как у обычной волны): чистые позиции спавна без наложений.
+                // AI does not move bodies on the new cluster's spawn tick (as with normal waves): clean, non-overlapping spawn positions.
                 if (spawnPlayers.length > 0 && this.spawnHordeCluster(nowMs, spawnPlayers)) return;
             }
         }
 
-        // Дополнительные слоты (индекс >= базового размера пачки) вычищаются из массива только после окончания орды,
-        // смерти слота и истечения срока его трупа — до этого труп корректно живёт в снимках и уходит через removedPlayers.
+        // Extra slots (index >= base wave size) are removed from the array only after the horde ends,
+        // the slot dies and its corpse expires; until then the corpse remains in snapshots and exits via removedPlayers.
         if (!hordeInWindow) {
             for (let i = this.zombies.length - 1; i >= 0; i--) {
                 const z = this.zombies[i];
@@ -344,19 +344,19 @@ export class ZombieSystem {
         if (this.zombies.length === 0) return;
         const targets = this.ctx.bosses.collectBossTargets();
 
-        // Штатный волновой таймер приостановлен на всё время фазы орды (включая хвост саундтрека 156–181.2 с).
+        // The normal wave timer is paused for the entire horde phase (including the soundtrack tail at 156–181.2 s).
         if (!hordeInWindow && !this.zombies.some((z) => z.inWorld)) {
-            // Пока зомби-босс на арене (включая горящее тело до взрыва), новые обычные волны не спавнятся.
+            // No new normal waves spawn while the zombie boss is in the arena (including its burning body before explosion).
             const zombieBossAlive =
                 this.ctx.bosses.boss !== null &&
                 this.ctx.bosses.boss.kind === 'zombie' &&
                 (this.ctx.bosses.boss.inWorld || this.ctx.bosses.boss.zbDeathExplodeAtMs > 0);
             if (this.baseZombieCount === 0 || targets.length === 0 || zombieBossAlive) return;
             if (!this.zombiesEverSpawned || nowMs + EPS_MS >= this.zombiesRespawnAtMs) {
-                // Гейт первого конечного viewRadius от каждого живого inWorld игрока (до ZOMBIE_VIEW_INPUT_WAIT_MAX_MS):
-                // без него стартовая группа вставала по дефолтному 2715 на большом окне игрока. При гейте намерение
-                // спавна НЕ сгорает: zombiesEverSpawned и zombiesRespawnAtMs не меняются — группа встаёт на ближайшем
-                // тике после получения viewRadius (или сразу после дедлайна для молчащего клиента).
+                // Wait for the first finite viewRadius from each living inWorld player (up to ZOMBIE_VIEW_INPUT_WAIT_MAX_MS):
+                // without this, the initial group used the default 2715 even for a large player window. The spawn intent
+                // is NOT lost while waiting: zombiesEverSpawned and zombiesRespawnAtMs stay unchanged; the group spawns on the next
+                // tick after receiving viewRadius (or immediately after the deadline for a silent client).
                 let waitingForViewRadius = false;
                 for (const p of this.ctx.playerLife.players.values()) {
                     if (!p.connected || p.isDead || !p.inWorld || p.hasViewRadiusInput) continue;
@@ -373,7 +373,7 @@ export class ZombieSystem {
         for (const z of this.zombies) {
             if (!z.inWorld) continue;
             if (z.biteAtMs > 0) {
-                // Во время телеграфа замаха корпус закрепляется и доворачивается к цели укуса, чтобы щелчок читался честно.
+                // During the windup telegraph, anchor the body and turn it toward the bite target so the strike reads clearly.
                 let rotation = z.body.angle;
                 const target = z.biteTargetId !== null ? this.ctx.playerLife.players.get(z.biteTargetId) : undefined;
                 if (target && target.connected && !target.isDead && target.inWorld) {
@@ -404,7 +404,7 @@ export class ZombieSystem {
                 moveSpeed: ZOMBIE_MOVE_SPEED * z.speedMult,
                 hordeAggro: hordeInWindow
             });
-            // Переход покоя/нет цели (targetId был null) в погоню (увидел игрока или услышал его выстрел) → аггро-крик.
+            // Transition from idle/no target (targetId was null) to pursuit (saw a player or heard a shot) → aggro scream.
             if (
                 prevTargetId === null &&
                 z.ai.targetId !== null &&
@@ -503,7 +503,7 @@ export class ZombieSystem {
         this.hordeStartMs = nowMs;
         this.hordeSpawnEndMs = nowMs + HORDE_SPAWN_DURATION_MS;
         this.hordeEndMs = nowMs + HORDE_DURATION_MS;
-        this.hordeNextSpawnAtMs = nowMs; // первый кластер — сразу на первом шаге фазы
+        this.hordeNextSpawnAtMs = nowMs; // First cluster immediately on the phase's first step.
         this.hordeActive = true;
     }
 }

@@ -46,7 +46,7 @@ test('canonicalAngle и turnTowards: диапазон (-π, π], кратчай�
 
     const crossNeg = turnTowards(-3.1, 3.1, 0.01);
     assert.ok(crossNeg < -3.1, `должен идти к -π, получено ${crossNeg}`);
-    // Когда дельта меньше maxDelta — достигает цели ровно.
+    // When delta is less than maxDelta, the target is reached exactly.
     const reached = turnTowards(0.1, 0.15, 1);
     assert.ok(Math.abs(reached - 0.15) < 1e-12);
 });

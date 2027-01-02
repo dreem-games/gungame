@@ -114,7 +114,7 @@ function makeController(px: number, py: number, angle: number) {
 }
 
 test('LocalHeroController рисует лазер из дула поверх коробки под дулом до следующего укрытия', () => {
-    // Дуло на 4 px внутри ближней грани коробки A (центр 2000,1000, размер 128), коробка B на луче в (2500,1000).
+    // The muzzle is 4 px inside the near face of box A (center 2000,1000, size 128); box B lies on the ray at (2500,1000).
     const boxA = makeBoxShape('a', 2000, 1000, 64, 64, 0);
     const boxB = makeBoxShape('b', 2500, 1000, 64, 64, 0);
     const mTarget = { x: 1940, y: 1000 };
@@ -131,7 +131,7 @@ test('LocalHeroController рисует лазер из дула поверх к�
     assert.equal(seg.visible, true);
     assert.ok(seg.moveTo !== null && seg.lineTo !== null);
     assert.ok(Math.abs(seg.moveTo.x - mTarget.x) < 1e-6 && Math.abs(seg.moveTo.y - mTarget.y) < 1e-6);
-    // Лазер не гаснет (не длина 0) и проходит коробку A (её дальняя грань x = 2064), упираясь в коробку B (2436).
+    // The laser remains visible (nonzero length), passes box A (far face x = 2064), and stops at box B (2436).
     assert.ok(Math.abs(seg.lineTo.x - (2500 - 64)) < 1e-6, `lineTo.x=${seg.lineTo.x}`);
     assert.ok(Math.abs(seg.lineTo.y - mTarget.y) < 1e-6);
     ctrl.destroy();
@@ -139,7 +139,7 @@ test('LocalHeroController рисует лазер из дула поверх к�
 
 test('LocalHeroController: лазер перед коробкой не проходит её насквозь, а упирается в ближнюю грань', () => {
     const boxA = makeBoxShape('a', 2000, 1000, 64, 64, 0);
-    // Дуло на 30 px перед ближней гранью ящика (x = 1936 - 30 = 1906).
+    // The muzzle is 30 px before the near face of the crate (x = 1936 - 30 = 1906).
     const mTarget = { x: 1906, y: 1000 };
     const angle = 0;
     const m0 = muzzlePosition(0, 0, angle);

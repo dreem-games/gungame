@@ -198,7 +198,7 @@ test('лужи крови под телами: у игроков и трупов
     assert.equal(pools[0].x, 100);
     assert.equal(pools[0].y, 200);
 
-    // После 2 с трупы всё ещё лежат — лужи не исчезают сами по таймеру.
+    // After 2 s the corpses remain; their pools do not disappear on a timer.
     fx.update(t0 + 2000, [
         { id: 'p-dead', x: 100, y: 200, isDead: true, hp: 0, teleportSeq: 1 },
         { id: 'zombie-1', x: 300, y: 400, isDead: true, hp: 0, teleportSeq: 2 }
@@ -206,7 +206,7 @@ test('лужи крови под телами: у игроков и трупов
     assert.equal(fx.poolCount, 2, 'без клиентского TTL лужи живут ровно пока лежат тела');
     assert.ok(pools.every((p) => Math.abs(p.alpha - mod.BLOOD_POOL_ALPHA) < 1e-9));
 
-    // Один персонаж воскрес — его лужа плавно тает и удаляется через BLOOD_POOL_FADE_OUT_MS, вторая остаётся.
+    // One character respawns: their pool fades and is removed after BLOOD_POOL_FADE_OUT_MS; the other remains.
     fx.update(t0 + 2100, [
         { id: 'p-dead', x: 100, y: 200, isDead: false, hp: 100, teleportSeq: 2 },
         { id: 'zombie-1', x: 300, y: 400, isDead: true, hp: 0, teleportSeq: 2 }
@@ -251,17 +251,17 @@ test('капли при HP < 10%: только живым персонажам, 
     assert.ok(DEPTHS.bloodDrip < DEPTHS.bloodPool && DEPTHS.bloodDrip < DEPTHS.heroAndProjectile);
     assert.ok(Math.hypot(d0.x - 1000, d0.y - 2000) <= mod.BLOOD_DRIP_JITTER_PX * 1.42 + 1e-9, 'капля под персонажем');
 
-    // До истечения интервала повторных капель нет, на границе 10% — тоже нет.
+    // No repeated droplets before the interval expires, nor at the 10% boundary.
     fx.update(t0 + mod.BLOOD_DRIP_INTERVAL_MS - 10, [dripEntity(5, 1010, 2000)]);
     assert.equal(images.filter((i) => i.name === 'bloodDrip').length, 1, 'не чаще одной капли за интервал');
     fx.update(t0 + mod.BLOOD_DRIP_INTERVAL_MS + 100, [dripEntity(10, 1010, 2000)]);
     assert.equal(images.filter((i) => i.name === 'bloodDrip').length, 1, 'при ровно 10% новые капли не идут');
 
-    // Живой зомби с малым hp не капает (требование — «под персонажем»).
+    // A living zombie with low hp does not drip (the requirement is under a player character).
     fx.update(t0 + 2000, [{ id: 'zombie-1', x: 1000, y: 2000, isDead: false, hp: 2, teleportSeq: 1 }]);
     assert.equal(images.filter((i) => i.name === 'bloodDrip').length, 1, 'зомби не капает кровью по HP%');
 
-    // След капель при движении: через несколько интервалов капли лежат по маршруту на разных местах.
+    // Droplet trail while moving: after several intervals, droplets lie at different points along the route.
     for (let k = 1; k <= 5; k++) {
         fx.update(t0 + k * (mod.BLOOD_DRIP_INTERVAL_MS + 5), [dripEntity(6, 1000 + k * 40, 2000)]);
     }
@@ -270,7 +270,7 @@ test('капли при HP < 10%: только живым персонажам, 
     const xs = new Set(activeDrops.map((d) => Math.round(d.x)));
     assert.ok(xs.size >= 4, 'капли остаются на земле по разным позициям маршрута, а не двигаются за телом');
 
-    // По истечении TTL все капли (включая последнюю в цикле) гаснут и скрываются.
+    // After TTL expires all droplets (including the last in the cycle) fade and hide.
     const lastSpawnAtMs = t0 + 5 * (mod.BLOOD_DRIP_INTERVAL_MS + 5);
     fx.update(lastSpawnAtMs + mod.BLOOD_DRIP_TTL_MS + 50, []);
     assert.ok(
@@ -287,7 +287,7 @@ test('струи крови при пробитии винтовкой+: тол�
     const events: GameEvent[] = [
         { type: 'impact', id: 'p1', x: 500, y: 600, surface: 'flesh', pierce: true, angle: 0.75 },
         { type: 'impact', id: 'zombie-3', x: 800, y: 900, surface: 'flesh', pierce: true, angle: -1.2 },
-        // Не должны рисовать струю пробития:
+        // Must not draw a piercing spray:
         { type: 'impact', id: 'p2', x: 510, y: 610, surface: 'flesh' },
         { type: 'impact', id: 'p3', x: 520, y: 620, surface: 'metal', pierce: true, angle: 0.1 },
         { type: 'impact', id: 'b', x: 530, y: 630, surface: 'flesh', angle: 0.4 }
@@ -309,7 +309,7 @@ test('струи крови при пробитии винтовкой+: тол�
     assert.ok(onPlayer.displayWidth > 100, `размах струи ${onPlayer.displayWidth} заметный`);
     assert.ok(Math.abs(onPlayer.scaleX - onPlayer.scaleY) < 1e-12);
 
-    // Лимит за один вызов ≤ 8: к 2 уже видимым струям добавляется ровно 8 новых, а не все 30.
+    // Per-call limit ≤ 8: exactly 8 new sprays are added to the 2 already visible, not all 30.
     const many: GameEvent[] = Array.from({ length: 30 }, (_, i) => ({
         type: 'impact',
         id: `zombie-${i}`,
@@ -331,7 +331,7 @@ test('струи крови при пробитии винтовкой+: тол�
         'лишние Image для отклонённых лимитом событий не создаются'
     );
 
-    // Wrap-around кольца струй (> 32 спавнов): Image переиспользуются, общее число Image не растёт выше размера кольца 32.
+    // Spray ring wrap-around (> 32 spawns): Images are reused; the total never exceeds ring size 32.
     let lastBurstAtMs = t0;
     for (let batch = 0; batch < 20; batch++) {
         lastBurstAtMs = t0 + 20 + batch;
@@ -341,7 +341,7 @@ test('струи крови при пробитии винтовкой+: тол�
     assert.ok(pierceImages.length <= 32, `кольцо струй ограничено 32 Image, фактически ${pierceImages.length}`);
     assert.ok(pierceImages.length < 170, 'кольцо переиспользует слоты при > 170 спавнах, а не создаёт новые Image');
 
-    // TTL струй проверяется ДО destroy(): по истечении TTL последних струй все слоты струй гаснут по age >= ttlMs.
+    // Spray TTL is checked BEFORE destroy(): once the last sprays expire, all slots fade at age >= ttlMs.
     fx.update(lastBurstAtMs + mod.BLOOD_PIERCE_TTL_MS - 10, []);
     assert.ok(
         pierceImages.some((b) => b.visible),
@@ -353,7 +353,7 @@ test('струи крови при пробитии винтовкой+: тол�
         'струи крови исчезают после TTL (проверено на живом менеджере до destroy)'
     );
 
-    // Wrap-around кольца капель (> 96 спавнов) за много секунд кровотечения: Image капель переиспользуются, ≤ 96.
+    // Droplet ring wrap-around (> 96 spawns) after many seconds of bleeding: Images are reused, ≤ 96.
     const fxDrip = new mod.BloodFxManager(scene);
     for (let t = 0; t < 90_000; t += 100) {
         fxDrip.update(200_000 + t, [{ id: 'bleeder', x: 500, y: 500, isDead: false, hp: 4, teleportSeq: 1 }]);
@@ -364,7 +364,7 @@ test('струи крови при пробитии винтовкой+: тол�
         `кольцо капель ≤ 96 Image, фактически ${dripImages.length}`
     );
 
-    // destroy() — последний блок: уничтожает всё, идемпотентен, после него ни update, ни handleEvents не создают Image.
+    // destroy() is the final block: destroys everything, is idempotent, and neither update nor handleEvents creates Images afterward.
     const beforeDestroyCount = images.length;
     fx.destroy();
     fx.handleEvents(many, lastBurstAtMs + 500);
@@ -403,7 +403,7 @@ test('пробитие на открытой земле: след остаётс
         );
         assert.ok(s.visible && s.alpha > 0.5);
         assert.ok(Math.abs(s.scaleX - s.scaleY) < 1e-12, 'равномерный масштаб без искажения кадров');
-        // Проекция пятна на луч пули положительна и в пределах дальности разлёта.
+        // The stain projection onto the bullet ray is positive and within the scatter range.
         const along = (s.x - sx) * Math.cos(angle) + (s.y - sy) * Math.sin(angle);
         assert.ok(
             along > 0 && along <= mod.BLOOD_PIERCE_REACH_PX,
@@ -414,7 +414,7 @@ test('пробитие на открытой земле: след остаётс
     assert.ok(maxAlong > 300, `след тянется далеко за спину жертвы (${maxAlong.toFixed(1)} px)`);
     const positions = stains.map((s) => ({ s, x: s.x, y: s.y }));
 
-    // После TTL струи (650 мс) струя погасла, а кровь на земле осталась на тех же координатах.
+    // After spray TTL (650 ms) the spray fades, while ground blood remains at the same coordinates.
     fx.update(t0 + mod.BLOOD_PIERCE_TTL_MS + 50, [], new Map());
     assert.ok(
         bursts.every((b) => !b.visible && !b.active),
@@ -427,7 +427,7 @@ test('пробитие на открытой земле: след остаётс
         assert.ok(p.s.alpha > 0.8, 'за пределами fade-in след полной видимости');
     }
 
-    // К концу длинного TTL следа кровь плавно тает и к концу TTL скрывается.
+    // Near the end of the long stain TTL, blood fades smoothly and hides when the TTL expires.
     fx.update(t0 + mod.BLOOD_STAIN_TTL_MS - mod.BLOOD_STAIN_FADE_MS / 2, [], new Map());
     assert.ok(
         stains.every((s) => s.visible && s.alpha > 0.2 && s.alpha < 0.8),
@@ -447,7 +447,7 @@ test('пятна на ящике: внутри габаритов ящика п�
     const { scene, images } = makeMockScene();
     const fx = new mod.BloodFxManager(scene);
     const t0 = 400_000;
-    // Ящик 128×128 с центром (3200, 3000): ближняя грань x = 3136. Точка входа пули (3000, 3000) → до ящика 136 px.
+    // A 128×128 crate centered at (3200, 3000): near face x = 3136. Bullet entry (3000, 3000) → 136 px to the crate.
     const box = makeBoxShape('box-77', 3200, 3000, 64, 64, 0);
     const objectViews = new Map([['box-77', { x: 3200, y: 3000, rotation: 0 }]]);
 
@@ -486,7 +486,7 @@ test('пятна на ящике: внутри габаритов ящика п�
         assert.ok(img.depth < DEPTHS.worldObject, 'земляное пятно строго ниже спрайта ящика');
         assert.ok(img.x < 3136, `земляное пятно не заползает под ящик (x=${img.x.toFixed(1)} < 3136)`);
         if (img.originX < 0.5) {
-            // Веер с узким кончиком: его дальний правый край не заходит дальше groundLimit (clearDist - 10).
+            // Narrow-tipped fan: its far right edge does not extend beyond groundLimit (clearDist - 10).
             const clearDist = 3136 - 3000;
             const fanLimit = 3000 + clearDist - 10;
             const farEdge = img.x + (1 - img.originX) * img.displayWidth;
@@ -497,7 +497,7 @@ test('пятна на ящике: внутри габаритов ящика п�
         }
     }
 
-    // Ящик сдвинулся и повернулся: пятна на корпусе следуют за ним, пятна на земле стоят на месте.
+    // The crate moved and rotated: body stains follow it, ground stains stay in place.
     const groundBefore = onGround.map((g) => ({ g, x: g.x, y: g.y }));
     const crateLocalBefore = onCrate.map((c) => ({ c, rot: c.rotation, ...toCrateLocal(c) }));
     objectViews.set('box-77', { x: 3280, y: 3090, rotation: 0.4 });
@@ -513,7 +513,7 @@ test('пятна на ящике: внутри габаритов ящика п�
         assert.ok(Math.abs(dr) < 1e-6, 'поворот пятна повторяет поворот ящика');
     }
 
-    // Ящик взорвался / исчез из видимых: пятна на нём быстро тают, кровь на земле остаётся.
+    // The crate exploded / left view: its stains fade quickly, while ground blood remains.
     objectViews.clear();
     fx.update(t0 + 250, [], objectViews);
     fx.update(t0 + 250 + mod.BLOOD_STAIN_DETACH_FADE_MS + 20, [], objectViews);
@@ -530,7 +530,7 @@ test('пятна на ящике: внутри габаритов ящика п�
 });
 
 test('периметр, кольцо ограниченного размера, фильтр событий и детерминизм planPierceBloodStains', () => {
-    // Чистый планировщик детерминирован и не рисует луч через стену периметра.
+    // The pure planner is deterministic and does not draw the ray through the perimeter wall.
     const borderSpecs = mod.planPierceBloodStains(200, 3000, Math.PI, 'p1', [], 's1');
     assert.deepEqual(mod.planPierceBloodStains(200, 3000, Math.PI, 'p1', [], 's1'), borderSpecs);
     assert.ok(borderSpecs.length > 0);
@@ -542,7 +542,7 @@ test('периметр, кольцо ограниченного размера, 
     const { scene, images } = makeMockScene();
     const fx = new mod.BloodFxManager(scene);
 
-    // Винтовка+ пробивает и уничтожает деревянный сегмент thinWall: след на земле идёт сквозь него, пятен на нём нет.
+    // The upgraded rifle penetrates and destroys a wooden thinWall segment: the ground stain passes through it, with no stains on it.
     const wall = makeBoxShape('thinWall-9', 3090, 3000, 16, 16, 0);
     fx.handleEvents(
         [{ type: 'impact', id: 'zombie-2', x: 3000, y: 3000, surface: 'flesh', pierce: true, angle: 0 }],
@@ -560,7 +560,7 @@ test('периметр, кольцо ограниченного размера, 
         'на разрушаемом сегменте thinWall пятен на корпусе не ставится'
     );
 
-    // Круглые бочка/танк взрываются от пули винтовки+: они тормозят наземный луч, но пятен на корпусе не несут.
+    // Round barrel/tank objects explode from an upgraded rifle bullet: they stop the ground ray but carry no body stains.
     const barrel = makeCircleShape('barrel-1', 3150, 3000, 64);
     const barrelSpecs = mod.planPierceBloodStains(3000, 3000, 0, 'p1', [barrel], 'b1');
     assert.ok(barrelSpecs.length > 0 && barrelSpecs.every((s) => s.objectId === null));
@@ -569,7 +569,7 @@ test('периметр, кольцо ограниченного размера, 
         'земля обрезана перед ближней гранью бочки (x = 3086)'
     );
 
-    // Фильтр событий: только pierce:true + surface flesh + конечный angle (на отдельном чистом менеджере).
+    // Event filter: only pierce:true + surface flesh + finite angle (on a separate clean manager).
     const { scene: sceneFilter, images: imagesFilter } = makeMockScene();
     const fxFilter = new mod.BloodFxManager(sceneFilter);
     fxFilter.handleEvents(
@@ -589,7 +589,7 @@ test('периметр, кольцо ограниченного размера, 
     );
     fxFilter.destroy();
 
-    // Кольцо ограничено BLOOD_STAIN_RING_SIZE Image при сотнях пробитий подряд, слоты переиспользуются.
+    // The ring is limited to BLOOD_STAIN_RING_SIZE Images across hundreds of consecutive penetrations; slots are reused.
     for (let batch = 0; batch < 40; batch++) {
         const evs: GameEvent[] = Array.from({ length: 8 }, (_, i) => ({
             type: 'impact',
@@ -622,7 +622,7 @@ test('повёрнутый ящик и непрямой угол пули: ве�
     const fx = new mod.BloodFxManager(scene);
     const t0 = 700_000;
 
-    // Повёрнутый ящик 128×128, луч идёт под ненулевым углом через центр ящика.
+    // Rotated 128×128 crate, ray travels through its center at a nonzero angle.
     const box = makeBoxShape('box-rot', 3200, 3000, 52, 52, 0.55);
     const angle = 0.3;
     const sx = box.x - Math.cos(angle) * 210;
@@ -654,7 +654,7 @@ test('повёрнутый ящик и непрямой угол пули: ве�
         }
     }
 
-    // В одном снимке 12 пробитий: струй по-прежнему ≤ 8, но следы на земле получают все 12 (свой потолок ≥ 12).
+    // One snapshot contains 12 penetrations: sprays remain ≤ 8, but all 12 get ground stains (separate cap ≥ 12).
     const { scene: scene2, images: images2 } = makeMockScene();
     const fx12 = new mod.BloodFxManager(scene2);
     const many: GameEvent[] = Array.from({ length: 12 }, (_, i) => ({
@@ -681,7 +681,7 @@ test('повёрнутый ящик и непрямой угол пули: ве�
         assert.ok(rowStains.length > 0, `пробитие #${i + 1} тоже оставило след на земле (не отрезано лимитом струй)`);
     }
 
-    // Переиспользование слотов кольца от пятна на ящике к пятну на земле: objectId сбрасывается, пятна не ездят за старым ящиком.
+    // Reusing ring slots from crate stains for ground stains resets objectId; stains do not follow the old crate.
     const ringProbe = images.filter((i) => i.name === 'bloodStain' && i.depth === DEPTHS.bloodObject);
     assert.ok(ringProbe.length > 0);
     for (let k = 0; k < 40; k++) {

@@ -36,7 +36,7 @@ test('LocalHeroPredictor: ~3 с в меню (enabled=false) не двигают 
     assert.ok(menuFrames * STEP_MS >= 3000 && menuFrames * STEP_MS >= DASH_COOLDOWN_MS);
 
     for (let i = 0; i < menuFrames; i++) {
-        // Пока меню открыто, даже зажатые движение и dashHint не двигают героя и не стартуют дэш.
+        // While the menu is open, held movement and dashHint neither move the hero nor start a dash.
         assert.equal(
             p.advance(STEP_SECONDS, { x: 1, y: 0 }, true, 0, [], WORLD_SIZE, false, true),
             false,
@@ -47,7 +47,7 @@ test('LocalHeroPredictor: ~3 с в меню (enabled=false) не двигают 
         assert.deepEqual(p.visual(), frozenPos);
     }
 
-    // Меню закрыто без клавиш движения: рывок НЕ продолжается (dashUntilMs уже в прошлом реального времени).
+    // Close the menu without movement keys: the dash does NOT resume (dashUntilMs is already in the past).
     let expectedStamina = p.localStamina;
     assert.equal(
         p.advance(STEP_SECONDS, { x: 0, y: 0 }, false, 0, [], WORLD_SIZE, true, false),
@@ -73,7 +73,7 @@ test('LocalHeroPredictor: ~3 с в меню (enabled=false) не двигают 
     assert.ok(Math.abs(p.localStamina - expectedStamina) < 1e-9, 'стамина восстанавливается вне дэша по stepStamina');
     assert.ok(p.localStamina >= DASH_STAMINA_COST);
 
-    // Серверный кулдаун (DASH_COOLDOWN_MS) за 3 с меню истёк — новый дэш сразу стартует с dashStarted=true.
+    // The server cooldown (DASH_COOLDOWN_MS) expired during 3 s in the menu; a new dash starts immediately with dashStarted=true.
     const xBefore = p.simPos.x;
     assert.equal(
         p.advance(STEP_SECONDS, { x: 1, y: 0 }, true, 0, [], WORLD_SIZE, true, true),
@@ -84,7 +84,7 @@ test('LocalHeroPredictor: ~3 с в меню (enabled=false) не двигают 
 });
 
 test('LocalHeroPredictor: внутреннее время при enabled=false ни не замерзает, ни не сбрасывается в 0', () => {
-    // Пауза между DASH_DURATION_MS и DASH_COOLDOWN_MS: активный рывок кончился, но кулдаун ещё идёт.
+    // Pause between DASH_DURATION_MS and DASH_COOLDOWN_MS: the active dash ended, but cooldown remains.
     const shortPauseMs = Math.round((DASH_DURATION_MS + DASH_COOLDOWN_MS) / 2);
     assert.ok(shortPauseMs > DASH_DURATION_MS && shortPauseMs < DASH_COOLDOWN_MS);
 
@@ -104,7 +104,7 @@ test('LocalHeroPredictor: внутреннее время при enabled=false �
         'короткая пауза короче DASH_COOLDOWN_MS — дэш ещё в кулдауне (время не сбросилось в 0)'
     );
 
-    // Доводим паузу за пределы DASH_COOLDOWN_MS: теперь paused и live обязаны вести себя одинаково.
+    // Extend the pause beyond DASH_COOLDOWN_MS: paused and live must now behave identically.
     const restFrames = Math.ceil(DASH_COOLDOWN_MS / STEP_MS);
     for (let i = 0; i < restFrames; i++) {
         paused.advance(STEP_SECONDS, { x: 0, y: 0 }, false, 0, [], WORLD_SIZE, false, false);

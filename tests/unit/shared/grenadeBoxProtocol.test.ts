@@ -145,7 +145,7 @@ test('parseObjectState / parseServerMessage: битый supply на grenadeBox �
         );
         assert.equal(parseServerMessage(snapshotWithObjects([obj])), null, 'битый supply отклоняет весь снапшот');
     }
-    // NaN/Infinity в чистом объекте (не через JSON, где они стали бы null) тоже отклоняются parseServerMessage напрямую.
+    // parseServerMessage also rejects NaN/Infinity directly in a raw object (JSON would turn them into null).
     for (const badNum of [Number.NaN, Number.POSITIVE_INFINITY]) {
         assert.equal(parseServerMessage(snapshotWithObjects([makeBoxObject({ supply: { readyAtMs: badNum } })])), null);
     }

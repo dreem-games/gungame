@@ -1,5 +1,5 @@
 // oxlint-disable no-await-in-loop
-// Веерные очереди огня и последовательные проверки обмена выстрелами идут строго по шагам во времени.
+// Sweeping bursts and successive shot-exchange checks run strictly in time order.
 import { expect } from '@playwright/test';
 import type { Browser, Page, WebSocketRoute } from '@playwright/test';
 
@@ -36,7 +36,7 @@ async function assertCanvasRenders(page: Page): Promise<void> {
     const canvas = page.locator('#game-container canvas');
     await expect(canvas).toHaveCount(1);
     await expect(canvas).toBeVisible();
-    // Детальная сцена с травой, объектами и HUD сжимается PNG заметно больше однотонной заглушки.
+    // A detailed scene with grass, objects and HUD compresses to a noticeably larger PNG than a solid-color placeholder.
     const shot = await page.screenshot();
     expect(shot.byteLength, 'Скриншот игрового canvas не должен быть однотонным').toBeGreaterThan(12_000);
 }
@@ -174,7 +174,7 @@ export async function scenario7ProjectileViewLifecycle(
 
         await waitForPlayersWithin(page, page2, 800, 50_000);
 
-        // Переключаем обоих на автомат для плотного потока снарядов реальным клавишным вводом.
+        // Switch both to the assault rifle with real keyboard input for a dense stream of projectiles.
         await tapKey(page, 'Digit2');
         await tapKey(page2, 'Digit2');
         await expect
@@ -267,8 +267,8 @@ export async function scenario7ProjectileViewLifecycle(
                     await aimAtOther(page2, s1.x, s1.y);
                     await page.mouse.down();
                     await page2.mouse.down();
-                    // Небольшой веерный sweep ±0.7 рад вокруг линии на второго игрока, чтобы снаряды летели
-                    // и через окна/промежутки, а не только в ближайший ящик.
+                    // A small ±0.7 rad sweep around the line to the second player lets projectiles travel
+                    // through windows and gaps too, rather than only hitting the nearest crate.
                     const base12 = Math.atan2(s2.y - s1.y, s2.x - s1.x);
                     const base21 = Math.atan2(s1.y - s2.y, s1.x - s2.x);
                     const offsets = [-1.5, -1.0, -0.5, 0, 0.5, 1.0, 1.5];
@@ -293,7 +293,7 @@ export async function scenario7ProjectileViewLifecycle(
             };
             await fireBoth(2100);
 
-            // Снаряды иногда рождаются и гибнут о ящики/стены между игроками — проверяем набор в моменте.
+            // Projectiles sometimes spawn and hit crates/walls between players; check the set at this instant.
             const duringBurst = await page.evaluate(() => {
                 const audit = (window as unknown as { __projAudit?: { maxSimultaneousViews: number } })['__projAudit'];
                 return audit ? audit.maxSimultaneousViews : 0;
@@ -302,7 +302,7 @@ export async function scenario7ProjectileViewLifecycle(
 
             await fireBoth(1500);
 
-            // 3.5 с — окно жизни пули (3 с) с запасом; время здесь является предметом проверки отсутствия призраков.
+            // 3.5 s covers bullet lifetime (3 s) with margin; this duration is part of the ghost-prevention check.
             await waitBrowserMs(page, 3500);
 
             const audit = await page.evaluate(() => {
@@ -425,7 +425,7 @@ export async function scenario7ProjectileViewLifecycle(
 
             await waitBrowserMs(page, 3500);
 
-            // Проверяем целостность дельта-потока: удалённые сервером снаряды не «воскресают» и отсутствуют в текущем наборе.
+            // Check delta stream integrity: projectiles removed by the server do not "resurrect" and are absent from the current set.
             const trace2 = await readWsTrace(page);
             const removedIdsOrder: string[] = [];
             const seenRemoval = new Set<string>();
@@ -481,8 +481,8 @@ export async function scenario12ProtocolGarbageResilience(page: Page, errors: st
     const tokenBeforeStorage = await readTokenStorage(page);
     expect(tokenBeforeStorage).not.toBeNull();
 
-    // С динамическим viewRadius первый baseline (2715) шире расчётного worldView-радиуса: ждём стабилизации AOI,
-    // чтобы тест проверял только атомарный отброс вброшенных removedObjects, а не штатное снятие объекта по новому радиусу.
+    // With dynamic viewRadius the first baseline (2715) exceeds the calculated worldView radius: wait for AOI to stabilize
+    // so the test checks atomic rejection of injected removedObjects, not normal removal under the new radius.
     let prevObjectIds = '';
     let folded = foldVisibleObjectsFromWs(trace0.received);
     await expect
@@ -561,7 +561,7 @@ export async function scenario12ProtocolGarbageResilience(page: Page, errors: st
     if (!rt) throw new Error('WebSocketRoute не захвачен');
     for (const payload of garbageFrames) rt.send(payload);
 
-    // Барьер порядка: после вброса приходят новые настоящие снапшоты с большим tick — клиент разобрал предыдущие кадры.
+    // Ordering barrier: after injection, new real snapshots arrive with a higher tick, so the client has parsed prior frames.
     await expect
         .poll(
             async () => {
@@ -646,14 +646,14 @@ export async function scenario12ProtocolGarbageResilience(page: Page, errors: st
         expect(Number.isFinite(afterProd?.x ?? NaN) && Number.isFinite(afterProd?.y ?? NaN)).toBe(true);
     }
 
-    // Вне зависимости от dev/prod: сессия, токен и страница не сброшены, сокет не пересоздавался.
+    // In both dev and prod: session, token and page remain intact, and the socket was not recreated.
     expect(await readTokenStorage(page)).toBe(tokenBeforeStorage);
     const traceMid = await readWsTrace(page);
     expect(traceMid.count).toBe(trace0.count);
     expect(await page.evaluate(() => (window as unknown as { __marker12?: string })['__marker12'])).toBe('alive');
     expectNoErrors(errors);
 
-    // Закрытие 4002 → состояние version-mismatch, без автопереподключения и с подсказкой обновить страницу.
+    // Close 4002 → version-mismatch state, without automatic reconnect and with a prompt to refresh the page.
     const wsCountBefore4002 = traceMid.count;
     await rt.close({ code: 4002, reason: 'test-version-mismatch' });
 
@@ -703,7 +703,7 @@ export async function scenario12ProtocolGarbageResilience(page: Page, errors: st
             .toBe(true);
     }
 
-    // 2 с — окно наблюдения запрета авто-reconnect по таблице №12 (время является предметом проверки).
+    // 2 s is the observation window for the auto-reconnect prohibition in table 12 (duration is part of the check).
     await waitBrowserMs(page, 2000);
     const traceEnd = await readWsTrace(page);
     expect(traceEnd.count).toBe(wsCountBefore4002);
@@ -743,7 +743,7 @@ const SCENARIO_17_AUDIO_KEYS = [
 export async function scenario17AssetsAndViews(page: Page, errors: string[], traffic: TrafficLog): Promise<void> {
     const self = await openAndWaitReady(page);
 
-    // Реальная игровая активность в этой же сессии: выстрел и перезарядка не должны инициировать ленивых мёртвых загрузок.
+    // Real gameplay in the same session: shooting and reloading must not initiate unused lazy loads.
     await aimMouseAtWorld(page, self.x, Math.max(300, self.y - 600));
     try {
         await page.mouse.down();
@@ -764,7 +764,7 @@ export async function scenario17AssetsAndViews(page: Page, errors: string[], tra
 
     const dev = await isDevHookAvailable(page);
     if (dev) {
-        // Сразу после входа (до ожидания фонового декода) в кэше уже лежат 3 критических выстрела из PreloadScene.
+        // Immediately after joining (before waiting for background decode), the cache already contains 3 critical shots from PreloadScene.
         await expect
             .poll(
                 async () =>
@@ -779,7 +779,7 @@ export async function scenario17AssetsAndViews(page: Page, errors: string[], tra
             )
             .toBe(true);
 
-        // Дожидаемся фоновой загрузки всех 25 SFX AUDIO_KEYS и 2 ключей музыки хорды, и только потом проверяем audioPresent.
+        // Wait for all 25 SFX AUDIO_KEYS and 2 horde music keys to load in the background before checking audioPresent.
         await expect
             .poll(
                 async () =>
@@ -874,7 +874,7 @@ export async function scenario17AssetsAndViews(page: Page, errors: string[], tra
     expect(wavPaths, 'Ни одного запроса .wav за сессию').toEqual([]);
     expect(atlasPaths, 'Ни одного запроса .atlas за сессию').toEqual([]);
 
-    // Ждём сетевого завершения всех 27 .ogg (работает и в prod без __GAME__, и в dev до подсчёта уникальных URL).
+    // Wait for all 27 .ogg network requests to finish (works in prod without __GAME__ and in dev before counting unique URLs).
     await expect
         .poll(
             () => {

@@ -40,7 +40,7 @@ const MIP_OBJECT_TYPES: ReadonlySet<ObjectState['type']> = new Set([
     'weaponBench'
 ]);
 
-// Отдельная текстура из того же HTMLImageElement с мипмапами для объектов; исходный level1 остаётся LINEAR.
+// Separate mipmapped object texture from the same HTMLImageElement; the original level1 remains LINEAR.
 export function ensureObjectsMipTexture(scene: Phaser.Scene): string {
     const manager = scene.textures;
     if (manager.exists(OBJECTS_MIP_TEXTURE_KEY)) return OBJECTS_MIP_TEXTURE_KEY;
@@ -128,7 +128,7 @@ export const OBJECT_VIEW: Record<ObjectState['type'], ObjectViewSpec> = {
     },
     oilPuddle: { texture: 'level1', frame: 'puddle1', alpha: 1, depth: DEPTHS.oilPuddle },
     scorch: { texture: 'level1', frame: 'scorch', displaySize: SCORCH_RADIUS * 2, depth: DEPTHS.scorch },
-    // Огненные лужи рисует FireFxManager отдельно (анимация языков), здесь только невидимый заполнитель схемы.
+    // FireFxManager draws fire patches separately (animated flames); this is only an invisible schema placeholder.
     fire: { texture: 'level1', frame: 'puddle1', alpha: 0, depth: DEPTHS.fireGlow }
 };
 
@@ -150,13 +150,13 @@ function minSegmentHitT(
         const reach = (shape.kind === 'circle' ? shape.r : shape.halfW + shape.halfH) + BULLET_RADIUS;
         if (Math.abs(shape.x - midX) > halfSegX + reach || Math.abs(shape.y - midY) > halfSegY + reach) continue;
         const t = segmentShapeT(shape, x, y, ex, ey, BULLET_RADIUS);
-        // t <= 1e-4 — укрытие уже под точкой старта (например ящик под дулом): не замираем, идём к следующему.
+        // t <= 1e-4 means cover already overlaps the start (e.g. a box under the muzzle): keep moving to the next one.
         if (t !== null && t > 1e-4 && t < bestT) bestT = t;
     }
     return bestT;
 }
 
-// Между 30 Гц снимками пуля не залетает в ящик/стену и не исчезает за ним: ждёт removedObjects у грани, синхронно со звуком impact.
+// Between 30 Hz snapshots, a bullet does not enter or disappear behind cover: it waits at the edge for removedObjects, in sync with impact sound.
 export function projectileExtrapolationFrac(
     x: number,
     y: number,
@@ -186,7 +186,7 @@ export class ObjectViewSync {
         const seen = new Set<string>();
         const extraSec = Math.min(Math.max(extrapolationMs, 0), PROJECTILE_EXTRAPOLATION_MAX_MS) / 1000;
         for (const state of states) {
-            // type: 'fire' рисуется FireFxManager и никогда не попадает в views/DisplayList как объект.
+            // type: 'fire' is drawn by FireFxManager and never enters views/DisplayList as an object.
             if (state.type === 'fire') continue;
             seen.add(state.id);
             let view = this.views.get(state.id);

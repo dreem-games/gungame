@@ -49,7 +49,7 @@ export type NetworkManagerOptions = {
     clearTimer?: (handle: unknown) => void;
     viewRadius?: number;
     autoConnect?: boolean;
-    /** Необязательная группа совместного входа из локального лобби: сервер ставит напарников рядом при первом hello. */
+    /** Optional local-lobby join group: the server spawns teammates together on their first hello. */
     coopGroup?: string;
 };
 export type RemotePlayerViewState = { id: string; x: number; y: number; rotation: number } & {
@@ -97,7 +97,7 @@ export class NetworkManager {
     private pingMeasuredAtMs = -1;
     private serverStats: ServerTickStats | null = null;
     private readonly sentInputAtMs = new Float64Array(256).fill(-1);
-    // По одному байту на seq ввода: 1, если input мог тратить стамину на сервере (running && moving).
+    // One byte per input seq: 1 if input could drain stamina on the server (running && moving).
     private readonly sentInputDrains = new Uint8Array(256);
     private lastAckedInputSeq = -1;
     private destroyed = false;
@@ -126,7 +126,7 @@ export class NetworkManager {
     getNowMs = (): number => this.now();
     getLastInputSeq = (): number => this.seq;
     getPingMs = (): number | null => this.pingMs;
-    // Возраст серверного состояния снимка к текущему моменту: время с локального получения + оценка one-way транзита (pingMs/2).
+    // Current age of the server state in the snapshot: time since local receipt + estimated one-way transit (pingMs/2).
     getSnapshotServerAgeMs = (): number =>
         this.clockOffsetMs === null
             ? 0
@@ -215,7 +215,7 @@ export class NetworkManager {
         try {
             this.storage.setItem(TOKEN_STORAGE_KEY, token);
         } catch {
-            // Игнорируем недоступное хранилище.
+            // Ignore unavailable storage.
         }
         this.self = null;
         this.clockOffsetMs = null;
@@ -236,7 +236,7 @@ export class NetworkManager {
         this.self = msg.self;
         this.lastServerTimeMs = msg.serverTimeMs;
 
-        // RTT считаем только по новому эхо input.seq (повторные снимки с тем же ack не дублируют замер).
+        // Measure RTT only on a new input.seq echo (repeated snapshots with the same ack do not duplicate the sample).
         if (msg.ackInputSeq !== undefined && msg.ackInputSeq > this.lastAckedInputSeq) {
             this.lastAckedInputSeq = msg.ackInputSeq;
             const ack = msg.ackInputSeq;
@@ -306,8 +306,8 @@ export class NetworkManager {
         return ok;
     }
 
-    // Может ли сервер на тиках между последним tick-ack вводом и тиком нашего дэша исполнять расход стамины на бег:
-    // если в окне seq ∈ [lastAckedInputSeq .. последний отправленный seq] есть пакет с running&&moving (или ack ещё не было/окно старое) — true.
+    // Can the server drain stamina for running between the last tick-acked input and our dash tick?
+    // True if seq ∈ [lastAckedInputSeq .. last sent seq] contains running&&moving, or if no ack exists or the window is stale.
     canServerDrainStamina = (): boolean => {
         const ack = this.lastAckedInputSeq;
         if (ack < 0 || this.seq - ack >= this.sentInputDrains.length) return true;
@@ -321,7 +321,7 @@ export class NetworkManager {
     getMenuDiagnostics = (): MenuDiagnostics => {
         if (!this.isReady()) return { pingMs: null, serverP95Ms: null, serverP99Ms: null };
         const nowMs = this.now();
-        // При зависшем сокете (OPEN, но данных нет дольше MENU_DIAGNOSTICS_STALE_MS) показываем прочерк, а не старые цифры.
+        // For a stalled socket (OPEN but no data for MENU_DIAGNOSTICS_STALE_MS), show a dash instead of stale values.
         const pingFresh = this.pingMeasuredAtMs >= 0 && nowMs - this.pingMeasuredAtMs <= MENU_DIAGNOSTICS_STALE_MS;
         const statsFresh = this.serverStats !== null && nowMs - this.lastSnapshotLocalMs <= MENU_DIAGNOSTICS_STALE_MS;
         return {
@@ -361,7 +361,7 @@ export class NetworkManager {
         return true;
     }
 
-    /** Закрывает сокет без очистки токена — эквивалент F5, но не destroy(). */
+    /** Close the socket without clearing the token: equivalent to F5, but not destroy(). */
     closeSocketForReload(): void {
         this.clearReconnectTimer();
         if (this.ws) this.detachSocket(this.ws);
@@ -387,7 +387,7 @@ export class NetworkManager {
         try {
             this.storage.removeItem(TOKEN_STORAGE_KEY);
         } catch {
-            // Хранилище недоступно.
+            // Storage is unavailable.
         }
     }
 
@@ -425,7 +425,7 @@ export class NetworkManager {
         try {
             socket.close(1000);
         } catch {
-            // Сокет мог быть уже закрыт.
+            // The socket may already be closed.
         }
     }
 }

@@ -33,7 +33,7 @@ export type PadButtonLike = { pressed: boolean; value: number };
 export type PadLike = { axes: ArrayLike<number>; buttons: ArrayLike<PadButtonLike>; connected?: boolean };
 export type GamepadProvider = () => ArrayLike<PadLike | null>;
 export type StickVector = { x: number; y: number; magnitude: number };
-/** gamepadIndex: undefined — первый подключённый (прежнее поведение), null — без геймпада, число — конкретный слот. */
+/** gamepadIndex: undefined selects the first connected gamepad (legacy behavior), null disables it, a number selects a slot. */
 export type InputManagerOptions = { gamepadIndex?: number | null; keyboard?: boolean };
 
 export function applyRadialDeadzone(x: number, y: number, deadzone = STICK_DEADZONE): StickVector {
@@ -117,7 +117,7 @@ export class InputManager {
         this.rightStick =
             right && right.magnitude > 0 ? { x: right.x, y: right.y, active: true } : { x: 0, y: 0, active: false };
 
-        // Эджи считаются каждый кадр (даже на оверлее), prev-значения всегда синхронизируются.
+        // Edges are computed every frame (even under an overlay); previous values are always synchronized.
         const grenadeHeld = (this.keyboardEnabled && this.down('G')) || btn(4);
         this.grenadeHeld = grenadeHeld;
         this.edges = {
@@ -180,7 +180,7 @@ export class InputManager {
                 pads.push({ padIndex: i, a: b(0), b: b(1), start: b(9) });
             }
         } catch {
-            // Геймпады недоступны — лобби продолжает работать с клавиатуры.
+            // Gamepads are unavailable; the lobby still works with the keyboard.
         }
         return { enter: this.down('ENTER'), backspace: this.down('BACKSPACE'), pads };
     }

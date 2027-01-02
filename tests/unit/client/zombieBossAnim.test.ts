@@ -139,7 +139,7 @@ test('zombie-boss textures --check и паритет всех констант l
     assertFieldsMatch(art.ZB_EXHAUST_RIGHT_LOCAL, m.exhaustRightLocal as Record<string, unknown>, ['x', 'y']);
     assertFieldsMatch(art.ZB_TORSO_RECT, rec(gait.torsoRectForCoverage), ['minX', 'maxX', 'minY', 'maxY']);
 
-    // Голова стоит шейным штоком в гнезде торса, огонь двигателя — на спине сзади, а не в шее.
+    // The head neck stem sits in the torso socket; engine fire is at the back, not the neck.
     assert.equal(art.ZB_HEAD_LAYER.pivotX, 2);
     assert.equal(art.ZB_HEAD_LAYER.pivotY, -0.4);
     assert.ok(
@@ -155,12 +155,12 @@ test('zombie-boss textures --check и паритет всех констант l
     assert.ok(art.ZB_ENGINE_LOCAL.x <= -80 && art.ZB_ENGINE_LOCAL.x < art.ZB_HEAD_PIVOT_LOCAL.x);
     assert.equal(art.ZB_ENGINE_LOCAL.y, 0);
 
-    // Хранимые метрики покрытия и slip в gaitCheck согласованы с gait.walk/run (и --check это гарантирует).
+    // Stored coverage and slip metrics in gaitCheck match gait.walk/run (also guaranteed by --check).
     const gc = rec(m.gaitCheck);
     assert.ok(Math.abs(numField(gc, 'walkExposedFraction') - numField(rec(gait.walk), 'meanExposedFraction')) < 1e-12);
     assert.ok(Math.abs(numField(gc, 'runExposedFraction') - numField(rec(gait.run), 'meanExposedFraction')) < 1e-12);
 
-    // previewPoses: точные angleRad, scaleFactor и bootCenterLocal из рендер-трансформа спрайта.
+    // previewPoses: exact angleRad, scaleFactor and bootCenterLocal from the sprite render transform.
     const previews = rec(m.previewPoses);
     for (const [key, params] of [
         ['rest', art.ZB_WALK_GAIT],
@@ -215,7 +215,7 @@ test('Симметричный rest и C0 непрерывность на u=0.5 
         [art.ZB_WALK_GAIT, -1],
         [art.ZB_RUN_GAIT, 1]
     ] as const) {
-        // У liftoff (u=0.5): fx непрерывен с точностью до 4*strideHalf*eps (eps=1e-15 → < 1e-12), fy и liftPop точно равны.
+        // At liftoff (u=0.5): fx is continuous within 4*strideHalf*eps (eps=1e-15 → < 1e-12), fy and liftPop exactly equal.
         const before = anim.computeZombieBossLegPose(0.5 - 1e-15, side, params);
         const at = anim.computeZombieBossLegPose(0.5, side, params);
         assert.ok(before.inStance && !at.inStance);
@@ -223,14 +223,14 @@ test('Симметричный rest и C0 непрерывность на u=0.5 
         assert.ok(Math.abs(before.fy - at.fy) < 1e-12, 'C0 fy на 0.5');
         assert.ok(Math.abs(before.scaleFactor - at.scaleFactor) < 1e-12, 'C0 scaleFactor на 0.5');
 
-        // Через wrap u=1→0: smooth(1)=1, sin²(0)=sin²(π)=0 → fx, fy, scaleFactor непрерывны в пределах 1e-12.
+        // Across wrap u=1→0: smooth(1)=1, sin²(0)=sin²(π)=0 → fx, fy, scaleFactor continuous within 1e-12.
         const end = anim.computeZombieBossLegPose(1 - 1e-12, side, params);
         const zero = anim.computeZombieBossLegPose(0, side, params);
         assert.ok(Math.abs(end.fx - zero.fx) < 1e-12, `C0 fx через 1→0: ${end.fx - zero.fx}`);
         assert.ok(Math.abs(end.fy - zero.fy) < 1e-12, `C0 fy через 1→0: ${end.fy - zero.fy}`);
         assert.ok(Math.abs(end.scaleFactor - zero.scaleFactor) < 1e-12, 'C0 scaleFactor через 1→0');
 
-        // Во всей стойке fy постоянен, liftPop=1, fx линеен с наклоном -4*strideHalf.
+        // Throughout stance fy is constant, liftPop=1, fx is linear with slope -4*strideHalf.
         for (let i = 0; i < 50; i++) {
             const u = (i / 50) * 0.5;
             const p = anim.computeZombieBossLegPose(u, side, params);
@@ -240,7 +240,7 @@ test('Симметричный rest и C0 непрерывность на u=0.5 
     }
 });
 
-// Точный рендер-трансформ спрайта ноги: позиция = повёрнутое бедро, rotation = heading + angle, scale = leg.scale*scaleFactor.
+// Exact leg sprite render transform: position = rotated hip, rotation = heading + angle, scale = leg.scale*scaleFactor.
 function renderedBootWorld(
     leg: { lx: number; ly: number; angle: number; scale: number },
     bodyX: number,
@@ -275,7 +275,7 @@ test('Полный 2D non-slip (< 1e-7 px) рендер-трансформа н�
             const sinH = Math.sin(heading);
             let x = 0;
             let y = 0;
-            let simPhase = state.phaseCycles; // для генератора профиля скорости сервера (по фазе ног)
+            let simPhase = state.phaseCycles; // for the server speed profile generator (by leg phase)
 
             let maxSlipL = 0;
             let maxSlipR = 0;
@@ -288,7 +288,7 @@ test('Полный 2D non-slip (< 1e-7 px) рендер-трансформа н�
 
             for (let f = 0; f < 620; f++) {
                 if (f > 0) {
-                    // Профиль скорости сервера: V*(1 + amp*sin(4π*phase)) — 1 сурж на шаг (пики на liftoff+0.125 цикла).
+                    // Server speed profile: V*(1 + amp*sin(4π*phase)), one surge per step (peaks at liftoff+0.125 cycle).
                     const spd = c.baseSpeed * (1 + c.surgeAmp * Math.sin(4 * Math.PI * simPhase));
                     const stepPx = spd * dtSec;
                     x += cosH * stepPx;
@@ -342,7 +342,7 @@ test('Полный 2D non-slip (< 1e-7 px) рендер-трансформа н�
 
 test('Стоп-фриз на месте, анти-телепорт, run legs гистерезис 580/500 не дребезжит на chase и burst суржах', () => {
     const dtSec = 1 / 60;
-    // Покой: 120 кадров без движения — углы ног бит-в-бит неизменны.
+    // Rest: 120 frames without movement leave leg angles bit-for-bit unchanged.
     const state = anim.createZombieBossAnimState();
     let x = 0;
     for (let f = 0; f < 60; f++) {
@@ -381,7 +381,7 @@ test('Стоп-фриз на месте, анти-телепорт, run legs г�
     assert.equal(tele.teleportedThisFrame, true);
     assert.equal(tele.speed, 0);
 
-    // Гистерезис: chase 368..552 (стадия 2–3) никогда не включает runModeActive; burst 656..984 всегда включает.
+    // Hysteresis: chase 368..552 (stages 2–3) never enables runModeActive; burst 656..984 always does.
     const chaseState = anim.createZombieBossAnimState();
     let cx = 0;
     for (let f = 0; f < 180; f++) {
@@ -426,7 +426,7 @@ test('Стоп-фриз на месте, анти-телепорт, run legs г�
         assert.ok(v >= 656 - 1e-6 && v <= 984 + 1e-6);
     }
 
-    // Выход из runMode ниже 500: в полосе (500..580) удерживает прежнее, при 490 выключается, при 585 снова включается.
+    // Exit runMode below 500: retain previous state in (500..580), disable at 490, re-enable at 585.
     const hState = anim.createZombieBossAnimState();
     hState.hasLast = true;
     hState.lastTeleportSeq = 0;
@@ -494,8 +494,8 @@ test('Стадии по hp и точное совпадение с ratio (ceil-�
     assert.ok(fires[3] > 0);
 });
 
-// Точный рендер-путь ZombieBossView.applyPart (placeLocalOnBody для позиции, rotation = r.rotation + angle,
-// scale = part.scale * ZB_LEG_LAYER.scale) и точки стопы footLength вдоль локальной +X спрайта от его origin.
+// Exact ZombieBossView.applyPart render path (placeLocalOnBody for position, rotation = r.rotation + angle,
+// scale = part.scale * ZB_LEG_LAYER.scale) and foot point footLength along sprite-local +X from its origin.
 function renderedBootFromLegPose(
     leg: { lx: number; ly: number; angle: number; scale: number },
     bodyX: number,
@@ -508,7 +508,7 @@ function renderedBootFromLegPose(
     return { x: pos.x + lenPx * Math.cos(worldAngle), y: pos.y + lenPx * Math.sin(worldAngle) };
 }
 
-// 4 с walk 350 → 1 с разгон до 820 → 6 с burst с суржами → 1 с торможение до 350 → 4 с walk → 2 с стоп-фриз с поворотом.
+// 4 s walk 350 → 1 s accelerate to 820 → 6 s burst with surges → 1 s decelerate to 350 → 4 s walk → 2 s stopped with rotation.
 function unforcedWalkBurstSpeedAt(t: number): number {
     if (t < 4) return 350;
     if (t < 5) return 350 + 470 * (t - 4);
@@ -604,8 +604,8 @@ test('Unforced walk→burst→walk (без tune.runBlend, 1080 кадров): 2D
             const bootR = renderedBootFromLegPose(pose.legR, x, y, heading);
             const curAnchorL = state.footAnchors[0].active;
             const curAnchorR = state.footAnchors[1].active;
-            // Скольжение стопы измеряется только на парах с непрерывно удерживаемым мировым якорем;
-            // на кадре отпускания якоря стопа переступает ровно в чистую позу формулы походки.
+            // Foot slip is measured only on pairs with a continuously held world anchor;
+            // on anchor release, the foot moves exactly to the pure gait-formula pose.
             const paramsNow = gaitParamsForBlend(pose.runBlend);
             if (!curAnchorL) {
                 const uA = ((pose.phaseCycles % 1) + 1) % 1;
@@ -750,7 +750,7 @@ test('Реалистичный replay стадии 2 (chase/burst/lunge/пауз
         let vx = 0;
         let vy = 0;
         if (phase === 0) {
-            // Chase к очередному вейпоинту с суржами 368..552 и плавным доворотом корпуса.
+            // Chase the next waypoint with surges 368..552 and smooth body rotation.
             const wp = waypoints[Math.floor(t / 2.5) % waypoints.length];
             const want = Math.atan2(wp.y - y, wp.x - x);
             const diff = Math.atan2(Math.sin(want - heading), Math.cos(want - heading));
@@ -759,19 +759,19 @@ test('Реалистичный replay стадии 2 (chase/burst/lunge/пауз
             vx = Math.cos(heading) * spd;
             vy = Math.sin(heading) * spd;
         } else if (phase === 1) {
-            // Burst 656..984 с волнами по курсу.
+            // Burst 656..984 with waves along the heading.
             const spd = 820 * (1 + 0.2 * Math.sin(4 * Math.PI * t));
             heading += 0.5 * dtSec * Math.sin(t);
             vx = Math.cos(heading) * spd;
             vy = Math.sin(heading) * spd;
         } else if (phase === 2) {
-            // Короткие выпады 1750 px/s по ~0.23 с с паузами между ними + пауза на месте в конце окна.
+            // Short lunges at 1750 px/s for ~0.23 s with pauses between them, plus a stationary pause at the end.
             const sub = (t % 2.5) % 0.7;
             const spd = sub < 0.23 && t % 2.5 < 1.8 ? 1750 : t % 2.5 > 2 ? 0 : 420;
             vx = Math.cos(heading) * spd;
             vy = Math.sin(heading) * spd;
         } else if (phase === 3) {
-            // Боковой рывок-уворот 1400 px/s поперёк корпуса (включает dodgeLegBlend) и возврат к ходу вдоль курса.
+            // Lateral dodge at 1400 px/s across the body (enables dodgeLegBlend), then return to movement along heading.
             const dodging = t % 2.5 < 0.45;
             const forwardSpeed = dodging ? 120 : 350;
             const lateralSpeed = dodging ? 1400 : 0;
@@ -779,7 +779,7 @@ test('Реалистичный replay стадии 2 (chase/burst/lunge/пауз
             vx = -Math.sin(heading) * lateralSpeed + Math.cos(heading) * forwardSpeed;
             vy = Math.cos(heading) * lateralSpeed + Math.sin(heading) * forwardSpeed;
         } else {
-            // Обычный бег/шаг с замедлением до стоп-фриза и поворотом на месте.
+            // Normal run/walk decelerating to a stationary freeze and turn in place.
             const spd = t % 2.5 < 1.5 ? 520 : 0;
             heading += 0.9 * dtSec;
             vx = Math.cos(heading) * spd;
@@ -822,11 +822,11 @@ test('Реалистичный replay стадии 2 (chase/burst/lunge/пауз
             maxAllScale = Math.max(maxAllScale, leg.scale);
         }
         if (pose.teleportedThisFrame && f > 0) {
-            // На телепорте якоря сброшены: обе стопы стоят возле нового корпуса, а не у старого мирового якоря.
+            // On teleport anchors reset: both feet are near the new body, not the old world anchor.
             assert.ok(Math.hypot(bootL.x - x, bootL.y - y) < 300, 'legL после телепорта у нового тела');
             assert.ok(Math.hypot(bootR.x - x, bootR.y - y) < 300, 'legR после телепорта у нового тела');
         } else if (phase === 0 || phase === 1) {
-            // Нормальный ход/бег (фазы chase и burst, идущие после продольного движения без бокового сноса).
+            // Normal walk/run (chase and burst phases after longitudinal movement without lateral drift).
             minForwardScale = Math.min(minForwardScale, pose.legL.scale, pose.legR.scale);
             maxForwardScale = Math.max(maxForwardScale, pose.legL.scale, pose.legR.scale);
         }
@@ -938,10 +938,10 @@ test('Боковой уворот ~2100 px/s (фаза заморожена/ид
             return maxSlip;
         };
 
-        // 1. Нормальный шаг ДО уворота.
+        // 1. Normal walk BEFORE the dodge.
         checkNormalWindow(120);
 
-        // 2. Боковой уворот ~0.2 с (13 кадров) на ~2100 px/s поперёк корпуса — якоря выключены.
+        // 2. Lateral dodge ~0.2 s (13 frames) at ~2100 px/s across the body: anchors disabled.
         let minDashScale = Infinity;
         for (let i = 0; i < 13; i++) {
             const vx = -sinH * 2100 + cosH * forwardDuringDash;
@@ -956,7 +956,7 @@ test('Боковой уворот ~2100 px/s (фаза заморожена/ид
             const pureR = anim.computeZombieBossLegPose(uB, +1, params);
             assert.ok(Math.abs(pose.legL.scale - pureL.scaleFactor) < 1e-12, 'в увороте legL scale = чистая Variant B');
             assert.ok(Math.abs(pose.legR.scale - pureR.scaleFactor) < 1e-12, 'в увороте legR scale = чистая Variant B');
-            // Dodge-разлёт ног сохранён (side=-1 даёт отрицательную добавку к углу, side=+1 — положительную).
+            // Dodge leg spread is preserved (side=-1 adds a negative angle, side=+1 a positive angle).
             assert.ok(
                 Math.abs(pose.legL.angle - pureL.angleRad + (pose.legR.angle - pureR.angleRad)) < 1e-12,
                 'dodgeSpread симметричен на обе ноги'
@@ -976,10 +976,10 @@ test('Боковой уворот ~2100 px/s (фаза заморожена/ид
             }
         }
 
-        // 3. Возврат к обычному шагу — после перехвата свежего якоря снова точный non-slip.
+        // 3. Return to normal walk: exact non-slip resumes after capturing a fresh anchor.
         checkNormalWindow(120);
 
-        // 4. Выпад вперёд на 1750 px/s (≥ ZB_LUNGE_DETECT_SPEED, |lateral| ≈ 0): тоже без якоря и scale ≥ 0.5.
+        // 4. Forward lunge at 1750 px/s (≥ ZB_LUNGE_DETECT_SPEED, |lateral| ≈ 0): also no anchor and scale ≥ 0.5.
         for (let i = 0; i < 14; i++) {
             const pose = step(cosH * 1750, sinH * 1750);
             assert.ok(!pose.teleportedThisFrame, 'кадр выпада: не телепорт');
@@ -1008,7 +1008,7 @@ test('Анатомическая прямая походка против «че
         assert.equal(params.stridePeriodPx, expectedPeriod);
         assert.equal(params.stridePeriodPx, 4 * params.strideHalf);
 
-        // 1. 2000 фаз чистой формулы: ни одна стопа не уходит вбок/назад, стопы всегда впереди бёдер, L/R зеркальны.
+        // 1. 2000 phases of the pure formula: neither foot moves sideways/backward; feet stay ahead of hips, L/R mirrored.
         let minAngle = Infinity;
         let maxAngle = -Infinity;
         let minFootX = Infinity;
@@ -1035,7 +1035,7 @@ test('Анатомическая прямая походка против «че
         assert.ok(minFootX >= 49, `${name} минимальный footX ${minFootX} >= 49`);
         assert.ok(maxAbsBootY < 100, `${name} стопы не разлетаются в стороны (${maxAbsBootY} < 100)`);
 
-        // 2. Совпадение с метриками манифеста (200 фаз, как в pack-скрипте).
+        // 2. Match manifest metrics (200 phases, as in the pack script).
         const mb = rec(gm.footCenterBounds);
         assert.ok(Math.abs(minFootX - numField(mb, 'minX')) < 0.05, 'minX совпадает с manifest footCenterBounds.minX');
         const angles200: [number, number] = [Infinity, -Infinity];
@@ -1059,7 +1059,7 @@ test('Анатомическая прямая походка против «че
         const rangeM = gm.legMinusYAngleRangeRad as number[];
         assert.ok(Math.abs(rangeM[0] - angles200[0]) < 1e-9 && Math.abs(rangeM[1] - angles200[1]) < 1e-9);
 
-        // 3. stanceScaleFactorRange по той же сетке, что pack-скрипт (1001 точка на [0, 0.5]), внутри анатомических рамок.
+        // 3. stanceScaleFactorRange on the same grid as the pack script (1001 points on [0, 0.5]) stays within anatomical bounds.
         const scM = gm.stanceScaleFactorRange as number[];
         let scMinCalc = Infinity;
         let scMaxCalc = -Infinity;
@@ -1075,7 +1075,7 @@ test('Анатомическая прямая походка против «че
         assert.equal(minSep, 152);
     }
 
-    // Симметричный покой: обе стопы на [90, ±76], ноги смотрят слегка вперёд-вбок (±21.8°), не назад.
+    // Symmetric rest: both feet at [90, ±76], legs point slightly forward and outward (±21.8°), not backward.
     for (const side of [-1, 1] as const) {
         const p = anim.computeZombieBossLegPose(art.ZB_GAIT_BASE.restPhaseU, side, art.ZB_WALK_GAIT);
         assert.ok(Math.abs(p.angleRad - side * art.ZB_GAIT_BASE.legBaseAngleAbsRad) < 1e-12);
@@ -1110,7 +1110,7 @@ function makeSoundInput(
     };
 }
 
-// Прогон сурженного профиля скорости вперёд по курсу rot с возвратом шагов и моментов их фактического проигрывания.
+// Run the surged forward speed profile along rot, returning steps and their actual playback times.
 function runStrideSoundSim(opts: {
     baseSpeed: number;
     amp: number;
@@ -1191,7 +1191,7 @@ function runStrideSoundSim(opts: {
 }
 
 test('boss_step по liftoff с новым периодом (walk/chase 152 1:1 ~222/~168 мс; burst/bull на 176 ограничены мин. интервалом 112 мс)', () => {
-    // 1. Walk: стадия 1 (280..420 px/s, stridePeriodPx 152, земля на liftoff 76 px) — каждый liftoff звучит, средний ~222 мс.
+    // 1. Walk: stage 1 (280..420 px/s, stridePeriodPx 152, ground distance per liftoff 76 px): every liftoff sounds, average ~222 ms.
     {
         const r = runStrideSoundSim({
             baseSpeed: 350,
@@ -1219,7 +1219,7 @@ test('boss_step по liftoff с новым периодом (walk/chase 152 1:1 
         assert.ok(!r.allKeys.includes('boss_dodge'), 'на walk нет boss_dodge');
     }
 
-    // 2. Chase: стадия 2 (460*[0.8..1.2] = 368..552, период 152) — run legs не включаются, каждый liftoff играет (мин. интервал > 112 мс).
+    // 2. Chase: stage 2 (460*[0.8..1.2] = 368..552, period 152): run legs stay off, every liftoff plays (minimum interval > 112 ms).
     {
         const r = runStrideSoundSim({
             baseSpeed: 460,
@@ -1242,7 +1242,7 @@ test('boss_step по liftoff с новым периодом (walk/chase 152 1:1 
         assert.ok(meanGap > 160 && meanGap < 176, `chase средний интервал шага ~168 мс (факт ${meanGap.toFixed(1)})`);
     }
 
-    // 3. Burst: 820*[0.8..1.2] на run-период 176 — liftoffы ~107 мс чаще минимума 112 мс: звук честно троттлится, шаги регулярные, без wrong-key.
+    // 3. Burst: 820*[0.8..1.2] at run period 176; liftoffs ~107 ms beat the 112 ms minimum, so sound throttles with regular steps and no wrong-key.
     {
         const r = runStrideSoundSim({
             baseSpeed: 820,
@@ -1266,7 +1266,7 @@ test('boss_step по liftoff с новым периодом (walk/chase 152 1:1 
         assert.ok(!allKeys.includes('boss_dodge'), 'burst не вызывает boss_dodge');
     }
 
-    // 4. Bull: 1500*[0.86..1.14] на период 176 — liftoffы ~59 мс, играет каждый второй: шаги ~118 мс (>= 112 мс), без roar/dodge.
+    // 4. Bull: 1500*[0.86..1.14] at period 176; liftoffs ~59 ms, every second plays: steps ~118 ms (>= 112 ms), no roar/dodge.
     {
         const r = runStrideSoundSim({
             baseSpeed: 1500,
@@ -1297,13 +1297,13 @@ test('Lunge: ровно ОДИН boss_step на весь выпад 230 мс (б
     let x = 0;
     let nowMs = 0;
     const dtSec = 1 / 60;
-    // Покой до выпада.
+    // Rest before lunge.
     for (let f = 0; f < 20; f++) {
         nowMs += 1000 / 60;
         const pose = anim.stepZombieBossAnim(state, { x, y: 0, rotation: 0, hp: 40, teleportSeq: 0, dtSec, nowMs });
         anim.stepZombieBossSounds(state, makeSoundInput({ x, speed: 0, phaseCycles: pose.phaseCycles, nowMs }));
     }
-    // Выпад: 230 мс плоских 1750 px/s (~14 кадров).
+    // Lunge: 230 ms at constant 1750 px/s (~14 frames).
     const lungeKeys: string[] = [];
     for (let f = 0; f < 14; f++) {
         x += 1750 * dtSec;
@@ -1329,7 +1329,7 @@ test('Lunge: ровно ОДИН boss_step на весь выпад 230 мс (б
         'за 230 мс выпада ровно один тяжёлый boss_step и ни одного другого звука'
     );
 
-    // После окончания выпада скорость падает к chase — режим сбрасывается, следующий реальный выпад снова озвучится.
+    // After lunge ends, speed drops to chase; the mode resets and the next real lunge sounds again.
     for (let f = 0; f < 60; f++) {
         x += 460 * dtSec;
         nowMs += 1000 / 60;
@@ -1339,7 +1339,7 @@ test('Lunge: ровно ОДИН boss_step на весь выпад 230 мс (б
             makeSoundInput({ x, speed: pose.speed, forward: pose.forward, phaseCycles: pose.phaseCycles, nowMs })
         );
     }
-    // Боковой уворот: 1 boss_dodge на фронт, 0 boss_step во время уворота, следующие кадры уворота молчат.
+    // Lateral dodge: 1 boss_dodge on entry, 0 boss_step during dodge; subsequent dodge frames are silent.
     const latKeys: string[] = [];
     for (let f = 0; f < 9; f++) {
         nowMs += 1000 / 60;
@@ -1377,7 +1377,7 @@ test('Lunge: ровно ОДИН boss_step на весь выпад 230 мс (б
 test('Звуки молчат на дальности 5000 px, ниже MIN_PLAY_VOLUME и на кадре телепорта', () => {
     const state = anim.createZombieBossAnimState();
     state.stanceInit = true;
-    // Пересечение liftoff на дальности — никаких cue.
+    // Liftoff crossing out of range produces no cues.
     const farCues = anim.stepZombieBossSounds(
         state,
         makeSoundInput({ phaseCycles: 0.52, speed: 900, runModeActive: true, heroX: 5000, heroY: 0 })
@@ -1395,33 +1395,33 @@ test('Звуки молчат на дальности 5000 px, ниже MIN_PLAY
 test('boss_roar: спавн 1 раз (hp ≥ 98, слышно), эскалации стадий с cooldown 3000 мс и maxStageSeen без отложенных рыков', () => {
     const base = { x: 100, y: 100, heroX: 100, heroY: 100, isDead: false, dtSec: 1 / 60 };
 
-    // 1. Свежий спавн hp=100 (dtSec=0 → момент рыка t=0) → 1 рык; эскалация 1→2 на ровно +1.0 с внутри cooldown молчит.
+    // 1. Fresh spawn hp=100 (dtSec=0 → roar at t=0) → 1 roar; escalation 1→2 exactly +1.0 s within cooldown is silent.
     const s1 = anim.createZombieBossAnimState();
     const r1 = anim.stepZombieBossRoar(s1, { ...base, dtSec: 0, hp: 100, teleportSeq: 1 });
     assert.equal(r1.length, 1);
     assert.equal(r1[0].key, 'boss_roar');
     assert.equal(r1[0].rate, 1);
     assert.ok(r1[0].volume > 0.5 && r1[0].volume <= 1);
-    // 59 кадров до t≈0.983 с + 1 кадр эскалации = ровно t=1.0 с от спавна.
+    // 59 frames to t≈0.983 s + 1 escalation frame = exactly t=1.0 s from spawn.
     let earlyCues = 0;
     for (let f = 1; f < 60; f++) earlyCues += anim.stepZombieBossRoar(s1, { ...base, hp: 100, teleportSeq: 1 }).length;
     assert.equal(earlyCues, 0);
-    const roar1s = anim.stepZombieBossRoar(s1, { ...base, hp: 70, teleportSeq: 1 }); // кадр 60 → t = 1.0 с
+    const roar1s = anim.stepZombieBossRoar(s1, { ...base, hp: 70, teleportSeq: 1 }); // frame 60 → t = 1.0 s
     assert.equal(roar1s.length, 0, 'эскалация на +1.0 с (< 3000 мс cooldown) не играет');
     assert.equal(s1.maxStageSeen, 2, 'maxStageSeen обновлён сразу');
 
-    // От t=1.0 с до t=3.5 с (кадры 61..210) пропущенный рык стадии 2 НЕ догоняет.
+    // From t=1.0 s to t=3.5 s (frames 61..210), the missed stage 2 roar is NOT played late.
     let staleRoars = 0;
     for (let f = 61; f <= 210; f++)
         staleRoars += anim.stepZombieBossRoar(s1, { ...base, hp: 70, teleportSeq: 1 }).length;
     assert.equal(staleRoars, 0, 'на +3.5 с отложенного рыка стадии 2 не возникает');
 
-    // От t=3.5 с до t=4.0 с тишина по-прежнему, затем на ровно t=4.0 с свежая стадия 3 рычит ровно 1 раз.
+    // Silence continues from t=3.5 s to t=4.0 s, then fresh stage 3 roars exactly once at t=4.0 s.
     let moreStale = 0;
     for (let f = 211; f < 240; f++)
         moreStale += anim.stepZombieBossRoar(s1, { ...base, hp: 70, teleportSeq: 1 }).length;
     assert.equal(moreStale, 0);
-    const roarStage3 = anim.stepZombieBossRoar(s1, { ...base, hp: 40, teleportSeq: 1 }); // кадр 240 → t = 4.0 с
+    const roarStage3 = anim.stepZombieBossRoar(s1, { ...base, hp: 40, teleportSeq: 1 }); // frame 240 → t = 4.0 s
     assert.equal(roarStage3.length, 1, 'свежая эскалация на стадию 3 на +4.0 с звучит 1 раз');
     assert.equal(s1.maxStageSeen, 3);
     let afterRoar4 = 0;
@@ -1429,7 +1429,7 @@ test('boss_roar: спавн 1 раз (hp ≥ 98, слышно), эскалаци
         afterRoar4 += anim.stepZombieBossRoar(s1, { ...base, hp: 40, teleportSeq: 1 }).length;
     assert.equal(afterRoar4, 0, 'после рыка на +4.0 с в ближайшие 5 с повторов без смены стадии нет');
 
-    // 2. Позднее появление раненого босса (hp=40, стадия 3): спавн-рыка НЕТ, эскалация самой стадии 3 тоже НЕ играет; переход на стадию 4 рычит.
+    // 2. Late sighting of an injured boss (hp=40, stage 3): NO spawn roar or stage 3 escalation roar; transition to stage 4 roars.
     const s2 = anim.createZombieBossAnimState();
     const late1 = anim.stepZombieBossRoar(s2, { ...base, hp: 40, teleportSeq: 5 });
     assert.equal(late1.length, 0, 'позднее появление раненого босса без спавн-рыка');
@@ -1442,20 +1442,20 @@ test('boss_roar: спавн 1 раз (hp ≥ 98, слышно), эскалаци
         'после позднего появления переход на стадию 4 даёт эскалационный рык (cooldown ещё не запускался)'
     );
 
-    // 3. Дальний спавн (> 3800 px, hp=100): спавн-рыка нет и при подходе ближе без смены HP рык не догоняет.
+    // 3. Distant spawn (> 3800 px, hp=100): no spawn roar, and approaching without HP change does not replay it.
     const s3 = anim.createZombieBossAnimState();
     const farSpawn = anim.stepZombieBossRoar(s3, { ...base, x: 5000, heroX: 0, hp: 100, teleportSeq: 9 });
     assert.equal(farSpawn.length, 0, 'на 5000 px спавн-рык не слышен и не ставится');
     let approachRoars = 0;
     for (let f = 1; f <= 120; f++) {
-        const dist = 5000 - f * 30; // подходим к 1400 px
+        const dist = 5000 - f * 30; // approach 1400 px
         approachRoars += anim.stepZombieBossRoar(s3, { ...base, x: dist, heroX: 0, hp: 100, teleportSeq: 9 }).length;
     }
     assert.equal(approachRoars, 0, 'подход в зону слышимости после дальнего спавна не включает отложенный спавн-рык');
-    // А следующая свежая эскалация стадии (при слышимой дистанции) срабатывает честно.
+    // The next fresh stage escalation at audible distance does trigger.
     assert.equal(anim.stepZombieBossRoar(s3, { ...base, x: 1400, heroX: 0, hp: 70, teleportSeq: 9 }).length, 1);
 
-    // 4. Мёртвый босс и смена жизни по teleportSeq.
+    // 4. Dead boss and life change via teleportSeq.
     const s4 = anim.createZombieBossAnimState();
     assert.equal(
         anim.stepZombieBossRoar(s4, { ...base, isDead: true, hp: 100, teleportSeq: 3 }).length,
@@ -1467,7 +1467,7 @@ test('boss_roar: спавн 1 раз (hp ≥ 98, слышно), эскалаци
         0,
         'на isDead эскалации рыка нет'
     );
-    // Новая жизнь с новым teleportSeq и полным HP — свой свежий спавн-рык.
+    // A new life with new teleportSeq and full HP has its own fresh spawn roar.
     assert.equal(
         anim.stepZombieBossRoar(s4, { ...base, hp: 100, teleportSeq: 4 }).length,
         1,
@@ -1475,7 +1475,7 @@ test('boss_roar: спавн 1 раз (hp ≥ 98, слышно), эскалаци
     );
 });
 
-// Сегмент дугового пути с линейно меняющимся углом скорости v0→v1 и независимым курсом корпуса r0→r1.
+// Arc path segment with linearly changing velocity angle v0→v1 and independent body heading r0→r1.
 interface WallPathSegment {
     dur: number;
     speed: number;
@@ -1489,17 +1489,17 @@ interface WallPathSegment {
 
 function buildWallPathSegments(): WallPathSegment[] {
     const specs = [
-        // 1. Чистый боковой снос вдоль +Y вдоль стены (350 px/s, 1.5 с = 525 px) при курсе 0 на цель в +X (dAlongPx ≈ 0).
+        // 1. Pure lateral drift along +Y beside a wall (350 px/s, 1.5 s = 525 px), heading 0 toward target at +X (dAlongPx ≈ 0).
         { dur: 1.5, speed: 350, v0: Math.PI / 2, v1: Math.PI / 2, r0: 0, r1: 0 },
-        // 2. Дуга вокруг угла укрытия с плавным доворотом курса к цели.
+        // 2. Arc around cover corner with smooth heading rotation toward target.
         { dur: 1.5, speed: 350, v0: Math.PI / 2, v1: 0.35, r0: 0, r1: 0.5 },
-        // 3. Ход вперёд по направлению курса.
+        // 3. Move forward along heading.
         { dur: 1.5, speed: 400, v0: 0.35, v1: 0.9, r0: 0.5, r1: 0.8 },
-        // 4. Изгиб траектории назад-вбок при развороте курса к цели.
+        // 4. Curve backward and sideways while turning heading toward target.
         { dur: 1.5, speed: 380, v0: 0.9, v1: Math.PI, r0: 0.8, r1: 0.3 },
-        // 5. Почти задний/боковой стрейф вдоль -X при курсе ~0.3.
+        // 5. Nearly backward/lateral strafe along -X at heading ~0.3.
         { dur: 1.5, speed: 350, v0: Math.PI, v1: Math.PI, r0: 0.3, r1: 0.3 },
-        // 6. Разворот дугой обратно к ходу вперёд.
+        // 6. Arc turn back to forward movement.
         { dur: 1.5, speed: 360, v0: Math.PI, v1: Math.PI * 2, r0: 0.3, r1: 0.6 }
     ];
     const out: WallPathSegment[] = [];
@@ -1554,8 +1554,8 @@ interface LegMotionCheckResult {
     phaseFrozenSidewaysFrames: number;
 }
 
-// Общая проверка каждого кадра: scale обеих ног строго в [MIN, MAX], non-slip < 1e-7 на парах с непрерывным якорем,
-// на кадре освобождения — чистая Variant B поза, а на следующем кадре стойки с якорем — свежий захват.
+// Common check for each frame: both leg scales strictly in [MIN, MAX], non-slip < 1e-7 on continuously anchored pairs,
+// release frame uses pure Variant B pose; the next anchored stance frame captures a fresh anchor.
 function runCheckedLegSequence(
     samples: ReadonlyArray<{ x: number; y: number; rotation: number; dtSec: number; nowMs: number }>,
     label: string
@@ -1615,7 +1615,7 @@ function runCheckedLegSequence(
                 `${label} кадр ${f} leg${i}: scale=${leg.scale} обязан быть в [${minBound}, ${maxBound}]`
             );
 
-            // Первая стойка с разрешённым якорем после освобождения обязана перезахватить свежий якорь (не старый).
+            // The first stance with an allowed anchor after release must capture a fresh anchor, not the old one.
             if (tr.needReplant && anchorableStance) {
                 assert.equal(anchor.active, true, `${label} кадр ${f} leg${i}: перезахват на следующей стойке`);
                 tr.needReplant = false;
@@ -1623,7 +1623,7 @@ function runCheckedLegSequence(
             }
 
             if (anchorableStance && !anchor.active) {
-                // Кадр освобождения: scale вернулся к чистому raw.scaleFactor.
+                // Release frame: scale returns to pure raw.scaleFactor.
                 assert.ok(
                     Math.abs(leg.scale - pure.scaleFactor) < 1e-12,
                     `${label} кадр ${f} leg${i}: scale освобождения = raw.scaleFactor (${leg.scale} vs ${pure.scaleFactor})`
@@ -1666,25 +1666,25 @@ test('P2-A: боковой снос вдоль стены при курсе на
     const segments = buildWallPathSegments();
     const totalSec = segments.reduce((acc, s) => acc + s.dur, 0);
 
-    // 1. Плавные 60 Гц кадры.
+    // 1. Smooth 60 Hz frames.
     const smooth60 = Array.from({ length: Math.round(totalSec * 60) }, (_, f) => {
         const t = f / 60;
         return { ...sampleWallPath(segments, t), dtSec: 1 / 60, nowMs: t * 1000 };
     });
 
-    // 2. Прямая подача 30 Гц снимков.
+    // 2. Direct 30 Hz snapshot input.
     const direct30 = Array.from({ length: Math.round(totalSec * 30) }, (_, k) => {
         const t = k / 30;
         return { ...sampleWallPath(segments, t), dtSec: 1 / 30, nowMs: t * 1000 };
     });
 
-    // 3. 30 Гц снимки, позиция обновляется раз в 2 кадра рендера (stepwise), dt рендера 60 Гц.
+    // 3. 30 Hz snapshots, position updates every 2 render frames (stepwise), render dt at 60 Hz.
     const stepwise30at60 = Array.from({ length: Math.round(totalSec * 60) }, (_, f) => {
         const snapT = Math.floor(f / 2) / 30;
         return { ...sampleWallPath(segments, snapT), dtSec: 1 / 60, nowMs: (f / 60) * 1000 };
     });
 
-    // 4. 30 Гц серверные снимки через настоящий RemoteInterpolator (приход снимков по времени, задержка INTERP_DELAY_MS).
+    // 4. 30 Hz server snapshots through actual RemoteInterpolator (timed snapshot arrivals, INTERP_DELAY_MS delay).
     const interp = new RemoteInterpolator();
     const snapshotCount = Math.ceil(totalSec * 30) + 2;
     const viaInterpolator: Array<{ x: number; y: number; rotation: number; dtSec: number; nowMs: number }> = [];
@@ -1762,22 +1762,22 @@ test('P2-A: патологический путь 3600 кадров (разво�
                 const mode = Math.floor(rng() * 4);
                 speed = 350 + rng() * 150;
                 if (mode === 0) {
-                    // Почти чистый задний ход относительно текущего курса (разница ~180°).
+                    // Almost pure backward movement relative to current heading (~180° difference).
                     velAngle = heading + Math.PI + (rng() - 0.5) * 0.3;
                     turnRate = 0;
                     headingRate = (rng() - 0.5) * 1.2;
                 } else if (mode === 1) {
-                    // Чистый боковой стрейф ±90° к курсу, курс залочен.
+                    // Pure lateral strafe ±90° to heading, heading locked.
                     velAngle = heading + (rng() < 0.5 ? 1 : -1) * (Math.PI / 2) + (rng() - 0.5) * 0.2;
                     turnRate = (rng() - 0.5) * 4;
                     headingRate = 0;
                 } else if (mode === 2) {
-                    // Tight circle: угол скорости вращается на 5–13 рад/с независимо от курса.
+                    // Tight circle: velocity angle rotates at 5–13 rad/s independently of heading.
                     velAngle = rng() * Math.PI * 2;
                     turnRate = (rng() < 0.5 ? -1 : 1) * (5 + rng() * 8);
                     headingRate = (rng() - 0.5) * 2;
                 } else {
-                    // Случайный вейпоинт в любую сторону + плавная или нулевая скорость поворота курса.
+                    // Random waypoint in any direction plus smooth or zero heading turn rate.
                     velAngle = rng() * Math.PI * 2;
                     turnRate = (rng() - 0.5) * 6;
                     headingRate = (rng() - 0.5) * 3;
@@ -1873,7 +1873,7 @@ test('Голова сидит в шейном гнезде (head.lx ≈ 2, eyeLo
         );
         assert.ok(Math.abs(pose.eyeLocal.x - 101.1) < 15, `eyeLocal.x около 100 ± 15 (факт ${pose.eyeLocal.x})`);
         assert.ok(pose.engineLocal.x <= -80 && pose.engineLocal.x < pose.head.lx, 'огонь двигателя строго сзади спины');
-        // Мировая позиция глаза через placeLocalOnBody совпадает с мировым глазом повёрнутого спрайта головы.
+        // World eye position from placeLocalOnBody matches the world eye of the rotated head sprite.
         const eyeWorld = anim.placeLocalOnBody(120, -80, rot, pose.eyeLocal.x, pose.eyeLocal.y);
         const headWorld = anim.placeLocalOnBody(120, -80, rot, pose.head.lx, pose.head.ly);
         const hAng = rot + pose.head.angle;
@@ -1937,7 +1937,7 @@ function runTypedAttackTimeline(kind: ZombieBossAttackKind, bodyRot = 0.83): Att
             Math.sin(pose.head.angle) * art.ZB_HEAD_EYE_LOCAL.x +
             Math.cos(pose.head.angle) * art.ZB_HEAD_EYE_LOCAL.y;
         maxEyeErrPx = Math.max(maxEyeErrPx, Math.hypot(pose.eyeLocal.x - ex, pose.eyeLocal.y - ey));
-        // Мировая проверка глаза с учётом поворота корпуса bodyRot:
+        // World eye check accounting for body rotation bodyRot:
         const eyeW = anim.placeLocalOnBody(0, 0, bodyRot, pose.eyeLocal.x, pose.eyeLocal.y);
         const hW = anim.placeLocalOnBody(0, 0, bodyRot, pose.head.lx, pose.head.ly);
         const hAngleW = bodyRot + pose.head.angle;
@@ -2040,7 +2040,7 @@ test('Типизированные атаки (6 kind): таймлайн windup�
         );
         assert.ok(s.maxEyeErrPx < 1e-9, `${kind}: eyeLocal точно на глазу на всех фазах атаки (err=${s.maxEyeErrPx})`);
 
-        // Бесшовность границ windup→strike→recover (соседние точки по разные стороны границы фаз не скачут).
+        // Continuity at windup→strike→recover boundaries (adjacent points across phase boundaries do not jump).
         assert.ok(
             Math.abs(s.windupEnd.armR.angle - s.strikeStart.armR.angle) < 1e-3,
             `${kind}: C0 на windup→strike (armR)`
@@ -2068,7 +2068,7 @@ test('Типизированные атаки (6 kind): таймлайн windup�
 
         assertPoseOffsetsZeroVsBaseline(s.after, s.baselineAfter);
 
-        // Жёсткий таймаут клипа не срабатывает раньше полного клипа: bull = 1220 мс < ZB_WINDUP_HARD_TIMEOUT_MS.
+        // The clip hard timeout does not fire before the full clip: bull = 1220 ms < ZB_WINDUP_HARD_TIMEOUT_MS.
         const totalMs =
             EXPECTED_ATTACK_TIMING[kind].windupMs + EXPECTED_ATTACK_TIMING[kind].strikeMs + anim.ZB_ATTACK_RECOVER_MS;
         assert.ok(totalMs < anim.ZB_WINDUP_HARD_TIMEOUT_MS, `${kind} клип ${totalMs} мс влезает в hard timeout`);
@@ -2076,7 +2076,7 @@ test('Типизированные атаки (6 kind): таймлайн windup�
 });
 
 test('Различимость 6 атак: jabR бьёт armR с разворотом корпуса, jabL — armL, hook сбоку с дугой через перед, lunge и bull свои позы', () => {
-    // jabR: замах с torsoTwist > 0, удар правой (armR/arm-l) вперёд с шагом вперёд и отрицательным twist.
+    // jabR: windup with torsoTwist > 0, right arm (armR/arm-l) strikes forward with a forward step and negative twist.
     const jabR = runTypedAttackTimeline('jabR');
     assert.ok(jabR.windupEnd.torso.angle > 0.1, `jabR windup twist > 0 (${jabR.windupEnd.torso.angle})`);
     assert.ok(jabR.strikeEnd.torso.angle < -0.15, `jabR strike twist отрицательный (${jabR.strikeEnd.torso.angle})`);
@@ -2092,7 +2092,7 @@ test('Различимость 6 атак: jabR бьёт armR с разворо�
     );
     assert.ok(jabR.strikeEnd.armR.lx > jabR.windupEnd.armR.lx + 60, 'правая рука реально бьёт вперёд из замаха');
 
-    // jabL: зеркально левой рукой (armL/arm-u) — НЕ тот же удар, что jabR.
+    // jabL: mirrored with left arm (armL/arm-u), NOT the same strike as jabR.
     const jabL = runTypedAttackTimeline('jabL');
     assert.ok(jabL.windupEnd.torso.angle < -0.1, `jabL windup twist < 0 (${jabL.windupEnd.torso.angle})`);
     assert.ok(jabL.strikeEnd.torso.angle > 0.15 && jabL.strikeEnd.torso.lx > 20);
@@ -2106,7 +2106,7 @@ test('Различимость 6 атак: jabR бьёт armR с разворо�
         'jabL и jabR меняют бьющую руку'
     );
 
-    // hookR: замах правой широко в сторону +Y (angle > 0.8 рад), strike свинг через перед (разница углов > 0.8 рад, углы по разные стороны от 0).
+    // hookR: wide right windup toward +Y (angle > 0.8 rad), strike swings across the front (angle difference > 0.8 rad, angles on opposite sides of 0).
     const hookR = runTypedAttackTimeline('hookR');
     assert.ok(hookR.windupEnd.armR.angle > 0.8, `hookR windup рука вбок (angle=${hookR.windupEnd.armR.angle})`);
     assert.ok(
@@ -2122,13 +2122,13 @@ test('Различимость 6 атак: jabR бьёт armR с разворо�
         'hookR корпус разворачивается за ударом'
     );
 
-    // hookL: зеркально левой с −Y.
+    // hookL: mirrored left arm toward −Y.
     const hookL = runTypedAttackTimeline('hookL');
     assert.ok(hookL.windupEnd.armL.angle < -0.8, `hookL windup рука вбок (angle=${hookL.windupEnd.armL.angle})`);
     assert.ok(hookL.strikeEnd.armL.angle > -0.05 && hookL.strikeEnd.armL.angle < 0.35);
     assert.ok(hookL.strikeEnd.armL.angle - hookL.windupEnd.armL.angle > 1.0, 'hookL свинг вперёд через 0');
 
-    // lunge: дальний выпад правой далеко вперёд с выпрямлением корпуса.
+    // lunge: long right-arm lunge far forward with body straightening.
     const lunge = runTypedAttackTimeline('lunge');
     assert.ok(
         lunge.windupEnd.torso.lx < 0 && lunge.windupEnd.torso.angle > 0.15,
@@ -2137,7 +2137,7 @@ test('Различимость 6 атак: jabR бьёт armR с разворо�
     assert.ok(lunge.strikeEnd.torso.lx > 25, `lunge выпад корпуса вперёд (torso.lx=${lunge.strikeEnd.torso.lx})`);
     assert.ok(lunge.strikeEnd.armR.lx > lunge.windupEnd.armR.lx + 70, 'lunge правая рука далеко вперёд');
 
-    // bull: замах обеими руками врозь на 850 мс, затем поза быка.
+    // bull: spread both arms for an 850 ms windup, then bull pose.
     const bull = runTypedAttackTimeline('bull');
     assert.ok(bull.windupEnd.armL.angle < -0.3 && bull.windupEnd.armR.angle > 0.3, 'bull замах рук врозь');
     assert.ok(bull.windupEnd.torso.lx < 0 && Math.abs(bull.windupEnd.torso.angle) < 0.2);
@@ -2146,14 +2146,14 @@ test('Различимость 6 атак: jabR бьёт armR с разворо�
 
 test('Таймеры атак против раннего срыва: melee/hook/bull идут строго по windupMs даже на скорости; lunge срывается по ZB_LUNGE_RELEASE_SPEED', () => {
     const dtSec = 1 / 60;
-    // 1. jabR на скорости 1300 px/s НЕ переходит в strike раньше ZB_MELEE_WINDUP_MS.
+    // 1. jabR at 1300 px/s does NOT enter strike before ZB_MELEE_WINDUP_MS.
     const sJab = anim.createZombieBossAnimState();
     let x = 0;
     anim.queueZombieBossWindup(sJab, 0, 1000, 'jabR');
     anim.stepZombieBossAnim(sJab, { x, y: 0, rotation: 0, hp: 90, teleportSeq: 0, dtSec, nowMs: 1000 });
     const jabPreEndFrames = Math.max(1, Math.floor((ZB_MELEE_WINDUP_MS - 1) / 15));
     for (let f = 1; f <= jabPreEndFrames; f++) {
-        const nowMs = 1000 + f * 15; // строго внутри ZB_MELEE_WINDUP_MS от 1000
+        const nowMs = 1000 + f * 15; // strictly within ZB_MELEE_WINDUP_MS from 1000
         x += 1300 * dtSec;
         const p = anim.stepZombieBossAnim(sJab, { x, y: 0, rotation: 0, hp: 90, teleportSeq: 0, dtSec, nowMs });
         assert.equal(p.windupActive, true);
@@ -2175,7 +2175,7 @@ test('Таймеры атак против раннего срыва: melee/hook
     assert.equal(jabNearEnd.windupActive, true);
     assert.equal(sJab.activeWindup?.phase, 'windup', 'jabR ещё в замахе за 0.001 мс до ZB_MELEE_WINDUP_MS');
 
-    // 2. lunge на скорости >= ZB_LUNGE_RELEASE_SPEED (1000) срывается в strike раньше 220 мс.
+    // 2. lunge at speed >= ZB_LUNGE_RELEASE_SPEED (1000) releases into strike before 220 ms.
     const sLunge = anim.createZombieBossAnimState();
     let lx = 0;
     anim.queueZombieBossWindup(sLunge, 0, 2000, 'lunge');
@@ -2192,7 +2192,7 @@ test('Таймеры атак против раннего срыва: melee/hook
         `lunge сорвался в strike по скорости на ${releasedAtMs - 2000} мс (< 220)`
     );
 
-    // 2b. При раннем срыве lunge по скорости поза в кадре перехода НЕ скачет к полному замаху, а продолжает частичный замах.
+    // 2b. On early speed-triggered lunge release, the transition pose does NOT jump to full windup; it continues from the partial windup.
     const sEarly = anim.createZombieBossAnimState();
     anim.queueZombieBossWindup(sEarly, 0, 3000, 'lunge');
     anim.stepZombieBossAnim(sEarly, { x: 0, y: 0, rotation: 0, hp: 90, teleportSeq: 0, dtSec: 1 / 60, nowMs: 3000 });
@@ -2206,7 +2206,7 @@ test('Таймеры атак против раннего срыва: melee/hook
         nowMs: 3049.999
     });
     assert.equal(sEarly.activeWindup?.phase, 'windup', 'на 49.999 мс lunge ещё в замахе');
-    // На ровно elapsed = 50 мс скорость становится 1100 px/s (>= ZB_LUNGE_RELEASE_SPEED = 1000) → ранний срыв в strike.
+    // At exactly elapsed = 50 ms, speed reaches 1100 px/s (>= ZB_LUNGE_RELEASE_SPEED = 1000) → early strike release.
     const atRelease = anim.stepZombieBossAnim(sEarly, {
         x: 55,
         y: 0,
@@ -2225,7 +2225,7 @@ test('Таймеры атак против раннего срыва: melee/hook
         Math.abs(atRelease.torso.lx - beforeRelease.torso.lx) < 1e-3,
         `torso.lx без рывка назад на срыве: ${beforeRelease.torso.lx} → ${atRelease.torso.lx}`
     );
-    // Поза в момент срыва равна точной частичной позе замаха на elapsed = 50 мс (smoothstep(50/220) * kf.windup).
+    // Pose at release equals the exact partial windup pose at elapsed = 50 ms (smoothstep(50/220) * kf.windup).
     const sm = (50 / 220) * (50 / 220) * (3 - 2 * (50 / 220));
     const expTwist = 0.2 * sm;
     const expShiftX = -14 * sm;
@@ -2235,7 +2235,7 @@ test('Таймеры атак против раннего срыва: melee/hook
         Math.abs(atRelease.armR.angle - expArmRAngle) < 1e-12,
         'поза удара начинается из фактического частичного замаха'
     );
-    // В течение удара рука идёт вперёд от точки срыва, а не откатывается назад сначала.
+    // During strike the arm moves forward from the release point rather than first moving backward.
     let prevArmRx = atRelease.armR.lx;
     for (let f = 1; f <= 8; f++) {
         const p = anim.stepZombieBossAnim(sEarly, {
@@ -2254,7 +2254,7 @@ test('Таймеры атак против раннего срыва: melee/hook
         prevArmRx = p.armR.lx;
     }
 
-    // 3. Bull поза по скорости сохраняется ниже активного клипа и возвращается после окончания клипа в бычьем рывке.
+    // 3. Speed-based bull pose is retained beneath the active clip and returns after the clip ends during bull charge.
     const sBull = anim.createZombieBossAnimState();
     const baseBull = anim.createZombieBossAnimState();
     let bx = 0;
@@ -2264,7 +2264,7 @@ test('Таймеры атак против раннего срыва: melee/hook
     };
     const advanceBullTime = () => {
         nowMs += 1000 / 60;
-        bx += (1400 * (1000 / 60)) / 1000; // 1400 px/s вперёд при rotation = 0, стадия 4 (hp = 20)
+        bx += (1400 * (1000 / 60)) / 1000; // 1400 px/s forward at rotation = 0, stage 4 (hp = 20)
     };
     let bullBefore = stepBullCharge(sBull);
     stepBullCharge(baseBull);
@@ -2325,7 +2325,7 @@ test('Легаси queueZombieBossWindup без attackKind сохраняет п
     assert.equal(s.activeWindup, null);
     assertPoseOffsetsZeroVsBaseline(pDone, pBase);
 
-    // Переполнение очереди ограничено ZB_MAX_PENDING_WINDUPS.
+    // Queue overflow is bounded by ZB_MAX_PENDING_WINDUPS.
     for (let i = 0; i < 12; i++) anim.queueZombieBossWindup(s, i * 0.1, 5000 + i);
     assert.equal(s.windupQueue.length, anim.ZB_MAX_PENDING_WINDUPS);
     assert.equal(anim.ZB_MAX_PENDING_WINDUPS, 4);

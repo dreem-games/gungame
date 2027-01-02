@@ -70,7 +70,7 @@ test('робот: в снимке есть bossAimAngle и голова мгно
     Matter.Body.setPosition(boss.body, { x: 3000, y: 3000 });
     Matter.Body.setAngle(boss.body, 0);
 
-    // Держим цель впереди по +X 0.6 с, чтобы корпус смотрел примерно на 0.
+    // Keep the target ahead on +X for 0.6 s so the body faces roughly 0.
     for (let i = 0; i < 36; i++) {
         nowMs += STEP_MS;
         Matter.Body.setPosition(p.body, { x: boss.body.position.x + 800, y: boss.body.position.y });
@@ -78,7 +78,7 @@ test('робот: в снимке есть bossAimAngle и голова мгно
         world.step(STEP_SECONDS, nowMs);
     }
 
-    // Цель резко уходит вбок (~57°) — голова обязана смотреть на неё сразу, а корпус ещё не довёрнут.
+    // The target moves sharply sideways (~57°): the head must track immediately while the body is still turning.
     for (let i = 0; i < 4; i++) {
         nowMs += STEP_MS;
         Matter.Body.setPosition(p.body, { x: boss.body.position.x + 450, y: boss.body.position.y + 700 });
@@ -158,12 +158,12 @@ test('parsePlayerState: строгая валидация новых полей 
         grenadeAmmo: 2
     };
 
-    // 9-ключевой вход робота без новых полей → ровно 9 ключей (нет ключей со значением undefined).
+    // Robot input with 9 keys and no new fields yields exactly 9 keys, without undefined values.
     const base9Robot = parsePlayerState(baseRobotLiteral());
     assert.ok(base9Robot);
     assert.deepEqual(Object.keys(base9Robot), BASE9_KEYS);
 
-    // Поля независимо опциональны у робота.
+    // The fields are independently optional for the robot.
     const onlyHead = parsePlayerState(baseRobotLiteral({ bossAimAngle: -1.25 }));
     assert.ok(onlyHead);
     assert.deepEqual(Object.keys(onlyHead), [...BASE9_KEYS, 'bossAimAngle']);
@@ -217,7 +217,7 @@ test('parsePlayerState/parseSelfState: у людей, зомби и зомби-�
         'JSON людей бит-в-бит прежний'
     );
 
-    // На чужих id поля срезаются и не приводят к отказу снимка.
+    // For other ids, the fields are stripped without rejecting the snapshot.
     const zombieDirty = parsePlayerState({
         ...baseRobotLiteral({ id: 'zombie-1' }),
         bossAimAngle: 99,
@@ -226,7 +226,7 @@ test('parsePlayerState/parseSelfState: у людей, зомби и зомби-�
     assert.ok(zombieDirty);
     assert.deepEqual(Object.keys(zombieDirty), BASE9_KEYS);
 
-    // У зомби-босса остаются ровно 10 ключей с bossKind — даже при присланных bossAimAngle/bossArmAngles.
+    // The zombie boss retains exactly 10 keys including bossKind, even when bossAimAngle/bossArmAngles are supplied.
     const zbDirty = parsePlayerState({
         ...baseRobotLiteral(),
         bossKind: 'zombie',
@@ -239,7 +239,7 @@ test('parsePlayerState/parseSelfState: у людей, зомби и зомби-�
     assert.equal('bossAimAngle' in zbDirty, false);
     assert.equal('bossArmAngles' in zbDirty, false);
 
-    // Прежняя строгость bossKind не потеряна.
+    // The existing strict validation of bossKind is preserved.
     assert.equal(parsePlayerState({ ...baseRobotLiteral({ id: 'p1' }), bossKind: 'zombie' }), null);
     assert.equal(parsePlayerState(baseRobotLiteral({ bossKind: 'robot' })), null);
 
@@ -272,7 +272,7 @@ test('RemoteInterpolator: кратчайший lerp bossAimAngle/bossArmAngles �
     assert.ok(Math.abs(Math.abs(mid.bossArmAngles[0]) - Math.PI) < 0.05, 'armAngles[0] около π');
     assert.ok(Math.abs(Math.abs(mid.bossArmAngles[1]) - Math.PI) < 0.05, 'armAngles[1] около π');
 
-    // Снимок зомби-босса без новых полей — ключи не залипают.
+    // A zombie boss snapshot without the new fields does not retain stale keys.
     interp.push(BOSS_ID, 1200, { ...base, bossKind: 'zombie' });
     const towardZombie = interp.sample(BOSS_ID, 1150);
     assert.ok(towardZombie);
@@ -280,7 +280,7 @@ test('RemoteInterpolator: кратчайший lerp bossAimAngle/bossArmAngles �
     assert.equal('bossAimAngle' in towardZombie, false);
     assert.equal('bossArmAngles' in towardZombie, false);
 
-    // Ветвь extrapolation (>= last.t) копирует last.value — ключей тоже нет.
+    // The extrapolation branch (>= last.t) copies last.value and also has no extra keys.
     const lastZombie = interp.sample(BOSS_ID, 1250);
     assert.ok(lastZombie);
     assert.equal('bossAimAngle' in lastZombie, false);
@@ -288,7 +288,7 @@ test('RemoteInterpolator: кратчайший lerp bossAimAngle/bossArmAngles �
     assert.equal(lastZombie.bossKind, 'zombie');
     assert.deepEqual(Object.keys(lastZombie).toSorted(), [...Object.keys(base), 'bossKind'].toSorted());
 
-    // Если поля есть только у b — берётся копия массива b; если только у a — поле не появляется.
+    // If fields exist only on b, its array is copied; if only on a, the field is omitted.
     const interp2 = new RemoteInterpolator();
     interp2.push('p2', 1000, { ...base });
     interp2.push('p2', 1100, { ...base, bossAimAngle: 0.7, bossArmAngles: [0.6, 0.8] });
@@ -302,7 +302,7 @@ test('RemoteInterpolator: кратчайший lerp bossAimAngle/bossArmAngles �
     assert.equal('bossAimAngle' in onlyA, false);
     assert.equal('bossArmAngles' in onlyA, false);
 
-    // Сэмпл до первой точки у обычного игрока — без ключей со значением undefined.
+    // A sample before the first point for a regular player has no undefined keys.
     interp2.push('p3', 1000, { ...base });
     const firstSample = interp2.sample('p3', 900);
     assert.ok(firstSample);
@@ -403,7 +403,7 @@ test('NetworkManager: getRemotePlayers передаёт bossAimAngle/bossArmAngl
             )
         );
 
-        // Точная интерполяция между снимками 1000 и 1100 через публичный интерполятор NetworkManager.
+        // Exact interpolation between snapshots 1000 and 1100 through the public NetworkManager interpolator.
         const midSample = nm.interpolator.sample(BOSS_ID, 1050);
         assert.ok(midSample);
         assert.ok(midSample.bossAimAngle !== undefined && Math.abs(midSample.bossAimAngle - 0.3) < 1e-12);
@@ -411,7 +411,7 @@ test('NetworkManager: getRemotePlayers передаёт bossAimAngle/bossArmAngl
         assert.ok(Math.abs(midSample.bossArmAngles[0] - 0.225) < 1e-12);
         assert.ok(Math.abs(midSample.bossArmAngles[1] - 0.375) < 1e-12);
 
-        // Полный путь через getRemotePlayers (последний снимок / интерполяция): у робота поля есть, у человека нет.
+        // The full getRemotePlayers path (latest snapshot / interpolation): the robot has the fields, the human does not.
         const remotes = nm.getRemotePlayers(1200 + INTERP_DELAY_MS);
         const bossRemote = remotes.find((r) => r.id === BOSS_ID);
         const humanRemote = remotes.find((r) => r.id === 'p2');
@@ -422,7 +422,7 @@ test('NetworkManager: getRemotePlayers передаёт bossAimAngle/bossArmAngl
         assert.equal('bossArmAngles' in humanRemote, false);
         assert.equal(Object.keys(humanRemote).length, 7);
 
-        // Переход на зомби-босса в следующем снимке — у NetworkManager ключи не залипают.
+        // After switching to the zombie boss in the next snapshot, NetworkManager does not retain stale keys.
         nowMs = 1200;
         s.receive(snapshotWithPlayers([humanBase, baseRobotLiteral({ bossKind: 'zombie' })], { ...selfPayload }, 1200));
         const zbRemote = nm.getRemotePlayers(1200 + INTERP_DELAY_MS + 50).find((r) => r.id === BOSS_ID);

@@ -325,13 +325,13 @@ test('ensureUpgradedBulletTextures: создаёт 72×18 и 48×14 один р�
         assert.ok(hasSoftHalo, 'есть мягкий градиентный ореол с плавным затуханием в прозрачность');
     }
 
-    // Повторные вызовы (имитация 50 перезапусков сцен) ничего не пересоздают и не перерисовывают.
+    // Repeated calls (simulating 50 scene restarts) neither recreate nor redraw anything.
     for (let i = 0; i < 50; i++) bulletMod.ensureUpgradedBulletTextures(tm);
     assert.equal(createCalls.length, 2, 'при exists === true createCanvas больше не вызывается');
     assert.equal(rifle.refreshCount, 1);
     assert.equal(smg.refreshCount, 1);
 
-    // Если createCanvas вернул null — не падаем и не вызываем refresh на несуществующей текстуре.
+    // If createCanvas returns null, do not crash or refresh a nonexistent texture.
     const nullTm = makeFakeTextureManager(true);
     assert.doesNotThrow(() => bulletMod.ensureUpgradedBulletTextures(nullTm.tm));
     assert.equal(nullTm.entries.size, 0);

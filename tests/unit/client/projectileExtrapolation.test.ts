@@ -126,7 +126,7 @@ function makeObject(id: string, type: ObjectState['type'], x: number, y: number,
     return { id, type, x, y, vx, vy, rotation: Math.atan2(vy, vx) };
 }
 
-// Расстояние от точки до поверхности OBB (0 внутри бокса, BULLET_RADIUS ровно на границе раздутого бокса).
+// Distance from a point to the OBB surface (0 inside the box, BULLET_RADIUS at the expanded box boundary).
 function obbClearance(s: ColliderShape, px: number, py: number): number {
     const c = Math.cos(s.angle);
     const sn = Math.sin(s.angle);
@@ -171,11 +171,11 @@ test('регрессия: быстрая пуля винтовки не пере
     const crate = mustCollider({ id: 'box-through', type: 'box', x: startX + 110, y: 3072, rotation: 0 });
     const nearFace = crate.x - crate.halfW;
     const farFace = crate.x + crate.halfW;
-    const unclampedEndX = startX + 4500 * 0.066; // 3369 — далеко за дальней гранью ящика
+    const unclampedEndX = startX + 4500 * 0.066; // 3369 is far beyond the far side of the crate
     assert.ok(unclampedEndX > farFace + 100, 'без зажима пуля перелетает ящик насквозь');
 
     const frac = projectileExtrapolationFrac(startX, 3072, 4500, 0, 0.066, [crate]);
-    const expectedTravel = 110 - crate.halfW - BULLET_RADIUS; // 42 px до контакта
+    const expectedTravel = 110 - crate.halfW - BULLET_RADIUS; // 42 px until contact
     assert.ok(Math.abs(frac * (4500 * 0.066) - expectedTravel) < 1e-6);
 
     const sync = new ObjectViewSync(makeMockScene());
@@ -278,21 +278,21 @@ test('ObjectViewSync.sync: живая пуля стоит у ящика до rem
     assert.equal(view.visible, true);
     assert.equal(view.destroyCount, 0, 'пуля не спрятана заранее — ждёт серверного удаления и звука impact');
 
-    // Сервер прислал removedObjects: NetworkManager убрал id из objects, пуля исчезает сразу вместе со звуком.
+    // The server sent removedObjects: NetworkManager removed the id from objects, and the bullet disappears with the sound.
     sync.sync([], 60, [crate]);
     assert.equal(view.destroyCount, 1);
     assert.equal(sync.views.size, 0);
 
-    // Обратная совместимость: вызов с 2 аргументами (без colliders) экстраполирует без зажима.
+    // Backward compatibility: a two-argument call (without colliders) extrapolates without clamping.
     sync.sync([bullet], 60);
     const freeView = getView(sync, 'b1');
     assert.equal(freeView.x, bullet.x + bullet.vx * 0.06);
 
-    // Потолок PROJECTILE_EXTRAPOLATION_MAX_MS по-прежнему ограничивает экстраполяцию на пустом пути.
+    // PROJECTILE_EXTRAPOLATION_MAX_MS still limits extrapolation on a clear path.
     sync.sync([bullet], 500, []);
     assert.equal(freeView.x, bullet.x + bullet.vx * 0.066);
 
-    // Не-projectile объекты не экстраполируются даже при переданных colliders и большом extrapolationMs.
+    // Non-projectile objects are not extrapolated even with colliders and a large extrapolationMs.
     const boxState = makeObject('box-self', 'box', 2800, 3072, 400, -200);
     sync.sync([boxState, bullet], 120, [crate]);
     const boxView = getView(sync, 'box-self');

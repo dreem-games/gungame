@@ -152,7 +152,7 @@ test('parseObjectState: битый upgrade на weaponBench отклоняет �
     for (const upgrade of invalidUpgrades) {
         const rawBench = { ...makeObject('bad-bench', { type: 'weaponBench' }), upgrade };
         const msg = JSON.parse(JSON.stringify(snapshotWith([rawBench as ObjectState])));
-        // JSON.stringify превращает NaN/Infinity в null — проверяем оба варианта (и сырым объектом без сериализации).
+        // JSON.stringify converts NaN/Infinity to null; check both forms, including the raw object.
         const directMsg = snapshotWith([rawBench as ObjectState]);
         assert.equal(parseServerMessage(msg), null, `JSON round-trip upgrade=${JSON.stringify(upgrade)}`);
         assert.equal(parseServerMessage(directMsg), null, `direct upgrade=${String(upgrade)}`);

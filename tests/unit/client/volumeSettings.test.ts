@@ -280,13 +280,13 @@ test('GameScene громкость: слайдеры эффектов и муз�
     const h = makeSceneVolumeHarness();
     try {
         h.tapKey('ESC');
-        h.tapKey('DOWN'); // индекс 1 — громкость эффектов
+        h.tapKey('DOWN'); // index 1: SFX volume
         h.tapKey('LEFT');
         h.tapKey('LEFT');
-        h.tapKey('DOWN'); // индекс 2 — громкость музыки
-        h.tapKey('LEFT'); // музыка 90%
-        h.tapPad(14); // D-pad влево — музыка 80%
-        h.tapPad(15); // D-pad вправо — музыка 90%
+        h.tapKey('DOWN'); // index 2: music volume
+        h.tapKey('LEFT'); // music 90%
+        h.tapPad(14); // D-pad left: music 80%
+        h.tapPad(15); // D-pad right: music 90%
 
         const bodyLines = (h.menus.at(-1)?.body ?? '').split('\n');
         assert.equal(
@@ -297,7 +297,7 @@ test('GameScene громкость: слайдеры эффектов и муз�
         assert.ok(bodyLines.includes('▸ Громкость музыки: 90%'));
         assert.equal(h.switchWeapons.length, 0, 'D-pad ←/→ в меню громкости не переключает оружие');
 
-        // Музыка влияет на MusicSynth (volumeScale) и horde_music (с бустом +10% при волне), но не на SFX.
+        // Music volume affects MusicSynth (volumeScale) and horde_music (with a +10% wave boost), but not SFX.
         h.self.hordeRemainingMs = 60_000;
         h.played.length = 0;
         h.frame();
@@ -314,7 +314,7 @@ test('GameScene громкость: слайдеры эффектов и муз�
         assert.equal(h.musicUpdates.at(-1)?.volumeScale, 0.9, 'MusicSynth получил volumeScale = 0.9');
         assert.equal(h.musicUpdates.at(-1)?.suppressed, true, 'MusicSynth мьютится треком орды');
 
-        // Рык орды — это SFX: масштабируется громкостью эффектов (80%), а не музыки.
+        // The horde roar is SFX: it scales with effects volume (80%), not music volume.
         const hs = (
             h.scene as unknown as {
                 hordeMusicState: { active: boolean; startedAtMs: number; roarPlayed: boolean };
@@ -328,16 +328,16 @@ test('GameScene громкость: слайдеры эффектов и муз�
         assert.ok(roar, 'horde_roar сыграл через 1000 мс после старта трека');
         assert.ok(Math.abs((roar.opts?.volume ?? 0) - HORDE_ROAR_VOLUME * 0.8) < 1e-12, 'рыку применён sfx=80%');
         h.self.hordeRemainingMs = undefined;
-        h.tapKey('ESC'); // закрыть меню
+        h.tapKey('ESC'); // close the menu
 
-        // playSfx масштабирует громкость эффектов, при 0% не вызывает play.
+        // playSfx scales effects volume and does not call play at 0%.
         h.played.length = 0;
         h.playSfx('reload');
         assert.equal(h.played.at(-1)?.opts?.volume, 0.8);
         h.playSfx('shot', 0.5);
         assert.ok(Math.abs((h.played.at(-1)?.opts?.volume ?? 0) - 0.4) < 1e-12);
 
-        // Уже играющие SFX и horde_music меняют громкость вживую при движении слайдера, эффекты ≠ музыка.
+        // Already playing SFX and horde_music change volume live with the slider; effects and music are separate.
         const liveReload: FakePlayingSound = {
             key: 'reload',
             volume: 0.8,
@@ -356,11 +356,11 @@ test('GameScene громкость: слайдеры эффектов и муз�
         };
         h.liveSounds.push(liveReload, liveMusic);
 
-        h.tapKey('ESC'); // открыть меню (выделение сбрасывается на 0)
-        h.tapPad(12); // 12 циклически ведёт на последний индекс (COUNT-1)
-        h.tapPad(13); // последний -> 0
-        h.tapPad(13); // 0 -> 1 (эффекты)
-        // Заглушим звуки эффектов до 0: 8 шагов по 10% с 80% → 0% (8 шагов добирают до 0 клампом).
+        h.tapKey('ESC'); // open the menu (selection resets to 0)
+        h.tapPad(12); // 12 wraps to the last index (COUNT-1)
+        h.tapPad(13); // last -> 0
+        h.tapPad(13); // 0 -> 1 (effects)
+        // Mute effects to 0: eight 10% steps from 80% → 0% (clamping reaches 0).
         for (let i = 0; i < 8; i++) h.tapPad(14);
         assert.equal(liveReload.volume, 0, 'уже играющий SFX приглушён до 0');
         assert.ok(
@@ -368,20 +368,20 @@ test('GameScene громкость: слайдеры эффектов и муз�
             'музыка не изменилась от слайдера SFX'
         );
 
-        // Вернуть эффекты на 50% — восстанавливается базовая громкость (не остаток от 0!).
+        // Restore effects to 50%: base volume is restored (not the remainder from 0!).
         for (let i = 0; i < 5; i++) h.tapPad(15);
         assert.ok(
             Math.abs(liveReload.volume - 0.5) < 1e-12,
             `reload восстановлен до 0.5 (фактически ${liveReload.volume})`
         );
 
-        // Слайдер музыки вниз с 90% до 50% меняет только horde_music.
-        h.tapPad(13); // 1 -> 2 (музыка)
+        // Lowering the music slider from 90% to 50% changes only horde_music.
+        h.tapPad(13); // 1 -> 2 (music)
         for (let i = 0; i < 4; i++) h.tapPad(14);
         assert.ok(Math.abs(liveReload.volume - 0.5) < 1e-12, 'SFX не изменился от слайдера музыки');
         assert.ok(Math.abs(liveMusic.volume - computeHordeMusicVolume(50)) < 1e-12, 'horde_music обновлён до 50%');
 
-        // Переоткрытие меню сохраняет выбранные значения (50 / 50), а новый экземпляр читает их из storage.
+        // Reopening the menu preserves the selected values (50 / 50), and a new instance reads them from storage.
         h.tapKey('ESC');
         h.tapKey('ESC');
         assert.ok(h.menus.at(-1)?.body.includes('Громкость эффектов: 50%'));

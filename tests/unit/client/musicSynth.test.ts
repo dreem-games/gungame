@@ -283,7 +283,7 @@ test('MusicSynth: в suspended граф и ноты не создаются, п�
 
 test('MusicSynth: 10 минут непрерывного боя — потолок 24 голосов, очистка нод и параметров без утечек', () => {
     const { ctx, synth } = createSynth();
-    const frames = 60 * 60 * 10; // 10 минут при 60 FPS
+    const frames = 60 * 60 * 10; // 10 minutes at 60 FPS
     const state = synth as unknown as {
         graph: { nodes: FakeNode[] };
         voices: { endAt: number; nodes: FakeNode[]; sources: FakeSource[] }[];
@@ -442,7 +442,7 @@ test('MusicSynth: Alt+Tab (suspended) и фриз main-потока снимаю
         'старые отложенные ноты не звучат поверх новых'
     );
 
-    // Разрыв wall-clock > 500 мс при работающем контексте (фриз main-потока) тоже снимает будущие ноты.
+    // A wall-clock gap > 500 ms with a running context (main-thread freeze) also clears future notes.
     for (let i = 0; i < 30; i++) {
         synth.update(makeUpdate(self, { running: true, speed: 540, trigger: true }));
         ctx.currentTime += 1 / 60;

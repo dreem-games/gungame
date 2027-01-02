@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Сборка фоновой музыки орды и крика орды в высоком качестве: 44 100 Гц stereo Vorbis -q:a 6.
-// Файлы лежат отдельно от SFX в public/assets/music/ и грузятся браузером фоново после старта GameScene.
-// --check работает только по байтам (OggS, Vorbis id-заголовок 44 100 Гц stereo, разумные размеры, число файлов), без записи и ffmpeg.
+// Build horde background music and horde roar at high quality: 44 100 Hz stereo Vorbis -q:a 6.
+// Files are separate from SFX in public/assets/music/ and loaded by the browser in the background after GameScene starts.
+// --check inspects bytes only (OggS, 44 100 Hz stereo Vorbis id header, reasonable sizes and file count), without writes or ffmpeg.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -91,7 +91,7 @@ function probeDurationSec(oggPath) {
     return Number(res.stdout.trim());
 }
 
-// Только чтение: ни записи, ни ffmpeg/ffprobe (безопасно запускать с пустым PATH).
+// Read-only: no writes or ffmpeg/ffprobe (safe to run with an empty PATH).
 export function checkPackedMusic(rootDir = defaultRootDir) {
     const errors = [];
     const musicDir = path.join(rootDir, 'public/assets/music');
@@ -203,7 +203,7 @@ export function packMusic(rootDir = defaultRootDir) {
             });
         }
 
-        // Перенос в public/assets/music только после успешной проверки обоих файлов в tmp.
+        // Move into public/assets/music only after both files pass validation in tmp.
         const musicDir = path.join(rootDir, 'public/assets/music');
         fs.mkdirSync(musicDir, { recursive: true });
         for (const item of encoded) {

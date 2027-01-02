@@ -65,13 +65,13 @@ test('Туннель стены 32×32 на 3600 px/s (60px/тик): 620 фаз�
         world.drainEvents();
         ensureWallAlive(world, wall);
 
-        // Фазовый сдвиг покрывает полный период толщины стены 32px за 620 шагов, плюс малый сдвиг вдоль грани.
+        // The phase offset covers a full 32px wall-thickness period over 620 steps, plus a small offset along the face.
         const wallDist = 250 + (i * 32) / 620;
         const lateral = ((i % 16) - 8) * 1.5;
         Matter.Body.setPosition(wall.body, { x: muzzle.x + wallDist, y: muzzle.y + lateral });
         Matter.Body.setAngle(wall.body, 0);
 
-        // Стреляем настоящей винтовкой (3600 px/s, spreadRad 0.01) из дула.
+        // Fire a real rifle (3600 px/s, spreadRad 0.01) from the muzzle.
         shooter.selectedWeapon = 'rifle';
         shooter.ammoByWeapon.rifle = 5;
         shooter.reloadUntilMs = 0;
@@ -99,7 +99,7 @@ test('Туннель стены 32×32 на 3600 px/s (60px/тик): 620 фаз�
         const survived = world.worldObjects.get(wall.id);
         if (!survived) destroyedByDamage++;
         else if (survived.health < THIN_WALL_HP) {
-            // Повреждённая стена тоже не должна быть обойдена насквозь молча.
+            // A damaged wall must not be silently bypassed either.
             for (const b of world.projectiles.values()) {
                 if (b.x > wallCenterX + 16) silentCrossings++;
             }
@@ -153,7 +153,7 @@ test('Туннель на AR (1800 px/s, 30px/тик, непробивающая
     }
     assert.equal(arPhases, 620);
 
-    // Чистая геометрия slab: 600 сдвигов отрезка 60px относительно стены 32px никогда не пропускают пересечение.
+    // Pure slab geometry: 600 offsets of a 60px segment relative to a 32px wall never miss the intersection.
     let geomPhases = 0;
     for (let i = 0; i < 600; i++) {
         const shift = (i * 32) / 600;
@@ -166,7 +166,7 @@ test('Туннель на AR (1800 px/s, 30px/тик, непробивающая
 });
 
 test('Пробитие и гашение: AR останавливается на первой стене (реальный выстрел), rifle пробивает стену и бьёт цель за ней', () => {
-    // Настоящий AR выстрел (damage 10, piercing false).
+    // Real AR shot (damage 10, piercing false).
     const w1 = makeCleanWorld(7);
     const p1 = placePlayer(w1, 'shooter', 3000, 3000);
     p1.selectedWeapon = 'assaultRifle';
@@ -181,7 +181,7 @@ test('Пробитие и гашение: AR останавливается на
     assert.equal(w1.worldObjects.get(wall1.id)?.health, 20, 'AR снял 10 HP со стены и остановился');
     assert.equal(target1.hp, 100, 'цель за целой стеной не получила урона от AR');
 
-    // Настоящий rifle выстрел (piercing true) пробивает деревянный сегмент и останавливается на игроке за ним.
+    // A real rifle shot (piercing true) passes through the wooden segment and stops at the player behind it.
     const w2 = makeCleanWorld(7);
     const p2 = placePlayer(w2, 'shooter', 3000, 3000);
     const m2 = muzzlePosition(3000, 3000, 0);
@@ -198,7 +198,7 @@ test('Пробитие и гашение: AR останавливается на
         'винтовка пробила стену и нанесла ровно 55 урона игроку за ней (пуля погасла на игроке)'
     );
 
-    // Пробивающая пуля, пробивающая стену, КОТОРАЯ ВЫЖИВАЕТ: стена получает 10 урона, игрок за ней 10 урона.
+    // A piercing bullet passes through a wall THAT SURVIVES: both wall and player behind it take 10 damage.
     const w3 = makeCleanWorld(7);
     placePlayer(w3, 'shooter', 2000, 2000);
     const wall3 = w3.spawnObject('thinWall', 3000, 3036, 0);
@@ -225,7 +225,7 @@ test('hitIds: медленная пробивающая пуля внутри с
         y: 3000,
         dirX: 1,
         dirY: 0,
-        speedPxPerSec: 60, // 1 px за тик — снаряд остаётся внутри пересечения на следующих шагах
+        speedPxPerSec: 60, // 1 px per tick: projectile remains inside the intersection on subsequent steps
         damage: 10,
         piercing: true,
         weaponId: 'rifle'
@@ -240,7 +240,7 @@ test('hitIds: медленная пробивающая пуля внутри с
         'за 5 тиков внутри стены HP снято один раз (30→20), а не 5 раз'
     );
 
-    // Две стены на пути: пробивающая наносит каждой по одному разу, непробивающая гаснет на первой.
+    // Two walls in the path: a piercing bullet hits each once; a non-piercing bullet stops at the first.
     const w2 = makeCleanWorld(7);
     const wallA = w2.spawnObject('thinWall', 3000, 3000, 0);
     const wallB = w2.spawnObject('thinWall', 3100, 3000, 0);
@@ -286,7 +286,7 @@ test('barrel детонирует от ОДНОГО попадания любо�
         const world = makeCleanWorld(7);
         const barrel = world.spawnObject('barrel', 3500, 3036, 0);
         assert.equal(barrel.health, 50);
-        // Игрок стоит за бочкой на дистанции 520 от центра — ВНЕ радиуса урона взрыва 500, но на линии выстрела.
+        // The player stands behind the barrel, 520 from its center: OUTSIDE the 500 blast damage radius but in the line of fire.
         const target = placePlayer(world, 'behind', 3500 + 520, 3036);
 
         injectBullet(world, {
@@ -296,7 +296,7 @@ test('barrel детонирует от ОДНОГО попадания любо�
             dirY: 0,
             speedPxPerSec: 3600,
             damage: weaponId === 'rifle' ? 55 : weaponId === 'assaultRifle' ? 10 : 5,
-            piercing: weaponId === 'rifle', // даже piercing rifle гаснет о бочку!
+            piercing: weaponId === 'rifle', // even a piercing rifle stops at the barrel!
             weaponId
         });
 
@@ -305,7 +305,7 @@ test('barrel детонирует от ОДНОГО попадания любо�
             world.step(STEP_SECONDS, 100 + t * DT_MS);
             if (!world.worldObjects.has(barrel.id) && explodedTick === -1) {
                 explodedTick = t;
-                // В тик детонации пуля уже погашена на бочке и не продолжает путь.
+                // On the detonation tick the bullet has already stopped at the barrel and does not continue.
                 assert.equal(world.projectiles.size, 0, `пуля прошла дальше бочки (${weaponId})`);
             }
         }
@@ -320,7 +320,7 @@ test('barrel детонирует от ОДНОГО попадания любо�
         );
     }
 
-    // Отдельно проверяем событие explosion и одиночный детонационный эффект от реального залпа дробовика в бочку.
+    // Separately check the explosion event and single detonation effect from a real shotgun volley into a barrel.
     const world = makeCleanWorld(7);
     const shooter = placePlayer(world, 'shooter', 3000, 3000);
     const mShot = muzzlePosition(3000, 3000, 0);
@@ -339,7 +339,7 @@ test('barrel детонирует от ОДНОГО попадания любо�
 test('oilTank: радиус столкновения 102.4, офсет 85 попадает и гасит пулю (даже rifle), офсет 130 промахивается', () => {
     assert.equal(OIL_TANK_RADIUS, 102.4);
 
-    // Офсет 85 < 102.4 — попадание.
+    // Offset 85 < 102.4: hit.
     {
         const world = makeCleanWorld(7);
         const tank = world.spawnObject('oilTank', 3500, 3036 + 85);
@@ -347,7 +347,7 @@ test('oilTank: радиус столкновения 102.4, офсет 85 поп
         const cs = colliderFromState({ id: tank.id, type: 'oilTank', x: 3500, y: 3121, rotation: 0 });
         assert.equal(cs?.r, 102.4);
 
-        const behind = placePlayer(world, 'behind', 3800, 3036); // на линии выстрела за танком
+        const behind = placePlayer(world, 'behind', 3800, 3036); // on the line of fire behind the tank
         injectBullet(world, { x: 3170, y: 3036, dirX: 1, dirY: 0, speedPxPerSec: 3600, damage: 55, piercing: true });
         for (let i = 1; i <= 15; i++) world.step(STEP_SECONDS, i * DT_MS);
 
@@ -356,7 +356,7 @@ test('oilTank: радиус столкновения 102.4, офсет 85 поп
         assert.equal(behind.hp, 100, 'игрок за танком не пострадал');
     }
 
-    // Офсет 130 > 102.4 + BULLET_RADIUS (106.4) — промах.
+    // Offset 130 > 102.4 + BULLET_RADIUS (106.4): miss.
     {
         const world = makeCleanWorld(7);
         const tank = world.spawnObject('oilTank', 3500, 3036 + 130);
@@ -375,7 +375,7 @@ test('oilTank: радиус столкновения 102.4, офсет 85 поп
         assert.ok(world.projectiles.get(b.id)!.x > 3500 + OIL_TANK_RADIUS, 'пуля пролетела мимо танка вперёд');
     }
 
-    // Несколько пуль в один тик убивают танк — разрыв ставится и исполняется ОДИН раз (ровно 9 луж).
+    // Several bullets kill the tank in one tick: rupture is scheduled and executed ONCE (exactly 9 puddles).
     {
         const world = makeCleanWorld(7);
         const tank = world.spawnObject('oilTank', 3500, 3000);
@@ -416,7 +416,7 @@ test('Навстречу дэшеру (3000 px/s, 50px/тик): 200 фаз на 
             shooter.selectedWeapon = weaponId;
             const mX = shooter.body.position.x + BARREL_LOCAL_X;
             const mY = shooter.body.position.y + BARREL_LOCAL_Y;
-            const startDist = 700 + (i * period) / N; // равномерные 200 фаз на весь период относительного шага
+            const startDist = 700 + (i * period) / N; // 200 evenly spaced phases across the relative-step period
             const target = placePlayer(world, `t${i}`, mX + startDist, mY);
 
             let now = 100_000 + i * 50_000;
@@ -457,7 +457,7 @@ test('Навстречу дэшеру (3000 px/s, 50px/тик): 200 фаз на 
 
                 if (target.hp < hpBefore) sawHit = true;
                 for (const b of bulletsBefore) {
-                    // Сравнение относительного движения: (bulletPrev - targetPrev) -> (bulletNext - targetNext).
+                    // Compare relative movement: (bulletPrev - targetPrev) -> (bulletNext - targetNext).
                     const x0 = b.x - txPrev;
                     const y0 = b.y - tyPrev;
                     const bnx = b.x + b.dirX * b.speedPxPerSec * STEP_SECONDS;
@@ -503,7 +503,7 @@ test('ttlSec уменьшается ровно на dtSeconds и пуля уда
         ttlSec: 0.035
     });
 
-    // Передаём крошечные приращения nowMs (+0.01 мс), чтобы доказать независимость TTL от часов nowMs/Date.now.
+    // Pass tiny nowMs increments (+0.01 ms) to prove TTL is independent of nowMs/Date.now clocks.
     let now = 500;
     for (let i = 1; i <= 3; i++) {
         now += 0.01;
@@ -517,7 +517,7 @@ test('ttlSec уменьшается ровно на dtSeconds и пуля уда
     world.step(0.01, now);
     assert.equal(world.projectiles.has(b.id), false, 'на 4-м шаге ttlSec < 0 — пуля удалена');
 
-    // Смерть игрока удаляет его тело из физического мира; удалённая цель не получает повторных попаданий.
+    // Player death removes the body from the physics world; the removed target receives no further hits.
     const target = placePlayer(world, 'victim', 3000, 2500);
     const bodyId = target.body.id;
     world.damagePlayer(target, 100, now);
@@ -531,7 +531,7 @@ test('ttlSec уменьшается ровно на dtSeconds и пуля уда
     );
     world.drainEvents();
 
-    // Пуля, пролетающая через место смерти мёртвого игрока, не наносит урона трупу и не эмитит playerDamaged.
+    // A bullet passing through a dead player's location neither damages the corpse nor emits playerDamaged.
     injectBullet(world, { x: 2900, y: 2500, dirX: 1, dirY: 0, speedPxPerSec: 1800, damage: 50 });
     for (let i = 0; i < 10; i++) {
         now += DT_MS;
@@ -540,22 +540,22 @@ test('ttlSec уменьшается ровно на dtSeconds и пуля уда
     assert.equal(world.drainEvents().filter((e) => e.type === 'playerDamaged').length, 0);
     assert.equal(target.hp, 0);
 
-    // Разрушенный объект исчезает из engine.world и activeObjects ровно один раз.
+    // A destroyed object disappears from engine.world and activeObjects exactly once.
     const box = world.spawnObject('box', 3200, 2500);
     const boxBody = box.body;
     assert.equal(bodyInEngine(world, boxBody), true);
     world.removeWorldObjectNow(box);
     assert.equal(bodyInEngine(world, boxBody), false);
     assert.equal(world.activeObjects.has(box.id), false);
-    world.removeWorldObjectNow(box.id); // повторное удаление — безопасный no-op
+    world.removeWorldObjectNow(box.id); // repeated removal is a safe no-op
     assert.equal(bodyInEngine(world, boxBody), false);
 });
 
 const runScenario = (reverseMapOrder: boolean) => {
     const world = makeCleanWorld(77);
-    // Создаём объекты в одном порядке (одинаковые template id), но меняем порядок обхода Map у второго мира.
+    // Create objects in the same order (same template IDs), but change Map iteration order in the second world.
     const b1 = world.spawnObject('barrel', 3500, 3036, 0);
-    world.spawnObject('barrel', 3512, 3036, 0); // частично перекрывает траекторию — важен ближайший t
+    world.spawnObject('barrel', 3512, 3036, 0); // partially overlaps trajectory: nearest t matters
     world.spawnObject('thinWall', 3450, 3036, 0);
     const target = placePlayer(world, 'target', 4150, 3036);
     const shooter = placePlayer(world, 'shooter', 3000, 3000);
@@ -608,8 +608,8 @@ test('Ближняя слепая зона P0-3/P0-5: сетка 30..1000 шаг
         obj.body.force.y = 0;
     };
 
-    // 1) thinWall 32×32 перед дулом вдоль луча M + d*dir: rifle сбрасывает HP сегмента во всех 3888 точках,
-    //    а точка спавна S совпадает с дулом и не игнорирует стену впереди дула.
+    // 1) A 32×32 thinWall ahead of the muzzle along M + d*dir: rifle reduces segment HP at all 3888 points,
+    //    and spawn point S matches the muzzle and does not ignore the wall ahead of it.
     const wall = world.spawnObject('thinWall', 5000, 5000, 0);
     let twChecked = 0;
     for (let d = 30; d <= 1000; d += 2) {
@@ -660,7 +660,7 @@ test('Ближняя слепая зона P0-3/P0-5: сетка 30..1000 шаг
     }
     assert.equal(twChecked, 3888);
 
-    // 2) box и barrel на луче: не перекрывающие дуло и лежащие на траектории останавливают пулю; перекрывающие дуло или вне луча — нет.
+    // 2) box and barrel on the ray: objects on the trajectory that do not overlap the muzzle stop the bullet; overlapping or off-ray ones do not.
     for (const type of ['box', 'barrel'] as const) {
         const obj = world.spawnObject(type, 5000, 5000);
         let checked = 0;
@@ -672,7 +672,7 @@ test('Ближняя слепая зона P0-3/P0-5: сетка 30..1000 шаг
                 const uy = Math.sin(angle);
                 const ox = 3000 + ux * d;
                 const oy = 3000 + uy * d;
-                // Промываем отложенные цепные взрывы и возрождаем стрелка после урон/отбрасывания прошлого взрыва.
+                // Flush scheduled chain explosions and respawn the shooter after damage/knockback from the previous blast.
                 revive(obj, 5500, 5500);
                 p.hp = 100;
                 p.isDead = false;
@@ -804,11 +804,11 @@ test('Ближняя слепая зона P0-3/P0-5: сетка 30..1000 шаг
 
 test('Стрельба из-за укрытия: пули не гаснут о ближнюю грань, игнорируют преграду под дулом и бьют цель за ней', () => {
     for (const weaponId of ['rifle', 'assaultRifle'] as const) {
-        // А) Между центром стрелка и дулом стоит ящик, но дуло уже за его дальней гранью: раньше S откатывался за ближнюю грань.
+        // A) A box sits between shooter center and muzzle, but the muzzle is beyond its far face: S previously rolled back past the near face.
         const worldA = makeCleanWorld(7);
         const shooterA = placePlayer(worldA, 'shooter', 3000, 3000);
         const muzzleA = muzzlePosition(shooterA.body.position.x, shooterA.body.position.y, 0);
-        // Ящик между центром стрелка и дулом, его дальняя грань на 16 px позади дула (дуло уже за ящиком и вне зоны muzzleIgnoreIds).
+        // Box between shooter center and muzzle, far face 16 px behind the muzzle (muzzle beyond the box and outside muzzleIgnoreIds).
         const boxA = worldA.spawnObject('box', muzzleA.x - BOX_HALF - 16, muzzleA.y, 0);
         const targetA = placePlayer(worldA, 'target', 3500, muzzleA.y);
 
@@ -818,11 +818,11 @@ test('Стрельба из-за укрытия: пули не гаснут о �
         assert.ok(targetA.hp < 100, `${weaponId}: цель за ящиком должна получить урон, hp=${targetA.hp}`);
         assert.equal(worldA.worldObjects.has(boxA.id), true);
 
-        // Б) Дуло перекрывает ящик (стрельба «поверх» коробки): пуля игнорирует этот ящик и попадает в цель.
+        // B) The muzzle overlaps a box (firing over it): the bullet ignores the box and hits the target.
         const worldB = makeCleanWorld(7);
         const shooterB = placePlayer(worldB, 'shooter', 3000, 3000);
         const muzzleB = muzzlePosition(shooterB.body.position.x, shooterB.body.position.y, 0);
-        const boxB = worldB.spawnObject('box', muzzleB.x + 10, muzzleB.y, 0); // дуло перекрыто ящиком
+        const boxB = worldB.spawnObject('box', muzzleB.x + 10, muzzleB.y, 0); // muzzle overlaps the box
         const targetB = placePlayer(worldB, 'target', 3600, muzzleB.y);
 
         shooterB.selectedWeapon = weaponId;
@@ -834,11 +834,11 @@ test('Стрельба из-за укрытия: пули не гаснут о �
         );
         assert.equal(worldB.worldObjects.has(boxB.id), true);
 
-        // В) Пробивающая пуля при перекрытии дула тонкой стеной игнорирует её по ignoreIds (не снимает даже HP стены).
+        // C) When a thin wall overlaps the muzzle, a piercing bullet ignores it via ignoreIds (without even reducing wall HP).
         const worldC = makeCleanWorld(7);
         const shooterC = placePlayer(worldC, 'shooter', 3000, 3000);
         const muzzleC = muzzlePosition(shooterC.body.position.x, shooterC.body.position.y, 0);
-        const wallC = worldC.spawnObject('thinWall', muzzleC.x, muzzleC.y, 0); // центр сегмента ровно у дула
+        const wallC = worldC.spawnObject('thinWall', muzzleC.x, muzzleC.y, 0); // segment center exactly at the muzzle
         const targetC = placePlayer(worldC, 'target', 3600, muzzleC.y);
         shooterC.selectedWeapon = 'rifle';
         worldC.applyInput(shooterC, baseInput({ seq: 1, trigger: true, aimAngle: 0 }));

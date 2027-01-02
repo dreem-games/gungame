@@ -4,13 +4,13 @@ export type FrameSize = { w: number; h: number };
 export type HeroFrameSizes = { hero: FrameSize; dead: FrameSize };
 
 const DEFAULT_SIZES: HeroFrameSizes = { hero: { w: 212, h: 152 }, dead: { w: 256, h: 187 } };
-// Центр купола шлема/балаклавы в кадре 212x152: origin живого спрайта = центр головы, он же ставится в серверную позицию pos,
-// поэтому герой вращается вокруг головы без орбиты рюкзака, а дуло (211, 112) лежит на (BARREL_LOCAL_X, BARREL_LOCAL_Y) от origin.
+// Helmet/balaclava dome center in the 212x152 frame: living sprite origin = head center, placed at server position pos,
+// so the hero rotates around the head without the backpack orbiting, and muzzle (211, 112) is at (BARREL_LOCAL_X, BARREL_LOCAL_Y) from origin.
 export const HERO_ANCHOR_PX = { x: 95, y: 76 };
 const HERO_DEAD_ANCHOR_PX = { x: 46, y: 89 };
 
 export const DEAD_FRAME_COUNT = 8;
-// Базовый слой живого туловища (жилет/рюкзак/голова): 'hero' (шлем) или 'hero_m' (балаклава). Плечи и ствол — отдельные слои рига.
+// Living torso base layer (vest/backpack/head): 'hero' (helmet) or 'hero_m' (balaclava). Shoulders and gun are separate rig layers.
 export const HERO_MASKED_IDLE_FRAME = 'hero_m';
 export const DEAD_FRAMES = [
     'hero_dead',
@@ -23,7 +23,7 @@ export const DEAD_FRAMES = [
     'hero_dead_7'
 ] as const;
 
-// Персонаж 1 (в балаклаве): 8 кадров смерти без шлема рядом.
+// Character 1 (balaclava): 8 death frames without a helmet nearby.
 export const DEAD_FRAMES_MASKED = [
     'hero_md0',
     'hero_md1',
@@ -67,7 +67,7 @@ export const HERO_DEAD_ORIGIN = {
     y: HERO_DEAD_ANCHOR_PX.y / DEFAULT_SIZES.dead.h
 };
 
-// Детерминированный выбор одного из двух персонажей по id: всем клиентам один игрок выглядит одинаково, протокол не меняется.
+// Deterministic choice of one of two characters by id: a player looks the same to all clients without changing the protocol.
 export function pickSkinVariant(playerId: string): number {
     const s = String(playerId);
     let h = 0x811c9dc5;
@@ -81,8 +81,8 @@ export function computeHeroOrigin(isDead: boolean, sizes: HeroFrameSizes = DEFAU
         : { x: HERO_ANCHOR_PX.x / sizes.hero.w, y: HERO_ANCHOR_PX.y / sizes.hero.h };
 }
 
-// Детерминированный индекс трупа (0..DEAD_FRAME_COUNT-1): стабилен на всю смерть одного игрока,
-// но различается между последовательными смертями и между разными игроками.
+// Deterministic corpse index (0..DEAD_FRAME_COUNT-1): stable throughout one player's death,
+// but varies between consecutive deaths and between players.
 export function pickDeadVariant(playerId: string, deathSeq: number): number {
     let h = 0x811c9dc5 ^ Math.imul(Math.trunc(deathSeq) + 1, 0x9e3779b1);
     const s = String(playerId);

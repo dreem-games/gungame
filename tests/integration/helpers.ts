@@ -1,4 +1,4 @@
-/* oxlint-disable eslint/no-await-in-loop -- последовательный опрос условия и упорядоченные сетевые шаги по смыслу требуют await в цикле */
+/* oxlint-disable eslint/no-await-in-loop -- sequential condition polling and ordered network steps require await in loops */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
@@ -212,7 +212,7 @@ export class SocketBag {
             try {
                 ws.terminate();
             } catch {
-                // Сокет уже закрыт.
+                // The socket is already closed.
             }
         }
         for (const sock of this.rawSockets) {
@@ -223,7 +223,7 @@ export class SocketBag {
             try {
                 await this.disposers[i]();
             } catch {
-                // Очистка продолжается даже при ошибке отдельного disposer.
+                // Cleanup continues even if an individual disposer fails.
             }
         }
         this.disposers.length = 0;
@@ -233,7 +233,7 @@ export class SocketBag {
                 try {
                     cp.kill('SIGKILL');
                 } catch {
-                    // Процесс уже завершился.
+                    // The process has already exited.
                 }
             }
         }
@@ -241,7 +241,7 @@ export class SocketBag {
             try {
                 ws.terminate();
             } catch {
-                // Сокет уже закрыт.
+                // The socket is already closed.
             }
         }
         for (const sock of this.rawSockets) {
@@ -722,7 +722,7 @@ export interface RawFrameOutcome {
     bytesHex: string;
 }
 
-/** Отправляет сырые кадры по уже установленному WS-соединению и ждёт закрытия от сервера. */
+/** Sends raw frames over an established WS connection and waits for the server to close it. */
 export function sendRawFramesAndWaitClose(
     raw: RawWsConnection,
     frames: Buffer[],
@@ -886,7 +886,7 @@ export async function startStandaloneProcess(
                         }
                     }
                 } catch {
-                    // Неполная строка stdout — ждём продолжение.
+                    // Incomplete stdout line; wait for the rest.
                 }
             }
         };
@@ -932,7 +932,7 @@ export function stopChildWithSignal(
             try {
                 child.kill('SIGKILL');
             } catch {
-                // Игнорируем ошибку SIGKILL при уже мёртвом процессе.
+                // Ignore SIGKILL errors when the process has already exited.
             }
             reject(new Error(`Child did not exit within ${timeoutMs}ms after ${signal}`));
         }, timeoutMs);
@@ -967,7 +967,7 @@ function approxObjectRadius(type: string): number {
     return 24;
 }
 
-/** Подготовка фикстуры арены: расчищает коридор от препятствий и луж, боевая логика дальше идёт только по WS. */
+/** Prepares the arena fixture by clearing obstacles and puddles from a corridor; subsequent combat uses only WS. */
 export function prepareClearLane(world: World, x1: number, y1: number, x2: number, y2: number, halfWidth = 150): void {
     for (const obj of world.worldObjects.values()) {
         const r = approxObjectRadius(obj.type);
@@ -995,9 +995,9 @@ export function placePlayerAt(_world: World, player: ServerPlayer, x: number, y:
 }
 
 /**
- * Точное аналитическое решение угла прицела: луч из muzzlePosition(P, a) с направлением (cos a, sin a)
- * проходит через цель T тогда и только тогда, когда dx*sin(a) - dy*cos(a) === -BARREL_LOCAL_Y
- * (площадь треугольника инвариантна к повороту дула).
+ * Exact analytical solution for the aim angle: a ray from muzzlePosition(P, a) in direction (cos a, sin a)
+ * passes through target T if and only if dx*sin(a) - dy*cos(a) === -BARREL_LOCAL_Y
+ * (the triangle area is invariant under muzzle rotation).
  */
 export function aimAngleFromMuzzleTo(px: number, py: number, tx: number, ty: number): number {
     const dx = tx - px;

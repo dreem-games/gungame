@@ -1,4 +1,4 @@
-/* oxlint-disable eslint/no-await-in-loop -- проверки матриц выполняются последовательно против одного сервера */
+/* oxlint-disable eslint/no-await-in-loop -- matrix checks run sequentially against one server */
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
@@ -54,12 +54,12 @@ test(
         big32.sendRaw('a'.repeat(32 * 1024));
         assert.equal((await waitForClose(big32)).code, 1009);
 
-        // 1 MiB текстовый кадр тоже отвергается maxPayload и не роняет процесс
+        // A 1 MiB text frame is also rejected by maxPayload without crashing the process.
         const big1m = await openTestSocket(url, {}, bag);
         big1m.sendRaw('b'.repeat(1024 * 1024));
         assert.equal((await waitForClose(big1m)).code, 1009);
 
-        // perMessageDeflate клиент: сервер НЕ согласует расширение
+        // perMessageDeflate client: the server does not negotiate the extension.
         const deflateClient = await connectWelcomed(url, { perMessageDeflate: true }, bag);
         assert.ok(
             !deflateClient.ws.extensions.includes('permessage-deflate'),
@@ -68,12 +68,12 @@ test(
         deflateClient.sendRaw('A'.repeat(200_000));
         assert.equal((await waitForClose(deflateClient)).code, 1009);
 
-        // Бинарный кадр закрывается кодом 1003
+        // A binary frame is closed with code 1003.
         const bin = await connectWelcomed(url, {}, bag);
         bin.ws.send(Buffer.from([1, 2, 3]), { binary: true });
         assert.equal((await waitForClose(bin)).code, 1003);
 
-        // Невалидная UTF-8 последовательность в text-кадре с корректной маской RFC6455
+        // Invalid UTF-8 sequence in a text frame with a valid RFC6455 mask.
         const rawUtf8 = await rawWsConnect(port, '/ws');
         const utf8Outcome = await sendRawFramesAndWaitClose(
             rawUtf8,
@@ -83,7 +83,7 @@ test(
         assert.equal(utf8Outcome.closed, true);
         assert.equal(utf8Outcome.closeCode, 1007);
 
-        // RSV1 бит без согласованного permessage-deflate — сырой фрейм через TCP
+        // RSV1 bit without negotiated permessage-deflate: raw frame over TCP.
         const rawRsv = await rawWsConnect(port, '/ws');
         const rsvOutcome = await sendRawFramesAndWaitClose(
             rawRsv,
@@ -92,7 +92,7 @@ test(
         );
         assert.equal(rsvOutcome.closed, true);
 
-        // Битый close-frame с недопустимым close code (999) и незамаскированный клиентский фрейм
+        // Malformed close frame with invalid close code (999) and an unmasked client frame.
         const rawClose = await rawWsConnect(port, '/ws');
         const closeOutcome = await sendRawFramesAndWaitClose(
             rawClose,
@@ -155,7 +155,7 @@ test(
             }
         }
 
-        // Host с портом 99999 без Origin не должен попадать в new URL и ронять сервер — upgrade на /ws проходит
+        // Host with port 99999 and no Origin must not reach new URL or crash the server; upgrade to /ws succeeds.
         const hostOverflow = await new Promise<string>((resolve, reject) => {
             const sock = net.connect(port, '127.0.0.1');
             const timer = setTimeout(() => {
@@ -178,7 +178,7 @@ test(
         });
         assert.ok(hostOverflow.includes('101'), `expected 101 for Host: badhost:99999 without Origin: ${hostOverflow}`);
 
-        // Битый Origin http://[invalid отклоняется 403 без падения
+        // Malformed Origin http://[invalid is rejected with 403 without crashing.
         const badOriginUpgrade = await rawTcpExchange(
             port,
             buildUpgradeRequest('/ws', host, { Origin: 'http://[invalid' })
@@ -186,11 +186,11 @@ test(
         assert.equal(badOriginUpgrade.timedOut, false);
         assert.ok(!badOriginUpgrade.rawResponse.includes('101 Switching Protocols'));
 
-        // ALLOWED_ORIGINS из env дочернего процесса принимает указанный Origin
+        // ALLOWED_ORIGINS from the child process environment accepts the specified Origin.
         const allowedByEnv = await connectWelcomed(url, { origin: 'https://game.example.com' }, bag);
         assert.ok(allowedByEnv.id);
 
-        // Pre-hello невалидный JSON и не-hello закрываются 1008, неверная версия — 4002
+        // Before hello, invalid JSON and non-hello commands close with 1008; an incorrect version closes with 4002.
         const preInvalidJson = await openTestSocket(url, { onOpenSend: '{' }, bag);
         assert.equal((await waitForClose(preInvalidJson)).code, 1008);
 
@@ -207,7 +207,7 @@ test(
             assert.equal(c.welcomeCount, 0);
         }
 
-        // Schema-фазз на авторизованном сокете в дочернем процессе: сокет остаётся открыт и работает дальше
+        // Schema fuzzing on an authorized child-process socket: the socket remains open and functional.
         const schemaVictim = await connectWelcomed(url, {}, bag);
         const payloads = [
             '{',
@@ -231,7 +231,7 @@ test(
         await flushClientSocket(schemaVictim);
         assert.equal(schemaVictim.ws.readyState, WebSocket.OPEN);
 
-        // Query на /ws разрешён pathname === '/ws'
+        // A query on /ws is allowed because pathname === '/ws'.
         const queryClient = await connectWelcomed(`ws://127.0.0.1:${port}/ws?foo=1`, {}, bag);
         assert.ok(queryClient.id);
 
@@ -281,7 +281,7 @@ test(
         const anchor = await connectWelcomed(url, {}, bag);
         await waitFor(() => anchor.lastSnapshot !== null);
 
-        // Бинарные кадры: binaryRejected растёт, parsedMessages НЕ растёт (JSON.parse не вызывался)
+        // Binary frames: binaryRejected increases, parsedMessages does not (JSON.parse was not called).
         const binaryOnlyClients = await Promise.all([
             connectWelcomed(url, {}, bag),
             connectWelcomed(url, {}, bag),
@@ -338,7 +338,7 @@ test(
             'embedded non-/ws upgrade must reach companion listener'
         );
 
-        // Schema-атаки на установленном соединении: v:3, невалидная схема — игнор без закрытия
+        // Schema attacks on an established connection: v:3 with an invalid schema is ignored without closing.
         const tokenBefore = anchor.token!;
         const invalidBefore = gs.getStats().invalidMessages;
         const invalidPayloads: string[] = [
@@ -355,7 +355,7 @@ test(
         ];
         for (const text of invalidPayloads) anchor.sendRaw(text);
 
-        // Валидный input с лишними полями (sessionToken, damage, x, y) — поля отбрасываются валидатором
+        // Valid input with extra fields (sessionToken, damage, x, y): the validator strips the fields.
         anchor.sendRaw(
             JSON.stringify({
                 ...inputPayload(900, { moveX: 0, moveY: 0, trigger: false }),
@@ -462,7 +462,7 @@ test(
         }
         assert.equal(server.world.players.size, 3);
 
-        // После принятых подключений плохой Origin снова отклоняется, а новый нормальный клиент проходит
+        // After accepted connections, a bad Origin is still rejected and a new normal client succeeds.
         const evilAfter = await expectUpgradeRejected(url, { origin: 'https://evil.example' }, bag);
         assert.equal(evilAfter.welcomed, false);
         assert.equal(evilAfter.statusCode, 403);

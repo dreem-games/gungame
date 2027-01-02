@@ -74,8 +74,8 @@ const EXPECTED_SFX_DIR_22_NAMES = [
 
 const EXPECTED_SOUND_3_NAMES = ['rifle_shot_sound.ogg', 'shotgun_shot_sound.ogg', 'smg_shot_sound.ogg'].toSorted();
 
-// SHA-256 прежних 23 .ogg до разделения sound/ (3) и sfx/ (20): перенос выполнен git mv без перекодирования.
-// Хеши захардкожены — тест не читает git и /tmp в CI.
+// SHA-256 of the original 23 .ogg files before the sound/ (3) and sfx/ (20) split: moved with git mv without re-encoding.
+// Hashes are hardcoded so the test does not read git or /tmp in CI.
 const ORIGINAL_23_SHA256: Record<string, string> = {
     'barrel_explosion.ogg': '4661255431cf7826ecd0d185896ba8452114f88d2ca304d5adfd41ca08f8e068',
     'boss_dodge.ogg': '40836da508064987867ef16866409dc73a86c54d7ab79ba0a32cc18ed4619ea4',
@@ -123,7 +123,7 @@ test('pack_sfx: 14 SFX в sfx/ (44.1k mono, OggS), 3 выстрела в sound/,
     assert.deepEqual(sfxFiles.toSorted(), EXPECTED_SFX_DIR_22_NAMES);
     assert.equal(soundFiles.length + sfxFiles.length, 25, 'суммарно 3 + 22 = 25 .ogg');
 
-    // Критический путь включает sound/ (3 выстрела) и НЕ включает sfx/ и music/ — официальный лимит 4 МиБ сохранён.
+    // The critical path includes sound/ (3 shots) but NOT sfx/ or music/; the official 4 MiB limit is unchanged.
     assert.equal(CRITICAL_PRELOAD_MAX_BYTES, 4_194_304);
     assert.ok(measureCriticalPreloadBytes(rootDir) <= CRITICAL_PRELOAD_MAX_BYTES);
 
@@ -146,8 +146,8 @@ test('pack_sfx: 14 SFX в sfx/ (44.1k mono, OggS), 3 выстрела в sound/,
     const boomInfo = readVorbisStreamInfo(fs.readFileSync(path.join(sfxDir, 'barrel_explosion.ogg')));
     assert.deepEqual(boomInfo, { sampleRate: 44_100, channels: 2 }, 'barrel_explosion стерео без перекодирования');
 
-    // Все 23 прежних .ogg (3 в sound/ и 20 в sfx/) побайтово совпадают с исходными по имени файла.
-    // 23 прежних ключа в ORIGINAL_23_SHA256 — все должны быть проверены.
+    // All 23 original .ogg files (3 in sound/ and 20 in sfx/) match the originals byte for byte by filename.
+    // All 23 original keys in ORIGINAL_23_SHA256 must be checked.
     assert.equal(Object.keys(ORIGINAL_23_SHA256).length, 23);
     for (const [name, sha] of Object.entries(ORIGINAL_23_SHA256)) {
         const dir = EXPECTED_SOUND_3_NAMES.includes(name) ? soundDir : sfxDir;
@@ -249,7 +249,7 @@ test('Константы звуков попаданий и крика аггр�
         IMPACT_SOUND_MAX_DIST <= DEFAULT_VIEW_RADIUS,
         'потолок impact не выше дефолтного viewRadius фильтра дельты'
     );
-    // zombie_scream.ogg длится 1.50 с: даже при минимальном rate 0.95 (1.50 / 0.95 ≈ 1.58 с) крик заканчивается до интервала.
+    // zombie_scream.ogg lasts 1.50 s: even at minimum rate 0.95 (1.50 / 0.95 ≈ 1.58 s), the scream ends before the interval.
     assert.ok(ZOMBIE_AGGRO_SCREAM_INTERVAL_MS >= 1500 / 0.95, 'крики аггро не накладываются друг на друга');
 });
 

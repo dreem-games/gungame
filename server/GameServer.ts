@@ -69,7 +69,7 @@ export function zombieCountFromEnv(env: NodeJS.ProcessEnv = process.env): number
     return Math.max(0, Math.min(ZOMBIE_MAX_GROUP_SIZE, Math.floor(n)));
 }
 
-// Автомасштаб обычных пачек и пауз по числу игроков действует только когда GUNGAME_ZOMBIES не задан явно.
+// Normal wave sizes and delays scale with player count only when GUNGAME_ZOMBIES is not explicitly set.
 export function zombieAutoScaleFromEnv(env: NodeJS.ProcessEnv = process.env): boolean {
     const raw = env.GUNGAME_ZOMBIES;
     if (raw === undefined || raw.trim() === '') return true;
@@ -83,9 +83,9 @@ export interface SessionEntry {
     socket: WebSocket | null;
     expiresAtMs: number;
     delta: RecipientDelta;
-    /** Необязательная группа совместного входа из hello (локальный кооп) — только для стартового спавна рядом с группой. */
+    /** Optional join group from hello (local co-op), only for initial spawning near the group. */
     coopGroup?: string;
-    /** simulationTimeMs первого входа этой сессии в группу (на resume не продлевается); окно близкого спавна от первой сессии. */
+    /** simulationTimeMs of this session's first group join (not extended on resume); nearby spawn window starts with the first session. */
     coopGroupSinceMs?: number;
 }
 
@@ -120,7 +120,7 @@ function rejectUpgrade(socket: Duplex, statusCode: number): void {
         const text = statusCode === 403 ? 'Forbidden' : statusCode === 404 ? 'Not Found' : 'Bad Request';
         socket.write(`HTTP/1.1 ${statusCode} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
     } catch {
-        // Сокет уже мог закрыться.
+        // The socket may already have closed.
     }
     socket.destroy();
 }
@@ -178,9 +178,9 @@ class NumericRing {
 }
 
 /**
- * Скользящее временно́е окно длительностей работы сервера (для P95/P99 за 5 минут в меню).
- * Перцентили считаются из выборки без выделения массивов (переиспользуемый scratch + TypedArray.sort),
- * поэтому вызывать их можно редко (раз в секунду) без фризов GC.
+ * Sliding time window of server work durations (for the menu's five-minute P95/P99).
+ * Percentiles are calculated without allocating arrays (reused scratch + TypedArray.sort),
+ * so they can be calculated infrequently (once per second) without GC freezes.
  */
 export class ServerFrameTimeWindow {
     private readonly times: Float64Array;
@@ -687,7 +687,7 @@ export class GameServer {
             }
             const id = `p${++this.playerSeq}`;
             const token = randomUUID();
-            // Напарник по явному coopGroup появляется рядом с уже живым членом группы (на одном экране коопа).
+            // A teammate with an explicit coopGroup spawns near a living group member (on the same co-op screen).
             const spawnNear = coopGroup ? this.findCoopSpawn(coopGroup) : null;
             const player = spawnNear ? this.world.addPlayer(id, spawnNear) : this.world.addPlayer(id);
             session = {
@@ -712,7 +712,7 @@ export class GameServer {
             session.token = newToken;
             this.sessionsByToken.set(newToken, session);
 
-            // Привязываем сессию к новому сокету ДО закрытия старого: поздний close старого увидит, что он уже не владелец.
+            // Bind the session to the new socket BEFORE closing the old one: a late close sees it no longer owns the session.
             session.socket = ws;
             this.socketToSession.set(ws, session);
             session.player.lastInputSeq = -1;
@@ -753,7 +753,7 @@ export class GameServer {
         let groupSessions = 0;
         let firstJoinedAtMs = Number.POSITIVE_INFINITY;
         for (const s of this.sessionsByToken.values()) {
-            // Учитываем и офлайн-сессии в grace: иначе переподключениями можно обойти лимит 4 мест в группе.
+            // Count offline sessions in grace too, otherwise reconnects could bypass the four-member group limit.
             if (s.coopGroup === coopGroup && (s.socket !== null || s.expiresAtMs > this.simulationTimeMs)) {
                 groupSessions += 1;
                 firstJoinedAtMs = Math.min(firstJoinedAtMs, s.coopGroupSinceMs ?? this.simulationTimeMs);
@@ -763,11 +763,11 @@ export class GameServer {
             avoid.push(pos);
             if (s.coopGroup === coopGroup) buddy = pos;
         }
-        // Близкий старт — только для компактной группы в первые COOP_GROUP_JOIN_WINDOW_MS от её первой сессии.
+        // Nearby starts are only for a compact group within COOP_GROUP_JOIN_WINDOW_MS of its first session.
         if (!buddy || groupSessions >= COOP_GROUP_MAX_MEMBERS) return null;
         if (this.simulationTimeMs - firstJoinedAtMs > COOP_GROUP_JOIN_WINDOW_MS) return null;
         const obstacles = this.world.nonPlayerObstacleShapes();
-        // Тела живого босса и зомби — тоже препятствия: напарник не должен появиться внутри босса/толпы зомби.
+        // Living boss and zombie bodies are obstacles too: teammates must not spawn inside the boss or a zombie crowd.
         if (this.world.boss && this.world.boss.inWorld) {
             const b = this.world.boss.body.position;
             obstacles.push(makeCircleShape(BOSS_ID, b.x, b.y, BOSS_RADIUS));

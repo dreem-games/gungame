@@ -101,7 +101,7 @@ test('invincible: гасит когти, выпад, таран быка и на
     const world = makeBossWorld(7);
     const god = placePlayerWithViewRadius(world, 'god', 2120, LINE_Y);
     const control = placePlayerWithViewRadius(world, 'control', 6000, 5600);
-    // Два дальних игрока-манекена поднимают масштаб HP врагов до 1 и стоят вдали от зоны боя.
+    // Two distant dummy players raise enemy HP scaling to 1 and stay away from combat.
     const dummy1 = placePlayerWithViewRadius(world, 'dummy-1', 500, 500);
     const dummy2 = placePlayerWithViewRadius(world, 'dummy-2', 620, 500);
     dummy1.cheats.invincible = true;
@@ -111,7 +111,7 @@ test('invincible: гасит когти, выпад, таран быка и на
     world.step(STEP_SECONDS, now);
     assert.equal(control.hp, HEALTH_MAX);
 
-    // 1) Когти + одновременный огонь под ногами на протяжении > 4 с (240 тиков).
+    // 1) Claws plus simultaneous fire underfoot for > 4 s (240 ticks).
     queueCheatCmd(world, god, 'invincible', true);
     now += STEP_MS;
     world.step(STEP_SECONDS, now);
@@ -154,7 +154,7 @@ test('invincible: гасит когти, выпад, таран быка и на
         `огонь наносил проверки урона и в конце окна (fireDamageAtMs=${god.fireDamageAtMs}, now=${now})`
     );
 
-    // 2) Выпад стадии 3 на игрока с invincible: путь урона выпада отработал (lungeHitIds), HP не тронут.
+    // 2) Stage 3 lunge at an invincible player: the damage path ran (lungeHitIds), but HP remains untouched.
     world.fires.clear();
     god.knockback = { x: 0, y: 0 };
     const lungeBoss = spawnZombieBossAt(world, 2000, LINE_Y, 0.4);
@@ -180,7 +180,7 @@ test('invincible: гасит когти, выпад, таран быка и на
         'хит выпада зарегистрирован в lungeHitIds (урон ZB_LUNGE_DAMAGE прошёл через damagePlayer и заблокирован)'
     );
 
-    // 3) Таран «быком» стадии 4 на игрока с invincible: хит зарегистрирован в bullHitIds, HP = 100.
+    // 3) Stage 4 bull charge at an invincible player: hit registered in bullHitIds, HP = 100.
     const bullBoss = spawnZombieBossAt(world, 2000, LINE_Y, 0.2);
     let sawBullCharge = false;
     let bullHitGod = false;
@@ -207,7 +207,7 @@ test('invincible: гасит когти, выпад, таран быка и на
         'хит быка зарегистрирован в bullHitIds (урон ZB_BULL_HIT_DAMAGE прошёл через damagePlayer и заблокирован)'
     );
 
-    // 4) Наземный огонь на 400 тиков одновременно на invincible-игроке и контрольном игроке без читов.
+    // 4) Ground fire for 400 ticks simultaneously on an invincible player and a control player without cheats.
     const fireX = 4000;
     const fireY = 5000;
     bullBoss.kind = 'robot';
@@ -230,7 +230,7 @@ test('invincible: гасит когти, выпад, таран быка и на
     for (let i = 0; i < 400; i++) {
         pin(god.body, fireX, fireY);
         pin(control.body, fireX + 10, fireY);
-        // Контрольный игрок лечится перед тиком, чтобы пережить все 400 тиков и продолжать ловить реальный урон огня.
+        // Heal the control player before each tick to survive all 400 ticks and continue taking real fire damage.
         control.hp = HEALTH_MAX;
         now += STEP_MS;
         world.step(STEP_SECONDS, now);
@@ -250,7 +250,7 @@ test('invincible: гасит когти, выпад, таран быка и на
     );
     assert.ok(controlSawHpBelowMax, 'HP контрольного игрока реально опускалось ниже HEALTH_MAX от огня');
 
-    // 5) Включение invincible посреди уже нанесённого урона мгновенно восстанавливает HP на следующем тике.
+    // 5) Enabling invincible after damage immediately restores HP on the next tick.
     control.hp = HEALTH_MAX;
     control.fireDamageAtMs = -10_000;
     now += STEP_MS;
@@ -338,7 +338,7 @@ test('oneShot: один реальный выстрел ПП (10*300 = 3000) у�
     assert.equal(boss.kind, 'zombie', 'пока тело горит, kind остаётся zombie');
     assert.equal(boss.zbDeathExplodeAtMs, deathNowMs + ZB_DEATH_BURN_MS);
 
-    // Доводим разгорание до взрыва: ровно 1 explosion kind: blood, без barrel, затем kind = robot.
+    // Advance the burning to explosion: exactly 1 explosion kind: blood, no barrel, then kind = robot.
     let explodedNowMs = -1;
     for (let i = 0; i < 200 && explodedNowMs < 0; i++) {
         pin(shooter.body, 2200, LINE_Y);
@@ -363,7 +363,7 @@ test('oneShot: один реальный выстрел ПП (10*300 = 3000) у�
     assert.equal(world.isHordeActive(now), false);
     assert.equal(boss.respawnAtMs, deathNowMs + ZB_DEATH_BURN_MS + BOSS_RESPAWN_MS);
 
-    // Честные тики до истечения BOSS_RESPAWN_MS (12 с от взрыва) — босс не появляется раньше, затем возрождается робот.
+    // Run actual ticks until BOSS_RESPAWN_MS expires (12 s after explosion): no early spawn, then the robot respawns.
     let respawnObservedAtMs = -1;
     for (let i = 0; i < 800 && !boss.inWorld; i++) {
         pin(shooter.body, 2200, LINE_Y);
@@ -427,7 +427,7 @@ test('Читы не текут на других игроков: чужие oneS
     }
     assert.equal(a.hp, HEALTH_MAX);
 
-    // 1) Без oneShot у B одна пуля ПП отнимает у зомби-босса ровно 10 HP (не 3000), а infiniteAmmo не даёт B бесконечных патронов.
+    // 1) Without oneShot on B, one SMG bullet removes exactly 10 zombie boss HP (not 3000); A's infiniteAmmo does not affect B.
     const boss = spawnZombieBossAt(world, 2600, LINE_Y, 1);
     assert.equal(
         boss.hp,
@@ -451,7 +451,7 @@ test('Читы не текут на других игроков: чужие oneS
     assert.equal(boss.inWorld, true, 'одна обычная пуля B (10 урона) не убивает зомби-босса с >1400 HP');
     assert.equal(hpBeforeBShot - boss.hp, WEAPONS.assaultRifle.damage, 'пуля B без oneShot нанесла ровно 10 урона');
 
-    // Без бесконечной стамины у B бег тратит стамину (у A infiniteStamina держит 100).
+    // Without infinite stamina, B spends stamina while running (A's infiniteStamina keeps it at 100).
     b.stamina = STAMINA_MAX;
     applyNextInput(world, b, { running: true, moveX: 1, moveY: 0 });
     applyNextInput(world, a, { running: true, moveX: 1, moveY: 0 });
@@ -465,7 +465,7 @@ test('Читы не текут на других игроков: чужие oneS
     applyNextInput(world, b, { running: false, moveX: 0, moveY: 0, trigger: false });
     applyNextInput(world, a, { running: false, moveX: 0, moveY: 0, trigger: false });
 
-    // 2) oneShot у A действует на пули A, но не на стрельбу B: проверяем множитель урона созданных пуль обоих владельцев.
+    // 2) A's oneShot affects A's bullets but not B's fire: check the damage multiplier on both owners' bullets.
     world.projectiles.clear();
     applyNextInput(world, a, { trigger: true, aimAngle: Math.PI });
     applyNextInput(world, b, { trigger: true, aimAngle: Math.PI });
@@ -481,7 +481,7 @@ test('Читы не текут на других игроков: чужие oneS
     applyNextInput(world, a, { trigger: false });
     applyNextInput(world, b, { trigger: false });
 
-    // 3) invincible у A не спасает B в огне и от взрыва бочки/босса (damagePlayer работает per-player).
+    // 3) A's invincible does not protect B from fire or barrel/boss explosions (damagePlayer is per-player).
     world.fires.clear();
     world.fires.set('fire-pair', {
         id: 'fire-pair',
@@ -509,7 +509,7 @@ test('Читы не текут на других игроков: чужие oneS
         `B без invincible получает урон огня (${bFireDmg} событий), хотя рядом стоит A с invincible`
     );
 
-    // 4) Объектные снимки огня стабильны, colliderFromState возвращает null (огонь не останавливает пули).
+    // 4) Fire object snapshots are stable; colliderFromState returns null (fire does not stop bullets).
     const fireObj = world.buildObjectStates().find((o) => o.type === 'fire');
     assert.ok(fireObj && fireObj.type === 'fire');
     assert.equal(colliderFromState(fireObj), null, 'colliderFromState для fire = null — пули игнорируют огонь');

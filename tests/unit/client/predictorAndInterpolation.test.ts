@@ -76,7 +76,7 @@ test('LocalHeroPredictor: reconcile в плавной ветви (dist ≤ 150) 
     p.advance(dt, { x: 0, y: 0 }, false, 0, [], WORLD_SIZE, true);
     assert.ok(Math.abs(p.renderOffset.x - offBefore * Math.exp(-dt / 0.08)) < 1e-12);
 
-    // Граница ровно 150 — ещё плавная ветвь (условие снапа строго > 150).
+    // Exactly 150 is still the smooth branch (snap condition is strictly > 150).
     const edge = new Predictor({ x: 1000, y: 1000 }, 0);
     edge.reconcile({ x: 1000, y: 1000, vx: 0, vy: 0, isDead: false, teleportSeq: 0 }, 0);
     edge.reconcile({ x: 1150, y: 1000, vx: 0, vy: 0, isDead: false, teleportSeq: 0 }, 0);
@@ -86,11 +86,11 @@ test('LocalHeroPredictor: reconcile в плавной ветви (dist ≤ 150) 
 test('LocalHeroPredictor: ошибка сходится после прекращения рассинхрона (экспоненциальное затухание к серверу)', () => {
     const target = { x: 500, y: 500, vx: 0, vy: 0, isDead: false, teleportSeq: 0 };
 
-    // §9.2: после отпускания ввода при стартовой ошибке 20 px через 500 мс симуляции ошибка visual < 3px
-    // и при 15 снапшотах в секунду (каждые 4 кадра), и при снапшотах раз в 33 мс (каждые 2 кадра по 16.67 мс).
+    // §9.2: after releasing input with an initial 20 px error, visual error is < 3px after 500 ms of simulation
+    // both at 15 snapshots per second (every 4 frames) and at one snapshot per 33 ms (every 2 frames of 16.67 ms).
     for (const everyFrames of [4, 2]) {
         const p = new Predictor({ x: 520, y: 500 }, 0);
-        p.snapTo(520, 500); // стартовая ошибка 20 px от серверных (500, 500) внутри арены [158..5986]
+        p.snapTo(520, 500); // initial 20 px error from server position (500, 500) inside arena [158..5986]
         for (let frame = 1; frame <= 30; frame++) {
             p.advance(1 / 60, { x: 0, y: 0 }, false, 0, [], WORLD_SIZE, true);
             if (frame % everyFrames === 0) p.reconcile(target, 16);
@@ -101,7 +101,7 @@ test('LocalHeroPredictor: ошибка сходится после прекра�
             `every=${everyFrames} visual err=${Math.hypot(v.x - 500, v.y - 500)}`
         );
 
-        // После прекращения потока снапшотов renderOffset затухает к нулю с постоянной 80 мс (visual сходится к simPos).
+        // After snapshots stop, renderOffset decays to zero with an 80 ms time constant (visual converges to simPos).
         for (let frame = 0; frame < 40; frame++) {
             p.advance(1 / 60, { x: 0, y: 0 }, false, 0, [], WORLD_SIZE, true);
         }
@@ -114,18 +114,18 @@ test('LocalHeroPredictor: snap при dist > 150 и при смене teleportSe
     const p = new Predictor({ x: 1000, y: 1000 }, 0);
     p.reconcile({ x: 1000, y: 1000, vx: 0, vy: 0, isDead: false, teleportSeq: 0 }, 0);
 
-    // Ошибка 151 px -> жёсткий снап и renderOffset = 0.
+    // Error of 151 px -> hard snap and renderOffset = 0.
     p.reconcile({ x: 1151, y: 1000, vx: 0, vy: 0, isDead: false, teleportSeq: 0 }, 0);
     assert.deepEqual(p.simPos, { x: 1151, y: 1000 });
     assert.deepEqual(p.renderOffset, { x: 0, y: 0 });
 
-    // Малая ошибка 5 px, но teleportSeq сменился -> немедленный снап + поворот к rotation.
+    // Small 5 px error, but teleportSeq changed -> immediate snap and turn to rotation.
     p.reconcile({ x: 1156, y: 1000, vx: 0, vy: 0, isDead: false, teleportSeq: 1, rotation: -1.2 }, 0);
     assert.deepEqual(p.simPos, { x: 1156, y: 1000 });
     assert.deepEqual(p.renderOffset, { x: 0, y: 0 });
     assert.ok(Math.abs(p.renderAngle - -1.2) < 1e-9);
 
-    // Телепорт через карту.
+    // Teleport across the map.
     p.reconcile({ x: 5000, y: 5500, vx: 0, vy: 0, isDead: false, teleportSeq: 2 }, 0);
     assert.deepEqual(p.simPos, { x: 5000, y: 5500 });
     assert.deepEqual(p.renderOffset, { x: 0, y: 0 });
@@ -135,12 +135,12 @@ test('LocalHeroPredictor: ageMs клампится в 0..100, мёртвый н�
     const a = new Predictor({ x: 1000, y: 1000 }, 0);
     const b = new Predictor({ x: 1000, y: 1000 }, 0);
     const state = { x: 1020, y: 1000, vx: 100, vy: -50, isDead: false, teleportSeq: 0 };
-    a.reconcile(state, 0); // init -> оба в (1020, 1000)
+    a.reconcile(state, 0); // init -> both at (1020, 1000)
     b.reconcile(state, 0);
     a.reconcile(state, 5000);
     b.reconcile(state, 100);
     assert.ok(Math.abs(a.simPos.x - b.simPos.x) < 1e-9 && Math.abs(a.simPos.y - b.simPos.y) < 1e-9);
-    assert.ok(a.simPos.x > 1020); // экстраполяция vx * 0.1 = +10px сработала
+    assert.ok(a.simPos.x > 1020); // vx * 0.1 = +10px extrapolation applied
 
     const negA = new Predictor({ x: 1020, y: 1000 }, 0);
     const negB = new Predictor({ x: 1020, y: 1000 }, 0);
@@ -234,7 +234,7 @@ test('RemoteInterpolator: линейная интерполяция между t
     assert.ok(mid !== null);
     assert.ok(Math.abs(mid.x - 50) <= 1, `mid.x=${mid.x}`);
 
-    // Отсутствие порога «>80px = телепорт»: рывок на 200px между снапшотами интерполируется.
+    // No “>80px = teleport” threshold: a 200px dash between snapshots is interpolated.
     interp.push('p2', 1000, sampleWithPos(0));
     interp.push('p2', 1033, sampleWithPos(200));
     const mid2 = interp.sample('p2', 1016.5);
@@ -244,7 +244,7 @@ test('RemoteInterpolator: линейная интерполяция между t
 
 test('RemoteInterpolator: порядок прихода пакетов и джиттер не влияют — интерполяция по serverTimeMs', () => {
     const interp = new Interpolator();
-    // Приходят в порядке 200, 0, 10 с локальными паузами (не передаются в push — только serverTimeMs).
+    // Samples arrive in order 200, 0, 10 with local pauses (not passed to push; only serverTimeMs is).
     interp.push('p', 200, sampleWithPos(200));
     interp.push('p', 0, sampleWithPos(0));
     interp.push('p', 10, sampleWithPos(10));
@@ -252,7 +252,7 @@ test('RemoteInterpolator: порядок прихода пакетов и джи
     assert.ok(Math.abs((interp.sample('p', 105)?.x ?? -1) - 105) < 1e-9);
     assert.ok(Math.abs((interp.sample('p', 123.4)?.x ?? -1) - 123.4) < 1e-9);
 
-    // Равномерный серверный шаг 33.33 мс при джиттере прибытия (10, 60, 25 мс) даёт равномерную скорость.
+    // Uniform 33.33 ms server steps produce uniform velocity despite arrival jitter (10, 60, 25 ms).
     const smooth = new Interpolator();
     smooth.push('j', 0, sampleWithPos(0));
     smooth.push('j', 33.33, sampleWithPos(33.33));
@@ -264,7 +264,7 @@ test('RemoteInterpolator: порядок прихода пакетов и джи
     assert.ok(Math.abs(a - 16.665) < 0.01 && Math.abs(b - 33.33) < 0.01 && Math.abs(c - 49.995) < 0.01);
     assert.ok(Math.abs(c - b - (b - a)) < 1e-9);
 
-    // Замена хвостового сэмпла с тем же serverTimeMs обновляет последнюю точку.
+    // Replacing the trailing sample with the same serverTimeMs updates the last point.
     interp.push('p', 200, sampleWithPos(250));
     assert.equal(interp.sample('p', 200)?.x, 250);
     assert.ok(Math.abs((interp.sample('p', 100)?.x ?? 0) - (10 + 240 * (90 / 190))) < 1e-9);
@@ -298,7 +298,7 @@ test('RemoteInterpolator: кламп раньше истории, экстрап
         assert.ok(s !== null);
         assert.ok(Math.abs(s.x - expectedX) < 1e-9, `dt=${dt} x=${s.x}`);
         assert.ok(Math.abs(s.y - expectedY) < 1e-9);
-        assert.equal(s.vx, 200); // остальные поля берутся из последнего сэмпла
+        assert.equal(s.vx, 200); // other fields come from the last sample
     }
 });
 
@@ -312,7 +312,7 @@ test('RemoteInterpolator: смена teleportSeq очищает историю �
     assert.equal(interp.size, 1);
     const atNew = interp.sample('p', 1066);
     assert.ok(atNew !== null && atNew.x === 50_000 && atNew.y === -20_000);
-    // Середина между старой и новой точкой уже не интерполируется — история очищена.
+    // The midpoint between old and new positions is no longer interpolated: history was cleared.
     const beforeNew = interp.sample('p', 1050);
     assert.ok(beforeNew !== null && beforeNew.x === 50_000 && beforeNew.y === -20_000);
 });
@@ -322,7 +322,7 @@ test('RemoteInterpolator: история ограничена ≤40 сэмпла
     let lastT = 0;
     let lastX = 0;
     for (let i = 0; i < 200; i++) {
-        const t = i * 50; // шаг 50 мс -> за 1000 мс ~20 сэмплов (< 40, окно режет первым)
+        const t = i * 50; // 50 ms step -> ~20 samples over 1000 ms (< 40, the window trims first)
         interp.push('p1', t, sampleWithPos(i, { teleportSeq: 0 }));
         lastT = t;
         lastX = i;
@@ -335,7 +335,7 @@ test('RemoteInterpolator: история ограничена ≤40 сэмпла
     assert.equal(interp.size, 1);
     assert.deepEqual(interp.trackedIds(), ['p1']);
 
-    // Сэмпл намного раньше окна зажимается на старейшем СОХРАНЁННОМ сэмпле, а не на выброшенном.
+    // A sample well before the window clamps to the oldest RETAINED sample, not a discarded one.
     const oldestKeptX = arr[0].value.x;
     const sampled = interp.sample('p1', lastT - 5000);
     assert.ok(sampled !== null && sampled.x === oldestKeptX);
@@ -350,7 +350,7 @@ test('RemoteInterpolator: история ограничена ≤40 сэмпла
     assert.deepEqual(interp.trackedIds(), ['p2', 'p3']);
     interp.remove('p2');
     assert.deepEqual(interp.trackedIds(), ['p3']);
-    interp.remove('p2'); // повторное удаление безопасно
+    interp.remove('p2'); // repeated removal is safe
     interp.clear();
     assert.equal(interp.size, 0);
     assert.deepEqual(interp.trackedIds(), []);

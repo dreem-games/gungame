@@ -176,7 +176,7 @@ test('parseClientCommand: отклоняет не-объекты, неизвес
             assert.deepEqual(res, { ok: false, reason: 'unsupported-version' }, `type=${type}, v=${String(v)}`);
         }
     }
-    // У неизвестного типа даже неправильный v даёт invalid (проверка типа раньше версии).
+    // An unknown type yields invalid even with a wrong v (type is checked before version).
     assert.deepEqual(parseClientCommand({ type: 'unknown', v: 99 }), { ok: false, reason: 'invalid' });
 });
 
@@ -215,7 +215,7 @@ test('parseClientCommand: input отклоняет NaN/Infinity, 1e999 из JSON
 });
 
 test('parseClientCommand: input viewHalfWidth/viewHalfHeight опциональны строго парой, валидируются > 0 и <= MAX_VIEW_RADIUS', () => {
-    // Валидная пара сохраняется:
+    // A valid pair is retained:
     const okRes = parseClientCommand({ ...VALID_INPUT, viewRadius: 2715, viewHalfWidth: 1280, viewHalfHeight: 720 });
     assert.equal(okRes.ok, true);
     if (okRes.ok && okRes.command.type === 'input') {
@@ -234,7 +234,7 @@ test('parseClientCommand: input viewHalfWidth/viewHalfHeight опциональ�
         });
     }
 
-    // Отсутствие обоих полей — ключи в распарсенной команде отсутствуют, объект бит-в-бит прежний:
+    // When both fields are absent, the parsed command has neither key and remains bit-for-bit unchanged:
     const plainRes = parseClientCommand(VALID_INPUT);
     assert.equal(plainRes.ok, true);
     if (plainRes.ok && plainRes.command.type === 'input') {
@@ -252,11 +252,11 @@ test('parseClientCommand: input viewHalfWidth/viewHalfHeight опциональ�
         });
     }
 
-    // Только одно из двух полей — отклоняется:
+    // Only one of the two fields is rejected:
     assert.deepEqual(parseClientCommand({ ...VALID_INPUT, viewHalfWidth: 1280 }), { ok: false, reason: 'invalid' });
     assert.deepEqual(parseClientCommand({ ...VALID_INPUT, viewHalfHeight: 720 }), { ok: false, reason: 'invalid' });
 
-    // Невалидные значения любого из полей отклоняют команду целиком:
+    // Invalid values for either field reject the entire command:
     for (const bad of [
         Number.NaN,
         Number.POSITIVE_INFINITY,
@@ -421,7 +421,7 @@ test('parseServerMessage: players:[null], битые players/objects/removed*, �
         assert.equal(isServerMessage(snap), false);
     }
 
-    // Контроль: goodPlayer сам по себе валиден.
+    // Control: goodPlayer itself is valid.
     assert.ok(parseServerMessage(validSnapshot({ players: [goodPlayer] })) !== null);
 });
 
@@ -499,8 +499,8 @@ test('parseServerMessage: принимает 6 типов GameEvent (включ�
     assert.ok(zombieAggroParsed !== null && zombieAggroParsed.type === 'snapshot');
     assert.deepEqual(zombieAggroParsed.events[0], goodEvents[3], 'лишние поля zombieAggro срезаются');
 
-    // Опциональный признак пробития винтовкой+ на impact: валидная пара pierce:true + angle сохраняется,
-    // angle без pierce:true (и pierce:false) срезается до бит-в-бит прежнего объекта из 5 ключей.
+    // Optional upgraded-rifle piercing flag on impact: a valid pierce:true + angle pair is retained,
+    // angle without pierce:true (including pierce:false) is stripped to the original five-key object.
     const pierceParsed = parseServerMessage(
         validSnapshot({
             events: [
@@ -581,7 +581,7 @@ test('parseServerMessage: массивы 100001+ элементов отклон
 });
 
 test('parseServerMessage/parseClientCommand: экзотические входы (Proxy, циклы, глубокая вложенность) не роняют тест', () => {
-    // Циклические ссылки и глубокие массивы не вызывают исключений и всегда отклоняются.
+    // Cyclic references and deeply nested arrays never throw and are always rejected.
     const cyclic: Record<string, unknown> = { v: 3, type: 'input' };
     cyclic.moveX = cyclic;
     assert.doesNotThrow(() => {
@@ -600,7 +600,7 @@ test('parseServerMessage/parseClientCommand: экзотические входы
         assert.equal(parseServerMessage(deep), null);
     });
 
-    // Proxy, бросающий в get: парсер обязан либо вернуть null, либо бросить (на проводе JSON.parse Proxy не создаёт).
+    // A Proxy whose get throws: the parser must return null or throw (JSON.parse cannot create a Proxy on the wire).
     const throwingProxy = new Proxy([], {
         get() {
             throw new Error('boom');
@@ -655,14 +655,14 @@ test('parseServerMessage: границы координат, скоростей,
     assert.equal(parseServerMessage(validSnapshot({ self: validSelf({ vx: -1e9 }) })), null);
     assert.equal(parseServerMessage(validSnapshot({ self: validSelf({ rotation: 1e12 }) })), null);
     assert.equal(parseServerMessage(validSnapshot({ players: [validSelf({ y: 1e12 })] })), null);
-    // Реальные значения мира (0..6144 px, дэш 3000 px/s) принимаются.
+    // Real world values (0..6144 px, 3000 px/s dash) are accepted.
     assert.notEqual(
         parseServerMessage(validSnapshot({ self: validSelf({ x: 6144, y: 1, vx: 3000, rotation: 12 }) })),
         null
     );
 
     const baseObj = { id: 'o1', vx: 0, vy: 0, rotation: 0 };
-    // Поддельная огромная/отрицательная/бесконечная область радиуса отвергается.
+    // A forged huge, negative, or infinite radius is rejected.
     assert.equal(
         parseServerMessage(validSnapshot({ objects: [{ ...baseObj, type: 'oilPuddle', x: 10, y: 10, radius: 1e12 }] })),
         null
@@ -672,7 +672,7 @@ test('parseServerMessage: границы координат, скоростей,
         null
     );
     assert.equal(parseServerMessage(validSnapshot({ objects: [{ ...baseObj, type: 'scorch', x: 10, y: 10 }] })), null);
-    // Штатные лужа и копоть с серверным radius принимаются, box без radius — тоже.
+    // Normal puddle and scorch objects with server radius are accepted, as is a box without radius.
     assert.notEqual(
         parseServerMessage(validSnapshot({ objects: [{ ...baseObj, type: 'oilPuddle', x: 10, y: 10, radius: 420 }] })),
         null

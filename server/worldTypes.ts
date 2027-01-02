@@ -35,38 +35,38 @@ export interface ServerPlayer {
     viewRadius: number;
     viewHalfWidth: number | null;
     viewHalfHeight: number | null;
-    // Только серверная память (не сериализуется): клиент уже прислал конечный input.viewRadius и начало ожидания по nowMs шага.
+    // Server-only state (not serialized): whether the client sent a finite input.viewRadius and the wait start in step nowMs.
     hasViewRadiusInput: boolean;
     viewRadiusWaitStartMs: number | null;
     lastInputSeq: number;
-    // Пакет ввода с dash:true, ожидающий потребления тиком (фиксирует направление/seq рывка, а не позднейший input).
+    // Input packet with dash:true awaiting a tick (captures dash direction/seq rather than a later input).
     dashQueued: ServerInput | null;
-    // seq последнего ввода, обработанного завершённым тиком симуляции (эхо ackInputSeq в снимках, без опережения тика).
+    // seq of the last input processed by a completed simulation tick (echoed as ackInputSeq without getting ahead of the tick).
     tickAckInputSeq: number;
-    // seq input последнего принятого сервером рывка (для self.dash во время кулдауна).
+    // Input seq of the last dash accepted by the server (for self.dash during cooldown).
     lastDashSeq: number;
     dashUntilMs: number;
-    // Рывок начат вне огня: до dashUntilMs герой не получает урон от огня (только сервер, не сериализуется).
+    // Dash started outside fire: the player takes no fire damage until dashUntilMs (server only, not serialized).
     dashFireImmuneUntilMs: number;
     dashReadyAtMs: number;
     dashDir: { x: number; y: number };
     knockback: { x: number; y: number };
-    // Серверное окно (nowMs) после отброса/клампа у thinWall: корпус босса не должен продавить игрока в паузе между импульсами.
+    // Server window (nowMs) after knockback/clamping at thinWall: the boss body must not push the player through between impulses.
     thinWallGuardUntilMs: number;
     selectedWeapon: WeaponId;
     ammoByWeapon: Record<WeaponId, number>;
     reloadUntilMs: number;
     reloadForWeapon: WeaponId | null;
     nextFireAtMs: number;
-    // Время последнего выстрела любого режима (серверное, не сериализуется): защищает infiniteAmmo от переключения тик-в-тик.
+    // Last shot time in any mode (server only, not serialized): protects infiniteAmmo against toggling between ticks.
     lastShotAtMs: number;
-    // До какого момента действует чит-кулдаун после отмены релоада/долива магазина infiniteAmmo (вне чита -Infinity, не сериализуется).
+    // Expiration of the cheat cooldown after infiniteAmmo cancels reload/refills the magazine (-Infinity outside the cheat, not serialized).
     cheatFireLockUntilMs: number;
     switchUntilMs: number;
     respawnAtMs: number;
     lastDamageAtMs: number;
     nextRegenAtMs: number;
-    // Последний тик урона от огненной лужи (по nowMs шага): не чаще FIRE_DAMAGE_INTERVAL_MS и только на сервере.
+    // Last fire patch damage tick (step nowMs): at most once per FIRE_DAMAGE_INTERVAL_MS, server only.
     fireDamageAtMs: number;
     teleportSeq: number;
     corpseRotation: number;
@@ -84,10 +84,10 @@ export interface ServerPlayer {
     consumedTriggerPressSeq: number;
     benchedWeapons: Set<WeaponId>;
     wantInteract: boolean;
-    // Только сервер (не сериализуется в self/PlayerState): читы этой сессии и очередь команд cheat до ближайшего тика.
+    // Server only (not serialized in self/PlayerState): this session's cheats and queued cheat commands until the next tick.
     cheats: CheatFlags;
     pendingCheats: Array<{ cheat: CheatId; enabled: boolean }>;
-    // Только сервер (не сериализуется): группа локального коопа из валидного hello — для безопасного респавна рядом с напарниками.
+    // Server only (not serialized): local co-op group from a valid hello, for safe respawn near teammates.
     coopGroup?: string;
 }
 
@@ -117,9 +117,9 @@ export interface WorldObject {
     inWorld: boolean;
     bench?: { weaponId: WeaponId; readyAtMs: number; upgraded: boolean; depositorId: string | null };
     lastInteractTick?: number;
-    // Накопленное время непрерывного пребывания бочки в огне (мс); вне огня сбрасывается в 0, не сериализуется.
+    // Accumulated continuous time the barrel has spent in fire (ms); resets to 0 outside fire, not serialized.
     fireBurnMs: number;
-    // Момент готовности ящика гранат (общий кулдаун на мир); 0 — готов, сериализуется только как supply на кулдауне.
+    // Grenade box ready time (world-wide cooldown); 0 means ready, serialized only as supply during cooldown.
     grenadeBoxReadyAtMs: number;
 }
 
@@ -159,10 +159,10 @@ export interface ServerBoss {
     lifeSeq: number;
     teleportSeq: number;
     respawnAtMs: number;
-    /** > 0 только пока горит мёртвое тело зомби-босса до взрыва; иначе 0. */
+    /** > 0 only while the dead zombie boss burns before exploding; otherwise 0. */
     zbDeathExplodeAtMs: number;
     knockback: Point2D;
-    kind: 'robot' | 'zombie'; // активный вид при inWorld и у горящего зомби-босса ('zombie' до взрыва); после взрыва — вид следующего спавна
+    kind: 'robot' | 'zombie'; // Active kind when inWorld or burning as zombie boss ('zombie' until explosion); after explosion, the next spawn's kind.
     ai: BossAiState;
     zbAi: ZombieBossAiState;
 }

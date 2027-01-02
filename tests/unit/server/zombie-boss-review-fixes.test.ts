@@ -97,7 +97,7 @@ test('P1-1 infiniteAmmo базовый дробовик: кулдаун 250 мс
         if (t === 240) shotsAt240 = world.shotsFired;
     }
     const volleysFirst4s = shotsAt240;
-    const volleysWindow4s = world.shotsFired - shotsAt60; // 240 тиков (4 с) после 1 с разгона
+    const volleysWindow4s = world.shotsFired - shotsAt60; // 240 ticks (4 s) after 1 s ramp-up
     assert.ok(Math.abs(volleysFirst4s - 16) <= 2, `за первые 4 с ~16 залпов (факт ${volleysFirst4s})`);
     assert.ok(
         volleysWindow4s >= 12 && volleysWindow4s <= 20,
@@ -106,8 +106,8 @@ test('P1-1 infiniteAmmo базовый дробовик: кулдаун 250 мс
     assert.ok(Math.abs(volleysWindow4s - 16) <= 2, `4-с окно после разгона близко к 4000/250 = 16: ${volleysWindow4s}`);
     assert.ok(maxProjectiles < 900, `макс. активных пуль за 5 с непрерывной стрельбы ${maxProjectiles} << 2000`);
 
-    // Пятна огня и гранаты рядом с игроком, но вне конуса дроби (±0.1 рад вокруг +X) и вне ожога игрока:
-    // в buildObjectStates они идут ПОСЛЕ projectiles — раньше их срезал бюджет 2000 при переполнении снимка пулями.
+    // Fire patches and grenades near the player, but outside the pellet cone (±0.1 rad around +X) and player burn range:
+    // buildObjectStates places them AFTER projectiles; previously the 2000 budget cut them off when bullets filled the snapshot.
     const fireIds: string[] = [];
     for (let k = 0; k < 3; k++) {
         const id = `review-fire-${k}`;
@@ -196,7 +196,7 @@ test('P1-1 откат и база без infiniteAmmo: магазин 1 патр
     world.applyInput(p, baseInput({ seq: 0, trigger: true, aimAngle: 0 }));
 
     let now = world.lastNowMs;
-    // 1) Без чита: 1 выстрел сразу, магазин в 0, авто-релоад 2700 мс блокирует удержание курка.
+    // 1) Without cheat: 1 immediate shot, magazine at 0, 2700 ms auto-reload blocks the held trigger.
     for (let t = 1; t <= 60; t++) {
         now += STEP_MS;
         world.step(STEP_SECONDS, now);
@@ -210,7 +210,7 @@ test('P1-1 откат и база без infiniteAmmo: магазин 1 патр
     );
     assert.equal(p.reloadForWeapon, 'shotgun');
 
-    // 2) Включаем infiniteAmmo: релоад отменяется, залп идёт с интервалом 250 мс (~4 залпа за следующую 1 с).
+    // 2) Enable infiniteAmmo: reload is canceled and volleys fire at 250 ms intervals (~4 in the next 1 s).
     world.queueCheat(p, 'infiniteAmmo', true);
     const shotsBeforeCheat = world.shotsFired;
     now += STEP_MS;
@@ -231,7 +231,7 @@ test('P1-1 откат и база без infiniteAmmo: магазин 1 патр
         `за 1 с удержания с infiniteAmmo ~4 залпа (после первого на тике включения): ${cheatVolleysPerSec}`
     );
 
-    // 3) Выключаем infiniteAmmo при удержанном курке: магазин 1 → 0, nextFireAtMs = now (fireIntervalMs 0), релоад 2700 мс.
+    // 3) Disable infiniteAmmo while holding trigger: magazine 1 → 0, nextFireAtMs = now (fireIntervalMs 0), reload 2700 ms.
     world.queueCheat(p, 'infiniteAmmo', false);
     const shotsBeforeOff = world.shotsFired;
     let fireOffNow = -1;
@@ -252,7 +252,7 @@ test('P1-1 откат и база без infiniteAmmo: магазин 1 патр
         assert.equal(world.shotsFired, shotsBeforeOff + 1, `тик ${t} после отката: стрельба заблокирована релоадом`);
     }
 
-    // 4) Положительный fireIntervalMs других стволов при infiniteAmmo не меняется: базовый ПП (100 мс) → ~20 выстр./с.
+    // 4) Positive fireIntervalMs for other weapons is unchanged with infiniteAmmo: base SMG (100 ms) → ~20 shots/s.
     const w2 = makeCleanWorld();
     const p2 = placePlayer(w2, 'p1', 1500, 3072);
     p2.selectedWeapon = 'assaultRifle';
@@ -292,8 +292,8 @@ interface CoverProbeResult {
     clearKnockback: number;
 }
 
-// Реальные World.step тики (Engine.update и постшаг босса выполняются штатно). Босс в режиме bullCharge/lunge идёт
-// вдоль целой thinWall, игрок на противоположной стороне стены на каждом тике внутри дистанции и конуса удара.
+// Real World.step ticks (Engine.update and boss post-step run normally). The boss in bullCharge/lunge mode moves
+// along an intact thinWall while the player is on the other side, within hit range and cone on every tick.
 function runCoverProbe(kind: CoverProbeKind, wallMode: WallMode, addBoxes = false): CoverProbeResult {
     const isBull = kind === 'bull';
     const world = new World({ seed: 7, mapSeed: 42, bossCount: 1, zombieCount: 0 });
@@ -318,8 +318,8 @@ function runCoverProbe(kind: CoverProbeKind, wallMode: WallMode, addBoxes = fals
         assert.equal(wallObjs.length, 25);
     }
 
-    const bossPos = { x: wallCx, y: wallY - 71 }; // 55 px от грани стены (зазор 1 px до корпуса радиуса 54)
-    const playerY = wallY + 52; // 36 px от противоположной грани стены (зазор 6 px до круга игрока радиуса 30)
+    const bossPos = { x: wallCx, y: wallY - 71 }; // 55 px from wall face (1 px clearance to body radius 54)
+    const playerY = wallY + 52; // 36 px from opposite wall face (6 px clearance to player radius 30)
     const p: ServerPlayer = placePlayer(world, 'p1', wallCx + 30, playerY);
     world.applyInput(p, baseInput({ seq: 0, trigger: false }));
 
@@ -361,7 +361,7 @@ function runCoverProbe(kind: CoverProbeKind, wallMode: WallMode, addBoxes = fals
             : ZB_LUNGE_SPEED * STEP_SECONDS;
         pinBody(p.body, bossPos.x + stepX + 30, playerY);
         p.knockback = { x: 0, y: 0 };
-        // Изолируем прямой удар выпада/быка от следа огня: однотиковый сдвиг (~25 px) меньше шага огня 95 px.
+        // Isolate direct lunge/bull hit from the fire trail: one-tick movement (~25 px) is less than fire spacing 95 px.
         ai.zbFireAccumPx = 0;
         if (isBull) ai.bullLastSpeedPxPerSec = 0;
 
@@ -401,7 +401,7 @@ function runCoverProbe(kind: CoverProbeKind, wallMode: WallMode, addBoxes = fals
         wallMode === 'none' ||
         wallObjs.every((o) => o.inWorld && o.health === THIN_WALL_HP && world.worldObjects.has(o.id));
 
-    // Тот же непрерывный bullCharge/lunge (режим НЕ перезапускался): переводим игрока в открытый прострел на стороне босса.
+    // Same continuous bullCharge/lunge (mode NOT restarted): move the player into clear LOS on the boss's side.
     pinBody(boss.body, bossPos.x, bossPos.y);
     const clearStepX = isBull
         ? ZB_BULL_SPEED * strideSurgeMultiplier(ai.stridePhaseCycles, ZOMBIE_BOSS_BULL_SURGE_AMP) * STEP_SECONDS
@@ -471,7 +471,7 @@ for (const kind of ['bull', 'lunge'] as const) {
             );
             assert.equal(r.wallIntact, true, `${wallMode}: стена thinWall цела и не получила урона от босса`);
 
-            // Тот же непрерывный рывок/выпад после выхода в чистый прострел бьёт ровно один раз (hitIds не был отравлен).
+            // The same continuous charge/lunge hits exactly once after LOS clears (hitIds was not contaminated).
             assert.equal(
                 r.clearSpecDmgEvents,
                 1,
@@ -486,7 +486,7 @@ for (const kind of ['bull', 'lunge'] as const) {
             );
         }
 
-        // Открытый грунт без стены: попадание и отброс работают, повторного урона за режим нет (hitIds дедупликация).
+        // Open ground without a wall: hit and knockback work, with no repeat damage during the mode (hitIds deduplication).
         const open = runCoverProbe(kind, 'none');
         assert.equal(open.nonModeTicks, 0);
         assert.equal(open.hpAfterBlocked, HEALTH_MAX - expectedDmg, `открытый грунт: ровно один урон ${expectedDmg}`);
@@ -499,7 +499,7 @@ for (const kind of ['bull', 'lunge'] as const) {
         assert.equal(open.hitIdsSizeAfterBlocked, 1, 'открытый грунт: игрок в hitIds ровно один раз');
         assert.ok(open.maxKnockbackBlocked > 0, 'открытый грунт: отброс работает');
 
-        // Разброс ящиков box в стадиях >= 2 сохранён, и ящики не блокируют удар (box не входят в obstacles melee LOS).
+        // Box scattering in stages >= 2 remains, and boxes do not block strikes (excluded from melee LOS obstacles).
         const withBoxes = runCoverProbe(kind, 'none', true);
         assert.equal(withBoxes.blockedSpecDmgEvents, 1, `box не блокирует ${kind}: урон нанесён как в открытом поле`);
         assert.equal(withBoxes.hpAfterBlocked, HEALTH_MAX - expectedDmg);
@@ -522,7 +522,7 @@ test('P1-3 регрессия на реальной карте seed 42: стад
     const maxY = wallCy + 16;
     const wallCx = (minX + maxX) / 2;
 
-    // Точная раскладка ревьюера: босс в 71 px выше центра стены, игрок в 48 px ниже центра стены (dist = 119 < 122).
+    // Exact reviewer layout: boss 71 px above wall center, player 48 px below wall center (dist = 119 < 122).
     const bossStartX = wallCx;
     const bossStartY = wallCy - 71;
     const playerX = wallCx;
@@ -530,8 +530,8 @@ test('P1-3 регрессия на реальной карте seed 42: стад
 
     const p = placePlayerWithViewRadius(world, 'p1', playerX, playerY);
     world.applyInput(p, baseInput({ seq: 1, moveX: 0, moveY: 0, running: false, trigger: false, dash: false }));
-    const boss = spawnZombieBossAt(world, bossStartX, bossStartY, 1); // полное HP → стадия 1
-    Matter.Body.setAngle(boss.body, Math.PI / 2); // смотрит вниз к игроку через стену
+    const boss = spawnZombieBossAt(world, bossStartX, bossStartY, 1); // full HP → stage 1
+    Matter.Body.setAngle(boss.body, Math.PI / 2); // faces down toward the player through the wall
 
     let now = world.lastNowMs;
     let firstDamageTick = -1;
@@ -560,7 +560,7 @@ test('P1-3 регрессия на реальной карте seed 42: стад
         prevY = by;
         maxDistFromStart = Math.max(maxDistFromStart, Math.hypot(bx - bossStartX, by - bossStartY));
 
-        // Расстояние от центра босса до прямоугольника стены: >= BOSS_RADIUS - 1 на каждом тике исключает проход сквозь стену.
+        // Boss-center distance to wall rectangle >= BOSS_RADIUS - 1 every tick rules out passing through the wall.
         const dx = Math.max(minX - bx, 0, bx - maxX);
         const dy = Math.max(minY - by, 0, by - maxY);
         const dRect = Math.hypot(dx, dy);
@@ -598,8 +598,8 @@ test('P1-3 регрессия на реальной карте seed 42: стад
         maxDistFromStart > 200,
         `босс существенно сдвинулся от старта в обход стены (max ${maxDistFromStart.toFixed(1)} > 200 px)`
     );
-    // Босс обошёл стену, догнал и убил стоячую цель за ~356 тиков и встал над трупом (мёртвая цель не выбирается ИИ),
-    // поэтому финальная точка на 900-м тике — место гибели цели (~158 px от старта), а не продолжающаяся погоня > 200 px.
+    // The boss went around the wall, caught and killed the stationary target in ~356 ticks, then stood over the corpse (dead targets are ignored),
+    // so the final point at tick 900 is the death location (~158 px from start), not a continuing chase beyond 200 px.
     assert.ok(
         finalDistFromStart > 100,
         `финальная позиция босса убита/догнана цели отличается от стартовой точки у стены (${finalDistFromStart.toFixed(1)} > 100 px)`

@@ -37,7 +37,7 @@ export const CYAN_GLOW_TEXTURE = 'fx-cyan-glow';
 const ARC_CANVAS_SIZE = 256;
 const GLOW_CANVAS_SIZE = 128;
 
-// Локальные полилинии двух разных ветвящихся молний (смещения в px от центра 128; все в пределах ±100 < 0.82*128).
+// Local polylines for two different branching bolts (px offsets from center 128; all within ±100 < 0.82*128).
 const ARC_PATH_A: ReadonlyArray<ReadonlyArray<readonly [number, number]>> = [
     [
         [-92, -12],
@@ -97,7 +97,7 @@ const ARC_PATH_B: ReadonlyArray<ReadonlyArray<readonly [number, number]>> = [
     ]
 ];
 
-// Запечённые CanvasTexture с цветом в пикселях: работают и в WebGL, и в Phaser.CANVAS без тинта спрайта.
+// Baked CanvasTexture with color in the pixels: works in WebGL and Phaser.CANVAS without sprite tint.
 export function ensureElectricTextures(textures: ElectricTextureManagerLike): void {
     const ensureArc = (key: string, paths: ReadonlyArray<ReadonlyArray<readonly [number, number]>>): void => {
         if (textures.exists(key)) return;
@@ -145,14 +145,14 @@ export function ensureElectricTextures(textures: ElectricTextureManagerLike): vo
     }
 }
 
-// Ствол: период 850 мс, дуга A в 0..85 мс, дуга B в 420..500 мс — одновременно активна не больше одной дуги.
+// Gun: 850 ms period, arc A at 0..85 ms, arc B at 420..500 ms; at most one arc is active at a time.
 export function weaponArcWindow(nowMs: number): { a: boolean; b: boolean; windowIndex: number } {
     const period = 850;
     const t = ((nowMs % period) + period) % period;
     return { a: t < 85, b: t >= 420 && t < 500, windowIndex: Math.floor(nowMs / period) };
 }
 
-// Ящик в зарядке: период 620 мс, разряды по 85 мс на отметках 0/210/420 мс, одновременно не больше 2 дуг.
+// Charging bench: 620 ms period, 85 ms discharges at 0/210/420 ms, at most 2 arcs at once.
 export function benchChargingWindow(nowMs: number): { arcA: boolean; arcB: boolean; windowIndex: number } {
     const period = 620;
     const t = ((nowMs % period) + period) % period;
@@ -166,7 +166,7 @@ export function benchChargingWindow(nowMs: number): { arcA: boolean; arcB: boole
     return { arcA: true, arcB: true, windowIndex };
 }
 
-// Ящик готов: период 1300 мс, одна дуга только в первые 110 мс окна (duty ≈ 8,5%).
+// Bench ready: 1300 ms period, one arc only in the first 110 ms of the window (duty ≈ 8.5%).
 export function benchReadyWindow(nowMs: number): { arc: boolean; windowIndex: number } {
     const period = 1300;
     const t = ((nowMs % period) + period) % period;

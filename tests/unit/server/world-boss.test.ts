@@ -123,7 +123,7 @@ test('World босс: бесконечный боезапас без перез�
 
     for (let i = 1; i <= 360; i++) {
         nowMs += STEP_MS;
-        // Первые 6 с поддерживаем игрока живым, проверяя отсутствие магазина и долгой перезарядки.
+        // Keep the player alive for the first 6 s while checking that there is no magazine or long reload.
         if (player.isDead) {
             player.isDead = false;
             player.inWorld = true;
@@ -144,8 +144,8 @@ test('World босс: бесконечный боезапас без перез�
             shotsInSixSec += 1;
             const boss = world.boss;
             assert.ok(boss);
-            // Дуло сервера считается по позиции тела ДО Engine.update (preBx/preBy) и НОВОМУ углу корпуса
-            // (decision.rotation, применённому setAngle до fireBossProjectile и неизменному у круглого тела в Engine.update).
+            // The server muzzle uses the body position BEFORE Engine.update (preBx/preBy) and the NEW body angle
+            // (decision.rotation, applied by setAngle before fireBossProjectile and unchanged for a circle in Engine.update).
             const postAngle = boss.body.angle;
             const m0 = bossArmMuzzlePosition(preBx, preBy, postAngle, boss.ai.armAngles[0], -1);
             const m1 = bossArmMuzzlePosition(preBx, preBy, postAngle, boss.ai.armAngles[1], 1);
@@ -162,8 +162,8 @@ test('World босс: бесконечный боезапас без перез�
         assert.notEqual(barrelSigns[i], barrelSigns[i - 1], 'стрельба чередует верхний и нижний стволы');
     }
 
-    // Явная проверка выстрелов на тиках с ненулевым поворотом корпуса (стартовый угол −1.1 вне мёртвой зоны 0.5 рад):
-    // ловит ошибку использования preAngle вместо угла тика выстрела.
+    // Explicitly check shots on ticks with nonzero body rotation (initial angle −1.1 outside the 0.5 rad dead zone):
+    // catches using preAngle instead of the firing tick's angle.
     {
         const turnWorld = makeBossWorld(1);
         const tp = placePlayer(turnWorld, 'tp', 3000, 3000);
@@ -218,7 +218,7 @@ test('World босс: бесконечный боезапас без перез�
         assert.ok(turningShots >= 1, `есть выстрелы на тиках с поворотом корпуса > 1e-3 рад (${turningShots})`);
     }
 
-    // Чистый бой без подкрутки HP: смерть за 4 попадания быстро после начала очереди.
+    // Unmodified combat without adjusting HP: death in 4 hits shortly after the burst begins.
     const lethalWorld = makeBossWorld(1, 17);
     const lp = placePlayer(lethalWorld, 'lp', 3000, 3000);
     lethalWorld.step(STEP_SECONDS, STEP_MS);
@@ -240,10 +240,10 @@ test('World босс: бесконечный боезапас без перез�
     );
     assert.equal(lp.hp, 0);
 
-    // Ровно 4 попадания: 3 попадания оставляют 22 HP, 4-е убивает.
+    // Exactly 4 hits: 3 leave 22 HP, the fourth kills.
     const world2 = makeBossWorld(1);
     const target = placePlayer(world2, 'victim', 3000, 3000);
-    placeBoss(world2, 1800, 4500, 0); // дальше BOSS_FIRE_RANGE — сам босс не стреляет по жертве
+    placeBoss(world2, 1800, 4500, 0); // beyond BOSS_FIRE_RANGE, so the boss itself does not shoot the victim
     for (let hit = 1; hit <= 4; hit++) {
         injectBullet(world2, {
             x: 2930,
@@ -266,7 +266,7 @@ test('World босс: бесконечный боезапас без перез�
     assert.equal(target.hp, 0);
     assert.equal(target.isDead, true);
 
-    // Человеческий респавн работает штатно.
+    // Human respawn works normally.
     world2.queueRespawn(target);
     world2.step(STEP_SECONDS, 4 * STEP_MS * 2 + RESPAWN_DELAY_MS + STEP_MS);
     assert.equal(target.isDead, false);
@@ -275,7 +275,7 @@ test('World босс: бесконечный боезапас без перез�
 
 test('World босс: пули игроков ранят босса, свои пули нет, укрытия и отсутствие регенерации', () => {
     const world = makeBossWorld(1);
-    placePlayer(world, 'shooter', 1000, 1000); // далеко — босс охотится, но позицию босса держим вручную
+    placePlayer(world, 'shooter', 1000, 1000); // far away: boss hunts, but its position is held manually
     stepTicks(world, 2, 0);
     const boss = world.boss;
     assert.ok(boss);
@@ -288,7 +288,7 @@ test('World босс: пули игроков ранят босса, свои п
     };
     const keepAt = pin(3000, 3000);
 
-    // 1) Пуля игрока попадает в босса (55 урона винтовки).
+    // 1) A player bullet hits the boss (55 rifle damage).
     let t = 1000;
     const hpBefore = boss.hp;
     injectBullet(world, {
@@ -311,7 +311,7 @@ test('World босс: пули игроков ранят босса, свои п
     assert.ok(normalized);
     assert.equal(normalized.hp, Math.ceil(((hpBefore - 55) * 100) / hpBefore));
 
-    // 2) Своя пуля босса не ранит его самого.
+    // 2) The boss's own bullet does not damage it.
     const ownHp = boss.hp;
     for (let k = 0; k < 10; k++) {
         injectBullet(world, { x: 2920, y: 3000, dirX: 1, dirY: 0, speedPxPerSec: 3600, damage: 50, ownerId: BOSS_ID });
@@ -321,7 +321,7 @@ test('World босс: пули игроков ранят босса, свои п
     }
     assert.equal(boss.hp, ownHp);
 
-    // 3) Новое попадание игрока ранит снова, затем 10 с без целей рядом — HP не растёт.
+    // 3) Another player hit causes damage, then 10 s without nearby targets: HP does not increase.
     injectBullet(world, { x: 2920, y: 3000, dirX: 1, dirY: 0, speedPxPerSec: 3600, damage: 50, ownerId: 'shooter' });
     for (let k = 0; k < 10 && boss.hp === ownHp; k++) {
         keepAt();
@@ -330,7 +330,7 @@ test('World босс: пули игроков ранят босса, свои п
     }
     assert.equal(boss.hp, ownHp - 50);
     const afterHits = boss.hp;
-    // Убираем стрелка из мира — босс в idle не двигается и не получает реген.
+    // Remove the shooter from the world: the idle boss neither moves nor regenerates.
     world.setConnected(world.players.get('shooter')!, false);
     for (let i = 1; i <= 600; i++) {
         keepAt();
@@ -338,7 +338,7 @@ test('World босс: пули игроков ранят босса, свои п
     }
     assert.equal(boss.hp, afterHits, 'у босса нет пассивной регенерации HP');
 
-    // 4) Бункер между стрелком и боссом останавливает пулю.
+    // 4) A bunker between shooter and boss stops the bullet.
     world.spawnObject('bunker', 2880, 3000);
     const hpBeforeCover = boss.hp;
     injectBullet(world, { x: 2780, y: 3000, dirX: 1, dirY: 0, speedPxPerSec: 3600, damage: 55, ownerId: 'shooter' });
@@ -348,7 +348,7 @@ test('World босс: пули игроков ранят босса, свои п
     }
     assert.equal(boss.hp, hpBeforeCover);
 
-    // 5) Боссовая пуля (не piercing) останавливается о thinWall и наносит ему урон.
+    // 5) A boss bullet (not piercing) stops at thinWall and damages it.
     const clean = makeBossWorld(1);
     const tw = clean.spawnObject('thinWall', 3200, 3000);
     placeBoss(clean, 3000, 3000, 0);
@@ -438,7 +438,7 @@ test('World босс: смерть от реальной пули — ровно
     assert.ok(world.scorches.has('scorch-boss-1'));
     assert.ok(bunker.inWorld && world.worldObjects.has(bunker.id), 'бункер неуязвим для взрыва босса');
 
-    // Чистый замер урона/отброса ближнего и неуязвимости дальнего при взрыве босса.
+    // Measure damage/knockback to the nearby player and immunity of the distant player from the boss explosion.
     const worldB = makeBossWorld(1, 21);
     const pNear = placePlayer(worldB, 'pNear', 3300, 3000);
     const pFar = placePlayer(worldB, 'pFar', 3000 + BLAST_PUSH_RADIUS + 400, 3000);
@@ -455,20 +455,20 @@ test('World босс: смерть от реальной пули — ровно
     assert.ok(Math.hypot(pNear.knockback.x, pNear.knockback.y) > 100, 'ближний игрок получил отброс');
     assert.equal(pFar.hp, 100, 'дальний игрок за пределами радиуса не получил урона');
 
-    // Повторный урон мёртвому боссу — строгий no-op без второго взрыва.
+    // Repeated damage to the dead boss is a strict no-op, without a second explosion.
     const scorchCountAfterFirst = worldB.scorches.size;
     worldB.drainEvents();
     worldB.damageBoss(500, 2001);
     assert.equal(worldB.drainEvents().length, 0);
     assert.equal(worldB.scorches.size, scorchCountAfterFirst);
 
-    // По новому правилу после гибели босса начинается фаза орды/саундтрека (HORDE_DURATION_MS = 181.2 с):
-    // до конца саундтрека босс НЕ респавнится (даже после старого BOSS_RESPAWN_MS = 12 с), а после hordeEndMs — штатно.
+    // After the boss dies, the horde/soundtrack phase begins (HORDE_DURATION_MS = 181.2 s):
+    // the boss does NOT respawn before the soundtrack ends (even after the old BOSS_RESPAWN_MS = 12 s), but does after hordeEndMs.
     const seqBefore = boss.teleportSeq;
     const bAfterShort = worldB.boss;
     assert.ok(bAfterShort);
     const tDeathMs = 2000;
-    const respawnBeforeHordeEnd = tDeathMs + BOSS_RESPAWN_MS + 500; // 12.5 с > старого BOSS_RESPAWN_MS
+    const respawnBeforeHordeEnd = tDeathMs + BOSS_RESPAWN_MS + 500; // 12.5 s > old BOSS_RESPAWN_MS
     const keepBothAlive = (): void => {
         for (const st of [pNear, pFar]) {
             st.isDead = false;
@@ -518,8 +518,8 @@ test('World босс: смерть от реальной пули — ровно
         assert.ok(d >= BOSS_RESPAWN_MIN_DIST - 1, `респавн далеко от живого игрока ${st.id}: ${d}`);
     }
 
-    // Смерть зомби-босса: сначала ZB_DEATH_BURN_MS разгорания (isDead: true, bossKind: 'zombie'), затем ровно 1 explosion
-    // kind 'blood' с углом корпуса, без копоти/орды/AoE; робот возрождается через BOSS_RESPAWN_MS ПОСЛЕ взрыва.
+    // Zombie boss death: first ZB_DEATH_BURN_MS of burning (isDead: true, bossKind: 'zombie'), then exactly one explosion
+    // of kind 'blood' with body angle and no scorch/horde/AoE; the robot respawns BOSS_RESPAWN_MS AFTER the explosion.
     const scorchesBeforeZbDeath = worldB.scorches.size;
     const hEndBeforeZbDeath = worldB.hordeEndMs;
     const zbDeathPos = { x: bAfterShort.body.position.x, y: bAfterShort.body.position.y };
@@ -571,7 +571,7 @@ test('World босс: смерть от реальной пули — ровно
         'после взрыва записи босса нет'
     );
 
-    // Возврат робота после взрыва тела зомби-босса: через BOSS_RESPAWN_MS (12 с) от взрыва, без bossKind.
+    // Robot returns BOSS_RESPAWN_MS (12 s) after the zombie boss corpse explodes, without bossKind.
     for (let i = 0; i < 2000 && !bAfterShort.inWorld; i++) {
         keepBothAlive();
         respawnMs += STEP_MS;
@@ -585,7 +585,7 @@ test('World босс: смерть от реальной пули — ровно
     assert.ok(bAfterShort.teleportSeq > seqBeforeRobotReturn);
     assert.equal('bossKind' in (worldB.buildPlayerStates().find((s) => s.id === BOSS_ID) ?? {}), false);
 
-    // Следующая смерть робота снова даёт взрыв kind 'barrel' и НОВЫЙ уникальный scorch id по новому lifeSeq.
+    // The robot's next death again produces a 'barrel' explosion and a NEW unique scorch ID for the new lifeSeq.
     const lifeSeqBeforeSecond = bAfterShort.lifeSeq;
     const posSecondDeath = { x: bAfterShort.body.position.x, y: bAfterShort.body.position.y };
     worldB.drainEvents();

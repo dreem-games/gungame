@@ -60,7 +60,7 @@ test('робот: перпендикулярный рывок цели за 250 
     let rotation = 0;
     let nowMs = 0;
 
-    // 1 с прицеливания по цели перед боссом на 800 px.
+    // Aim for 1 s at a target 800 px in front of the boss.
     for (let i = 0; i < 60; i++) {
         nowMs += STEP_MS;
         const d = stepBossAi(ai, {
@@ -79,7 +79,7 @@ test('робот: перпендикулярный рывок цели за 250 
         rotation = d.rotation;
     }
 
-    // Перпендикулярный рывок вбок на 750 px со скоростью 3000 px/s за 250 мс (15 тиков).
+    // Perpendicular lateral dash of 750 px at 3000 px/s over 250 ms (15 ticks).
     const rot0 = rotation;
     const dashStartX = x + 800;
     const dashStartY = y;
@@ -98,7 +98,7 @@ test('робот: перпендикулярный рывок цели за 250 
             targets: [{ id: 'p1', x: dashStartX, y: ty, vx: 0, vy: 3000 }],
             rng
         });
-        // Голова на первом же тике сдвига смотрит точно на актуальную цель этого тика.
+        // On the first movement tick, the head points exactly at the target's current position.
         assert.ok(
             Math.abs(angleDelta(Math.atan2(ty - y, dashStartX - x), d.headAngle)) < 1e-9,
             `голова мгновенно на цели на тике рывка ${i}`
@@ -114,7 +114,7 @@ test('робот: перпендикулярный рывок цели за 250 
         `за 250 мс бокового рывка корпус повернулся на ${maxTurnRad.toFixed(3)} рад (${((maxTurnRad * 180) / Math.PI).toFixed(1)}°), ожидалось < 0.15 рад`
     );
 
-    // Мгновенный боковой сдвиг цели на (530, 530) (~0.79 рад): голова сразу, корпус не доворачивается на скачке.
+    // Instant target shift to (530, 530) (~0.79 rad): the head turns immediately, the body does not jump to the target.
     const rotBeforeJump = rotation;
     const jx = x + 530;
     const jy = y + 530;
@@ -247,7 +247,7 @@ test('робот: после скачка цели вбок на 0.8 рад ст
                 `ствол ${idx} не выходит за конус ±0.8 от корпуса`
             );
             if (i <= 72) {
-                // Цель после скачка неподвижна (vx=vy=0), поэтому wantWorld из плеча совпадает с серверным точно.
+                // The target is stationary after the jump (vx=vy=0), so wantWorld from the shoulder exactly matches the server.
                 const sh = bossShoulderPosition(bx, by, d.rotation, idx === 0 ? -1 : 1);
                 const want = Math.atan2(ty - sh.y, tx - sh.x);
                 const s = Math.sign(angleDelta(want, d.armAngles[idx]));
@@ -295,7 +295,7 @@ test('робот: пружина доворачивает стволы к цел
         rng
     };
 
-    // dtSeconds = 0 на первом вызове и на холостом ходу — конечные углы без NaN и деления на 0.
+    // dtSeconds = 0 on the first call and while idle: finite angles without NaN or division by zero.
     const d0 = stepBossAi(ai, {
         ...base,
         rotation: 0.4,
@@ -307,9 +307,9 @@ test('робот: пружина доворачивает стволы к цел
     assert.ok(Number.isFinite(d0.rotation) && Number.isFinite(d0.headAngle));
     assert.ok(d0.armAngles.every((a) => Number.isFinite(a)));
 
-    // Цель чуть выше оси +X (маленький положительный угол): стволы должны начать доворачивать В СТОРОНУ цели.
+    // The target is slightly above the +X axis (small positive angle): barrels must turn TOWARD it.
     const aiTurn = createBossAiState(0);
-    const ty = 3000 + 260; // atan2(260, 800) ≈ 0.31 рад (> ENTER/пружинной ошибки)
+    const ty = 3000 + 260; // atan2(260, 800) ≈ 0.31 rad (> ENTER/spring error)
     let prevErr: number | null = null;
     let decreasedSteps = 0;
     let rotation = 0;
@@ -333,7 +333,7 @@ test('робот: пружина доворачивает стволы к цел
         `стволы в основном сокращают ошибку до цели, а не растут от неё (${decreasedSteps}/7)`
     );
 
-    // Корпус у +π (3.05 рад), цель за швом π (−3.0 рад): поворот кратчайшей стороной через +π, без оборота на −5 рад.
+    // Body near +π (3.05 rad), target across the π seam (−3.0 rad): turn the short way through +π, not −5 rad.
     const aiWrap = createBossAiState(0);
     const r3 = mulberry32(9);
     let rot = 3.05;
@@ -361,10 +361,10 @@ test('робот: пружина доворачивает стволы к цел
         prevAbsErr = absErr;
         rot = d.rotation;
     }
-    // Гистерезис паркует корпус вблизи стоячей цели (замер 0.233 рад при входе с 3.05 на цель −3.0: <0.5 ENTER и <<0.8 конуса рук).
+    // Hysteresis parks the body near the stationary target (measured 0.233 rad from 3.05 to −3.0: <0.5 ENTER and <<0.8 arm cone).
     assert.ok(prevAbsErr < 0.3, `корпус в итоге стоит вблизи курса на стоячую цель (<0.3 рад, факт ${prevAbsErr})`);
 
-    // Массив armAngles в решении — свежая копия (мутация результата не портит состояние ИИ).
+    // The decision's armAngles array is a fresh copy (mutating it does not corrupt AI state).
     const before = ai.armAngles[0];
     d0.armAngles[0] = 99;
     assert.equal(ai.armAngles[0], before, 'массив armAngles в решении скопирован');
@@ -430,7 +430,7 @@ test('робот: не стреляет сквозь укрытие на луч�
     const by = 3000;
     const tx = 3800;
     const ty = 3000;
-    // Два боковых бокса закрывают дула/стволы (y≈2918 и y≈3082), но оставляют чистой линию центра y = 3000.
+    // Two side boxes block the muzzles/barrels (y≈2918 and y≈3082) but leave the center line y = 3000 clear.
     const obstacles = [
         ...borderWallShapes(WORLD_SIZE),
         makeBoxShape('cover-top', 3400, 2940, 40, 22, 0),
@@ -538,7 +538,7 @@ test('World: после бокового рывка корпус не следу
         world.drainEvents();
     }
 
-    // Боковой рывок на 750 px за 250 мс по реальной физике World.
+    // Lateral dash of 750 px over 250 ms using actual World physics.
     const boss = world.boss;
     assert.ok(boss);
     const bodyAngleBeforeDash = boss.body.angle;
@@ -560,7 +560,7 @@ test('World: после бокового рывка корпус не следу
         `в World корпус за 250 мс рывка повернулся на ${bodyTurnDuringDash.toFixed(4)} рад (< 0.15)`
     );
 
-    // Стоячая цель после рывка: снимаем invincible, не подкручиваем HP — игрок получает урон за ≤ 8 с.
+    // Stationary target after the dash: disable invincible without adjusting HP; the player takes damage within 8 s.
     p.cheats.invincible = false;
     const px = p.body.position.x;
     const py = p.body.position.y;
@@ -590,7 +590,7 @@ test('World: после бокового рывка корпус не следу
         `стоячая после рывка цель получила урон за ${firstHitAfterDashMs} мс (≤ 8000 мс)`
     );
 
-    // Хаотичное движение цели вокруг босса — скорость корпуса по-прежнему ограничена BOSS_TURN_RAD_PER_SEC.
+    // Chaotic target movement around the boss: body turn speed remains limited by BOSS_TURN_RAD_PER_SEC.
     for (let i = 1; i <= 600; i++) {
         nowMs += STEP_MS;
         const t = i * STEP_SECONDS;

@@ -199,12 +199,12 @@ test('M-B: snapshot with players:[] is caught by delta and central visibility bu
 });
 
 test('M-C: Atomics.wait 25ms inside broadcast raises eventLoopP95Ms and fails load predicate', async () => {
-    // 1) Примитив реально блокирует поток, а не «пустой цикл».
+    // 1) The primitive actually blocks the thread, rather than running an empty loop.
     const t0 = performance.now();
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
     assert.ok(performance.now() - t0 >= 20, 'Atomics.wait must actually block ~25ms');
 
-    // 2) Реальный серверный экземпляр с внедрённым 25ms блоком в broadcast().
+    // 2) A real server instance with an injected 25ms block in broadcast().
     const prevMetricsEnv = process.env.GAME_SERVER_METRICS_LOG;
     process.env.GAME_SERVER_METRICS_LOG = '1';
     const mutPath = mutateFile('GameServer.ts', (src) =>
@@ -393,7 +393,7 @@ test('M-tunnel: non-swept point collision check misses dashes that real swept Wo
     assert.equal(realRifleMisses, 0, 'Real rifle swept bullets must hit all 200 dashing targets');
     assert.equal(realArMisses, 0, 'Real AR swept bullets must hit all 200 dashing targets');
 
-    // Mutant projectile objects применяются на инстансе mutWorld.
+    // Mutant projectile objects are applied to the mutWorld instance.
     const mutMisses = countDashMisses(mutWorld, 3600);
     assert.ok(mutMisses > 0, `M-tunnel mutant must miss some dashing targets, got ${mutMisses}`);
     assert.throws(() => assert.equal(mutMisses, 0));

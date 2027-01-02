@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Упаковка ящика пополнения гранат из tools/grenade-box-src/ в отдельный WebP с альфой для PreloadScene.
-// Профиль cwebp как у зомби: -q 90 -m 6 -sharp_yuv -alpha_q 100 -exact.
-// --check полностью pure JS (без convert/cwebp и записи на диск).
+// Pack the grenade supply crate from tools/grenade-box-src/ into a separate WebP with alpha for PreloadScene.
+// cwebp profile as for zombies: -q 90 -m 6 -sharp_yuv -alpha_q 100 -exact.
+// --check is pure JS (no convert/cwebp or disk writes).
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';

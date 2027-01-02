@@ -5,7 +5,7 @@ export const VOLUME_STORAGE_KEY = 'gungame.volume';
 export const VOLUME_STEP_PERCENT = 10;
 export const DEFAULT_VOLUME_PERCENT = 100;
 
-export type VolumeSettings = { sfx: number; music: number }; // целые проценты 0..100
+export type VolumeSettings = { sfx: number; music: number }; // integer percentages 0..100
 export type VolumeKind = 'sfx' | 'music';
 
 export function defaultVolumeSettings(): VolumeSettings {
@@ -53,6 +53,6 @@ export function saveVolumeSettings(settings: VolumeSettings, storage?: TokenStor
         });
         (storage ?? defaultLocalStorage()).setItem(VOLUME_STORAGE_KEY, value);
     } catch {
-        // Запрет записи / переполнение квоты не должны ломать игру или меню.
+        // Write restrictions or a full quota must not break the game or menu.
     }
 }

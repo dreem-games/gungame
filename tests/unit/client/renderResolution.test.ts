@@ -46,7 +46,7 @@ test('computeGameCameraZoom, computePhysicalCanvasSize и computeLogicalViewport
         assert.equal(computeGameCameraZoom(dpr), gameZoom);
         const phys = computePhysicalCanvasSize(1280, 720, dpr);
         assert.deepEqual(phys, { width: physW, height: physH });
-        // Мировой worldView = physicalBufferWidth / gameCameraZoom == CSS / 0.5 на любом DPR:
+        // World view = physicalBufferWidth / gameCameraZoom == CSS / 0.5 at any DPR:
         const worldViewW = phys.width / gameZoom;
         assert.ok(Math.abs(worldViewW - 1280 / 0.5) < 1e-9, `worldView.width неизменен при dpr=${dpr}: ${worldViewW}`);
         const logical = computeLogicalViewport(phys.width, phys.height, dpr);
@@ -96,7 +96,7 @@ test('applyScaleBufferDpr: на моке ScaleManager выставляет фи�
             this.canvas.height = h;
         },
         updateBounds() {
-            // CSS размер канваса по стилю 1280×720
+            // CSS canvas size from style: 1280×720
             this.canvasBounds.width = Number.parseFloat(style.width ?? '1280');
             this.canvasBounds.height = Number.parseFloat(style.height ?? '720');
         }

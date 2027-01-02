@@ -17,7 +17,7 @@ declare global {
     }
 }
 
-// На реальном GPU остаёмся на WebGL; на программном WebGL (SwiftShader в CI, llvmpipe) рисуем через Canvas2D.
+// Keep WebGL on a real GPU; use Canvas2D for software WebGL (SwiftShader in CI, llvmpipe).
 const glName = probeWebGLRendererName(() => document.createElement('canvas'));
 const rendererType = glName !== null && isSoftwareWebGLRenderer(glName) ? Phaser.CANVAS : Phaser.AUTO;
 
@@ -72,7 +72,7 @@ const onVisibilityChange = (): void => {
 };
 document.addEventListener('visibilitychange', onVisibilityChange);
 
-// Буфер рендера в физических пикселях экрана (effDpr = clamp(dpr, 1, RENDER_MAX_DPR)), логический размер камер неизменен.
+// Render buffer in physical screen pixels (effDpr = clamp(dpr, 1, RENDER_MAX_DPR)); logical camera size stays unchanged.
 const applyDprRenderSize = (): void => {
     if (!game.scale?.canvas) return;
     applyScaleBufferDpr(game.scale, window.innerWidth, window.innerHeight, getBrowserDevicePixelRatio());

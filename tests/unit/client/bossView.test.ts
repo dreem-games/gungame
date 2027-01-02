@@ -430,7 +430,7 @@ test('BossView: многослойный робот (ноги/торс/голо�
     assert.equal(eyeGlow.depth, DEPTHS.bossEyeGlow);
     assert.ok(eyeGlow.visible && eyeGlow.active);
 
-    // Полное здоровье: видимы ровно 7 слоёв (6 частей тела + eyeGlow), все 23 FX Image скрыты.
+    // Full health: exactly 7 layers visible (6 body parts + eyeGlow), all 23 FX Images hidden.
     view.update({ x: 3100, y: 3000, rotation: 0, hp: 100, teleportSeq: 1 }, 1000, 1 / 60);
     assert.deepEqual(
         images
@@ -453,7 +453,7 @@ test('BossView: многослойный робот (ноги/торс/голо�
     assert.ok(Math.hypot(eyeGlow.x - expectedEye.x, eyeGlow.y - expectedEye.y) < 1e-6, 'eyeGlow привязан к голове');
     assert.equal(eyeGlow.rotation, (view.head as unknown as MockImage).rotation);
 
-    // HP 55: переключение текстур ok → dmg на торсе и обеих руках одним флагом без смены origin/scale, искр нет.
+    // HP 55: one flag switches torso and both arm textures from ok → dmg without changing origin/scale; no sparks.
     view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 55, teleportSeq: 1 }, 1020, 0.02);
     assert.equal(view.body.texture, 'robot-boss-torso-dmg');
     assert.equal((view.armL as unknown as MockImage).texture, 'robot-boss-arm-l-dmg');
@@ -471,7 +471,7 @@ test('BossView: многослойный робот (ноги/торс/голо�
     assert.equal((view.armL as unknown as MockImage).texture, 'robot-boss-arm-l-ok');
     assert.equal((view.armR as unknown as MockImage).texture, 'robot-boss-arm-r-ok');
 
-    // HP 35: повреждённый торс + окна искр прежней формулы; позиции искр и arcGlow у рюкзака, вдали от головы, без тинта, ADD.
+    // HP 35: damaged torso and original spark windows; sparks and arcGlow at the backpack, away from the head, without tint, ADD.
     let sparkOnTransitions = 0;
     let wasAnySparkOn = false;
     for (let t = 0; t < 1000; t += 20) {
@@ -521,7 +521,7 @@ test('BossView: многослойный робот (ноги/торс/голо�
         'вспышка искр короткая и гаснет'
     );
 
-    // HP 15: 3 языка пламени с взаимно однозначным соответствием трём flameLocals, масштабы, назад по -X и дым до затухания.
+    // HP 15: 3 flames correspond one-to-one to the three flameLocals, with scales, backward -X direction and smoke until fade.
     const startCrit = nextEmit + 200;
     for (let t = 0; t <= 1000; t += 50) {
         view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 15, teleportSeq: 1 }, startCrit + t, 0.05);
@@ -552,7 +552,7 @@ test('BossView: многослойный робот (ноги/торс/голо�
             assert.equal(f.originX, 0.5);
             assert.ok(Math.abs(f.originY - 0.88) < 1e-9);
         }
-        // Взаимно однозначность ближайших индексов (никаких двух языков на одной точке).
+        // Nearest indices match one-to-one (no two flames share a point).
         const nearest = flames.map((f) => {
             const dists = expFlames.map((p) => Math.hypot(f.x - p.x, f.y - p.y));
             return dists.indexOf(Math.min(...dists));
@@ -581,13 +581,13 @@ test('BossView: многослойный робот (ноги/торс/голо�
         'после перехода на HP 90 за 2.5 с весь выпущенный дым погас и скрыт'
     );
 
-    // Стоящий корпус на HP 100: eyeGlow поверх body на всех HP и синхронизация visible/active с body.
+    // Stationary body at HP 100: eyeGlow above body at all HP values and visible/active synchronized with body.
     view.update({ x: 3250, y: 2950, rotation: 0, hp: 90, teleportSeq: 1 }, 50_000, 0.05);
     view.update({ x: 3250, y: 2950, rotation: 0, hp: 90, teleportSeq: 1 }, 50_060, 0.06);
     assert.equal(view.body.texture, 'robot-boss-torso-ok');
     assert.equal(eyeGlow.visible, true);
 
-    // Торс ровно по серверному rotation, голова мгновенно по bossAimAngle, руки по bossArmAngles.
+    // Torso follows server rotation exactly, head follows bossAimAngle immediately, arms follow bossArmAngles.
     const dtTurn = 1 / 60;
     const armAnglesTurn: [number, number] = [0.95, 1.05];
     for (let k = 1; k <= 12; k++) {
@@ -621,7 +621,7 @@ test('BossView: многослойный робот (ноги/торс/голо�
     assert.ok(Math.hypot(eyeGlow.x - eyeFromHead.x, eyeGlow.y - eyeFromHead.y) < 1e-6, 'eyeGlow следует за головой');
     assert.ok(Math.abs(eyeGlow.rotation - headNow.rotation) < 1e-12, 'rotation eyeGlow равен rotation головы');
 
-    // Попадание по боссу (падение HP между снимками) даёт краткую подсветку корпуса, FX и eyeGlow не тинтятся.
+    // A hit on the boss (HP drop between snapshots) briefly highlights the body; FX and eyeGlow are not tinted.
     view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 14, teleportSeq: 1 }, nextEmit + 2000, 0.05);
     view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 14, teleportSeq: 1 }, nextEmit + 2050, 0.05);
     view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 13, teleportSeq: 1 }, nextEmit + 2100, 0.05);
@@ -634,7 +634,7 @@ test('BossView: многослойный робот (ноги/торс/голо�
     view.update({ x: 3100, y: 3000, rotation: 0.4, hp: 13, teleportSeq: 1 }, nextEmit + 2300, 0.2);
     assert.equal(view.body.tint, null, 'подсветка попадания погасла через 70 мс');
 
-    // Отложенный выстрел: не раньше INTERP_DELAY_MS, затем вспышка и звук автомата из точки события.
+    // Delayed shot: no earlier than INTERP_DELAY_MS, followed by flash and SMG sound at the event position.
     const shot: PlayerShotEvent = {
         type: 'playerShot',
         playerId: BOSS_ID,
@@ -653,7 +653,7 @@ test('BossView: многослойный робот (ноги/торс/голо�
     assert.equal(flashes[0][1], shot.y);
     assert.ok(playedSounds.includes(WEAPONS.assaultRifle.sound));
 
-    // Перед destroy явно создаём активную петлю серво (монотонный поворот без скачка цели на слушателе в 100 px).
+    // Before destroy, explicitly create an active servo loop (steady rotation without aim jumps, listener 100 px away).
     const startRotForServo = (view.body as unknown as MockImage).rotation;
     const servoDt = 1 / 60;
     const nowBeforeDestroyBase = baseMs + INTERP_DELAY_MS + 1000;
@@ -676,7 +676,7 @@ test('BossView: многослойный робот (ноги/торс/голо�
     assert.equal(servoLoopsBeforeDestroy[0].stopCalls, 0);
     assert.equal(servoLoopsBeforeDestroy[0].destroyCalls, 0);
 
-    // Смерть/выход из видимости/SHUTDOWN: destroy идемпотентен, уничтожает все 30 Image ровно по разу и снимает robot_step.
+    // Death / leaving view / SHUTDOWN: destroy is idempotent, destroys all 30 Images exactly once and removes robot_step.
     view.queueShots([shot], baseMs + INTERP_DELAY_MS);
     view.destroy();
     view.destroy();
@@ -790,7 +790,7 @@ test('BossView: петля robot_turn управляется через scene.so
     assert.equal(v1.destroyCalls, 1, 'при SFX 0% голос уничтожен в тот же кадр 1 раз');
     assert.equal(v1.isPlaying, false);
 
-    // Возврат слайдера к 1 при продолжающемся вращении стартует новый голос.
+    // Returning the slider to 1 while rotation continues starts a new voice.
     sfxScale = 1;
     now = runTurn(0.5, now + dt * 1000);
     const allRobotLoops = loops.filter((l) => l.key === 'robot_turn');
@@ -807,7 +807,7 @@ test('BossView: петля robot_turn управляется через scene.so
     assert.ok(!removedKeys.includes('robot_turn'), "scene.sound.removeByKey('robot_turn') не вызывался");
     assert.ok(!removedKeys.includes('boss_roar'), 'робот не трогает boss_roar');
 
-    // keyReady = false (robot_turn ещё не в cache.audio): scene.sound.add не вызывается вообще, исключений нет.
+    // keyReady = false (robot_turn not yet in cache.audio): scene.sound.add is never called and no exception is thrown.
     const blocked = makeMockScene();
     const sceneWithCache = Object.assign(blocked.scene, {
         cache: { audio: { exists: (k: string) => k !== 'robot_turn' } }
@@ -845,18 +845,18 @@ test('BossView: очередь выстрелов ограничена, прот
     );
     const state = { x: 3100, y: 3000, rotation: 0, hp: 100 };
 
-    // Замороженное время фона (5 с без update): выстрел протух и при возврате НЕ звучит.
+    // Frozen background time (5 s without update): the shot expires and does NOT play on return.
     view.queueShots([mkBossShot(3320)], 10_000);
     view.update(state, 10_000 + INTERP_DELAY_MS + 500);
     assert.equal(flashes.length, 0, 'протухший выстрел из фоновой вкладки не проигрывается');
     assert.equal(playedSounds.length, 0);
 
-    // Свежий выстрел в пределах окна задержки доигрывается.
+    // A fresh shot within the delay window is played.
     view.queueShots([mkBossShot(3330)], 11_000);
     view.update(state, 11_000 + INTERP_DELAY_MS + 50);
     assert.equal(flashes.length, 1, 'свежий выстрел проигрывается');
 
-    // Залп из 40 выстрелов в очереди сжимается до лимита и не выдаёт больше 4 FX в один кадр.
+    // A burst of 40 queued shots is capped and produces at most 4 FX in one frame.
     const many = Array.from({ length: 40 }, (_, i) => mkBossShot(3400 + i));
     view.queueShots(many, 12_000);
     view.update(state, 12_000 + INTERP_DELAY_MS + 5);
@@ -864,7 +864,7 @@ test('BossView: очередь выстрелов ограничена, прот
     view.update(state, 12_000 + INTERP_DELAY_MS + 15);
     assert.equal(flashes.length - 1, 4, 'остаток переполненного залпа отброшен и не звучит следующим кадром');
 
-    // В фоновой вкладке очередь не растёт бесконечно: серия из 500 выстрелов без update не приводит к 500 FX при возврате.
+    // The queue stays bounded in a background tab: 500 shots without update do not produce 500 FX on return.
     for (let k = 0; k < 10; k++) view.queueShots(many, 13_000);
     view.update(state, 13_000 + INTERP_DELAY_MS + 10);
     assert.ok(flashes.length - 5 <= 4, `максимум 4 FX после фоновой серии, получено ${flashes.length - 5}`);
@@ -982,7 +982,7 @@ test('GameScene.handleSnapshot: выстрелы босса идут в BossView
     assert.deepEqual(scene.recoilByPlayer.get('p2'), 1);
     assert.equal(scene.recoilByPlayer.has(BOSS_ID), false);
     assert.equal(scene.remoteWeaponIds.has(BOSS_ID), false);
-    // Немедленно проигрались человеческий выстрел и взрыв (2 вспышки/спрайта), без мгновенной вспышки босса.
+    // The human shot and explosion played immediately (2 flashes/sprites), without an immediate boss flash.
     assert.equal(humanFlashes.length, 1);
     assert.equal(humanFlashes[0][0], 2900);
     assert.equal(handledImmediate.length, 1);

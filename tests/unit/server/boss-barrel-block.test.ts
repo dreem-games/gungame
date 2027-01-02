@@ -53,8 +53,8 @@ function trapObstacles() {
     ];
 }
 
-// Независимая проверка геометрии выстрела по фактическим углам/положению (не через внутренние хелперы ИИ).
-// Цель в этих тестах неподвижна (vx = vy = 0), поэтому точка упреждения равна её координатам.
+// Independent shot geometry check using actual angles/position (not internal AI helpers).
+// The target is stationary in these tests (vx = vy = 0), so the lead point equals its coordinates.
 function assertShotGeometry(
     d: BossAiDecision,
     ai: BossAiState,
@@ -114,8 +114,8 @@ function assertShotGeometry(
     );
 }
 
-// Независимый пересчёт числа кандидатов findBarrelEscapeGoal, проходящих геометрию огня isBarrelFiringSpotForSign
-// для неподвижной цели: 0 означает, что любой вызов findBarrelEscapeGoal вернёт goal === null.
+// Independently count findBarrelEscapeGoal candidates passing isBarrelFiringSpotForSign shot geometry
+// for a stationary target: 0 means every findBarrelEscapeGoal call returns goal === null.
 function countBarrelEscapeSpotsForSign(
     x: number,
     y: number,
@@ -286,7 +286,7 @@ test('P1 (World, настоящие тела box и physicalColliderShapes): з�
 });
 
 test('P1 страховка безопасности: при закрытых лучах стволов ни один выстрел (в т.ч. резервный) не идёт сквозь укрытие или вне гейтов', () => {
-    // Два высоких боковых бокса закрывают оба плеча/ствола, оставляя узкий коридор для линии центра y = 3000.
+    // Two tall side boxes block both shoulders/barrels, leaving a narrow corridor along the center line y = 3000.
     const obstacles = [
         ...borderWallShapes(WORLD_SIZE),
         makeBoxShape('both-top', 3400, 2940, 40, 45, 0),
@@ -384,7 +384,7 @@ test('P1 открытое поле без регресса: при рывках 
 
     for (let i = 1; i <= 360; i++) {
         const nowMs = i * STEP_MS;
-        // Периодические боковые рывки цели каждые 0.6 с по 250 мс.
+        // The target makes periodic lateral dashes every 0.6 s, lasting 250 ms each.
         const phase = (i - 1) % 36;
         const tx = 3072 + 800 + (phase < 15 ? phase * 40 : 600);
         const ty = 3072 + (phase < 15 ? phase * 50 : 750);
@@ -417,8 +417,8 @@ test('P2 #1 (goal === null): без огневой точки выхода ве�
     const by = 3000;
     const tx = 3620;
     const ty = 3000;
-    // Карман вокруг босса с узкой щелью вдоль y = by в длинный канал к цели: центральный луч проходит через щель,
-    // луч очередного ствола (-1) закрыт стеной, а ни одна из 80 точек кандидатов стадии A не простреливает к цели.
+    // A pocket around the boss has a narrow opening along y = by into a long channel to the target: the center ray passes,
+    // the next barrel's ray (-1) is blocked by a wall, and none of the 80 stage A candidates can shoot the target.
     const innerHalf = 85;
     const slitHalf = 15;
     const wallHalfTh = 16;
@@ -481,7 +481,7 @@ test('P2 #1 (goal === null): без огневой точки выхода ве�
             targets: [target],
             rng: rngRef
         });
-        // Эталон штатного ИИ без перехвата стадии A: сброс долга в 0 не даёт стадии A переписывать vx/vy эталона.
+        // Reference normal AI without stage A intervention: resetting debt to 0 prevents stage A from overriding reference vx/vy.
         aiRef.barrelBlockDebtMs = 0;
 
         if (ai.barrelEscapeRetryAtMs !== prevRetryAtMs) {

@@ -139,7 +139,7 @@ test('огонь появляется под героем в середине р
     assert.ok(midFire !== undefined, 'созданное в середине рывка пятно живо');
     assert.ok(midFireX > startX, 'рывок продолжил движение и ушёл дальше точки появления огня');
 
-    // Переносим центр того же пятна под героя после рывка, чтобы исключить выход за край на следующем тике.
+    // Move the same patch's center under the player after the dash to prevent leaving it on the next tick.
     midFire.x = p.body.position.x;
     midFire.y = p.body.position.y;
     assert.ok(inFireZone(p.body.position.x, p.body.position.y, midFire.x, midFire.y, midFire.radius));
@@ -232,7 +232,7 @@ test('окончание рывка внутри огня снимает имм�
     assert.ok(ticksInsideFireDuringDash >= 10, `герой был в огне большую часть рывка: ${ticksInsideFireDuringDash}`);
     assert.ok(inFireZone(p.body.position.x, p.body.position.y, fireX, y, radius), 'после рывка герой остался в огне');
 
-    // Первый тик после окончания рывка: интервал от -10_000 давно созрел -> урон сразу без индульгенции.
+    // First tick after the dash ends: the interval from -10_000 has long elapsed, so damage is immediate.
     let now = lastDashNow + STEP_MS;
     assert.ok(now + EPS_MS >= p.dashFireImmuneUntilMs);
     world.step(STEP_SECONDS, now);
@@ -240,7 +240,7 @@ test('окончание рывка внутри огня снимает имм�
     assert.equal(p.fireDamageAtMs, now);
     assert.equal(drainHeroDamage(world, p.id), 1);
 
-    // Следующие 10 тиков (~167 мс < 400 мс интервала): повторного урона нет, герой всё ещё в огне.
+    // Next 10 ticks (~167 ms < 400 ms interval): no repeated damage; the player remains in the fire.
     for (let k = 1; k <= 10; k++) {
         now = lastDashNow + STEP_MS + k * STEP_MS;
         world.step(STEP_SECONDS, now);
@@ -256,7 +256,7 @@ test('окончание рывка внутри огня снимает имм�
 });
 
 test('отклонённый рывок (мало стамины или кулдаун) иммунитета от огня не даёт', () => {
-    // А. Нехватка стамины.
+    // A. Insufficient stamina.
     const wStamina = makeFireWorld();
     const p1 = placePlayer(wStamina, 'p-stamina', 3072, 3072);
     const r1 = ZOMBIE_BOSS_FIRE_RADIUS;
@@ -274,7 +274,7 @@ test('отклонённый рывок (мало стамины или кулд
     }
     assert.equal(p1.hp, HEALTH_MAX - ZOMBIE_BOSS_FIRE_DAMAGE, 'огонь нанёс обычный тик урона сразу и без повторов');
 
-    // Б. Кулдаун рывка (стамина полная).
+    // B. Dash cooldown (full stamina).
     const wCd = makeFireWorld();
     const p2 = placePlayer(wCd, 'p-cd', 3072, 3072);
     addFire(wCd, 'f-cd', 3072, 3072, r1, NOW0);
@@ -306,7 +306,7 @@ test('иммунитет персонален: рывковый герой в ц
 
     addFire(world, 'f-shared', fireX, fireY, radius, NOW0);
     p1.fireDamageAtMs = -10_000;
-    // Интервал stander созревает ровно на тике t=3, когда dasher находится в самом центре пятна (x = 3200).
+    // The stander's interval expires exactly at tick t=3, when the dasher is at the patch center (x = 3200).
     const firstNow = NOW0 + STEP_MS;
     p2.fireDamageAtMs = firstNow - FIRE_DAMAGE_INTERVAL_MS + 3 * STEP_MS;
 
@@ -369,7 +369,7 @@ test('сброс иммунитета при смерти, респавне и �
     assert.equal(p.dashFireImmuneUntilMs, 0, 'killPlayer сбрасывает dashFireImmuneUntilMs');
     assert.equal(p.dashUntilMs, 0);
 
-    // Прямая проверка respawnPlayer: маркируем таймер ненулевым перед возрождением.
+    // Direct respawnPlayer check: set a nonzero timer before respawning.
     p.dashFireImmuneUntilMs = now + DASH_DURATION_MS;
     world.queueRespawn(p);
     now += RESPAWN_DELAY_MS;
@@ -378,7 +378,7 @@ test('сброс иммунитета при смерти, респавне и �
     assert.equal(p.inWorld, true);
     assert.equal(p.dashFireImmuneUntilMs, 0, 'respawnPlayer сбрасывает dashFireImmuneUntilMs');
 
-    // Летальный урон через damagePlayer тоже сбрасывает активный иммунитет.
+    // Lethal damage through damagePlayer also clears active immunity.
     const world2 = makeFireWorld();
     const pDmg = placePlayer(world2, 'p-dmg', 3000, 3072);
     world2.applyInput(pDmg, baseInput({ seq: 1, moveX: 1, moveY: 0, dash: true }));
@@ -388,7 +388,7 @@ test('сброс иммунитета при смерти, респавне и �
     assert.equal(pDmg.isDead, true);
     assert.equal(pDmg.dashFireImmuneUntilMs, 0, 'смерть через damagePlayer сбрасывает dashFireImmuneUntilMs');
 
-    // Офлайн во время активного иммунитета.
+    // Disconnect while immunity is active.
     const worldOff = makeFireWorld();
     const pOff = placePlayer(worldOff, 'p-off', 3000, 3072);
     worldOff.applyInput(pOff, baseInput({ seq: 1, moveX: 1, moveY: 0, dash: true }));
@@ -399,7 +399,7 @@ test('сброс иммунитета при смерти, респавне и �
     assert.equal(pOff.dashFireImmuneUntilMs, 0, 'setConnected(false) сбрасывает dashFireImmuneUntilMs');
     assert.equal(pOff.dashUntilMs, 0);
 
-    // Протокол: поле только серверное и не попадает ни в self, ни в players.
+    // Protocol: the field is server-only and appears in neither self nor players.
     const wProto = makeFireWorld();
     const pProto = placePlayer(wProto, 'p-proto', 3000, 3072);
     wProto.applyInput(pProto, baseInput({ seq: 1, moveX: 1, moveY: 0, dash: true }));

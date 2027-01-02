@@ -1,5 +1,5 @@
 // oxlint-disable no-await-in-loop
-// Ожидание сошедшегося угла и поллинга по условию в броске гранаты обязано идти последовательно.
+// Waiting for the angle to settle and polling the grenade throw condition must run sequentially.
 import type { Page } from '@playwright/test';
 
 import { generateMap } from '../../server/mapGen.ts';
@@ -121,7 +121,7 @@ test('Ящик пополнения гранат: HUD/спрайт, полный
 
     const initial = await openAndWaitReady(page);
 
-    // Выбираем свободную от укрытий точку в радиусе interact (<200) и снаружи OBB ящика (56×38 + r30).
+    // Choose a point free of cover within interact range (<200) and outside the box OBB (56×38 + r30).
     const offsets = [
         { dx: -140, dy: 0 },
         { dx: 140, dy: 0 },
@@ -154,7 +154,7 @@ test('Ящик пополнения гранат: HUD/спрайт, полный
         )
         .toBeLessThanOrEqual(GRENADE_BOX_INTERACT_RANGE - 10);
 
-    // Ящик виден клиенту, его ObjectState и отдельный спрайт 112×76 с текстурой grenade-box на месте карты.
+    // The box is visible to the client; its ObjectState and separate 112×76 grenade-box sprite are at the map position.
     await expect.poll(async () => (await readBoxScene(page, gbT.id)).inVisible).toBe(true);
     await expect
         .poll(
@@ -174,7 +174,7 @@ test('Ящик пополнения гранат: HUD/спрайт, полный
         )
         .toBe(true);
 
-    // Сервер общий на весь прогон (и --repeat-each): если предыдущий повтор оставил ящик на кулдауне, ждём штатной готовности по условию.
+    // The server is shared across the run (including --repeat-each): if a previous repeat left the box on cooldown, wait for readiness.
     await expect
         .poll(async () => (await readBoxScene(page, gbT.id)).hasSupplyKey, {
             timeout: GRENADE_BOX_COOLDOWN_MS + 10_000,
@@ -183,7 +183,7 @@ test('Ящик пополнения гранат: HUD/спрайт, полный
         })
         .toBe(false);
 
-    // 1. Полный запас гранат: подсказка «Запас гранат полон», E не запускает кулдаун.
+    // 1. Full grenade supply: the "Grenade supply full" prompt appears, and E does not start cooldown.
     expect((await requireSelf(page)).grenadeAmmo).toBe(GRENADE_AMMO_COUNT);
     await expect
         .poll(async () => {
@@ -198,8 +198,8 @@ test('Ящик пополнения гранат: HUD/спрайт, полный
     expect((await requireSelf(page)).grenadeAmmo).toBe(GRENADE_AMMO_COUNT);
     expect((await readBoxScene(page, gbT.id)).hasSupplyKey, 'при полном запасе ящик остаётся готовым').toBe(false);
 
-    // Бросок в широкий свободный коридор (pad = 56 вокруг линии дула) и по фактическому сошедшемуся input.aimAngle:
-    // граната гарантированно пролетает 900 px без касания укрытий и взрывается дальше GRENADE_PUSH_RADIUS (560) от героя.
+    // Throw into a wide clear corridor (pad = 56 around the muzzle line), using the actual settled input.aimAngle:
+    // the grenade travels 900 px without touching cover and explodes beyond GRENADE_PUSH_RADIUS (560) from the hero.
     const corridorPad = GRENADE_RADIUS + 40; // 56 px
     const lastInputAimAngle = async (): Promise<number | null> => {
         const trace = await readWsTrace(page);
@@ -219,7 +219,7 @@ test('Ящик пополнения гранат: HUD/спрайт, полный
             if (castRay(m0.x, m0.y, Math.cos(a), Math.sin(a), 1100, mapShapes, corridorPad).hit !== null) continue;
 
             await aimMouseAtWorld(page, s.x + Math.cos(a) * 650, s.y + Math.sin(a) * 650);
-            // Ждём, пока predictor.renderAngle закончит поворот: два чтения input.aimAngle подряд совпадают.
+            // Wait for predictor.renderAngle to finish turning: two consecutive input.aimAngle reads match.
             const stableDeadline = Date.now() + 3000;
             let settledA: number | null = null;
             while (Date.now() < stableDeadline) {
@@ -244,7 +244,7 @@ test('Ящик пополнения гранат: HUD/спрайт, полный
         await page.keyboard.down('KeyG');
         try {
             await expect.poll(() => wsSentCount(page, 'grenadeStart'), { timeout: 4000 }).toBe(expectedStartCount);
-            // Полная зарядка (с запасом к GRENADE_CHARGE_FULL_MS = 1000 мс) — скорость ровно GRENADE_MAX_SPEED_PX_PER_SEC.
+            // Full charge (with margin beyond GRENADE_CHARGE_FULL_MS = 1000 ms) gives exactly GRENADE_MAX_SPEED_PX_PER_SEC.
             const t0 = await estimatedServerNowMs(page);
             await expect
                 .poll(async () => (await estimatedServerNowMs(page)) - t0 >= 1100, { timeout: 5000 })
@@ -256,7 +256,7 @@ test('Ящик пополнения гранат: HUD/спрайт, полный
         await expect.poll(async () => (await requireSelf(page)).grenadeAmmo, { timeout: 4000 }).toBe(expectedAmmoAfter);
     };
 
-    // 2. Бросаем 1 гранату (списание при броске) → подсказка меняется на «Пополнить гранаты» → E пополняет ровно до 2 и включает кулдаун.
+    // 2. Throw 1 grenade (consumed on throw) → the prompt changes to "Replenish grenades" → E refills to exactly 2 and starts cooldown.
     await throwOneGrenade(1, 1);
     await expect
         .poll(async () => {
@@ -286,7 +286,7 @@ test('Ящик пополнения гранат: HUD/спрайт, полный
         })
         .toBe(true);
 
-    // 3. Пока ящик на кулдауне: тратим ещё 1 гранату и жмём E — ни пополнения, ни сброса readyAtMs.
+    // 3. While the box is on cooldown, use another grenade and press E: no refill and no reset of readyAtMs.
     const afterThrow1Est = await estimatedServerNowMs(page);
     await expect
         .poll(async () => (await estimatedServerNowMs(page)) - afterThrow1Est >= 1200, { timeout: 5000 })
@@ -300,7 +300,7 @@ test('Ящик пополнения гранат: HUD/спрайт, полный
     expect((await readBoxScene(page, gbT.id)).supply?.readyAtMs, 'readyAtMs кулдауна не сбросился').toBe(readyAt1);
     expect((await readActionHud(page)).text).toMatch(/^Пополнение гранат: \d+ с$/);
 
-    // 4. Неуязвимость ящика к пулям: отходим на ~320 px в точку с чистым прострелом дула в ящик и стреляем.
+    // 4. Box immunity to bullets: move ~320 px away to a point with clear muzzle LOS to the box and shoot.
     let shootSpot: { x: number; y: number } | null = null;
     for (let i = 0; i < 72 && !shootSpot; i++) {
         const a = (i * Math.PI * 2) / 72;

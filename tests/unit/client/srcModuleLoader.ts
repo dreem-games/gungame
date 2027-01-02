@@ -3,9 +3,9 @@ import { stripTypeScriptTypes } from 'node:module';
 import { dirname, extname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-// В корневом package.json стоит "type": "commonjs", а src/ не имеет своего package.json с "type": "module",
-// поэтому node --test напрямую не загружает ESM-файлы из src/. Читаем исходный код с диска, снимаем типы
-// через встроенный stripTypeScriptTypes и исполняем как ESM через data: URL, подставляя реальные пути импортов.
+// The root package.json has "type": "commonjs", while src/ has no package.json with "type": "module",
+// so node --test cannot load ESM files from src/ directly. Read the source from disk, strip types
+// using built-in stripTypeScriptTypes, and execute as ESM via a data: URL with resolved import paths.
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const srcDirPrefix = resolve(repoRoot, 'src') + '/';
 const moduleUrlCache = new Map<string, string>();

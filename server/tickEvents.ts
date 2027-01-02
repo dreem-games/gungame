@@ -14,9 +14,9 @@ export class TickEvents {
     readonly playerGunshots: ZombieGunshotSound[] = [];
     impactEventsThisTick = 0;
 
-    // Косметический impact пуль не вытесняет важные события: ограничен за тик и не пишется в резерв слотов под урон/выстрелы.
-    // pierceAngle задаётся только при пробитии тела насквозь винтовкой+; без него и damage JSON события бит-в-бит прежний.
-    // damage передаётся только при попадании пули игрока в живого зомби-босса (id BOSS_ID, surface 'flesh').
+    // Cosmetic bullet impacts cannot displace important events: they are capped per tick and excluded from the damage/shot reserve.
+    // pierceAngle is set only when rifle+ penetrates a body; without it and damage the event JSON is bit-for-bit unchanged.
+    // damage is sent only when a player's bullet hits the living zombie boss (id BOSS_ID, surface 'flesh').
     pushImpact(id: string, x: number, y: number, surface: ImpactSurface, pierceAngle?: number, damage?: number): void {
         if (this.impactEventsThisTick >= IMPACT_EVENTS_MAX_PER_TICK) return;
         if (this.events.length >= MAX_EVENTS_PER_SNAPSHOT - IMPACT_EVENT_IMPORTANT_RESERVE) return;
@@ -44,8 +44,8 @@ export class TickEvents {
         }
     }
 
-    // Мясной звук попадания удара босса по игроку: id BOSS_ID и без damage (отличается от пули в босса),
-    // вне счётчика косметических impact пуль (не тонет в шквале пуль), но в жёстком потолке событий снимка.
+    // Flesh impact sound for a boss strike on a player: id BOSS_ID and no damage (unlike a bullet hitting the boss).
+    // Excluded from the cosmetic bullet impact counter, but still subject to the snapshot event limit.
     pushBossStrike(x: number, y: number): void {
         if (this.events.length >= MAX_EVENTS_PER_SNAPSHOT) return;
         this.events.push({ type: 'impact', id: BOSS_ID, x: r1(x), y: r1(y), surface: 'flesh' });

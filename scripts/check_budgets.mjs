@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Проверка бюджетов ТОЛЬКО критического пути открытия игры (по решению владельца «бюджет только на критический путь»):
-// стартовый JS gzip и единый предагруз критического пути (текстуры, иконки, шрифт и 3 выстрела из sound/).
-// Размеры sfx/ (фоновые SFX), music/ и общих public/assets/dist выводятся только информационно и никогда не валят бюджет.
+// Check budgets ONLY for the game startup critical path (per the owner's "critical path only" decision):
+// initial gzipped JS and combined critical preload (textures, icons, font and 3 shots from sound/).
+// Sizes of sfx/ (background SFX), music/ and total public/assets/dist are informational and never fail the budget.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';

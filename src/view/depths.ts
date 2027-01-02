@@ -4,41 +4,41 @@ export const DEPTHS = {
     groundNoise: -1,
     objectShadow: 0.2,
     scorch: 0.3,
-    decorGoo: 0.5, // декоративная жижа/брызги бочек строго ниже игровой лужи замедления
-    oilPuddle: 0.7, // игровая лужа замедления выше декоративной жижи, ниже стен периметра и объектов
-    bloodDrip: 0.71, // капли крови от критического HP лежат на земле под персонажем, ниже луж смерти и тел
-    bloodPool: 0.72, // лужа крови строго под телом погибшего/трупом зомби, выше капель и луж масла, ниже трупа (0.75)
-    bloodSplatter: 0.725, // след крови на вылете из тела лежит на земле выше луж смерти и масла, строго ниже трупов (0.75), ящиков (1) и тел (2)
-    fireGlow: 0.74, // тёплое свечение наземного огня на земле выше луж крови и ниже тел/трупов
-    zombieCorpse: 0.75, // труп зомби лежит на земле: выше луж/копоти, строго ниже ящиков (1), гильз (1.5) и живых ног/торсов
-    zombieHelmet: 0.76, // отлетевшая каска лежит на земле выше трупа (0.75), ниже оторванных частей босса (0.78), стен (0.8) и укрытий (1)
-    bossGorePart: 0.78, // оторванные части зомби-босса на земле выше своих луж (0.72) и трупов зомби (0.75), ниже стен (0.8)/ящиков (1) и тел (2)
+    decorGoo: 0.5, // decorative barrel goo/splashes strictly below gameplay slowing puddles
+    oilPuddle: 0.7, // gameplay slowing puddle above decorative goo, below perimeter walls and objects
+    bloodDrip: 0.71, // critical-HP blood drops lie under the character, below death pools and bodies
+    bloodPool: 0.72, // blood pool strictly under a dead player/zombie corpse, above drops and oil, below corpse (0.75)
+    bloodSplatter: 0.725, // exit blood on the ground above death pools and oil, strictly below corpses (0.75), boxes (1) and bodies (2)
+    fireGlow: 0.74, // warm ground-fire glow above blood pools and below bodies/corpses
+    zombieCorpse: 0.75, // zombie corpse on the ground: above pools/scorch, strictly below boxes (1), shells (1.5) and living legs/torsos
+    zombieHelmet: 0.76, // detached helmet on the ground above corpse (0.75), below boss parts (0.78), walls (0.8) and cover (1)
+    bossGorePart: 0.78, // detached zombie boss parts above their pools (0.72) and zombie corpses (0.75), below walls (0.8)/boxes (1) and bodies (2)
     perimeterWall: 0.8,
     worldObject: 1,
-    // спрайт бочки выше ног персонажей и зомби-босса (heroLegs 1.8), но ниже их торса/тел (2): ноги уходят за бочку, а не лежат поверх неё
+    // barrel sprite is above character and zombie boss legs (heroLegs 1.8), but below torsos/bodies (2): legs go behind the barrel
     barrel: 1.9,
     objectShadowTop: 1.1,
-    benchGlow: 1.12, // свечение синих элементов станка поверх корпуса, ниже оружия на лотке
-    bloodObject: 1.03, // кровь на корпусе ящика/укрытия поверх его спрайта (1), но ниже гильз (1.5), ног и тел игроков
-    crateItem: 1.15, // оружие на лотке станка выше корпуса и свечения, ниже гильз 1.5
-    shell: 1.5, // гильзы лежат на земле строго под корпусом героя (2), а не поверх тела
+    benchGlow: 1.12, // blue bench element glow above the body, below the weapon on the tray
+    bloodObject: 1.03, // blood on box/cover above its sprite (1), but below shells (1.5), legs and player bodies
+    crateItem: 1.15, // weapon on bench tray above body and glow, below shells 1.5
+    shell: 1.5, // shells lie on the ground strictly below the hero body (2), not on top of it
     fxDust: 1.6,
     fxTrail: 1.7,
-    heroLegs: 1.8, // базовые векторные ноги на фоне строго под корпусом героя (выше гильз на земле)
-    zombieArms: 1.99, // вытянутые руки зомби под корпусами героев, чтобы не закрывать игрока при схватке
+    heroLegs: 1.8, // base vector legs strictly below the hero body (above shells on the ground)
+    zombieArms: 1.99, // outstretched zombie arms below hero bodies so they do not obscure players in combat
     heroAndProjectile: 2,
-    zombieHead: 2.01, // голова зомби поверх собственного торса (2), под стволом героя (2.02)
-    heroWeapon: 2.02, // оружие поверх жилета, но под рукавами и перчатками
-    heroArm: 2.03, // рукава/плечи слегка двигаются под перчатками
-    heroGlove: 2.04, // перчатки едут одним трансформом со стволом и лежат поверх него и манжет
-    robotBossBackGlow: 2.05, // свечение рюкзака робот-босса выше рук (2.03)/перчаток (2.04), ниже сердца зомби-босса (2.055) и глаз (2.06)
-    zombieBossEngineGlow: 2.055, // ADD-свечение двигателя зомби-босса поверх торса (2) и ниже свечения глаз (2.06)
-    bossEyeGlow: 2.06, // свечение красных глаз босса поверх корпуса (в т.ч. повреждённого кадра)
-    bloodPierce: 2.08, // короткая струя крови при пробитии тела винтовкой+ поверх тела/рук, ниже ауры 2.6 и лазера 3
-    weaponElectric: 2.6, // электрическая аура улучшенного оружия выше ствола/перчаток, строго ниже лазера 3
+    zombieHead: 2.01, // zombie head above its torso (2), below hero weapon (2.02)
+    heroWeapon: 2.02, // weapon above vest but below sleeves and gloves
+    heroArm: 2.03, // sleeves/shoulders move slightly under gloves
+    heroGlove: 2.04, // gloves share the weapon transform and sit above it and the cuffs
+    robotBossBackGlow: 2.05, // robot boss backpack glow above arms (2.03)/gloves (2.04), below zombie boss heart (2.055) and eyes (2.06)
+    zombieBossEngineGlow: 2.055, // zombie boss engine ADD glow above torso (2), below eye glow (2.06)
+    bossEyeGlow: 2.06, // boss red eye glow above body (including the damaged frame)
+    bloodPierce: 2.08, // short rifle+ body-piercing blood spray above body/arms, below aura 2.6 and laser 3
+    weaponElectric: 2.6, // upgraded weapon electric aura above weapon/gloves, strictly below laser 3
     fxDebris: 2.6,
-    fireFlame: 2.65, // языки пламени над огненными лужами и над двигателем босса, ниже лазера (3)
-    robotBossArc: 2.66, // электрические дуги рюкзака робот-босса сразу выше языков пламени (2.65) и ниже лазера (3)
+    fireFlame: 2.65, // flames above fire patches and boss engine, below laser (3)
+    robotBossArc: 2.66, // robot boss backpack arcs just above flames (2.65), below laser (3)
     laser: 3,
     fxHitSpark: 4.2,
     fxGlow: 4.4,

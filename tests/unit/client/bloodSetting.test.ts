@@ -305,7 +305,7 @@ test('bloodSetting: isBloodEnabled кэшируется, setBloodEnabled мен�
         setBloodEnabled(true, throwing, true);
         assert.equal(isBloodEnabled(), true, 'исключение setItem в storage не ломает живое переключение');
 
-        // Кэш не перечитывает storage на каждый вызов: внешняя запись '0' в defaultLocalStorage без setBloodEnabled не влияет.
+        // The cache does not reread storage on each call: an external '0' write to defaultLocalStorage without setBloodEnabled has no effect.
         const prevLocalStorage = (globalThis as Record<string, unknown>).localStorage;
         try {
             const ext = createMemoryStorage();
@@ -341,7 +341,7 @@ test('BloodFxManager: при выключенной крови с первого
         assert.equal(images.length, 0, 'ленивые кольца Image не создаются при выключенной крови');
         assert.equal(fx.poolCount, 0, 'лужи под телами не создаются');
 
-        // Контроль: сразу после включения те же вызовы создают видимую кровь.
+        // Control: immediately after enabling, the same calls create visible blood.
         setBloodEnabled(true, undefined, false);
         fx.spawnBossBurst(2000, 2000, t0 + 20, 0.3, []);
         fx.handleEvents([PIERCE_EVENT, BOSS_HIT_EVENT], t0 + 20, []);
@@ -393,7 +393,7 @@ test('BloodFxManager: живое отключение прячет ВСЕ ран
         const countBefore = images.length;
 
         setBloodEnabled(false, undefined, false);
-        // Спавн-методы глушатся сразу (без новых Image), скрытие уже показанного происходит в ближайшем update.
+        // Spawn methods are disabled immediately (no new Images); existing visuals are hidden on the next update.
         fx.handleEvents([PIERCE_EVENT, BOSS_HIT_EVENT], t0 + 10, []);
         fx.spawnBossBurst(1700, 1700, t0 + 10, 0, []);
         assert.equal(images.length, countBefore, 'handleEvents/spawnBossBurst при выключенной крови не создают Image');
@@ -404,7 +404,7 @@ test('BloodFxManager: живое отключение прячет ВСЕ ран
             assert.equal(img.visible, false, `Image ${img.name} должен быть скрыт при выключенной крови`);
         }
 
-        // Повторные update и покоящиеся слоты не воскрешают кровь.
+        // Repeated updates and idle slots do not bring blood back.
         fx.update(t0 + 40, entities);
         assert.ok(
             images.every((i) => !i.visible),
@@ -433,7 +433,7 @@ test('EffectsManager: playerDamaged красные искры 0xff3350 глуш�
     const barrel: GameEvent = { type: 'explosion', id: 'barrel-1', kind: 'barrel', x: 1000, y: 1000, radius: 180 };
 
     try {
-        // Включённая кровь: ровно 4 красные искры 0xff3350, детерминизм двух прогонов совпадает.
+        // Blood enabled: exactly 4 red 0xff3350 sparks, with matching deterministic results across two runs.
         setBloodEnabled(true, undefined, false);
         const a = makeEffectsMockScene();
         const fxA = new effectsMod.EffectsManager(a.scene);
@@ -452,7 +452,7 @@ test('EffectsManager: playerDamaged красные искры 0xff3350 глуш�
         fxA.destroy();
         fxB.destroy();
 
-        // Выключенная кровь: 0 красных искр и 0 частиц от playerDamaged, но взрыв бочки работает.
+        // Blood disabled: no red sparks or playerDamaged particles, but barrel explosions still work.
         setBloodEnabled(false, undefined, false);
         const c = makeEffectsMockScene();
         const fxC = new effectsMod.EffectsManager(c.scene);

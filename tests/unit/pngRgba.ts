@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { inflateSync } from 'node:zlib';
 
-// Минимальный pure-JS декодер non-interlaced PNG (bitDepth=8, colorType 6 RGBA / 2 RGB) на node:zlib:
-// нужен unit-тестам масок, чтобы не запускать ImageMagick convert и работать на голом раннере без внешних утилит.
+// Minimal pure-JS non-interlaced PNG decoder (bitDepth=8, colorType 6 RGBA / 2 RGB) using node:zlib:
+// mask unit tests need it to run on a bare runner without ImageMagick convert or other external tools.
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 function paethPredictor(a: number, b: number, c: number): number {
@@ -67,7 +67,7 @@ export function readPngRgba(absPath: string): { width: number; height: number; r
     const stride = width * bpp;
     assert.equal(raw.length, height * (stride + 1), `${absPath}: неожиданный размер распакованного IDAT`);
 
-    // Развязка фильтров 0..4 по байтам в плотный буфер строк без байта типа фильтра.
+    // Reverse filters 0..4 byte by byte into a packed row buffer without filter-type bytes.
     const flat = Buffer.allocUnsafe(stride * height);
     for (let y = 0; y < height; y++) {
         const filterType = raw[y * (stride + 1)];

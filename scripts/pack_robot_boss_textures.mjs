@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Упаковка 8 слоёв робот-босса из tools/robot-boss-src/ (уже обрезанных/уменьшенных PNG и процедурной ноги) в WebP с альфой.
-// Профиль cwebp: -q 90 -m 6 -sharp_yuv -alpha_q 100 -exact. 1 WebP px = 1 мировой px (sourceScale = 0.18, scale слоёв в Phaser = 1).
-// Ручной prepare_robot_boss_sources.mjs здесь НЕ импортируется: pack и --check работают только с tools/robot-boss-src и public/assets.
-// --check полностью pure JS (без convert/cwebp/ffmpeg и записи на диск).
+// Pack 8 robot boss layers from tools/robot-boss-src/ (already cropped/resized PNGs and a procedural leg) into WebP with alpha.
+// cwebp profile: -q 90 -m 6 -sharp_yuv -alpha_q 100 -exact. 1 WebP px = 1 world px (sourceScale = 0.18, Phaser layer scale = 1).
+// The manual prepare_robot_boss_sources.mjs is NOT imported here: pack and --check use only tools/robot-boss-src and public/assets.
+// --check is pure JS (no convert/cwebp/ffmpeg or disk writes).
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -370,7 +370,7 @@ export function packRobotBossTextures(rootDir = defaultRootDir) {
 
         for (const item of built) fs.writeFileSync(item.webpPath, item.buf);
 
-        // Проверка альфы сопел рюкзака и опоры остальных точек RB_BACKPACK на собранных корпусах (251/253/255).
+        // Check backpack nozzle alpha and support for the other RB_BACKPACK points on the built torsos (251/253/255).
         for (const key of ['robot-boss-torso-ok', 'robot-boss-torso-dmg']) {
             const spec = ROBOT_BOSS_TEXTURE_SPECS.find((s) => s.key === key);
             const rgba = decodeRgba(path.join(rootDir, spec.outFile), spec.width, spec.height);

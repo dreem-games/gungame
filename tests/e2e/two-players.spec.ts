@@ -49,7 +49,7 @@ test('6. Чужой выстрел слышен, даёт вспышку и сн
         await installSoundSpy(page2);
         await installFlashSpy(page2);
 
-        // Стрелок переключается на автомат (AR) — звук WEAPONS.assaultRifle.sound === 'smg_shot_sound'.
+        // The shooter switches to the assault rifle (AR): WEAPONS.assaultRifle.sound === 'smg_shot_sound'.
         await tapKey(page, 'Digit2');
         await expect
             .poll(
@@ -62,9 +62,9 @@ test('6. Чужой выстрел слышен, даёт вспышку и сн
             .toBe(true);
 
         const p1Id = (await requireSelf(page)).id;
-        // Гарантия «p1 и дуло p1 на экране page2»: дуло в пределах hypot(116, 36) ≈ 121.5 px от корпуса p1,
-        // поэтому при внутреннем отступе корпуса 80 px от worldView любое дуло лежит внутри worldView (+pad 200) ещё с запасом ~158.5 px.
-        // Смещения offsets шпионов снимаем только ПОСЛЕ этого предусловия, исключая фазу сближения и доворот камеры.
+        // Ensure p1 and p1's muzzle are on page2's screen: the muzzle is within hypot(116, 36) ≈ 121.5 px of p1's body,
+        // so with the body 80 px inside worldView, any muzzle lies inside worldView (+pad 200) with ~158.5 px to spare.
+        // Record spy offsets only AFTER this precondition, excluding the approach and camera adjustment.
         await expect
             .poll(
                 async () => {
@@ -166,7 +166,7 @@ test('6. Чужой выстрел слышен, даёт вспышку и сн
         );
         expect(nearFlashes.length, 'Вспышка создана в позиции дула игрока p1 с радиусом оружия AR').toBeGreaterThan(0);
 
-        // Чужой спрайт на p2 — обычный герой: alpha = 1, без голубого tint.
+        // The remote sprite on p2 is an ordinary hero: alpha = 1, without a blue tint.
         await expect
             .poll(
                 async () =>
@@ -242,7 +242,7 @@ test('6. Чужой выстрел слышен, даёт вспышку и сн
             )
             .toBe(true);
 
-        // 3.5 с — время жизни снаряда с запасом; после него «призрачных» спрайтов остаться не должно.
+        // 3.5 s covers projectile lifetime with margin; no ghost sprites should remain afterward.
         await waitBrowserMs(page2, 3500);
         await expect
             .poll(

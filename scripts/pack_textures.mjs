@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Локальная упаковка атласа level1 из PNG-исходников tools/art-src/ в WebP + libGDX .atlas + Phaser .json.
-// Режим --check и экспортируемые функции — чистый Node без внешних процессов и записи.
+// Locally pack the level1 atlas from tools/art-src/ PNG sources into WebP + libGDX .atlas + Phaser .json.
+// --check mode and exported functions use pure Node without external processes or writes.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -32,7 +32,7 @@ const EXTRUDE_PX = 3;
  * @property {number} height
  */
 
-// Append-only: новые кадры только дописываются в конец массива, порядок и размеры прежних не меняются.
+// Append-only: new frames are appended to the array; existing order and sizes do not change.
 /** @type {FrameSpec[]} */
 export const FRAMES = [
     { name: 'barrel', width: 256, height: 256, srcFile: 'tools/art-src/barrel.png' },
@@ -82,8 +82,8 @@ export const FRAMES = [
 ];
 
 /**
- * Детерминированная bottom-left раскладка строго в порядке массива frames (без сортировки по размеру):
- * позиция кадра зависит только от предшествующих кадров, поэтому дописывание в конец не сдвигает прежние xy.
+ * Deterministic bottom-left packing strictly in frames array order (no size sorting):
+ * a frame's position depends only on preceding frames, so appending does not move existing xy coordinates.
  * @param {FrameSpec[]} frames
  * @returns {PlacedFrame[]}
  */
@@ -141,7 +141,7 @@ export function computeAtlasLayout(frames) {
 }
 
 /**
- * Текст libGDX .atlas для страницы level1.webp (LF, финальный LF, без начальной пустой строки).
+ * libGDX .atlas text for the level1.webp page (LF, final LF, no leading empty line).
  * @param {PlacedFrame[]} layout
  * @param {number} [pageWidth]
  * @param {number} [pageHeight]
@@ -172,7 +172,7 @@ export function buildLevel1AtlasText(layout, pageWidth = ATLAS_WIDTH, pageHeight
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 /**
- * Размеры PNG из заголовка IHDR без декодирования пикселей.
+ * PNG dimensions from the IHDR header without decoding pixels.
  * @param {Buffer} buf
  * @returns {{ width: number, height: number }}
  */
@@ -189,7 +189,7 @@ export function readPngSize(buf) {
 }
 
 /**
- * Размеры WebP из заголовка RIFF и первого chunk (VP8X / VP8 / VP8L) без декодирования пикселей.
+ * WebP dimensions from the RIFF header and first chunk (VP8X / VP8 / VP8L) without decoding pixels.
  * @param {Buffer} buf
  * @returns {{ width: number, height: number }}
  */
@@ -226,7 +226,7 @@ export function webpSize(buf) {
 }
 
 /**
- * Чистый расчёт ожидаемого текста level1.atlas по IHDR заголовкам PNG исходников (без внешних процессов).
+ * Pure calculation of expected level1.atlas text from source PNG IHDR headers (no external processes).
  * @param {string} [rootDir]
  * @param {FrameSpec[]} [frames]
  * @returns {string}
@@ -244,7 +244,7 @@ export function expectedLevel1AtlasText(rootDir = defaultRootDir, frames = FRAME
 }
 
 /**
- * Чистая проверка --check: committed .atlas равен расчёту из IHDR, а size в .atlas равен размерам WebP. Ничего не пишет.
+ * Pure --check: committed .atlas matches the IHDR calculation, and .atlas size matches WebP dimensions. Writes nothing.
  * @param {string} [rootDir]
  * @returns {{ ok: boolean, errors: string[] }}
  */
@@ -288,8 +288,8 @@ export function checkPackedLevel1(rootDir = defaultRootDir) {
 }
 
 /**
- * Копирует RGBA кадра на страницу с 3 px протяжкой краёв в зазор GAP=6 (периодически для ground и по X для wall_hazard).
- * Зазор 6 = 3 + 3, поэтому протянутые прямоугольники соседей соприкасаются границей и никогда не перекрываются.
+ * Copies frame RGBA to the page with 3 px edge extrusion into GAP=6 (periodic for ground and along X for wall_hazard).
+ * Gap 6 = 3 + 3, so adjacent extruded rectangles touch at their boundaries and never overlap.
  */
 function blitWithExtrude(page, src, placed) {
     const { x, y, width: w, height: h, name } = placed;
@@ -311,12 +311,12 @@ function blitWithExtrude(page, src, placed) {
 }
 
 /**
- * Локальный режим записи: монтаж RGBA 2048x2048 → PNG (convert) → lossy WebP (cwebp) → .atlas → level1.json.
+ * Local write mode: compose 2048x2048 RGBA → PNG (convert) → lossy WebP (cwebp) → .atlas → level1.json.
  * @param {string} [rootDir]
  * @param {{ quality?: number }} [options]
  */
 export async function packLevel1(rootDir = defaultRootDir, options = {}) {
-    // q=95 -sharp_yuv — высокое качество по явному выбору владельца (lossy при lossless-альфе -alpha_q 100).
+    // q=95 -sharp_yuv is high quality by explicit owner choice (lossy with lossless alpha -alpha_q 100).
     const quality = options.quality ?? 95;
     const layout = computeAtlasLayout(FRAMES);
     const page = Buffer.alloc(ATLAS_WIDTH * ATLAS_HEIGHT * 4, 0);

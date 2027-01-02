@@ -103,7 +103,7 @@ export type ZombieBossMode =
     | 'bullRecover'
     | 'stagger';
 
-// Чистое сериализуемое (кроме Set попаданий, как у ServerProjectile) состояние ИИ зомби-босса; без Matter и часов.
+// Pure serializable zombie boss AI state (except hit Sets, as in ServerProjectile); no Matter or clocks.
 export interface ZombieBossAiState {
     mode: ZombieBossMode;
     targetId: string | null;
@@ -132,14 +132,14 @@ export interface ZombieBossAiState {
     bullStuckTicks: number;
     modeUntilMs: number;
     windupStartMs: number;
-    // Направление ОТ источника урона К боссу (пули — dirX/dirY полёта, взрыв — от центра взрыва к боссу).
+    // Direction FROM the damage source TO the boss (bullet flight dirX/dirY, or explosion center to boss).
     bigHitAtMs: number;
     bigHitDirX: number;
     bigHitDirY: number;
     bigHitKind: 'projectile' | 'blast';
-    // Фаза походки в циклах (не оборачивается): продвигается только по фактическому пути за Engine.update, не сериализуется.
+    // Gait phase in cycles (unwrapped): advances only by actual travel during Engine.update, not serialized.
     stridePhaseCycles: number;
-    // Скалярная сурженая скорость bullCharge, заданная на предыдущем тике (для expectedPx стенного стопа).
+    // Scalar surged bullCharge speed set on the previous tick (for wall-stop expectedPx).
     bullLastSpeedPxPerSec: number;
     zbFireAccumPx: number;
     zbLastX: number;
@@ -148,9 +148,9 @@ export interface ZombieBossAiState {
     pathGoalX: number;
     pathGoalY: number;
     repathAtMs: number;
-    // Активный melee-стендофф: pathGoalX/Y — точная off-grid точка у цели (последний узел path равен ей без снапа в центр клетки).
+    // Active melee standoff: pathGoalX/Y is the exact off-grid point near the target (last path node equals it, not snapped to a cell center).
     standoffActive: boolean;
-    // Детектор отсутствия прогресса погони и удерживаемый выход из кармана (без часов, по nowMs).
+    // Chase progress detector and committed escape from a pocket (no clocks, uses nowMs).
     chaseProgressX: number;
     chaseProgressY: number;
     chaseProgressAtMs: number;
@@ -174,13 +174,13 @@ export interface ZombieBossAiInput {
     dtSeconds: number;
     stage: ZombieBossStage;
     worldSize: number;
-    /** Укрытия для навигации/LOS: в стадии 1 включают box, в стадиях 2–4 уже без box. */
+    /** Navigation/LOS cover: includes boxes at stage 1, excludes them at stages 2–4. */
     obstacles: readonly ColliderShape[];
-    /** Только живые подключённые игроки inWorld. */
+    /** Living connected inWorld players only. */
     targets: readonly ZombieBossTarget[];
-    /** Близкие опасные гранаты ({ x, y }); World уже отфильтровал минимальный возраст и живой фитиль. */
+    /** Nearby dangerous grenades ({ x, y }); World already filtered for minimum age and live fuse. */
     grenades: readonly Point[];
-    /** Фактически пройденный корпусом путь за предыдущий Engine.update (px). */
+    /** Actual body travel during the previous Engine.update (px). */
     movedSinceLastStepPx: number;
     rng: () => number;
 }
@@ -190,11 +190,11 @@ export interface ZombieBossAiDecision {
     vy: number;
     rotation: number;
     mode: ZombieBossMode;
-    /** Не null только на тике старта замаха (melee / lunge / bull) — World шлёт zombieAttack с id босса. */
+    /** Non-null only on the windup start tick (melee / lunge / bull); World sends zombieAttack with the boss id. */
     windupAngle: number | null;
-    /** Не null только на тике старта замаха (melee / lunge / bull) — вид атаки для zombieAttack босса. */
+    /** Non-null only on the windup start tick (melee / lunge / bull): attack kind for the boss's zombieAttack. */
     windupAttackKind: BossAttackKind | null;
-    /** Не null на тике щелчка melee (id цели доворота); урон по площади/дуге в окне meleeSwingUntilMs считает World. */
+    /** Non-null on the melee strike tick (turn target id); World computes area/arc damage in the meleeSwingUntilMs window. */
     meleeStrikeTargetId: string | null;
 }
 
@@ -251,7 +251,7 @@ export function createZombieBossAiState(nowMs = 0, x = 0, y = 0): ZombieBossAiSt
     };
 }
 
-// Регистрирует стимул уворота от крупного одиночного урона. hitDir — направление ОТ источника К боссу (нормируется).
+// Record a dodge stimulus from a large single hit. hitDir points FROM the source TO the boss (normalized).
 export function recordZombieBossBigHit(
     ai: ZombieBossAiState,
     damage: number,
@@ -294,8 +294,8 @@ function pickTarget(x: number, y: number, targets: readonly ZombieBossTarget[]):
     return best;
 }
 
-// Локальный обход круга корпуса: сэмплируем направления вокруг желаемого курса, среди проходимых берём максимум
-// проекции на желаемое направление (alignment == прогресс за единицу скорости). Без лишних рандомных сдвигов.
+// Local body-circle steering: sample directions around the desired heading and choose the traversable one with maximum
+// projection onto that heading (alignment == progress per unit speed). No extra random offsets.
 function steerVelocity(
     x: number,
     y: number,
@@ -312,7 +312,7 @@ function steerVelocity(
     const base = Math.atan2(ny, nx);
     const clearR = BOSS_RADIUS + ZB_NAV_CLEARANCE;
     for (const look of [lookahead, BOSS_RADIUS * ZB_STEER_LOOKAHEAD_SHORT_MULT]) {
-        // Не заглядываем дальше самой цели/waypoint: иначе отрезок за близкой точкой в стене режет правильный курс.
+        // Do not look past the target/waypoint: a segment beyond a nearby point into a wall would reject the correct heading.
         const effLook = Math.min(look, len);
         let bestX = 0;
         let bestY = 0;
@@ -334,9 +334,9 @@ function steerVelocity(
     return { x: 0, y: 0 };
 }
 
-// Адаптивные лучи вокруг цели: 64 направления × ≤ 2 точки (внутренний стендофф и край прострела) без rng.
-// Вдоль луча сегмент LOS к цели вложенный при росте r ⇒ прострел монотонен (есть максимальный чистый rLos бинпоиском);
-// все точки кандидатов строго внутри дистанции старта замаха ZB_MELEE_RANGE (удар бьёт ещё дальше, до ZB_MELEE_HIT_RANGE).
+// Adaptive rays around the target: 64 directions × ≤ 2 points (inner standoff and LOS edge), without rng.
+// Along a ray, LOS segments to the target are nested as r grows ⇒ visibility is monotonic (binary-search maximum clear rLos);
+// all candidates are strictly within ZB_MELEE_RANGE windup distance (the strike reaches farther, to ZB_MELEE_HIT_RANGE).
 const STANDOFF_RAYS = 64;
 const STANDOFF_RAY_VECTORS: readonly Point[] = Array.from({ length: STANDOFF_RAYS }, (_, k) => {
     const a = (2 * Math.PI * k) / STANDOFF_RAYS;
@@ -344,7 +344,7 @@ const STANDOFF_RAY_VECTORS: readonly Point[] = Array.from({ length: STANDOFF_RAY
 });
 const MAX_STANDOFF_EXPANSIONS = BOSS_PATH_MAX_EXPANSIONS;
 const STANDOFF_CONNECTORS_LIMIT = 8;
-const STANDOFF_NAV_CELL = BOSS_NAV_CELL / 4; // 32 px — достаточно мелкая сетка для узких слотов между стеной и бункером
+const STANDOFF_NAV_CELL = BOSS_NAV_CELL / 4; // 32 px: fine enough for narrow slots between a wall and bunker.
 const FINE_STEER_OFFSETS_RAD: readonly number[] = (() => {
     const unit = Math.PI / 16;
     const out: number[] = [0];
@@ -353,8 +353,8 @@ const FINE_STEER_OFFSETS_RAD: readonly number[] = (() => {
     return out;
 })();
 
-// Плотный локальный рулёж (32 направления с шагом 11.25° против грубых 11 сэмплов): проверяет сегмент на BOSS_RADIUS
-// отступив 16 px от центра, чтобы касание стены корпусом не блокировало движение ОТ неё; off=0 проверяется первым.
+// Dense local steering (32 directions at 11.25° instead of 11 coarse samples): check the segment at BOSS_RADIUS
+// starting 16 px from the center so body contact with a wall does not block movement AWAY from it; off=0 is checked first.
 function denseSteerVelocity(
     x: number,
     y: number,
@@ -419,7 +419,7 @@ function makeFineGrid(obstacles: readonly ColliderShape[], worldSize: number, cl
     const cols = Math.max(1, Math.ceil(worldSize / cell));
     const minB = WALL_THICKNESS + clearR;
     const maxB = worldSize - WALL_THICKNESS - clearR;
-    const memo = new Uint8Array(cols * cols); // 0 неизвестно, 1 свободна, 2 занята
+    const memo = new Uint8Array(cols * cols); // 0 unknown, 1 free, 2 occupied.
     const isFree = (ix: number, iy: number): boolean => {
         if (ix < 0 || iy < 0 || ix >= cols || iy >= cols) return false;
         const idx = iy * cols + ix;
@@ -486,13 +486,13 @@ interface ReachField {
     g: Float64Array;
     came: Int32Array;
     visited: number[];
-    /** Первые STANDOFF_CONNECTORS_LIMIT закрытых ячеек-коннекторов к стендоффам (ранний выход из A*). */
+    /** First STANDOFF_CONNECTORS_LIMIT closed standoff connector cells (early A* exit). */
     foundConnectors: number[];
 }
 
-// Один мультицелевой A* (f = g + dist до цели) к заранее вычисленному множеству ячеек-коннекторов стендоффов:
-// останавливается сразу после первых нескольких закрытых коннекторов (обычно сотни расширений, а не вся карта),
-// при полной недостижимости кандидатов возвращает достигнутые клетки visited для staging-обхода.
+// One multi-target A* (f = g + distance to target) to a precomputed set of standoff connector cells:
+// stops after the first few closed connectors (usually hundreds of expansions rather than the whole map);
+// if all candidates are unreachable, returns visited cells for a staging detour.
 function computeReachField(
     startX: number,
     startY: number,
@@ -566,7 +566,7 @@ function computeReachField(
     return { startIdx, g, came, visited, foundConnectors };
 }
 
-// Восстанавливает и string-pull'ит маршрут от (startX, startY) до центра клетки targetIdx (все отрезки чисты на clearR).
+// Reconstruct and string-pull the route from (startX, startY) to the center of targetIdx (all segments clear at clearR).
 function reconstructFieldPath(
     targetIdx: number,
     field: ReachField,
@@ -617,9 +617,9 @@ function pointBodyClearR(
     return 0;
 }
 
-// Планирует путь к ТОЧНОМУ off-grid стендоффу у цели: адаптивные лучи с телом вне укрытий и прострелом melee LOS,
-// ранк по реальному путевому расстоянию из единого поля Дейкстры (1 поиск за пересчёт, троттлится BOSS_REPATH_MS).
-// Последний узел пути — ровно (cx, cy), а не центр клетки сетки: последний отрезок проверен на clearR кандидата.
+// Plan a path to the EXACT off-grid standoff near the target: adaptive rays with body clear of cover and melee LOS,
+// ranked by actual path distance from one Dijkstra field (one search per replan, throttled by BOSS_REPATH_MS).
+// The final path node is exactly (cx, cy), not a cell center: the last segment is checked at the candidate's clearR.
 function planMeleePath(ai: ZombieBossAiState, input: ZombieBossAiInput, tx: number, ty: number): void {
     const { x, y, obstacles, worldSize, nowMs } = input;
     const navClearR = BOSS_RADIUS + ZB_NAV_CLEARANCE;
@@ -679,8 +679,8 @@ function planMeleePath(ai: ZombieBossAiState, input: ZombieBossAiInput, tx: numb
     const grid = makeFineGrid(obstacles, worldSize, navClearR);
     const clampCell = (v: number): number => Math.max(0, Math.min(grid.cols - 1, Math.floor(v / grid.cell)));
 
-    // Предвычисляем соответствие ячейка-коннектор -> лучший кандидат стендоффа с проверенным отрезком cc -> c.
-    // Все свободные ячейки в окрестности r<=2 кандидата подходят, если отрезок от центра ячейки до (cx, cy) чист на c.clearR.
+    // Precompute connector cell -> best standoff candidate mapping with verified cc -> c segment.
+    // All free cells within r<=2 of a candidate qualify if the segment from cell center to (cx, cy) is clear at c.clearR.
     const connectorCandidate = new Map<number, { cand: StandoffCandidate; legLen: number }>();
     const connectorSet = new Set<number>();
     for (let i = 0; i < rawCandidates.length; i++) {
@@ -701,7 +701,7 @@ function planMeleePath(ai: ZombieBossAiState, input: ZombieBossAiInput, tx: numb
                     const legLen = Math.hypot(cc.x - rc.x, cc.y - rc.y);
                     if (isSegmentBlocked(cc.x, cc.y, rc.x, rc.y, obstacles, rc.clearR)) continue;
                     connectorSet.add(cellIdx);
-                    // Приоритет кандидата для той же ячейки: ближе к точке удара по прямой и с лучшим запасом тела.
+                    // Candidate priority for the same cell: closer to the strike point in a straight line and with better body clearance.
                     const candRank =
                         legLen + (dTarget > ZB_CHASE_STOP_DIST ? 20 : 0) + (rc.clearR < navClearR ? 10 : 0);
                     const prev = connectorCandidate.get(cellIdx);
@@ -751,10 +751,10 @@ function planMeleePath(ai: ZombieBossAiState, input: ZombieBossAiInput, tx: numb
     }
 
     ai.repathAtMs = nowMs + BOSS_REPATH_MS;
-    // Не стираем уже идущий рабочий маршрут пустой выборкой — босс продолжает его до следующего окна пересчёта.
+    // Do not erase an active working route with an empty selection; the boss continues it until the next replan window.
     if (ai.path.length > 0) return;
 
-    // Резерв без стендоффа: ближайшая по прямой достигнутая клетка к цели как staging-точка обхода.
+    // Fallback without a standoff: nearest reached cell by straight-line distance to the target as a staging point.
     let stageIdx = -1;
     let bestStageD = Infinity;
     for (const idx of field.visited) {
@@ -771,8 +771,8 @@ function planMeleePath(ai: ZombieBossAiState, input: ZombieBossAiInput, tx: numb
     ai.path = stageIdx >= 0 ? reconstructFieldPath(stageIdx, field, grid, x, y, obstacles, navClearR) : [];
 }
 
-// Строит полилинию ai.path, заканчивающуюся РОВНО в (best.x, best.y), без снапа финала в центр клетки:
-// маршрут к свободной клетке S (string-pulled на navClearR) + проверенный отрезок S -> c на c.clearR (или напрямую, если видно).
+// Build an ai.path polyline ending EXACTLY at (best.x, best.y), without snapping the endpoint to a cell center:
+// route to free cell S (string-pulled at navClearR) + verified segment S -> c at c.clearR (or directly if visible).
 function buildStandoffPolyline(
     x: number,
     y: number,
@@ -812,8 +812,8 @@ function buildStandoffPolyline(
     return path.length > 0 ? path : null;
 }
 
-// Скорость погони melee (px/s) при закрытом прямом коридоре к цели: ведёт по ai.path к точному стендоффу,
-// без сдвига цели в центр клетки; пересчёт поля строго по таймеру repathAtMs (не чаще BOSS_REPATH_MS).
+// Melee chase velocity (px/s) when the direct corridor is blocked: follow ai.path to the exact standoff,
+// without moving the goal to a cell center; replan strictly by repathAtMs (at most once per BOSS_REPATH_MS).
 function meleeNavVelocity(
     ai: ZombieBossAiState,
     input: ZombieBossAiInput,
@@ -835,7 +835,7 @@ function meleeNavVelocity(
         planMeleePath(ai, input, tx, ty);
     }
 
-    // Пропускаем waypoint только если следующий узел виден напрямую от корпуса (никогда не срезаем закрытый угол раньше времени).
+    // Skip a waypoint only if the next node is directly visible from the body (never cut a blocked corner early).
     while (
         ai.path.length > 1 &&
         (Math.hypot(ai.path[0].x - x, ai.path[0].y - y) <= 8 ||
@@ -852,7 +852,7 @@ function meleeNavVelocity(
         if (ai.path.length === 1 && ai.standoffActive && wLen <= BOSS_FINAL_WAYPOINT_RADIUS) {
             return { x: 0, y: 0 };
         }
-        // Отрезок до текущего waypoint прямо чист для корпуса — идём ровно по нему без руления в сторону.
+        // The direct segment to the current waypoint is clear for the body: follow it exactly without steering sideways.
         if (wLen > 1e-6 && !isSegmentBlocked(x, y, wp.x, wp.y, obstacles, BOSS_RADIUS)) {
             const vSpeed = wLen < maxStepPx ? wLen / dt : speed;
             return { x: ((wp.x - x) / wLen) * vSpeed, y: ((wp.y - y) / wLen) * vSpeed };
@@ -861,7 +861,7 @@ function meleeNavVelocity(
         if (Math.hypot(v.x, v.y) > 1e-6) return v;
     }
 
-    // Путь исчерпан или локальный рулёж к узлу закрыт: локально движемся к стендоффу/цели до следующего окна repath.
+    // Path exhausted or local steering to the node blocked: steer locally toward the standoff/target until the next repath window.
     const gx = ai.standoffActive ? ai.pathGoalX : tx;
     const gy = ai.standoffActive ? ai.pathGoalY : ty;
     const gDist = Math.hypot(gx - x, gy - y);
@@ -871,7 +871,7 @@ function meleeNavVelocity(
     return denseSteerVelocity(x, y, tx - x, ty - y, speed, obstacles, BOSS_RADIUS * ZB_STEER_LOOKAHEAD_SHORT_MULT);
 }
 
-// Возвращает единичное направление движения к цели: напрямую при чистом коридоре, иначе по кэшированному A* пути.
+// Return a unit direction toward the target: direct when the corridor is clear, otherwise along the cached A* path.
 function navDirection(
     ai: ZombieBossAiState,
     input: ZombieBossAiInput,
@@ -923,22 +923,22 @@ function steerVelocityUnit(
     return len > 1e-6 ? { x: v.x / len, y: v.y / len } : { x: 0, y: 0 };
 }
 
-// Сурж отталкивания ноги: период 0.5 в phaseCycles -> 2 суржа на полный шаговый цикл = ровно 1 сурж на каждую ногу.
-// В liftoff (phaseCycles ≡ 0 и 0.5) множитель = 1 с положительной производной (разгон сразу при отталкивании),
-// пик 1+amp в 0.125 (mod 0.5), впадина 1-amp в 0.375 (mod 0.5); среднее по любому целому числу полуциклов = ровно 1,
-// а средняя скорость по пройденной земле за полный цикл (Δphase=1) = V_base * sqrt(1 - amp²) (гармоническая по фазе).
+// Foot push-off surge: period 0.5 in phaseCycles -> 2 surges per full gait cycle = exactly 1 surge per foot.
+// At liftoff (phaseCycles ≡ 0 and 0.5) the multiplier = 1 with positive derivative (acceleration immediately on push-off),
+// peak 1+amp at 0.125 (mod 0.5), trough 1-amp at 0.375 (mod 0.5); mean over any whole number of half-cycles = exactly 1,
+// while average speed over ground traveled in a full cycle (Δphase=1) = V_base * sqrt(1 - amp²) (harmonic over phase).
 export function strideSurgeMultiplier(phaseCycles: number, amp: number): number {
     return 1 + amp * Math.sin(4 * Math.PI * phaseCycles);
 }
 
-// Период шага для режима, задавшего скорость текущего тика; в несурженых режимах возвращает null (фаза заморожена).
+// Stride period for the mode that set this tick's velocity; returns null in non-surge modes (phase frozen).
 function surgeStridePeriodPx(mode: ZombieBossMode): number | null {
     if (mode === 'chase') return ZOMBIE_BOSS_WALK_STRIDE_PERIOD_PX;
     if (mode === 'burst' || mode === 'bullCharge') return ZOMBIE_BOSS_RUN_STRIDE_PERIOD_PX;
     return null;
 }
 
-// Продвигает фазу ТОЛЬКО по фактическому сдвигу корпуса за Engine.update (dGroundPx) и никогда от часов.
+// Advance phase ONLY by actual body displacement during Engine.update (dGroundPx), never by a clock.
 export function advanceZombieBossStridePhase(ai: ZombieBossAiState, mode: ZombieBossMode, dGroundPx: number): void {
     const periodPx = surgeStridePeriodPx(mode);
     if (periodPx !== null) ai.stridePhaseCycles += dGroundPx / periodPx;
@@ -955,7 +955,7 @@ function chaseDecision(
     const dy = target.y - y;
     const dist = Math.hypot(dx, dy);
     const rotation = turnTowards(input.rotation, Math.atan2(dy, dx), ZB_TURN_RAD_PER_SEC * dtSeconds);
-    // Останавливаемся у цели только при простреле melee: сквозь укрытие (даже внутри ZB_CHASE_STOP_DIST) идём по навигации в обход.
+    // Stop near the target only with melee LOS: if cover blocks it (even within ZB_CHASE_STOP_DIST), navigate around it.
     const meleeLosClear = !isSegmentBlocked(x, y, target.x, target.y, obstacles, LOS_PAD);
     if (dist <= ZB_CHASE_STOP_DIST && meleeLosClear) {
         ai.chaseEscapeUntilMs = 0;
@@ -969,8 +969,8 @@ function chaseDecision(
         meleeLosClear &&
         !isCirclePathClear(x, y, target.x, target.y, BOSS_RADIUS + ZB_NAV_CLEARANCE, obstacles)
     ) {
-        // Уже в радиусе замаха melee с чистым прострелом (хотя корпусный коридор к центру цели перекрыт):
-        // держим позицию до старта замаха по кулдауну и не уходим на длинный пересчёт пути.
+        // Already within melee windup range with clear LOS (even though the body corridor to the target center is blocked):
+        // hold position until windup starts after cooldown rather than doing a long path replan.
         ai.chaseEscapeUntilMs = 0;
         ai.path.length = 0;
         ai.standoffActive = false;
@@ -981,7 +981,7 @@ function chaseDecision(
     }
     const speed = baseSpeed * strideSurgeMultiplier(ai.stridePhaseCycles, ZOMBIE_BOSS_WALK_SURGE_AMP);
 
-    // Удерживаемый локальный выход из углового кармана при отсутствии реального прогресса за BOSS_STUCK_CHECK_MS.
+    // Committed local escape from a corner pocket when there is no actual progress for BOSS_STUCK_CHECK_MS.
     if (ai.chaseEscapeUntilMs > nowMs + EPS_MS) {
         const esc = denseSteerVelocity(
             x,
@@ -1003,7 +1003,7 @@ function chaseDecision(
     const v = meleeNavVelocity(ai, input, target.x, target.y, speed, BOSS_RADIUS * ZB_STEER_LOOKAHEAD_CHASE_MULT);
     const meleeReadyPos = dist <= ZB_MELEE_RANGE && !isSegmentBlocked(x, y, target.x, target.y, obstacles, LOS_PAD);
     if (meleeReadyPos) {
-        // Босс уже на позиции удара с прострелом — ожидание кулдауна melee не является застреванием.
+        // The boss is already at a firing position with LOS; waiting for melee cooldown is not being stuck.
         ai.chaseProgressX = x;
         ai.chaseProgressY = y;
         ai.chaseProgressAtMs = nowMs;
@@ -1063,7 +1063,7 @@ function chaseDecision(
     return makeDecision(ai, v.x, v.y, rotation);
 }
 
-// Беговой рывок стадий 2–3: база ZOMBIE_BOSS_RUN_SPEED с суржем отталкивания на беговом шаге, без ранней остановки у цели.
+// Stage 2–3 burst: base ZOMBIE_BOSS_RUN_SPEED with running push-off surge, without stopping early near the target.
 function burstDecision(
     ai: ZombieBossAiState,
     input: ZombieBossAiInput,
@@ -1082,7 +1082,7 @@ function burstDecision(
     return makeDecision(ai, dir.x * speed, dir.y * speed, rotation);
 }
 
-// Рывок быка строго вдоль залоченного bullDir с суржем скалярной скорости; heading/rotation не меняются.
+// Bull charge strictly along locked bullDir with scalar speed surge; heading/rotation do not change.
 function bullChargeDecision(ai: ZombieBossAiState, input: ZombieBossAiInput): ZombieBossAiDecision {
     const surgedSpeed = ZB_BULL_SPEED * strideSurgeMultiplier(ai.stridePhaseCycles, ZOMBIE_BOSS_BULL_SURGE_AMP);
     ai.bullLastSpeedPxPerSec = surgedSpeed;
@@ -1139,7 +1139,7 @@ function findDodgeCandidate(ai: ZombieBossAiState, input: ZombieBossAiInput): Do
                 };
             }
             const sign = input.rng() < 0.5 ? 1 : -1;
-            // Боковой уворот поперёк линии полёта пули (перпендикуляр (-dy, dx)).
+            // Sideways dodge across the bullet's flight line (perpendicular (-dy, dx)).
             return {
                 kind: 'bigHit',
                 dirs: [
@@ -1161,7 +1161,7 @@ export function stepZombieBossAi(ai: ZombieBossAiState, input: ZombieBossAiInput
     const target = pickTarget(x, y, input.targets);
     ai.targetId = target ? target.id : null;
     if (!target) {
-        // Потеря последней живой цели не должна обнулять уже заработанный кулдаун бега/быка или пост-беговой локаут.
+        // Losing the last living target must not reset an existing burst/bull cooldown or post-run lockout.
         if (ai.mode === 'bullWindup' || ai.mode === 'bullCharge') {
             ai.bullReadyAtMs = Math.max(ai.bullReadyAtMs, nowMs + ZB_BULL_COOLDOWN_MS);
         } else if (ai.mode === 'burst') {
@@ -1178,7 +1178,7 @@ export function stepZombieBossAi(ai: ZombieBossAiState, input: ZombieBossAiInput
     const distToTarget = Math.hypot(target.x - x, target.y - y);
     const aimAngle = Math.atan2(target.y - y, target.x - x);
 
-    // --- Незавершённые фазы текущего режима (при завершении часть режимов переходит в chase ниже). ---
+    // --- Unfinished phases of the current mode (some modes transition to chase below when finished). ---
     if (ai.mode === 'meleeWindup') {
         const mt = input.targets.find((t) => t.id === ai.meleeTargetId);
         const aimTarget = mt ?? target;
@@ -1300,7 +1300,7 @@ export function stepZombieBossAi(ai: ZombieBossAiState, input: ZombieBossAiInput
     }
 
     if (ai.mode === 'bullCharge') {
-        // Ожидание сравнивается с сурженой скоростью ПРЕДЫДУЩЕГО тика, задавшей velocity этого сдвига: на впадине суржа ratio ≈ 1.
+        // Compare expected travel with the PREVIOUS tick's surged speed that set this displacement's velocity: at a surge trough ratio ≈ 1.
         const expectedPx = ai.bullLastSpeedPxPerSec * dtSeconds;
         if (input.movedSinceLastStepPx < expectedPx * ZB_BULL_WALL_STOP_RATIO) ai.bullStuckTicks += 1;
         else ai.bullStuckTicks = 0;
@@ -1311,7 +1311,7 @@ export function stepZombieBossAi(ai: ZombieBossAiState, input: ZombieBossAiInput
             ai.bullStuckTicks = 0;
             ai.bullLastSpeedPxPerSec = 0;
             setRunLock(ai, nowMs);
-            ai.bullReadyAtMs = nowMs + ZB_BULL_COOLDOWN_MS; // кулдаун быка от конца рывка
+            ai.bullReadyAtMs = nowMs + ZB_BULL_COOLDOWN_MS; // Bull cooldown starts at the end of the charge.
             return makeDecision(ai, 0, 0, input.rotation);
         }
         if (nowMs + EPS_MS >= ai.modeUntilMs) {
@@ -1319,7 +1319,7 @@ export function stepZombieBossAi(ai: ZombieBossAiState, input: ZombieBossAiInput
             ai.modeUntilMs = nowMs + ZB_BULL_RECOVER_MS;
             ai.bullLastSpeedPxPerSec = 0;
             setRunLock(ai, nowMs);
-            ai.bullReadyAtMs = nowMs + ZB_BULL_COOLDOWN_MS; // кулдаун быка от конца рывка
+            ai.bullReadyAtMs = nowMs + ZB_BULL_COOLDOWN_MS; // Bull cooldown starts at the end of the charge.
         } else {
             return bullChargeDecision(ai, input);
         }
@@ -1333,7 +1333,7 @@ export function stepZombieBossAi(ai: ZombieBossAiState, input: ZombieBossAiInput
         }
     }
 
-    // --- Земля (chase): melee, уворот, бык (стадия 4), выпад (стадия 3), беговой рывок (стадии 2–3), шаг/погоня. ---
+    // --- Ground (chase): melee, dodge, bull (stage 4), lunge (stage 3), burst (stages 2–3), walk/chase. ---
     ai.mode = 'chase';
     if (ai.meleeStepUntilMs > 0) {
         if (nowMs + EPS_MS < ai.meleeStepUntilMs) {
@@ -1355,7 +1355,7 @@ export function stepZombieBossAi(ai: ZombieBossAiState, input: ZombieBossAiInput
     }
     const canDodgeNow = nowMs + EPS_MS >= ai.runLockUntilMs;
     const canLungeNow = nowMs + EPS_MS >= ai.runLockUntilMs && nowMs + EPS_MS >= ai.lungeReadyAtMs;
-    // До конца окна melee-свинга не стартуем новые lunge/bull/burst (уворот dodge выше по приоритету не задерживается).
+    // Do not start new lunge/bull/burst attacks until the melee swing window ends (higher-priority dodge is not delayed).
     const meleeSwingActive = nowMs + EPS_MS < ai.meleeSwingUntilMs;
 
     if (
@@ -1367,7 +1367,7 @@ export function stepZombieBossAi(ai: ZombieBossAiState, input: ZombieBossAiInput
         ai.meleeAttackIndex += 1;
         ai.mode = 'meleeWindup';
         ai.modeUntilMs = nowMs + ZB_MELEE_WINDUP_MS;
-        ai.nextMeleeAtMs = nowMs + ZB_MELEE_INTERVAL_MS; // интервал от старта замаха (как ZOMBIE_ATTACK_INTERVAL_MS у зомби)
+        ai.nextMeleeAtMs = nowMs + ZB_MELEE_INTERVAL_MS; // Interval from windup start (like ZOMBIE_ATTACK_INTERVAL_MS for zombies).
         ai.meleeTargetId = target.id;
         ai.meleeStepUntilMs = 0;
         ai.meleeSwingUntilMs = 0;

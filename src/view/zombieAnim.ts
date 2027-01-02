@@ -24,8 +24,8 @@ export interface ZombiePartSpec {
     localY: number;
 }
 
-// Слои нарезаны в общих координатах исходника 2048x2048 (масштаб 0.19 мирового в текстуре, отображение 0.095).
-// Пивоты рук — центры плечевых капсул, пивот головы — шея; позиции local* заданы от серверного центра (600, 1022) исходника.
+// Layers are cut in the shared coordinates of the 2048x2048 source (texture scale 0.19 of world size, display 0.095).
+// Arm pivots are shoulder capsule centers, head pivot is the neck; local* positions are relative to server center (600, 1022) in the source.
 export const ZOMBIE_PART_LAYOUT: Readonly<Record<'armU' | 'armL' | 'torso' | 'head', ZombiePartSpec>> = {
     armU: {
         textureKey: 'zombie-arm-u',
@@ -71,9 +71,9 @@ export interface ZombieCorpsePose {
     angleOffsetRad: number;
 }
 
-// Детерминированная поза трупа из id + teleportSeq. Младший бит hashId соседних id коррелирован,
-// поэтому вариант чередуется по номеру слота N и волне teleportSeq: соседние слоты волны дают 2+1
-// (никогда 3 одной картинки), а у слота поза меняется каждую волну. flipX не используется никогда.
+// Deterministic corpse pose from id + teleportSeq. The low hashId bit of adjacent ids is correlated,
+// so the variant alternates by slot number N and wave teleportSeq: adjacent slots in a wave yield 2+1
+// (never 3 of the same image), and each slot changes pose every wave. flipX is never used.
 export function computeZombieCorpsePose(id: string, teleportSeq: number): ZombieCorpsePose {
     const base = `${id}:${teleportSeq}`;
     const suffixMatch = /(\d+)$/.exec(id);
@@ -111,8 +111,8 @@ function lerp(a: number, b: number, t: number): number {
     return a + (b - a) * t;
 }
 
-// Аддитивная надбавка к позе преследования, привязанная к моменту начала серверного замаха (elapsedMs от startAtMs).
-// 0..WINDUP: широкий замах с дрожью и отклонением назад; WINDUP..+STRIKE: резкий щелчок челюстей/когтей вперёд; далее плавный возврат в ноль.
+// Additive offset to the chase pose, tied to the server windup start (elapsedMs from startAtMs).
+// 0..WINDUP: wide windup with shaking and lean back; WINDUP..+STRIKE: sharp forward snap of jaws/claws; then smooth return to zero.
 export function computeZombieBiteOffsets(elapsedMs: number | null): ZombieAttackOffsets {
     if (elapsedMs === null || !Number.isFinite(elapsedMs) || elapsedMs <= 0 || elapsedMs >= ZOMBIE_BITE_ANIM_MS) {
         return { armDelta: 0, lungeX: 0, reach: 0, headForward: 0, bodyTwist: 0 };
@@ -155,7 +155,7 @@ export interface ZombieAnimStep {
     speedNorm: number;
 }
 
-// Фаза цикла походки зависит от пройденного пути, а не от угла цели или часов стенки.
+// Gait cycle phase depends on distance traveled, not target angle or wall-clock time.
 export class ZombieAnimator {
     private phase: number;
     private idleSec = 0;
@@ -215,7 +215,7 @@ export interface ZombiePoseInput {
     biteElapsedMs: number | null;
 }
 
-// Чистая сборка 4 слоёв в мировых координатах (оба рендерера, без Container и без setTint).
+// Pure assembly of 4 layers in world coordinates (both renderers, without Container or setTint).
 export function computeZombieLayers(input: ZombiePoseInput): ZombieLayersPose {
     const angle = Number.isFinite(input.angle) ? input.angle : 0;
     const move = clamp01(input.speedNorm);

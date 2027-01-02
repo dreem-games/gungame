@@ -376,7 +376,7 @@ test('UIScene: событие hudMenu показывает/прячет 4 име
     h.cleanup();
     assert.equal(h.gameEvents.listenerCount('hudMenu'), 0, 'после cleanup подписок hudMenu нет');
 
-    // 5 циклов create/cleanup на одном game.events не накапливают слушателей hudMenu.
+    // Five create/cleanup cycles on the same game.events do not accumulate hudMenu listeners.
     for (let i = 0; i < 5; i++) {
         h.ui.create();
         assert.equal(h.gameEvents.listenerCount('hudMenu'), 1, `цикл ${i}: одна подписка hudMenu`);
@@ -555,7 +555,7 @@ test('computePauseMenuView с diagnostics: строка пинга и серве
     });
     assert.ok(nullView.footer.endsWith('\nПинг: — · Сервер P95/P99 (5 мин): —'));
 
-    // Страница «Управление» не зашумляется диагностикой — там одна строка выхода.
+    // The controls page is not cluttered with diagnostics; it has one exit line.
     const controls = computePauseMenuView(
         { open: true, page: 'controls', selectedIndex: 4 },
         undefined,
@@ -596,7 +596,7 @@ test('pauseMenu читы: O открывает cheats из открытого м
         assert.equal(back.state.open, true, 'меню остаётся открытым на корневой странице');
     }
 
-    // Из справки controls O тоже открывает читы — подсказка «O (в меню) — меню читов» верна на всех страницах открытого меню.
+    // O also opens cheats from the controls page, so the cheats hint applies throughout the open menu.
     const controls = { open: true, page: 'controls' as const, selectedIndex: 4 };
     assert.deepEqual(stepPauseMenu(controls, { cheatMenu: true }), {
         state: { open: true, page: 'cheats', selectedIndex: 0 },

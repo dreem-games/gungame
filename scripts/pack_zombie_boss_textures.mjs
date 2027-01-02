@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Упаковка 5 подготовленных слоёв кибер-зомби босса из tools/zombie-boss-src/ в отдельные WebP с альфой.
-// Все исходники уже обрезаны/уменьшены до точных размеров WebP (см. tools/zombie-boss-src/README.md и manifest.json):
-// tmp/zombie_boss при сборке и --check НЕ нужен.
-// --check полностью pure JS: не запускает convert/cwebp/ffmpeg и ничего не пишет.
+// Pack 5 prepared cyber-zombie boss layers from tools/zombie-boss-src/ into separate WebPs with alpha.
+// All sources are already cropped/resized to exact WebP dimensions (see tools/zombie-boss-src/README.md and manifest.json):
+// tmp/zombie_boss is NOT needed for building or --check.
+// --check is pure JS: no convert/cwebp/ffmpeg calls or writes.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -54,7 +54,7 @@ export const ZOMBIE_BOSS_TEXTURE_SPECS = [
 const EXPECTED_LAYER_KEYS = ['torso', 'head', 'armUpper', 'armLower', 'leg'];
 const MANIFEST_REL = 'tools/zombie-boss-src/manifest.json';
 
-// Pure JS проверка наличия альфы в заголовках WebP: VP8X alpha flag (0x10) + чанк ALPH/VP8L либо флаг alpha_is_used в VP8L.
+// Pure JS alpha check in WebP headers: VP8X alpha flag (0x10) + ALPH/VP8L chunk or VP8L alpha_is_used flag.
 export function webpHasAlpha(buf) {
     if (!Buffer.isBuffer(buf) || buf.length < 20) return false;
     if (buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WEBP') return false;
@@ -324,7 +324,7 @@ function validateManifest(manifest, dimsByKey, errors) {
         }
     }
 
-    // Чисто математическая проверка gait (без доступа к альфа-маске torso — exposedFraction проверяем по порогам и диапазонам).
+    // Purely mathematical gait check (without torso alpha mask access; check exposedFraction against thresholds and ranges).
     const g = manifest.gait;
     if (!g || typeof g !== 'object') {
         fail('нет объекта gait');
@@ -459,7 +459,7 @@ function validateManifest(manifest, dimsByKey, errors) {
             fail(`gait.${name}.minBootYSeparationPx не совпадает с пересчётом по рендеренным центрам (200 фаз)`);
         }
 
-        // Анатомическая прямая походка (не «черепаший» разлёт): стопы впереди бёдер, углы вперёд, разумный разнос L/R.
+        // Anatomical straight gait (not a "turtle" splay): feet ahead of hips, forward angles, reasonable L/R separation.
         const shMin = name === 'walk' ? 34 : 40;
         const shMax = name === 'walk' ? 44 : 52;
         const scMin = 0.68;
@@ -506,8 +506,8 @@ function validateManifest(manifest, dimsByKey, errors) {
             );
         }
 
-        // Станс-инварианты по чистой формуле: fy постоянна (d(fy)=0), liftPop=1, наклон fx = -stridePeriodPx,
-        // и рендеренный центр лапы совпадает с (hipX + fx, hipY + fy) в пределах 1e-9.
+        // Stance invariants from the pure formula: fy is constant (d(fy)=0), liftPop=1, fx slope = -stridePeriodPx,
+        // and the rendered foot center matches (hipX + fx, hipY + fy) within 1e-9.
         for (let i = 0; i < 100; i++) {
             const u0 = (0.48 * i) / 100;
             const u1 = u0 + 0.001;
@@ -585,8 +585,8 @@ function validateManifest(manifest, dimsByKey, errors) {
         }
     }
 
-    // Проверка previewPoses: ноги L/R в противофазе (разница phaseU = 0.5 mod 1 для walk/stride)
-    // и все поля ноги соответствуют новой формуле походки именно для её phaseU и side.
+    // Check previewPoses: L/R legs are in antiphase (phaseU difference = 0.5 mod 1 for walk/stride)
+    // and all leg fields match the new gait formula for that leg's phaseU and side.
     const pp = manifest.previewPoses;
     if (!pp || typeof pp !== 'object') {
         fail('нет объекта previewPoses');
@@ -742,7 +742,7 @@ function runTool(cmd, args, label) {
     return res.stdout;
 }
 
-// Только при сборке (convert): проверяем фактический альфа-канал собранного WebP (декодируем WebP обратно).
+// Build only (convert): check the actual alpha channel of the built WebP (decode WebP back).
 function assertWebpAlphaSanity(webpPath, width, height, key) {
     const raw = spawnSync('convert', [webpPath, '-alpha', 'on', '-depth', '8', 'rgba:-'], {
         maxBuffer: 32 * 1024 * 1024
@@ -775,7 +775,7 @@ function assertWebpAlphaSanity(webpPath, width, height, key) {
             `${webpPath}: alpha bbox (${minX},${minY})..(${maxX},${maxY}) касается границы кадра ${width}x${height}`
         );
     }
-    // Тонкая кромка: внешние 1 и 2 пикселя не должны образовывать непрозрачную рамку (пороги 0.5% и 2% от 255).
+    // Thin edge: the outer 1 and 2 pixels must not form an opaque border (thresholds 0.5% and 2% of 255).
     for (const band of [1, 2]) {
         let sum = 0;
         let count = 0;

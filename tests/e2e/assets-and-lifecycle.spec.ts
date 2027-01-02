@@ -1,5 +1,5 @@
 // oxlint-disable no-await-in-loop
-// 50 рестартов в стресс-тесте 18в идут строго последовательно, каждый на своих rAF-кадрах.
+// The 50 restarts in stress test 18c run strictly sequentially, each on its own rAF frames.
 import type { Route } from '@playwright/test';
 
 import type { GameScene } from '../../src/scenes/GameScene.ts';
@@ -74,14 +74,14 @@ test('18а. Негативная загрузка (loaderror): текст оши
         expect(details.gameChildrenCount).toBe(0);
         expect(pageErrors, 'Необработанных исключений страницы (pageerror) при loaderror нет').toEqual([]);
 
-        // Негативный тест не вызывает expectNoErrors, а проверяет, что ошибка сети/ресурса действительно была замечена.
+        // The negative test does not call expectNoErrors; it checks that the network/resource error was detected.
         const failedAssetRequests = traffic.failed.filter((u) => u.includes('/assets/texture/level1'));
         expect(
             failedAssetRequests.length > 0 ||
                 traffic.responses.some((r) => r.url.includes('level1') && r.status >= 400),
             'Перехвачена реальная ошибка сетевой загрузки level1'
         ).toBe(true);
-        // GameScene не создавался → NetworkManager не создавал ни одного игрового сокета.
+        // GameScene was not created, so NetworkManager did not create any game sockets.
         expect((await readWsTrace(page)).count).toBe(0);
     } finally {
         await page.unroute(routePattern);
@@ -213,7 +213,7 @@ test('18в. 50 быстрых рестартов GameScene с muzzle flash: не
         )
         .toBe(true);
 
-    // 1.5 с — окно наблюдения из таблицы №18, чтобы возможные отложенные утечки успели проявиться.
+    // The 1.5-second observation window from table 18 allows delayed leaks to surface.
     await waitBrowserMs(page, 1500);
 
     const after = await page.evaluate((names) => {
@@ -229,7 +229,7 @@ test('18в. 50 быстрых рестартов GameScene с muzzle flash: не
         const fm = gs.flashManager;
         const x = gs.localHero.sprite.x;
         const y = gs.localHero.sprite.y;
-        // Прогрев JIT/кэша перед замером среднего времени публичного вызова createShotFlash.
+        // Warm up the JIT/cache before measuring the average time of the public createShotFlash call.
         for (let i = 0; i < 5; i++) fm.createShotFlash(x, y, i * 0.3, 400);
         let totalMs = 0;
         for (let i = 0; i < 30; i++) {
@@ -301,7 +301,7 @@ test('SFX задержаны сетью /assets/sfx/**: вход в игру н�
             })
             .toBe(22);
 
-        // В лобби до входа 3 выстрела уже загружены PreloadScene, а фоновые 22 ещё не в кэше.
+        // In the lobby before joining, PreloadScene has loaded 3 shots, but the 22 background sounds are not cached yet.
         const earlyCache = await page.evaluate(() => {
             const g = window.__GAME__;
             if (!g) throw new Error('no __GAME__');
@@ -316,7 +316,7 @@ test('SFX задержаны сетью /assets/sfx/**: вход в игру н�
         expect(earlyCache.crit, '3 критических выстрела доступны сразу из sound/').toEqual([true, true, true]);
         expect(earlyCache.sfxMissing, 'фоновые SFX из sfx/ ещё не загружены (задержаны)').toBe(true);
 
-        // Устанавливаем шпионы на sound.play и shake и входим в игру, не отпуская /assets/sfx/**.
+        // Spy on sound.play and shake, then enter the game without releasing /assets/sfx/**.
         await page.evaluate(() => {
             const g = window.__GAME__;
             if (!g) throw new Error('no __GAME__');
@@ -350,7 +350,7 @@ test('SFX задержаны сетью /assets/sfx/**: вход в игру н�
             )
             .toBe(true);
 
-        // Настоящий выстрел героя: звук критического ствола играет из кэша.
+        // A real player shot plays the critical weapon sound from the cache.
         await page.evaluate(() => {
             const g = window.__GAME__;
             if (!g) throw new Error('no __GAME__');
@@ -358,8 +358,8 @@ test('SFX задержаны сетью /assets/sfx/**: вход в игру н�
             (gs as unknown as { playSfx(k: string): void }).playSfx('rifle_shot_sound');
         });
 
-        // Взрыв с FX и отсутствующими звуками sfx/ (barrel_explosion, reload, impact_flesh): ничего не бросает,
-        // звук не уходит в Phaser sound.play (который бросил бы Audio key not found), но визуал и тряска идут.
+        // An explosion with FX and missing sfx/ sounds (barrel_explosion, reload, impact_flesh) throws nothing;
+        // no sound reaches Phaser sound.play (which would throw Audio key not found), but visuals and shake work.
         const runExplosion = async (): Promise<void> => {
             await page.evaluate(() => {
                 const g = window.__GAME__;
@@ -409,13 +409,13 @@ test('SFX задержаны сетью /assets/sfx/**: вход в игру н�
         expect(duringDelay.shakes, 'тряска камеры от взрыва работает и без готового звука').toBeGreaterThanOrEqual(1);
         expect(errors, 'Никаких ошибок консоли/pageerror пока sfx/ ещё задержаны').toEqual([]);
 
-        // Отпускаем запросы и ждём все 25 SFX в кэше.
+        // Release the requests and wait for all 25 SFX to be cached.
         await page.unroute(sfxRoute);
         const toRelease = held.splice(0);
         await Promise.all(toRelease.map((r) => r.continue().catch(() => undefined)));
         await waitForAllSfxDecoded(page);
 
-        // Повторное событие взрыва теперь озвучивается barrel_explosion.
+        // A subsequent explosion event now plays barrel_explosion.
         await page.evaluate(() => {
             const w = window as unknown as { __delayedPlays: string[] };
             w['__delayedPlays'].length = 0;
@@ -467,7 +467,7 @@ test('HTML5 Audio бэкенд (без window.AudioContext до загрузки
     expect(backendInfo.hasContext, 'выбран HTML5AudioSoundManager (нет AudioContext у менеджера)').toBe(false);
     expect(backendInfo.criticalIsTags, 'даже критические 3 грузятся как массивы HTMLAudioElement').toBe(true);
 
-    // Ждём, пока 20 прежних фоновых SFX + 2 новых (robot_step/robot_turn) + 2 хорды лягут в cache.audio массивами тегов.
+    // Wait for the 20 previous background SFX, 2 new ones (robot_step/robot_turn), and 2 horde sounds as tag arrays in cache.audio.
     const allKeys = [
         'rifle_shot_sound',
         'smg_shot_sound',
@@ -514,7 +514,7 @@ test('HTML5 Audio бэкенд (без window.AudioContext до загрузки
         )
         .toBe(27);
 
-    // Разблокировка HTML5 (если touch-locked) и проверка play без ошибки на реальном sound.play / playSfx.
+    // Unlock HTML5 if touch-locked and check that actual sound.play / playSfx calls play without errors.
     await page.evaluate(() => {
         const g = window.__GAME__;
         if (!g) throw new Error('no __GAME__');
@@ -559,9 +559,9 @@ test('HTML5 Audio бэкенд (без window.AudioContext до загрузки
     await waitBrowserMs(page, 300);
     expectNoErrors(errors);
 
-    // Рестарт GameScene (cleanupScene останавливает фоновые префетчеры/слушатели): новая сцена видит уже готовый game.cache.audio,
-    // повторных HTTP-запросов к /assets/sfx/ и /assets/music/ нет, звуки продолжают играть.
-    // <audio> может делать дополнительные range-запросы на один и тот же файл — считаем УНИКАЛЬНЫЕ пути файлов.
+    // Restart GameScene (cleanupScene stops background prefetchers/listeners): the new scene sees the ready game.cache.audio,
+    // makes no repeat HTTP requests to /assets/sfx/ or /assets/music/, and sounds continue playing.
+    // <audio> can make extra range requests for the same file, so count UNIQUE file paths.
     const uniqueBgAudioPaths = (): Set<string> =>
         new Set(
             traffic.urls
@@ -580,7 +580,7 @@ test('HTML5 Audio бэкенд (без window.AudioContext до загрузки
         '22 уникальных пути sfx/ загружены по сети, 20 прежних и 2 новых'
     ).toHaveLength(22);
     expect([...bgPathsBeforeRestart].some((p) => p.startsWith('/assets/sound/'))).toBe(false);
-    // Даём завершиться возможным range-дозапросам медиа-тегов до фиксации сырого счётчика HTTP-запросов.
+    // Allow any extra media tag range requests to finish before recording the raw HTTP request count.
     await waitBrowserMs(page, 800);
     const countBgAudioRequests = (): number =>
         traffic.urls.filter((u) => {

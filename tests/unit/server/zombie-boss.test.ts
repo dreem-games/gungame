@@ -177,7 +177,7 @@ test('Полный цикл робот -> орда -> зомби-босс -> р�
     const initBossP = initialSnap.players.find((s) => s.id === BOSS_ID);
     assert.ok(initBossP && !('bossKind' in initBossP));
 
-    // 1. Смерть робота -> прежний взрыв/копоть/орда и переключение следующего вида на zombie.
+    // 1. Robot death -> existing explosion/scorch/horde and switch the next boss kind to zombie.
     const tKill = world.lastNowMs;
     world.drainEvents();
     world.damageBoss(BOSS_MAX_HP * 2, tKill);
@@ -189,7 +189,7 @@ test('Полный цикл робот -> орда -> зомби-босс -> р�
     assert.equal(boss.kind, 'zombie', 'следующий босс после орды — зомби');
     assert.ok((world.buildSelfState(p, tKill).hordeRemainingMs ?? 0) > 0, 'в орде self.hordeRemainingMs присутствует');
 
-    // Честно доводим виртуальное время до конца орды (скачками по 1 с, удерживая игрока живым и чистя зомби для изоляции цикла).
+    // Advance virtual time to the end of the horde in 1 s jumps, keeping the player alive and clearing zombies to isolate the cycle.
     let now = tKill;
     while (now < world.hordeEndMs) {
         now = Math.min(world.hordeEndMs, now + 1000);
@@ -213,7 +213,7 @@ test('Полный цикл робот -> орда -> зомби-босс -> р�
     assert.equal('hordeRemainingMs' in zbSnap.self, false);
     assert.equal(zbSnap.players.find((s) => s.id === BOSS_ID)?.bossKind, 'zombie');
 
-    // 2. Пока жив зомби-босс: ни одной новой обычной волны зомби (> 8 с задержки волны + 3 с), ни выстрелов и playerShot.
+    // 2. While the zombie boss is alive: no new normal zombie wave (> 8 s wave delay + 3 s), shots, or playerShot events.
     for (const z of world.zombies) if (z.inWorld) world.damageZombie(z, ZOMBIE_MAX_HP * 20, now);
     const px = boss.body.position.x < 3072 ? 5200 : 800;
     const py = boss.body.position.y < 3072 ? 5200 : 800;
@@ -239,8 +239,8 @@ test('Полный цикл робот -> орда -> зомби-босс -> р�
     assert.equal(bossEntry(world).bossKind, 'zombie');
     assert.equal('bossKind' in world.buildSelfState(p, now), false);
 
-    // 3. Смерть зомби-босса: ZB_DEATH_BURN_MS разгорания (isDead: true в players), затем 1 blood-взрыв с angle,
-    // без копоти/AoE/орды; робот возвращается через BOSS_RESPAWN_MS ПОСЛЕ взрыва.
+    // 3. Zombie boss death: ZB_DEATH_BURN_MS burning (isDead: true in players), then 1 blood explosion with angle,
+    // without scorch/AoE/horde; the robot returns BOSS_RESPAWN_MS AFTER the explosion.
     const bx = boss.body.position.x;
     const by = boss.body.position.y;
     const pNear = placePlayer(world, 'pNear', bx + 60, by);
@@ -306,7 +306,7 @@ test('Полный цикл робот -> орда -> зомби-босс -> р�
     }
     assert.ok(bloodExploded, 'blood-взрыв произошёл по таймеру разгорания');
 
-    // 4. Робот возрождается через BOSS_RESPAWN_MS ПОСЛЕ взрыва, а его новая смерть снова запускает орду.
+    // 4. The robot respawns BOSS_RESPAWN_MS AFTER the explosion, and its next death starts another horde.
     while (now < killZNow + ZB_DEATH_BURN_MS + BOSS_RESPAWN_MS + STEP_MS && !boss.inWorld) {
         keepPlayerAlive(world, p);
         keepPlayerAlive(world, pNear);
@@ -400,14 +400,14 @@ test('Melee зомби-босса: zombieAttack проходит валидат�
     const p = placePlayer(world, 'p1', 2120, 3072);
     world.step(STEP_SECONDS, STEP_MS);
     const boss = spawnZombieBossAt(world, 2000, 3072, 1);
-    p.nextRegenAtMs = world.lastNowMs + 100; // реген должен был случиться через 100 мс — удар обязан его сбросить
+    p.nextRegenAtMs = world.lastNowMs + 100; // regen would occur in 100 ms; the hit must reset it
 
     let now = world.lastNowMs;
     let attacks = 0;
     let damageEvents = 0;
     const evs: GameEvent[] = [];
-    // Один замах (240 мс) + удар с сильным отбросом игрока из зоны ZB_MELEE_RANGE (215 px) до конца окна 54 тиков (900 мс).
-    // Каденс следующего замаха (ZB_MELEE_INTERVAL_MS = 680 мс) проверен отдельно в zombieBossAi.test.ts.
+    // One windup (240 ms) + hit with strong knockback out of ZB_MELEE_RANGE (215 px) by the end of 54 ticks (900 ms).
+    // Next windup cadence (ZB_MELEE_INTERVAL_MS = 680 ms) is checked separately in zombieBossAi.test.ts.
     for (let i = 0; i < 54; i++) {
         Matter.Body.setPosition(boss.body, { x: 2000, y: 3072 });
         Matter.Body.setVelocity(boss.body, { x: 0, y: 0 });
@@ -448,7 +448,7 @@ test('Пули по зомби-боссу: impact surface flesh, пуля ост
         speedPxPerSec: 3600,
         damage: 30,
         ownerId: shooter.id,
-        piercing: true // даже piercing-винтовка обязана остановиться на боссе
+        piercing: true // even a piercing rifle must stop at the boss
     });
 
     let now = world.lastNowMs;
@@ -522,7 +522,7 @@ test('World пост-беговой локаут: ни lunge, ни dodge ни zo
     world.step(STEP_SECONDS, now);
     assert.equal(boss.zbAi.mode, 'burst', 'на dist 500 начался беговой burst');
 
-    // Держим цель на 600 px впереди босса до естественного конца burst.
+    // Keep the target 600 px ahead of the boss until burst ends naturally.
     for (let guard = 0; guard < 120 && boss.zbAi.mode === 'burst'; guard++) {
         placeTargetAt(boss.body.position.x + 600, boss.body.position.y);
         now += STEP_MS;
@@ -533,7 +533,7 @@ test('World пост-беговой локаут: ни lunge, ни dodge ни zo
     const lockUntil = boss.zbAi.runLockUntilMs;
     assert.ok(lockUntil > now, `локаут активен: runLockUntilMs=${lockUntil.toFixed(1)} > now=${now.toFixed(1)}`);
 
-    // Ставим близкую гранату один раз и далее двигаем её вместе с боссом, чтобы стимул гранаты не отставал.
+    // Place a nearby grenade once and move it with the boss so the grenade stimulus stays nearby.
     world.grenades.set('lock-g', {
         id: 'lock-g',
         ownerId: p.id,
@@ -551,14 +551,14 @@ test('World пост-беговой локаут: ни lunge, ни dodge ни zo
     });
 
     const feedStimuli = () => {
-        placeTargetAt(boss.body.position.x + 280, boss.body.position.y); // 280: зона lunge, вне melee 175 и вне burst 300
+        placeTargetAt(boss.body.position.x + 280, boss.body.position.y); // 280: lunge zone, outside melee 175 and burst 300
         const g = world.grenades.get('lock-g');
         assert.ok(g, 'тестовая граната ещё не взорвалась');
         g.x = boss.body.position.x + 150;
         g.y = boss.body.position.y;
         g.prevX = g.x;
         g.prevY = g.y;
-        boss.hp = maxHp * 0.4; // удерживаем стадию 3 при повторных крупных хитах
+        boss.hp = maxHp * 0.4; // keep stage 3 during repeated big hits
         world.damageBoss(ZB_BIG_HIT_DAMAGE, now, { x: 1, y: 0 });
     };
 
@@ -581,7 +581,7 @@ test('World пост-беговой локаут: ни lunge, ни dodge ни zo
         now += STEP_MS;
     }
 
-    // После истечения локаута (оба стимула всё ещё подаются) уворот или выпад обязан стартовать без дополнительных ожиданий.
+    // After lockout expires (both stimuli remain active), dodge or lunge must start without further waiting.
     let startedAfterLock = false;
     for (let i = 0; i < 5 && !startedAfterLock; i++) {
         feedStimuli();
@@ -598,13 +598,13 @@ test('World уворот от крупного выстрела: поперёк 
     placePlayer(world, 'p1', 3200, 3072);
     world.step(STEP_SECONDS, STEP_MS);
     const boss = spawnZombieBossAt(world, 2000, 3072, 0.4);
-    // Изолируем уворот из земли (chase) от бегового burst (стадия 3 сама уходит в burst на dist 1200).
+    // Isolate dodge from ground chase rather than running burst (stage 3 enters burst on its own at dist 1200).
     boss.zbAi.burstReadyAtMs = 1e12;
     boss.zbAi.lungeReadyAtMs = 1e12;
     const maxHp = boss.hp / 0.4;
     let now = world.lastNowMs;
 
-    // Мелкий чип-урон (10 < 45) не вызывает уворот.
+    // Small chip damage (10 < 45) does not trigger a dodge.
     boss.zbAi.dodgeReadyAtMs = 0;
     world.damageBoss(10, now, { x: 1, y: 0 });
     for (let i = 0; i < 5; i++) {
@@ -614,7 +614,7 @@ test('World уворот от крупного выстрела: поперёк 
     }
     assert.ok(boss.zbAi.zbLastDodgeAtMs < 0);
 
-    // Крупный урон >= 45: уворот стартует сразу на следующем шаге ИИ и даёт боковой рывок перпендикулярно пуле (+X).
+    // Large damage >= 45: dodge starts on the next AI step and moves sideways perpendicular to the bullet (+X).
     boss.hp = maxHp * 0.4;
     const startX = boss.body.position.x;
     const startY = boss.body.position.y;
@@ -638,7 +638,7 @@ test('World уворот от крупного выстрела: поперёк 
     const lastDodge = boss.zbAi.zbLastDodgeAtMs;
     assert.ok(lastDodge > 0 && lastDodge >= now - 1000, `zbLastDodgeAtMs свежий: ${lastDodge} (now=${now})`);
 
-    // Сразу после окончания уворота кулдаун dodge блокирует повторный уворот от нового крупного хита.
+    // Immediately after the dodge ends, dodge cooldown blocks another dodge from a new large hit.
     boss.hp = maxHp * 0.4;
     world.damageBoss(60, now, { x: 1, y: 0 });
     now += STEP_MS;
@@ -685,7 +685,7 @@ test('World уворот от близкой упавшей гранаты ув�
         `дистанция до гранаты выросла на >= 200 px: ${startDist.toFixed(1)} -> ${maxDist.toFixed(1)}`
     );
 
-    // Контроль: дальняя граната справа (dist 430), цель слева — босс идёт ВЛЕВО ОТ гранаты, не заходя в её радиус 330.
+    // Control: distant grenade on the right (dist 430), target on the left; boss moves LEFT AWAY from the grenade's 330 radius.
     const farWorld = makeBossWorld(0, 7, 1);
     placePlayer(farWorld, 'p1', 1200, 3072);
     farWorld.step(STEP_SECONDS, STEP_MS);
@@ -748,7 +748,7 @@ test('Выпад в World: замах с zombieAttack, ход ~350–450 px, ц�
             }
             if (e.type === 'playerDamaged' && e.id === p.id && e.damage === ZB_LUNGE_DAMAGE) dmgCount += 1;
         }
-        // Останавливаем наблюдение на конце первого выпада (до последующего melee), чтобы изолировать только урон выпада.
+        // Stop observing at the end of the first lunge, before subsequent melee, to isolate lunge damage.
         if (sawLunge && boss.zbAi.mode !== 'lunge') break;
     }
 
@@ -788,7 +788,7 @@ test('Бык в World: лок bullDir в окне 350 мс позволяет и
             boss.zbAi.mode === 'bullWindup' &&
             now - boss.zbAi.windupStartMs >= ZB_BULL_WINDUP_MS - ZB_BULL_LOCK_MS - 1e-4;
         if (inLock || boss.zbAi.mode === 'bullCharge') {
-            // Игрок ушёл вбок на 400 px от исходной линии и держится там — вне ZB_BULL_HIT_RANGE (130) и огня (115).
+            // Player moves 400 px sideways from the original line and stays there, outside bull hit range (130) and fire (115).
             Matter.Body.setPosition(p.body, { x: 2800, y: lineY + 400 });
             Matter.Body.setVelocity(p.body, { x: 0, y: 0 });
         }
@@ -835,7 +835,7 @@ test('Бык в World: игрок стоящий в траектории пол�
     let bullHits = 0;
     for (let i = 0; i < 200 && boss.zbAi.mode !== 'bullRecover'; i++) {
         if (boss.zbAi.mode === 'bullWindup' || boss.zbAi.mode === 'bullCharge') {
-            // Удерживаем игрока внутри корпуса босса всю дорогу — Set bullHitIds обязан не пустить повторный урон.
+            // Keep the player inside the boss body throughout; bullHitIds must prevent repeated damage.
             Matter.Body.setPosition(p.body, { x: boss.body.position.x + 30, y: boss.body.position.y });
             Matter.Body.setVelocity(p.body, { x: 0, y: 0 });
         }
@@ -856,7 +856,7 @@ test('Огненные лужи: стабильный JSON, валидатор/c
     world.step(STEP_SECONDS, STEP_MS);
     const boss = spawnZombieBossAt(world, 2000, 3072, 0.2);
 
-    // Получаем настоящий огненный след быка: до конца track-фазы цель на линии, с lock-окна — игрок уходит на 400 px вбок.
+    // Generate a real bull fire trail: target stays on the line through tracking, then moves 400 px sideways during lock.
     const lineY = boss.body.position.y;
     let now = world.lastNowMs + STEP_MS;
     world.step(STEP_SECONDS, now);
@@ -898,7 +898,7 @@ test('Огненные лужи: стабильный JSON, валидатор/c
     assert.ok(frame1.objects.some((o) => o.id === firstFireId && o.type === 'fire'));
     assert.equal(frame1.removedObjects.length, 0);
 
-    // 30 честных тиков (500 мс — фаза bullRecover без нового огня): JSON каждой лужи неизменен, дельта пустая.
+    // 30 real ticks (500 ms of bullRecover without new fire): each patch's JSON is unchanged and the delta is empty.
     for (let i = 0; i < 30; i++) {
         Matter.Body.setPosition(p.body, { x: 2800, y: 3472 });
         Matter.Body.setVelocity(p.body, { x: 0, y: 0 });
@@ -911,7 +911,7 @@ test('Огненные лужи: стабильный JSON, валидатор/c
     assert.deepEqual(frame2.objects, [], 'при неизменном JSON огни не уходят повторно в objects дельты');
     assert.deepEqual(frame2.removedObjects, []);
 
-    // Потолок ZB_MAX_FIRE_PATCHES = 64: вставляем сверх потолка -> старейшие вытесняются FIFO.
+    // ZB_MAX_FIRE_PATCHES = 64 cap: insert beyond the cap -> oldest patches are evicted FIFO.
     for (let i = 0; i < ZB_MAX_FIRE_PATCHES + 6; i++) {
         const id = `fire-overflow-${i}`;
         world.fires.set(id, {
@@ -935,7 +935,7 @@ test('Огненные лужи: стабильный JSON, валидатор/c
     );
     assert.ok(world.buildObjectStates().filter((o) => o.type === 'fire').length <= ZB_MAX_FIRE_PATCHES);
 
-    // Истечение по TTL через RecipientDelta: огонь уходит в removedObjects и валидируется снимком.
+    // TTL expiration via RecipientDelta: fire goes to removedObjects and the snapshot validates.
     const expWorld = makeBossWorld(0, 7, 1);
     const ep = placePlayer(expWorld, 'p1', 3000, 3000);
     const expDelta = new RecipientDelta();
@@ -971,7 +971,7 @@ test('Огонь по игрокам: урон раз в интервал без
     const world = makeBossWorld(0, 7, 0);
     const p = placePlayer(world, 'p1', 3000, 3000);
     const far = placePlayer(world, 'pFar', 6000, 6000);
-    // 3 перекрывающихся лужи под ногами: тик урона обязан быть один за интервал, а не тройной.
+    // 3 overlapping patches underfoot: exactly one damage tick per interval, not three.
     const spots = [
         [3000, 3000],
         [3020, 3000],
@@ -1007,7 +1007,7 @@ test('Огонь по игрокам: урон раз в интервал без
     assert.equal(far.hp, 100, 'игрок вне огня не получил урона');
     assert.equal(eventsFar, 0);
 
-    // Сброс регенерации: на протяжении > HEALTH_REGEN_DELAY_MS игрок в огне не получает ни одного тика регена внутри step.
+    // Regeneration reset: over > HEALTH_REGEN_DELAY_MS in fire, the player receives no regeneration ticks inside step.
     world.fires.clear();
     world.fires.set('fire-long', {
         id: 'fire-long',
@@ -1018,13 +1018,13 @@ test('Огонь по игрокам: урон раз в интервал без
     });
     p.hp = 80;
     p.isDead = false;
-    // Через 50 мс реген сработал бы только без следующего огня: ставим 500 мс (> интервала огня 400 мс), но << 7500 мс —
-    // следующий же тик огня обязан перенести nextRegenAtMs ещё на +7500 мс раньше, чем он наступит.
+    // Regen would fire in 50 ms without further fire: advance 500 ms (> 400 ms fire interval) but << 7500 ms;
+    // the next fire tick must move nextRegenAtMs another +7500 ms before it comes due.
     p.nextRegenAtMs = now + FIRE_DAMAGE_INTERVAL_MS + 100;
     const burnEnd = now + HEALTH_REGEN_DELAY_MS + 1500;
     let fireHitsTotal = 0;
     while (now < burnEnd) {
-        if (p.hp < 35) p.hp = 60; // тестовая подпитка вне step (не трогает таймеры), чтобы герой не погиб за 9 с
+        if (p.hp < 35) p.hp = 60; // test healing outside step (does not touch timers) to keep the player alive for 9 s
         const hpBeforeStep = p.hp;
         now += STEP_MS;
         world.step(STEP_SECONDS, now);
@@ -1068,14 +1068,14 @@ test('Бочки в огне: взрыв только после задержк�
             if (e.type === 'explosion' && e.id === barrel.id && explodedAtMs === null) explodedAtMs = nowMs;
         }
         if (k === 36) {
-            // +600 мс: бочка обязана быть ещё жива, огонь накапливается.
+            // +600 ms: barrel must still be alive while fire accumulates.
             assert.equal(barrel.inWorld, true);
             assert.equal(world.worldObjects.has(barrel.id), true);
             assert.ok(barrel.fireBurnMs > 500, `fireBurnMs копится: ${barrel.fireBurnMs.toFixed(1)}`);
             assert.equal(explodedAtMs, null, 'на +600 мс взрыва ещё нет (не мгновенно!)');
         }
         if (k === 90) {
-            // +1500 мс: всё ещё жива.
+            // +1500 ms: still alive.
             assert.equal(barrel.inWorld, true);
             assert.equal(explodedAtMs, null, 'на +1500 мс взрыва ещё нет');
         }
@@ -1094,14 +1094,14 @@ test('Бочки в огне: взрыв только после задержк�
         'взрыв прошёл через штатный explodeBarrel со скорчем'
     );
 
-    // Новый объект бочки после респавна стартует с fireBurnMs = 0.
+    // The new barrel object starts with fireBurnMs = 0 after respawn.
     const template = world.spawnTemplates.find((t) => t.id === barrel.id);
     assert.ok(template);
     const reborn = world.spawnObjectFromTemplate(template);
     assert.equal(reborn.fireBurnMs, 0, 'после респавна fireBurnMs равен 0');
     assert.equal(reborn.inWorld, true);
 
-    // Короткая лужа (< порога) и вынос бочки из огня: fireBurnMs сбрасывается в 0 и бочка НЕ взрывается позже.
+    // Short fire patch (< threshold), then move the barrel out: fireBurnMs resets to 0 and the barrel does NOT explode later.
     const w2 = makeBossWorld(0, 7, 0);
     const shortB = w2.spawnObject('barrel', 3200, 3000);
     const moveB = w2.spawnObject('barrel', 3600, 3000);
@@ -1126,7 +1126,7 @@ test('Бочки в огне: взрыв только после задержк�
     for (let k = 1; k <= 300; k++) {
         const nowMs = k * STEP_MS;
         if (k === 90) {
-            // На 1500 мс выносим вторую бочку из огня далеко в сторону (до порога 2400 мс).
+            // At 1500 ms move the second barrel far out of the fire, before the 2400 ms threshold.
             Matter.Body.setPosition(moveB.body, { x: 5400, y: 5400 });
             Matter.Body.setVelocity(moveB.body, { x: 0, y: 0 });
         }
@@ -1177,7 +1177,7 @@ test('stridePhaseCycles не сериализуется в PlayerState (робо
     assert.deepEqual(Object.keys(bossEntry(world)), [...robotKeys, 'bossAimAngle', 'bossArmAngles']);
     assert.equal('stridePhaseCycles' in bossEntry(world), false);
 
-    // Штатная смерть робота -> орда -> реальный спавн зомби-босса через spawnBossBody: чистая фаза REST_PHASE_U.
+    // Normal robot death -> horde -> real zombie boss spawn via spawnBossBody: fresh REST_PHASE_U phase.
     const tKill = world.lastNowMs;
     world.damageBoss(BOSS_MAX_HP * 2, tKill);
     let now = tKill;
@@ -1189,7 +1189,7 @@ test('stridePhaseCycles не сериализуется в PlayerState (робо
         keepPlayerAlive(world, p);
         world.drainEvents();
     }
-    // Перед единственным тиком спавна убираем всех живых зомби, чтобы тело босса на спавн-тике никто не толкал.
+    // Remove all living zombies before the single spawn tick so nothing pushes the boss body on that tick.
     for (const z of world.zombies) if (z.inWorld) world.damageZombie(z, ZOMBIE_MAX_HP * 20, now);
     now = world.hordeEndMs;
     keepPlayerAlive(world, p);
@@ -1201,7 +1201,7 @@ test('stridePhaseCycles не сериализуется в PlayerState (робо
     assert.equal('stridePhaseCycles' in bossEntry(world), false);
     assert.equal('bossKind' in world.buildSelfState(p, now), false);
 
-    // Побежали — фаза сдвинулась с 0.25; смерть зомби-босса сбрасывает zbAi в чистую фазу.
+    // Start running: phase moves from 0.25; zombie boss death resets zbAi to a fresh phase.
     Matter.Body.setPosition(p.body, { x: boss.body.position.x + 1000, y: boss.body.position.y });
     for (let i = 0; i < 30; i++) {
         keepPlayerAlive(world, p);
@@ -1258,7 +1258,7 @@ test('Стадия 1 walk в World (600 тиков / 10 с): скорости в
     assert.ok(maxV <= wHi + 2 && maxV > wHi - 5, `walk max скорость около ${wHi}: ${maxV.toFixed(3)}`);
     assert.ok(maxV < RUN_SPEED, `даже максимум суржа ${maxV.toFixed(1)} ниже бега игрока ${RUN_SPEED}`);
 
-    // Фаза накапливается строго от фактической земли: sum(dGroundPx) / 152 == ΔstridePhaseCycles.
+    // Phase accumulates strictly from actual ground distance: sum(dGroundPx) / 152 == ΔstridePhaseCycles.
     assert.ok(
         Math.abs(sumGroundPx / ZOMBIE_BOSS_WALK_STRIDE_PERIOD_PX - (phaseEnd - phaseStart)) < 1e-6,
         `расхождение пути/фазы: ${sumGroundPx / ZOMBIE_BOSS_WALK_STRIDE_PERIOD_PX} vs ${phaseEnd - phaseStart}`
@@ -1270,9 +1270,9 @@ test('Стадия 1 walk в World (600 тиков / 10 с): скорости в
         `средняя скорость за 10 с в (330, 355): ${meanRateAll.toFixed(3)}`
     );
 
-    // Средняя скорость по земле на целом числе полных циклов (между целочисленными liftoff-фазами) = V*sqrt(1-amp²).
-    const k0 = Math.floor(phaseStart) + 1; // первая целая фаза строго внутри окна (1.0)
-    const k1 = Math.floor(phaseEnd); // последняя целая фаза внутри окна
+    // Average ground speed over an integer number of full cycles (between integer liftoff phases) = V*sqrt(1-amp²).
+    const k0 = Math.floor(phaseStart) + 1; // first whole phase strictly inside the window (1.0)
+    const k1 = Math.floor(phaseEnd); // last whole phase inside the window
     const nCycles = k1 - k0;
     assert.ok(nCycles >= 10, `в окне >= 10 полных циклов для точного замера: ${nCycles}`);
     const tCross0 = crossingTimeInWindow(phaseTicks, k0);
@@ -1285,8 +1285,8 @@ test('Стадия 1 walk в World (600 тиков / 10 с): скорости в
     );
     assert.ok(distanceMeanSpeed > WALK_SPEED, 'средняя по земле выше шага героя 300 px/s');
 
-    // Liftoff-переходы фазы ровно в m * 0.5 (0 и 0.5 mod 1): интервалы шагов соответствуют 76 px земли при 280..420 px/s
-    // (теоретический диапазон 181.0..271.4 мс, средний ~225 мс).
+    // Liftoff transitions occur exactly at m * 0.5 (0 and 0.5 mod 1): step intervals correspond to 76 px at 280..420 px/s
+    // (theoretical range 181.0..271.4 ms, average ~225 ms).
     const m0 = Math.floor(phaseStart * 2) + 1;
     const m1 = Math.floor(phaseEnd * 2);
     const liftoffTimes: number[] = [];
@@ -1302,7 +1302,7 @@ test('Стадия 1 walk в World (600 тиков / 10 с): скорости в
 });
 
 test('Стадия 1 в World: герой бегом 540 убегает каждый тик, уход шагом 300 даёт чистое сокращение дистанции в среднем', () => {
-    // Бег 540 (реальный applyInput running: true) — стамины хватает на все 4 с (расход 20/с -> 80 из 100).
+    // Running at 540 (real applyInput running: true): stamina lasts all 4 s (20/s -> 80 of 100).
     const wRun = makeBossWorld(0, 7, 1);
     const pRun = placePlayer(wRun, 'pRun', 2500, 3072);
     wRun.applyInput(pRun, baseInput({ seq: 1, moveX: 1, running: true }));
@@ -1334,7 +1334,7 @@ test('Стадия 1 в World: герой бегом 540 убегает кажд
     );
     assert.ok(gapPrev - gap0 > 400, `чистый отрыв бегом за 4 с: +${(gapPrev - gap0).toFixed(1)} px`);
 
-    // Уход шагом 300 (running: false) — шаг не тратит стамину, босс со средней ~343 сокращает дистанцию в среднем.
+    // Walking away at 300 (running: false) costs no stamina; the boss averages ~343 and closes the distance.
     const wWalk = makeBossWorld(0, 7, 1);
     const pWalk = placePlayer(wWalk, 'pWalk', 2700, 3072);
     wWalk.applyInput(pWalk, baseInput({ seq: 1, moveX: 1, running: false }));
@@ -1376,7 +1376,7 @@ test('Chase стадии 2 в World: скорости в [367, 553] с max < 560
     let maxV = -Infinity;
     let nonChase = 0;
     for (let i = 0; i < 300; i++) {
-        // Держим цель на 240 px впереди: вне melee (<=175), ниже порога burst (>300), дальше стоп-дистанции (122).
+        // Keep target 240 px ahead: outside melee (<=175), below burst threshold (>300), beyond stop distance (122).
         pinBodyAt(world.players.get('p1')!.body, boss.body.position.x + 240, boss.body.position.y);
         const prevX = boss.body.position.x;
         const prevY = boss.body.position.y;
@@ -1406,7 +1406,7 @@ test('Burst в World: мгновенные скорости в [655, 985] (>580 
     const world = makeBossWorld(0, 7, 1);
     const p = placePlayer(world, 'p1', 1800, 3072);
     world.step(STEP_SECONDS, STEP_MS);
-    const boss = spawnZombieBossAt(world, 1200, 3072, 0.6); // stage 2 без dodge
+    const boss = spawnZombieBossAt(world, 1200, 3072, 0.6); // stage 2 without dodge
     const ai = boss.zbAi;
 
     const phaseStart = ai.stridePhaseCycles;
@@ -1423,7 +1423,7 @@ test('Burst в World: мгновенные скорости в [655, 985] (>580 
         nowMs += STEP_MS;
         world.step(STEP_SECONDS, nowMs);
         world.drainEvents();
-        if (ai.mode !== 'burst') break; // переходный тик chase после burst не входит в чистый блок burst-velocity
+        if (ai.mode !== 'burst') break; // transition chase tick after burst is excluded from the pure burst-velocity block
         const dGround = Math.hypot(boss.body.position.x - prevX, boss.body.position.y - prevY);
         sumGround += dGround;
         phaseEnd = ai.stridePhaseCycles;
@@ -1452,7 +1452,7 @@ test('Burst в World: мгновенные скорости в [655, 985] (>580 
 });
 
 test('BullCharge в World на ровной линии: скорости [1289, 1711] (>1200, <1750), сурж вдоль bullDir, стенной стоп expectedPx и stagger в World', () => {
-    // 1. Открытая линия без стен: сурж скорости вдоль залоченного bullDir, без ложного стенного стопа и с чистым концом.
+    // 1. Open line without walls: speed surges along locked bullDir, without false wall stop and with a clean finish.
     const world = makeBossWorld(0, 7, 1);
     const p = placePlayer(world, 'p1', 2000, 3072);
     world.step(STEP_SECONDS, STEP_MS);
@@ -1461,7 +1461,7 @@ test('BullCharge в World на ровной линии: скорости [1289, 
     const lineY = boss.body.position.y;
 
     let nowMs = world.lastNowMs + STEP_MS;
-    world.step(STEP_SECONDS, nowMs); // вход в bullWindup
+    world.step(STEP_SECONDS, nowMs); // enter bullWindup
     world.drainEvents();
     assert.equal(String(ai.mode), 'bullWindup');
 
@@ -1486,7 +1486,7 @@ test('BullCharge в World на ровной линии: скорости [1289, 
         if (ai.mode === 'bullCharge') {
             if (!sawCharge) {
                 sawCharge = true;
-                phaseBeforeFirstCharge = phaseBefore; // фаза до продвижения первого charge-тика
+                phaseBeforeFirstCharge = phaseBefore; // phase before advancing the first charge tick
             }
             const dGround = Math.hypot(boss.body.position.x - prevX, boss.body.position.y - prevY);
             const v = dGround / STEP_SECONDS;
@@ -1512,7 +1512,7 @@ test('BullCharge в World на ровной линии: скорости [1289, 
             );
             assert.ok(Math.abs(boss.body.position.y - lineY) < 1.5, 'сурж не меняет направление bullDir');
         } else if (sawCharge) {
-            break; // вышли из непрерывного блока bullCharge
+            break; // left the continuous bullCharge block
         }
     }
 
@@ -1529,7 +1529,7 @@ test('BullCharge в World на ровной линии: скорости [1289, 
         'фаза bullCharge идёт по run-периоду 176'
     );
 
-    // 2. Стенной стоп в реальном World: статичная стена bunker поперёк залоченной линии -> ранний stagger.
+    // 2. Wall stop in real World: a static bunker wall across the locked line -> early stagger.
     const wWall = makeBossWorld(0, 7, 1);
     const pWall = placePlayer(wWall, 'p1', 2100, 3072);
     wWall.step(STEP_SECONDS, STEP_MS);
@@ -1549,7 +1549,7 @@ test('BullCharge в World на ровной линии: скорости [1289, 
         const inLock =
             bWall.zbAi.mode === 'bullWindup' &&
             wNow - bWall.zbAi.windupStartMs >= ZB_BULL_WINDUP_MS - ZB_BULL_LOCK_MS - 1e-4;
-        // В lock/charge уводим игрока в сторону с линии огня, чтобы путь к стене был чистым.
+        // During lock/charge move the player off the line so the path to the wall stays clear.
         pinBodyAt(pWall.body, 2100, inLock || bWall.zbAi.mode === 'bullCharge' ? 3572 : 3072);
         wNow += STEP_MS;
         wWall.step(STEP_SECONDS, wNow);
@@ -1578,7 +1578,7 @@ test('BullCharge в World на ровной линии: скорости [1289, 
         `босс остановлен стеной и не прошёл сквозь неё: x=${xAtStagger}`
     );
 
-    // В stagger скорость нулевая (корпус стоит и не продолжает суржиться в стену).
+    // In stagger, speed is zero (body stands still rather than continuing to surge into the wall).
     for (let i = 0; i < 10; i++) {
         pinBodyAt(pWall.body, 2100, 3572);
         const prevX = bWall.body.position.x;
@@ -1591,12 +1591,12 @@ test('BullCharge в World на ровной линии: скорости [1289, 
 });
 
 test('Lunge и dodge в World остаются плоскими (без суржа), фаза шага в этих режимах заморожена', () => {
-    // Lunge: скорость команды ровная 1750 (не зависит от фазы суржа), фаза шага не двигается на lunge-тиках.
+    // Lunge: commanded speed is exactly 1750 regardless of surge phase; stride phase does not advance on lunge ticks.
     const wL = makeBossWorld(0, 7, 1);
-    placePlayer(wL, 'p1', 2450, 3072); // dist 450 <= ZB_LUNGE_MAX_DIST (460): даёт >=10 свободных от контакта lunge-тиков
+    placePlayer(wL, 'p1', 2450, 3072); // dist 450 <= ZB_LUNGE_MAX_DIST (460): gives >=10 lunge ticks without contact
     wL.step(STEP_SECONDS, STEP_MS);
     const bL = spawnZombieBossAt(wL, 2000, 3072, 0.4);
-    bL.zbAi.stridePhaseCycles = 0.125; // поставим фазу в пик суржа — если бы lunge суржился, скорость была бы иной
+    bL.zbAi.stridePhaseCycles = 0.125; // set phase to surge peak: speed would differ if lunge surged
     bL.zbAi.burstReadyAtMs = 1e12;
     let lNow = wL.lastNowMs;
     let lungeTicks = 0;
@@ -1616,7 +1616,7 @@ test('Lunge и dodge в World остаются плоскими (без сурж
             sawLunge = true;
             lungeTicks += 1;
             assert.equal(bL.zbAi.stridePhaseCycles, phaseBefore, 'фаза шага не продвигается в режиме lunge');
-            // На тиках без физического контакта с игроком (контакт возможен только ближе 84 px за тик) сдвиг чисто 1750.
+            // On ticks without physical player contact (possible only within 84 px per tick), displacement is purely 1750.
             if (preDistPlayer > 130) {
                 freeLungeGround += Math.hypot(bL.body.position.x - prevX, bL.body.position.y - prevY);
                 freeLungeTicks += 1;
@@ -1635,14 +1635,14 @@ test('Lunge и dodge в World остаются плоскими (без сурж
         `свободный lunge идёт плоско на ${ZB_LUNGE_SPEED}: ${lungeFreeMeanSpeed.toFixed(2)}`
     );
 
-    // Dodge: скорость рывка уворота плоская ZB_DODGE_SPEED и фаза не меняется.
+    // Dodge: dash speed is flat ZB_DODGE_SPEED and phase does not change.
     const wD = makeBossWorld(0, 7, 1);
     placePlayer(wD, 'p1', 3200, 3072);
     wD.step(STEP_SECONDS, STEP_MS);
     const bD = spawnZombieBossAt(wD, 2000, 3072, 0.4);
     bD.zbAi.burstReadyAtMs = 1e12;
     bD.zbAi.lungeReadyAtMs = 1e12;
-    bD.zbAi.stridePhaseCycles = 0.625; // пик суржа (модуль 1)
+    bD.zbAi.stridePhaseCycles = 0.625; // surge peak (modulo 1)
     let dNow = wD.lastNowMs;
     wD.damageBoss(60, dNow, { x: 1, y: 0 });
     dNow += STEP_MS;
@@ -1658,7 +1658,7 @@ test('Lunge и dodge в World остаются плоскими (без сурж
         dNow += STEP_MS;
         wD.step(STEP_SECONDS, dNow);
         wD.drainEvents();
-        if (bD.zbAi.mode !== 'dodge') break; // тик завершения dodge уже задаёт chase-velocity, не dodge-velocity
+        if (bD.zbAi.mode !== 'dodge') break; // the dodge completion tick sets chase-velocity, not dodge-velocity
         dodgeTicks += 1;
         dodgeGround += Math.hypot(bD.body.position.x - prevX, bD.body.position.y - prevY);
         assert.equal(bD.zbAi.stridePhaseCycles, phaseBefore, 'фаза шага заморожена во время dodge');

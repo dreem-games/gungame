@@ -197,7 +197,7 @@ test('computeZombieCorpsePose: детерминизм, валидные ключ
     );
     assert.ok(flipTrue > 200 && flipTrue < 400, `flipY распределён не вырожденно (${flipTrue} из 640)`);
 
-    // У одного и того же слота разные teleportSeq (волны) дают разнообразные позы/текстуры.
+    // Different teleportSeq values (waves) give the same slot varied poses and textures.
     const texturesBySeq = new Set<string>();
     for (let seq = 1; seq <= 12; seq++) texturesBySeq.add(computeZombieCorpsePose('zombie-1', seq).textureKey);
     assert.equal(texturesBySeq.size, 2, 'один и тот же слот в разных волнах получает разные позы трупа');
@@ -249,7 +249,7 @@ test('computeZombieCorpsePose: волна из соседних слотов н�
         `flipY встречается и true, и false (${flipTrue} true / ${flipFalse} false)`
     );
 
-    // id без числового суффикса в конце — не падают, валидный ключ и детерминизм:
+    // IDs without a numeric suffix do not crash and produce valid, deterministic keys:
     for (const id of ['boss', 'zombie', 'zombie-abc', '']) {
         for (const tp of [1, 2, 3]) {
             const p = computeZombieCorpsePose(id, tp);

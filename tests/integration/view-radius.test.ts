@@ -52,7 +52,7 @@ function attachClientMirror(client: TestClient, maxRadius: () => number) {
         }
     };
 
-    // Синхронный блок без await: догоняем уже принятые кадры из кольцевого буфера и подписываемся на следующие.
+    // Synchronous block without await: catch up on received frames from the ring buffer and subscribe to future ones.
     for (const s of client.snapshots) apply(s);
     client.snapshotListeners.add(apply);
     return {
@@ -85,7 +85,7 @@ test(
 
         const otherClient = await connectWelcomed(url, {}, bag);
         const otherPlayer = server.world.players.get(otherClient.id!)!;
-        placePlayerAt(server.world, otherPlayer, cx + 3450, cy + 400); // ~3473 px от наблюдателя (> 2900, < 5200)
+        placePlayerAt(server.world, otherPlayer, cx + 3450, cy + 400); // ~3473 px from the observer (> 2900, < 5200)
 
         const boxes = [...server.world.worldObjects.values()].filter((o) => o.type === 'box');
         assert.ok(boxes.length >= 3);
@@ -100,7 +100,7 @@ test(
         const playerDist = (x: number, y: number): number =>
             Math.hypot(x - player.body.position.x, y - player.body.position.y);
 
-        // Фаза A: узкий радиус MIN_VIEW_RADIUS (1400) — дальние скрыты, ближний виден.
+        // Phase A: narrow radius MIN_VIEW_RADIUS (1400): distant entities are hidden, the nearby one is visible.
         let seq = 1;
         client.sendJson(inputPayload(seq++, { viewRadius: MIN_VIEW_RADIUS }));
         await waitFor(() => player.viewRadius === MIN_VIEW_RADIUS);
@@ -116,7 +116,7 @@ test(
         );
         const baselinesAfterInit = mirror.baselines();
 
-        // Фаза B: рост до 5200 — ранее скрытые дальние объекты (>2900) и игрок приходят дельтой, без baseline.
+        // Phase B: increase to 5200: previously hidden distant objects (>2900) and player arrive in a delta, without baseline.
         client.sendJson(inputPayload(seq++, { viewRadius: 5200 }));
         await waitFor(() => player.viewRadius === 5200);
         await waitFor(
@@ -132,7 +132,7 @@ test(
             'рост радиуса доставил дальние сущности дельтой без baseline'
         );
 
-        // Фаза C: сужение обратно до 1400 — дальние удалены у клиента (removedObjects/removedPlayers), ближний остался.
+        // Phase C: narrow back to 1400: distant entities are removed on the client (removedObjects/removedPlayers), nearby remains.
         client.sendJson(inputPayload(seq++, { viewRadius: 10 }));
         await waitFor(() => player.viewRadius === MIN_VIEW_RADIUS);
         await waitFor(
@@ -144,7 +144,7 @@ test(
         );
         assert.equal(mirror.baselines(), baselinesAfterInit, 'сужение радиуса убрало дальние сущности без baseline');
 
-        // Фаза D: повторный рост до 5200 — все возвращаются, призраков/дублей нет.
+        // Phase D: increase to 5200 again: everything returns without ghosts or duplicates.
         client.sendJson(inputPayload(seq++, { viewRadius: 5200 }));
         await waitFor(() => player.viewRadius === 5200);
         await waitFor(
@@ -181,7 +181,7 @@ test(
         placePlayerAt(server.world, player, cx, cy);
         const targetBox = [...server.world.worldObjects.values()].find((o) => o.type === 'box');
         assert.ok(targetBox);
-        Matter.Body.setPosition(targetBox.body, { x: cx + 3500, y: cy }); // ~3500 px: за пределами старого потолка 2900
+        Matter.Body.setPosition(targetBox.body, { x: cx + 3500, y: cy }); // ~3500 px: beyond the old 2900 limit
         Matter.Body.setVelocity(targetBox.body, { x: 0, y: 0 });
 
         client.sendJson(inputPayload(1, { viewRadius: 10_000_000 }));
@@ -196,7 +196,7 @@ test(
             ) > 2900
         );
 
-        // Даже на максимальном радиусе в конкретные снапшоты не попадают объекты дальше player.viewRadius.
+        // Even at maximum radius, snapshots do not contain objects beyond player.viewRadius.
         assert.deepEqual(mirror.aoiViolations, []);
         assert.equal(client.parseFailures, 0);
         assert.equal(client.ws.readyState, 1);
@@ -219,8 +219,8 @@ test(
         await waitFor(() => player.viewRadius === 4500);
 
         const parsedBefore = server.getStats().parsedMessages;
-        // Отправляем 3 мусорных кадра и финальный валидный input с seq=104 и viewRadius=4600: WS упорядочен,
-        // поэтому lastInputSeq >= 104 гарантирует, что все 4 кадра уже дошли и прошли через handleRawMessage.
+        // Send 3 invalid frames and a final valid input with seq=104 and viewRadius=4600: WS is ordered,
+        // so lastInputSeq >= 104 guarantees all 4 frames have arrived and passed through handleRawMessage.
         const base = inputPayload(101, { viewRadius: 100 });
         client.ws.send(JSON.stringify({ ...base, viewRadius: null }));
         client.ws.send(JSON.stringify(base).replace('"viewRadius":100', '"viewRadius":1e999'));

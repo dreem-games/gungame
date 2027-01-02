@@ -149,7 +149,7 @@ test('полный цикл rifle: кладка 7 с, инвариантный J
 
     const json0 = JSON.stringify(getBenchState(world, bench.id));
 
-    // Повторное действие в зарядке — своё и чужое — строгий no-op.
+    // Repeated interaction while charging, by either player, is a strict no-op.
     const b = placeNearBench(world, 'B', bench, 150, 0);
     b.selectedWeapon = 'shotgun';
     for (const atMs of [100, 200, 3600]) {
@@ -174,10 +174,10 @@ test('полный цикл rifle: кладка 7 с, инвариантный J
     assert.equal(slotOf(bench)?.upgraded, true, 'на readyAtMs (с EPS_MS) готово');
     assert.deepEqual(getBenchState(world, bench.id).upgrade, { weaponId: 'rifle', upgraded: true });
 
-    // Забирает ДРУГОЙ игрок B: получает улучшение в свой слот rifle и полный магазин 8, слот разблокируется и у A.
+    // A DIFFERENT player B collects it: B gets the rifle upgrade and a full magazine of 8; A's slot is also unlocked.
     b.selectedWeapon = 'shotgun';
     b.ammoByWeapon.rifle = 1;
-    b.benchedWeapons.add('assaultRifle'); // чужой заблокированный слот не должен пострадать
+    b.benchedWeapons.add('assaultRifle'); // another player's locked slot must remain unchanged
     world.queueInteract(b);
     world.step(STEP_SECONDS, readyAtMs + 30);
     assert.equal(slotOf(bench), undefined, 'ящик пуст после забора');
@@ -227,7 +227,7 @@ test('забор, когда базовый W уже в руках и идёт �
         assert.equal(p.ammoByWeapon[weaponId], expectedMax, `${weaponId}: полный улучшенный магазин сразу`);
         assert.equal(p.switchUntilMs, pickAt + SWITCH_DELAY_MS);
 
-        // Много тиков после первоначального срока окончания релоада: старый таймер не перезаписывает магазин базой.
+        // Many ticks after the original reload deadline: the old timer does not overwrite the magazine with the base capacity.
         for (let k = 1; k <= 200; k++) {
             world.step(STEP_SECONDS, pickAt + k * (1000 / 60));
         }
@@ -280,7 +280,7 @@ test('запрет класть уже улучшенное и последне�
     assert.equal(p.benchedWeapons.size, 0);
     p.upgradedByWeapon.rifle = false;
 
-    // Сдаём два других слота в два разных станка — остаётся только rifle (последний доступный).
+    // Deposit the other two slots in separate benches, leaving only rifle available.
     p.selectedWeapon = 'assaultRifle';
     depositCurrent(world, p, 200);
     assert.equal(slotOf(b1)?.weaponId, 'assaultRifle');
@@ -292,7 +292,7 @@ test('запрет класть уже улучшенное и последне�
     assert.equal(p.selectedWeapon, 'rifle');
     assert.equal(p.benchedWeapons.size, 2);
 
-    // У третьего пустого станка класть последнее доступное запрещено — слот остаётся выбранным и доступным.
+    // Depositing the last available weapon at a third empty bench is forbidden; the slot remains selected and available.
     placeNearBench(world, 'p', b3, -150, 0);
     world.queueInteract(p);
     world.step(STEP_SECONDS, 600);
@@ -306,7 +306,7 @@ test('смена оружия на сданный слот — no-op без от
     const world = makeCleanWorld(37);
     const bench = world.spawnObject('weaponBench', 3000, 3000, 0);
     const p = placeNearBench(world, 'p', bench, -150, 0);
-    depositCurrent(world, p, 100); // сдал rifle → переключён на assaultRifle
+    depositCurrent(world, p, 100); // deposited rifle → switched to assaultRifle
     assert.equal(p.selectedWeapon, 'assaultRifle');
 
     p.ammoByWeapon.assaultRifle = 10;
@@ -335,7 +335,7 @@ test('смена оружия на сданный слот — no-op без от
     assert.equal(p.selectedWeapon, 'shotgun');
     assert.equal(p.reloadUntilMs, 0);
 
-    // Вне WEAPON_BENCH_INTERACT_RANGE interact — строгий no-op (сброс флага происходит).
+    // Outside WEAPON_BENCH_INTERACT_RANGE, interact is a strict no-op (the flag is cleared).
     const farBench = world.spawnObject('weaponBench', 5000, 3000, 0);
     const farP = placePlayer(world, 'far-p', 5000 + WEAPON_BENCH_INTERACT_RANGE + 40, 3000);
     world.queueInteract(farP);
@@ -343,16 +343,16 @@ test('смена оружия на сданный слот — no-op без от
     assert.equal(farBench.bench, undefined, 'станок дальше 200 px не получает оружие');
     assert.equal(farP.wantInteract, false);
 
-    // На границе ровно WEAPON_BENCH_INTERACT_RANGE — доступно (расстояние по центрам тел/станка).
+    // At exactly WEAPON_BENCH_INTERACT_RANGE, interaction is available (distance between body and bench centers).
     const edgeP = placePlayer(world, 'edge-p', 5000 - WEAPON_BENCH_INTERACT_RANGE, 3000);
     world.queueInteract(edgeP);
     world.step(STEP_SECONDS, 316);
     assert.ok(slotOf(farBench) !== undefined, 'на границе 200 px interact срабатывает');
 
-    // При равенстве дистанций выбирается лексикографически меньший obj.id (оба бенча созданы вручную, 240 px друг от друга).
+    // At equal distances, the lexicographically smaller obj.id wins (both benches manually created, 240 px apart).
     const nb1 = world.spawnObject('weaponBench', 1000, 1000, 0);
     const nb2 = world.spawnObject('weaponBench', 1240, 1000, 0);
-    const tieP = placePlayer(world, 'tie-p', 1120, 870); // dist = hypot(120, -130) ≈ 176.6 до обоих центров, вне OBB (зазор 70 по y)
+    const tieP = placePlayer(world, 'tie-p', 1120, 870); // dist = hypot(120, -130) ≈ 176.6 to both centers, outside OBB (70 clearance on y)
     world.queueInteract(tieP);
     world.step(STEP_SECONDS, 400);
     const expectedFirstId = [nb1.id, nb2.id].toSorted()[0];
@@ -360,7 +360,7 @@ test('смена оружия на сданный слот — no-op без от
     assert.ok(firstObj?.bench !== undefined, 'при равной дистанции выбран лексикографически меньший id');
     assert.equal(nb1.id === expectedFirstId ? nb2.bench : nb1.bench, undefined, 'второй равноудалённый пуст');
 
-    // Ближайший из двух — ближайший, а не первый попавшийся.
+    // Of two benches, select the nearest rather than the first encountered.
     const nearP = placePlayer(world, 'near-p', 1240, 870);
     world.queueInteract(nearP);
     world.step(STEP_SECONDS, 416);
@@ -390,7 +390,7 @@ test('устаревший wantInteract при смерти/офлайне сб�
     world.queueInteract(p);
     assert.equal(p.wantInteract, false, 'queueInteract мёртвому не ставит флаг');
 
-    p.wantInteract = true; // даже при ручной постановке до разбора
+    p.wantInteract = true; // even when set manually before processing
     world.step(STEP_SECONDS, 300);
     assert.equal(p.wantInteract, false, 'consumeCommands всегда сбрасывает wantInteract');
     assert.equal(slotOf(bench), undefined, 'мёртвый не кладёт');
@@ -483,7 +483,7 @@ test('смерть/респавн/офлайн не удаляют предме�
     assert.equal(a.selectedWeapon, 'assaultRifle');
     assert.equal(slotOf(bench), undefined);
 
-    // Офлайн 10 с: предмет не сбрасывается, таймер идёт, benchedWeapons в памяти офлайн-игрока сохраняется.
+    // Offline for 10 s: the item remains, the timer runs, and benchedWeapons persists in the offline player's memory.
     const b = placeNearBench(world, 'B-offline', bench, 150, 0);
     b.selectedWeapon = 'rifle';
     depositCurrent(world, b, 20_000); // readyAtMs = 27000
@@ -505,7 +505,7 @@ test('край с 2 ящиками: забрав готовый rifle из ящ�
     const bench2 = world.spawnObject('weaponBench', 4000, 3000, 0);
     const a = placeNearBench(world, 'A', bench1, -150, 0);
 
-    // Сначала D сдаёт rifle в ящик 2 (готов раньше), затем A сдаёт свой базовый rifle в ящик 1.
+    // First D deposits a rifle in bench 2 (ready earlier), then A deposits their base rifle in bench 1.
     const d = placeNearBench(world, 'D', bench2, -150, 0);
     d.selectedWeapon = 'rifle';
     depositCurrent(world, d, 50); // ready2 = 7050
@@ -519,7 +519,7 @@ test('край с 2 ящиками: забрав готовый rifle из ящ�
     assert.equal(bench2.bench?.upgraded, true);
     assert.equal(bench1.bench?.upgraded, false, 'ящик 1 ещё в зарядке на момент забора из ящика 2');
 
-    // A забирает готовый rifle+ из ящика 2: слот rifle сразу разблокирован И улучшен, хотя его предмет ещё в ящике 1!
+    // A collects the ready rifle+ from bench 2: A's rifle slot is immediately unlocked AND upgraded while their item remains in bench 1.
     placeNearBench(world, 'A', bench2, -150, 0);
     world.queueInteract(a);
     world.step(STEP_SECONDS, 7060);
@@ -530,7 +530,7 @@ test('край с 2 ящиками: забрав готовый rifle из ящ�
     assert.ok(bench1.bench !== undefined, 'предмет A всё ещё лежит/заряжается в ящике 1');
     assert.equal(d.benchedWeapons.has('rifle'), false, 'у сдавшего D ящик 2 тоже снята временная блокировка');
 
-    // Доводим ящик 1 до готовности; A слегка тратит магазин, затем C забирает предмет из ящика 1.
+    // Let bench 1 become ready; A spends some ammo, then C collects the item from bench 1.
     world.step(STEP_SECONDS, 7100);
     assert.equal(bench1.bench?.upgraded, true);
     a.ammoByWeapon.rifle = 3;

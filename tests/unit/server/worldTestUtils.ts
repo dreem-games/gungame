@@ -23,8 +23,8 @@ export function placePlayer(world: World, id: string, x: number, y: number): Ser
     return player;
 }
 
-// Штатный клиент протокола v:3 шлёт конечный viewRadius в каждом input с первого кадра. Этот хелпер для тестов обычных
-// волн/боя моделирует такого клиента: один applyInput с текущим p.viewRadius (значение не меняется, seq = lastInputSeq + 1 = 0).
+// A standard v:3 client sends a finite viewRadius in every input from the first frame. This helper models
+// such a client for normal wave/combat tests: one applyInput with the current p.viewRadius (unchanged, seq = lastInputSeq + 1 = 0).
 export function placePlayerWithViewRadius(world: World, id: string, x: number, y: number): ServerPlayer {
     const p = placePlayer(world, id, x, y);
     if (!p.hasViewRadiusInput) {
@@ -46,7 +46,7 @@ export function baseInput(overrides: Partial<ServerInput> = {}): ServerInput {
     };
 }
 
-// Прогоняет целое число тиков с виртуальным nowMs = t0 + k * (1000/60). Возвращает время последнего тика.
+// Runs a whole number of ticks with virtual nowMs = t0 + k * (1000/60). Returns the last tick time.
 export function runTicks(world: World, count: number, t0 = 0): number {
     const dtMs = 1000 * STEP_SECONDS;
     for (let i = 1; i <= count; i++) {

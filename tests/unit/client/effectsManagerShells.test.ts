@@ -169,7 +169,7 @@ function shot(playerId: string, x: number, y: number, angle = 0, weaponId: Weapo
 }
 
 test('EffectsManager гильзы: масштаб по оружию (ПП 0.5, винтовка 1/1.5, дробовик 1) ставится только при спавне', () => {
-    // Уменьшение размера латуни по прямому требованию владельца: у ПП 24×8 мира × 0.5 = 12×4 мира (~5,5×2 экранных px при зуме 0.5).
+    // Brass size reduced at the owner’s request: SMG 24×8 world units × 0.5 = 12×4 world units (~5.5×2 screen px at zoom 0.5).
     const cases: Array<[WeaponId, number]> = [
         ['assaultRifle', SCALE_SMG],
         ['rifle', SCALE_RIFLE],
@@ -197,14 +197,14 @@ test('EffectsManager гильзы: масштаб по оружию (ПП 0.5, �
 
         const scaleCallsAfterSpawn = s.setScaleCalls;
         const frameCallsAfterSpawn = s.setFrameCalls;
-        h.advance(11.5); // весь полёт и плато + начало исхода: update не трогает scale и frame
+        h.advance(11.5); // entire flight and plateau plus start of fade: update does not touch scale or frame
         assert.equal(s.setScaleCalls, scaleCallsAfterSpawn, `${weaponId}: в update 0 вызовов setScale`);
         assert.equal(s.setFrameCalls, frameCallsAfterSpawn, `${weaponId}: в update 0 вызовов setFrame`);
         assert.equal(s.scaleX, expectedScale, `${weaponId}: scale не меняется со временем`);
         assert.equal(s.scaleY, expectedScale);
     }
 
-    // Переиспользование слота кольца другим оружием обязано переставить scale при спавне.
+    // Reusing a ring slot for another weapon must reset scale on spawn.
     const r = makeHarness();
     const hero = { x: 1000, y: 1000 };
     for (let i = 0; i < SHELL_POOL_SIZE; i++) {
@@ -236,7 +236,7 @@ test('EffectsManager гильзы: 6 гильз переживают >1000 эм�
     const scaleCallsBefore = fired.map((s) => s.setScaleCalls);
     const frameCallsBefore = fired.map((s) => s.setFrameCalls);
 
-    // 60 кадров шторма: взрывы танка/бочек + искры урона + чужие выстрелы дают тысячи эмиссий в зону 0.
+    // 60 frames of storm: tank/barrel explosions, damage sparks and remote shots produce thousands of emissions into zone 0.
     const storm: GameEvent[] = [];
     for (let f = 0; f < 60; f++) {
         storm.length = 0;
@@ -251,7 +251,7 @@ test('EffectsManager гильзы: 6 гильз переживают >1000 эм�
         h.mgr.handleEvents(storm, hero, 'p1');
         h.mgr.update(STEP_MS);
     }
-    h.advance(5 - 1); // суммарно 5 с виртуального времени после выпуска гильз
+    h.advance(5 - 1); // 5 s total virtual time after shell ejection
 
     for (let i = 0; i < fired.length; i++) {
         const s = fired[i];
@@ -317,12 +317,12 @@ test('EffectsManager гильзы: вылет за пределы силуэта
         const rotAt2 = s.rotation;
         const xAt2 = s.x;
         const yAt2 = s.y;
-        h.advance(1); // t = 3 с
+        h.advance(1); // t = 3 s
         assert.equal(s.alpha, 1, `a=${a}: на t=3 с alpha === 1`);
         assert.ok(Math.abs(s.rotation - rotAt2) < 0.001, `a=${a}: между 2 и 3 с гильза не вращается`);
         assert.ok(Math.hypot(s.x - xAt2, s.y - yAt2) < 0.1, `a=${a}: между 2 и 3 с гильза лежит неподвижно`);
 
-        // Пересчёт в локальный повёрнутый кадр героя относительно восстановленного центра тела.
+        // Transform into the hero’s rotated local frame relative to the recovered body center.
         const dx = s.x - px;
         const dy = s.y - py;
         const localY = -dx * sa + dy * ca;
@@ -332,15 +332,15 @@ test('EffectsManager гильзы: вылет за пределы силуэта
         assert.equal(s.originX, 0.5);
         assert.equal(s.originY, 0.5);
 
-        h.advance(7.5); // t = 10.5 с — ещё внутри плато 10,8 с
+        h.advance(7.5); // t = 10.5 s, still within the 10.8 s plateau
         assert.equal(s.alpha, 1, `a=${a}: на t=10.5 с полное плато alpha === 1`);
         assert.equal(s.visible && s.active, true);
 
-        h.advance(1); // t = 11.5 с — последние 1,2 с затухания
+        h.advance(1); // t = 11.5 s, last 1.2 s of fade
         assert.ok(s.alpha < 1 && s.alpha > 0, `a=${a}: на t=11.5 с alpha=${s.alpha} идёт плавный исход`);
         assert.equal(s.visible && s.active, true, `a=${a}: на t=11.5 с ещё видима`);
 
-        h.advance(0.75); // t = 12.25 с — после ttl 12 с
+        h.advance(0.75); // t = 12.25 s, after the 12 s TTL
         assert.equal(s.visible, false, `a=${a}: после 12 с гильза скрыта`);
         assert.equal(s.active, false, `a=${a}: после 12 с гильза неактивна`);
         assert.equal(s.setScaleCalls, scaleCallsAfterSpawn, `a=${a}: за всю жизнь 0 вызовов setScale в update`);

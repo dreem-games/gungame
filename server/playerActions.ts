@@ -38,8 +38,8 @@ export function applyPlayerInput(player: ServerPlayer, input: ServerInput & { vi
     if (typeof input.viewRadius === 'number' && Number.isFinite(input.viewRadius)) {
         player.hasViewRadiusInput = true;
     }
-    // Полуразмеры worldView клиента — только в паре и валидные; вписываем прямоугольник в круг viewRadius,
-    // иначе null = консервативный режим (экраном считается весь круг viewRadius). В снимки не сериализуются.
+    // Client worldView half-sizes must be a valid pair; fit the rectangle inside the viewRadius circle,
+    // otherwise null means conservative mode (the entire viewRadius circle is the screen). Not serialized in snapshots.
     const hwIn = input.viewHalfWidth;
     const hhIn = input.viewHalfHeight;
     if (
@@ -75,7 +75,7 @@ export function applyWeaponSwitch(player: ServerPlayer, nextWeapon: WeaponId, no
     player.consumedTriggerPressSeq = player.triggerPressSeq;
 }
 
-// Серверный цикл станка: кладка только текущего базового оружия с автопереключением, забор готового любым живым.
+// Server bench cycle: deposit only the current base weapon with automatic switching; any living player may collect it when ready.
 export function handleBenchInteract(
     worldObjects: ReadonlyMap<string, WorldObject>,
     players: ReadonlyMap<string, ServerPlayer>,
@@ -132,7 +132,7 @@ export function handleBenchInteract(
     player.ammoByWeapon[weapon] = weaponSpecFor(weapon, true).maxAmmo;
 }
 
-// Пополнение гранат до GRENADE_AMMO_COUNT с общим кулдауном ящика; станок в своём радиусе имеет безусловный приоритет.
+// Refill grenades to GRENADE_AMMO_COUNT with a shared box cooldown; a bench within range always takes priority.
 export function handleGrenadeBoxInteract(
     worldObjects: ReadonlyMap<string, WorldObject>,
     tick: number,

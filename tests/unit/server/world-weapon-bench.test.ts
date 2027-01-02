@@ -93,7 +93,7 @@ test('weaponBench на карте World: ровно 1 станция, стати
         assert.ok(phys.some((s) => s.id === b.id && s.kind === 'box' && s.halfW === WEAPON_BENCH_WIDTH / 2));
     }
 
-    // Полный снапшот World проходит серверный валидатор без потери ни одного бенча.
+    // The full World snapshot passes server validation without losing any benches.
     const player = placePlayer(world, 'p-self', 1200, 1500);
     world.step(STEP_SECONDS, 16.7);
     const self = world.buildSelfState(player);
@@ -121,7 +121,7 @@ test('weaponBench на карте World: ровно 1 станция, стати
         assert.equal(world.worldObjects.has(pb.id), true);
     }
 
-    // Прямой spawnObject тоже создаёт станок 192×120, а не thinWall 32×32 из fallthrough.
+    // Direct spawnObject also creates a 192×120 bench, not a 32×32 thinWall from fallthrough.
     const clean = makeCleanWorld(5);
     const manual = clean.spawnObject('weaponBench', 3000, 3100, 0);
     assert.equal(manual.health, Number.POSITIVE_INFINITY);
@@ -175,7 +175,7 @@ test('weaponBench останавливает пули rifle/assaultRifle/shotgun
         assert.equal(bench.health, Number.POSITIVE_INFINITY);
         assert.ok(Math.abs(bench.body.position.x - bx) < 1e-9 && Math.abs(bench.body.position.y - by) < 1e-9);
 
-        // Контроль без бенча: та же линия огня поражает цель.
+        // Control without the bench: the same line of fire hits the target.
         const openWorld = makeCleanWorld(19);
         const openTarget = placePlayer(openWorld, 'open-target', 3750, by);
         const openShooter = placePlayer(openWorld, 'open-shooter', 2650, by - BARREL_LOCAL_Y);
@@ -198,7 +198,7 @@ test('weaponBench останавливает пули rifle/assaultRifle/shotgun
         assert.ok(openTarget.hp < 100, `контроль: без бенча ${weaponId} поражает цель (hp=${openTarget.hp})`);
     }
 
-    // Piercing-пуля винтовки гаснет на бенче и не появляется за его центром.
+    // A piercing rifle bullet stops at the bench and never appears past its center.
     const world = makeCleanWorld(23);
     const bench = world.spawnObject('weaponBench', 3000, 3000, 0);
     const target = placePlayer(world, 'behind', 3300, 3000);
@@ -270,7 +270,7 @@ test('weaponBench неуязвим и неподвижен к взрывам г�
     const by = 3200;
     const angle = 0.37;
     const bench = world.spawnObject('weaponBench', bx, by, angle);
-    // Граница в 200 px от эпицентра гранаты: внутри радиуса урона 400 и радиуса отброса 560.
+    // The edge is 200 px from the grenade, inside both the 400 damage and 560 knockback radii.
     world.grenades.set('grenade-near-bench', {
         id: 'grenade-near-bench',
         ownerId: 'nobody',
@@ -303,7 +303,7 @@ test('weaponBench неуязвим и неподвижен к взрывам г�
         'соседний thinWall (тоже isStatic) получил урон/разрушен взрывом — защита не по isStatic'
     );
 
-    // Взрыв бочки вплотную к бенчу: проверяет ветку applyBlast.
+    // A barrel exploding next to the bench exercises the applyBlast branch.
     const barrel = world.spawnObject('barrel', bx + 170, by + 30, 0);
     world.queueExplosion(barrel.id, nowMs + 50);
     advanceTo(nowMs + 500);
@@ -394,7 +394,7 @@ test('weaponBench: colliderFromState, лазер castRay/laserEndpoint и LocalH
     const end = laserEndpoint(px, by, 0, 2400, [shape]);
     assert.ok(Math.hypot(end.x - hit.x, end.y - hit.y) < 1e-9);
 
-    // Сервер и предиктор при лобовом беге с дэшем упираются в боковую грань 192×120 и не проходят внутрь OBB.
+    // On a head-on dash, both server and predictor stop at the 192×120 side and stay outside the OBB.
     const moveWorld = makeCleanWorld(12);
     const mb = moveWorld.spawnObject('weaponBench', bx, by, 0);
     const hero = placePlayer(moveWorld, 'head-on-bench', bx - 350, by);

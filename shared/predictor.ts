@@ -39,7 +39,7 @@ export class LocalHeroPredictor {
     renderOffset: Vec2 = { x: 0, y: 0 };
     renderAngle: number;
     localStamina = STAMINA_MAX;
-    // seq отправленного input с dash:true, исход которого ещё не подтверждён тиковым ackInputSeq сервера (null — нет ожидания).
+    // seq of a sent input with dash:true whose outcome is not yet confirmed by the server's tick ackInputSeq (null means none pending).
     pendingDashSeq: number | null = null;
 
     private simTimeMs = 0;
@@ -48,9 +48,9 @@ export class LocalHeroPredictor {
     private dashDir: Vec2 = { x: 1, y: 0 };
     private lastTeleportSeq: number | null = null;
     private initialized = false;
-    // Позиция simPos до кадра, в котором стартовал локальный дэш (для точного отката при sendInput === false).
+    // simPos before the frame that started the local dash (for exact rollback when sendInput === false).
     private posBeforeDashStart: Vec2 | null = null;
-    // Watchdog устойчивой ошибки (> RECONCILE_STUCK_ERR_PX = 60 px, что меньше разности сторон thinWall 92 px) без сдвига simPos между reconcile.
+    // Watchdog for persistent error (> RECONCILE_STUCK_ERR_PX = 60 px, less than the 92 px thinWall crossing) without simPos movement between reconciles.
     private stuckErrCount = 0;
     private prevReconcileSimX = 0;
     private prevReconcileSimY = 0;
@@ -119,7 +119,7 @@ export class LocalHeroPredictor {
         const dt = Math.min(Math.max(dtRaw, 0), 0.05);
         const frameStartMs = this.simTimeMs;
         const frameEndMs = frameStartMs + dt * 1000;
-        // Серверные таймеры дэша/кулдауна идут и при отключённом вводе (меню, смерть, офлайн).
+        // Server dash/cooldown timers advance even when input is disabled (menu, death, offline).
         this.simTimeMs = frameEndMs;
         this.renderAngle = turnTowards(this.renderAngle, aimTargetAngle, MAX_TURN_RAD_PER_SEC * dt);
         if (!enabled) return false;
@@ -143,7 +143,7 @@ export class LocalHeroPredictor {
             dashStarted = true;
         }
 
-        // Точное пересечение кадра с интервалом рывка: длина дэша всегда 250 мс × DASH_SPEED (~750 px) независимо от FPS.
+        // Exact intersection of the frame with the dash interval: dash length is always 250 ms × DASH_SPEED (~750 px), regardless of FPS.
         const dashMs =
             frameStartMs < this.dashUntilMs ? Math.max(0, Math.min(frameEndMs, this.dashUntilMs) - frameStartMs) : 0;
         const dashSec = Math.min(dt, dashMs / 1000);
@@ -156,7 +156,7 @@ export class LocalHeroPredictor {
                 moving,
                 isDashing: true
             });
-            // Масло не замедляет сам дэш на сервере (computeMoveSpeedPxPerSec при isDashing возвращает DASH_SPEED).
+            // Oil does not slow the dash itself on the server (computeMoveSpeedPxPerSec returns DASH_SPEED when isDashing).
             const dashSpeed = computeMoveSpeedPxPerSec({
                 running,
                 moving,
@@ -164,8 +164,8 @@ export class LocalHeroPredictor {
                 isDashing: true,
                 slowed: false
             });
-            // Подшаг движения ≤ PLAYER_RADIUS (30 px < полуширины полосы thinWall 46 px): из касания стены центр героя не перескакивает
-            // середину полосы resolveCircle за один подшаг и никогда не выталкивается на чужую сторону даже на 20 FPS.
+            // Movement substep ≤ PLAYER_RADIUS (30 px < thinWall collision band half-width 46 px): from wall contact, the hero center
+            // cannot cross the resolveCircle band midpoint in one substep and be pushed to the other side, even at 20 FPS.
             const subSteps = Math.max(1, Math.ceil(dashSec / (PLAYER_RADIUS / DASH_SPEED)));
             const subSec = dashSec / subSteps;
             for (let s = 0; s < subSteps; s++) {
@@ -215,7 +215,7 @@ export class LocalHeroPredictor {
     }
 
     reconcile(serverSelf: ReconcileState, ageMs: number, ackInputSeq?: number): void {
-        // Совместимость прямых вызовов без ackInputSeq (чистые тесты предиктора, прямые проверки из браузера):
+        // Compatibility with direct calls without ackInputSeq (pure predictor tests, direct browser checks):
         if (ackInputSeq === undefined) {
             const age = Math.min(Math.max(ageMs, 0), SNAPSHOT_EXTRAPOLATION_MAX_MS);
             const tx = serverSelf.isDead ? serverSelf.x : serverSelf.x + (serverSelf.vx * age) / 1000;
@@ -236,13 +236,13 @@ export class LocalHeroPredictor {
             return;
         }
 
-        // Сетевой режим: ackInputSeq — это seq ввода, уже обработанного ЗАВЕРШЁННЫМ тиком сервера (tickAckInputSeq).
+        // Network mode: ackInputSeq is the input seq already processed by a COMPLETED server tick (tickAckInputSeq).
         const ageTimerMs = Math.min(Math.max(ageMs, 0), MAX_FRAME_MS);
         const outcomeKnown = this.pendingDashSeq === null || ackInputSeq >= this.pendingDashSeq;
         const serverDash = serverSelf.dash;
 
         if (this.pendingDashSeq !== null && outcomeKnown) {
-            // Сервер завершил тик с нашим вводом, но этот дэш не принят (self.dash от другого seq или отсутствует) — отменяем локальный.
+            // The server completed a tick with our input but rejected this dash (self.dash has another seq or is absent); cancel locally.
             if (!serverDash || serverDash.seq !== this.pendingDashSeq) {
                 this.dashUntilMs = this.simTimeMs;
             }
@@ -269,12 +269,12 @@ export class LocalHeroPredictor {
             return;
         }
 
-        // Снимок построен до тика, обработавшего наш дэш: не тянем позицию назад к до-рывковой точке сервера.
+        // Snapshot predates the tick processing our dash: do not pull the position back to the server's pre-dash point.
         if (!outcomeKnown) return;
 
         const posAgeMs = Math.min(ageTimerMs, SNAPSHOT_EXTRAPOLATION_MAX_MS);
-        // Экстраполяция ограничена остатком движения серверного дэша: на последнем тике дэша remainingMs=0 (leadMs=0) и
-        // не происходит перелёта на 3000 px/s за точку остановки рывка.
+        // Extrapolation is limited by remaining server dash movement: on the last dash tick remainingMs=0 (leadMs=0),
+        // preventing overshoot past the dash endpoint at 3000 px/s.
         const motionLeftMs = serverDash ? Math.max(0, serverDash.remainingMs) : 0;
         const leadMs = serverDash ? Math.min(posAgeMs, motionLeftMs) : posAgeMs;
         const tx = serverSelf.x + (serverSelf.vx * leadMs) / 1000;
@@ -289,8 +289,8 @@ export class LocalHeroPredictor {
                 return;
             }
             if (errDist > RECONCILE_STUCK_ERR_PX) {
-                // Ошибка >60 px сохраняется без сдвига simPos между началами reconcile (коррекция загоняет в OBB, а resolveCircle
-                // возвращает на ту же сторону) — 3 снимка подряд без прогресса передают позицию серверу (выход из зацикливания).
+                // Error >60 px persists without simPos movement between reconcile starts (correction pushes into the OBB, while resolveCircle
+                // returns it to the same side): 3 snapshots without progress yield position control to the server, breaking the loop.
                 const movedSinceLastRec = Math.hypot(
                     this.simPos.x - this.prevReconcileSimX,
                     this.simPos.y - this.prevReconcileSimY
@@ -313,8 +313,8 @@ export class LocalHeroPredictor {
         let ex = tx - this.simPos.x;
         let ey = ty - this.simPos.y;
         if (dashActive) {
-            // Пока идёт рывок клиента или сервера, не тянем героя назад вдоль dashDir к отстающему серверу:
-            // корректируем только поперечную составляющую по единичному направлению (dashDir может иметь длину <1 от стика).
+            // While the client or server dash is active, do not pull the hero back along dashDir toward the lagging server:
+            // correct only the transverse component using a unit direction (dashDir may have length <1 due to stick input).
             const dirLen = Math.hypot(this.dashDir.x, this.dashDir.y);
             if (dirLen > 1e-6) {
                 const ux = this.dashDir.x / dirLen;

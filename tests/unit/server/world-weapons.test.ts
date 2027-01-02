@@ -47,7 +47,7 @@ test('Rifle: fireIntervalMs 1000 при удержании trigger, 5 патро
 
     const shotTimes: number[] = [];
     let lastShots = 0;
-    // Тики 0..240 -> nowMs от 0 до 4000 включительно (5 выстрелов).
+    // Ticks 0..240 -> nowMs from 0 through 4000 inclusive (5 shots).
     for (let tick = 0; tick <= 240; tick++) {
         const now = tick * DT_MS;
         w.step(STEP_SECONDS, now);
@@ -70,20 +70,20 @@ test('Rifle: fireIntervalMs 1000 при удержании trigger, 5 патро
     assert.equal(p.reloadUntilMs, 4000 + WEAPONS.rifle.reloadMs);
     assert.equal(p.reloadForWeapon, 'rifle');
 
-    // 6-я попытка и команда reload во время автоперезарядки не создают выстрела и не сдвигают reloadUntilMs.
+    // The sixth attempt and reload command during auto-reload neither fire nor shift reloadUntilMs.
     w.queueReload(p);
     w.step(STEP_SECONDS, 5000);
     assert.equal(w.shotsFired, 5);
     assert.equal(p.ammoByWeapon.rifle, 0);
     assert.equal(p.reloadUntilMs, 6700);
 
-    // За 10 мс до окончания — патроны всё ещё 0. Для точной проверки магазина на границе отпускаем trigger.
+    // 10 ms before completion, ammo is still 0. Release the trigger to check the magazine exactly at the boundary.
     w.applyInput(p, baseInput({ seq: 2, trigger: false }));
     w.step(STEP_SECONDS, 6690);
     assert.equal(p.ammoByWeapon.rifle, 0);
     assert.equal(w.buildSelfState(p, 6690).reloadRemainingMs, 10);
 
-    // Ровно при nowMs >= reloadUntilMs — полный магазин maxAmmo и reloadUntilMs === 0.
+    // Exactly when nowMs >= reloadUntilMs, the magazine is full at maxAmmo and reloadUntilMs === 0.
     w.step(STEP_SECONDS, 6700);
     assert.equal(p.ammoByWeapon.rifle, WEAPONS.rifle.maxAmmo);
     assert.equal(p.reloadUntilMs, 0);
@@ -96,7 +96,7 @@ test('Ручной reload: полный магазин no-op, частичный
     const w = makeCleanWorld(7);
     const p = placePlayer(w, 'p1', 3000, 3000);
 
-    // Полный магазин -> ручная перезарядка не запускается.
+    // A full magazine does not start a manual reload.
     w.queueReload(p);
     w.step(STEP_SECONDS, 100);
     assert.equal(p.reloadUntilMs, 0);
@@ -110,7 +110,7 @@ test('Ручной reload: полный магазин no-op, частичный
     assert.equal(p.reloadUntilMs, 3700);
     assert.equal(p.reloadForWeapon, 'rifle');
 
-    // Повторные queueReload в середине и ближе к концу не сбрасывают и не продлевают reloadUntilMs.
+    // Repeated queueReload calls midway and near the end neither reset nor extend reloadUntilMs.
     w.queueReload(p);
     w.step(STEP_SECONDS, 1500);
     assert.equal(p.reloadUntilMs, 3700);
@@ -147,13 +147,13 @@ test('switchWeapon во время перезарядки: отменяет relo
     assert.equal(p.switchUntilMs, tSwitch + SWITCH_DELAY_MS);
     assert.ok(p.nextFireAtMs >= tSwitch + 250 - 1e-6);
 
-    // Проводим время далеко за старым reloadUntilMs — старый магазин так и остаётся неполным.
+    // Advance well past the old reloadUntilMs; the old magazine remains partially empty.
     w.applyInput(p, baseInput({ seq: 10, trigger: true, aimAngle: 0 }));
     let shotsInCooldown = 0;
     const baseShots = w.shotsFired;
     let prevShots = baseShots;
     for (let tick = 1; tick <= 16; tick++) {
-        // now от 816.67 до 1066.67 — до 1050 (tSwitch + 250 = 1050) стрельбы быть не должно.
+        // now runs from 816.67 to 1066.67; there must be no firing before 1050 (tSwitch + 250 = 1050).
         const now = tSwitch + tick * DT_MS;
         w.step(STEP_SECONDS, now);
         const delta = w.shotsFired - prevShots;
@@ -166,7 +166,7 @@ test('switchWeapon во время перезарядки: отменяет relo
     assert.ok(arBullets.length > 0, 'летят снаряды именно assaultRifle');
     assert.equal(p.ammoByWeapon.rifle, 4);
 
-    // Тратим ровно 3 патрона AR за 200 мс (интервал 100 мс), затем проверяем независимость магазинов.
+    // Spend exactly 3 AR rounds over 200 ms (100 ms interval), then check magazine independence.
     w.projectiles.clear();
     w.applyInput(p, baseInput({ seq: 20, trigger: false }));
     p.nextFireAtMs = 2000;
@@ -186,7 +186,7 @@ test('switchWeapon во время перезарядки: отменяет relo
     w.step(STEP_SECONDS, 2600);
     assert.equal(p.ammoByWeapon.assaultRifle, 21, 'при возврате на AR остаток 21 сохранился (перезарядки не было)');
 
-    // Неизвестная строка оружия игнорируется сервером.
+    // The server ignores an unknown weapon string.
     w.queueSwitchWeapon(p, 'laser' as WeaponId);
     w.step(STEP_SECONDS, 2700);
     assert.equal(p.selectedWeapon, 'assaultRifle');
@@ -238,7 +238,7 @@ function runShotgunVolley(seed: number) {
     w.step(STEP_SECONDS, 0); // consume switch -> switchUntilMs = 250
 
     w.applyInput(p, baseInput({ seq: 1, trigger: true, aimAngle: 0 }));
-    w.step(STEP_SECONDS, 250); // ровно на границе switchUntilMs
+    w.step(STEP_SECONDS, 250); // exactly at switchUntilMs boundary
 
     const bullets = [...w.projectiles.values()];
     const spreadParams = bullets
@@ -248,7 +248,7 @@ function runShotgunVolley(seed: number) {
     const allEvents: GameEvent[] = [];
     allEvents.push(...w.drainEvents());
 
-    // Дальше держим trigger и спамим reload до конца перезарядки — второго выстрела быть не должно.
+    // Keep holding the trigger and spam reload until reloading ends; there must be no second shot.
     w.queueReload(p);
     for (const t of [300, 500, 1000, 2949]) {
         w.queueReload(p);
@@ -298,7 +298,7 @@ test('Shotgun: ровно 32 дроби на 1 выстрел, 1 ammo, ОДНО 
     const otherSeed = runShotgunVolley(999);
     assert.notDeepEqual(otherSeed.spreadParams, spreadParams);
 
-    // На границе reloadUntilMs дробовик перезаряжен (trigger=false) и может снова выстрелить 32 дроби.
+    // At reloadUntilMs the shotgun is reloaded (trigger=false) and can fire 32 pellets again.
     w.applyInput(p, baseInput({ seq: 50, trigger: false }));
     w.step(STEP_SECONDS, 2950);
     assert.equal(p.ammoByWeapon.shotgun, 1);
@@ -313,7 +313,7 @@ test('Иммунитет владельца: своя пуля не ранит �
     const shooter = placePlayer(w, 'shooter', 3000, 3000);
     const victim = placePlayer(w, 'victim', 3300, 3000);
 
-    // Инъекция пули прямо за спиной стрелка, летящей сквозь центр стрелка и далее в цель.
+    // Inject a bullet just behind the shooter, traveling through the shooter's center toward the target.
     injectBullet(w, {
         x: 2900,
         y: 3000,
@@ -333,7 +333,7 @@ test('Иммунитет владельца: своя пуля не ранит �
     assert.equal(dmgEvents.length, 1);
     assert.equal(dmgEvents[0].type === 'playerDamaged' && dmgEvents[0].id, victim.id);
 
-    // Реальный выстрел rifle на 6 тиков в пустом поле: снаряд не гасится самим стрелком и летит на 60 px/тик.
+    // A real rifle shot over 6 ticks in an empty field: the shooter does not stop it, and it travels 60 px/tick.
     const w2 = makeCleanWorld(8);
     const p = placePlayer(w2, 'solo', 3000, 3000);
     w2.applyInput(p, baseInput({ seq: 1, trigger: true, aimAngle: 0 }));

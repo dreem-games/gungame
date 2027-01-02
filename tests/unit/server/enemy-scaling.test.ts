@@ -75,7 +75,7 @@ test('Множители сложности по числу игроков: HP 0
         assert.equal(hordeSizeMultiplierForPlayers(n), 1.4);
     }
 
-    // Базовая пачка 3: при 1/2/3/4 игроках выбрасывается 3/6/9/12 зомби, паузы 8000/7000/6000/5000 мс.
+    // Base group of 3: 1/2/3/4 players spawn 3/6/9/12 zombies with 8000/7000/6000/5000 ms delays.
     assert.deepEqual(
         [1, 2, 3, 4, 8].map((n) => normalWaveSizeForPlayers(n, 3)),
         [3, 6, 9, 12, 12]
@@ -101,21 +101,21 @@ test('HP зомби: −20% в соло, −10% в дуо, базовое при
     runTicks(world, 3, 0);
     assert.equal(world.zombies.filter((z) => z.inWorld).length, 3);
 
-    // Соло: максимум 80, в снимке полный шкала 100, HP героя ровно 100.
+    // Solo: maximum 80, full snapshot health bar 100, player HP exactly 100.
     for (const z of world.zombies) {
         assert.equal(z.hp, 80);
         assert.equal(zombieSnapshotHp(world, z.id), 100);
     }
     world.damagePlayer(p1, 27);
-    p1.nextRegenAtMs = Number.POSITIVE_INFINITY; // отключаем реген на время проверок, чтобы видеть любое вмешательство в HP героя
+    p1.nextRegenAtMs = Number.POSITIVE_INFINITY; // disable regeneration during checks to detect any change to player HP
     assert.equal(p1.hp, 73);
 
     const [z0, z1] = world.zombies;
-    world.damageZombie(z0, 16, world.lastNowMs); // 80 → 64 (80% полоски)
+    world.damageZombie(z0, 16, world.lastNowMs); // 80 → 64 (80% of health bar)
     assert.equal(z0.hp, 64);
     assert.equal(zombieSnapshotHp(world, z0.id), 80);
 
-    // Второй игрок: потолок живого зомби 90, текущее HP пересчитано пропорционально (64/80*90 = 72), процент полоски тот же.
+    // Second player: living zombie maximum 90, current HP scaled proportionally (64/80*90 = 72), same health-bar percentage.
     const p2 = placePlayerWithViewRadius(world, 'p2', 1000, 1000);
     assert.equal(z0.hp, 72);
     assert.equal(zombieSnapshotHp(world, z0.id), 80);
@@ -124,7 +124,7 @@ test('HP зомби: −20% в соло, −10% в дуо, базовое при
     assert.equal(p1.hp, 73);
     assert.equal(p2.hp, 100);
 
-    // Третий и четвёртый: потолок 100 (64/80*100 = 80 у подраненного), дальше HP не меняется.
+    // Third and fourth players: maximum 100 (64/80*100 = 80 for the injured zombie); HP does not change further.
     const p3 = placePlayerWithViewRadius(world, 'p3', 500, 500);
     assert.equal(z0.hp, 80);
     assert.equal(z1.hp, 100);
@@ -133,33 +133,33 @@ test('HP зомби: −20% в соло, −10% в дуо, базовое при
     assert.equal(z0.hp, 80);
     assert.equal(z1.hp, 100);
 
-    // Офлайн-игрок не считается: удаляем p4 → снова 3 игрока (100), отключаем p3 → 2 игрока (90).
+    // Offline players do not count: remove p4 → 3 players (100), disconnect p3 → 2 players (90).
     world.removePlayer(p4);
     assert.equal(z1.hp, 100);
     world.setConnected(p3, false);
     assert.equal(z1.hp, 90);
 
-    // Мёртвый, но подключённый игрок всё ещё считается онлайн (p1 и мёртвый p2 → дуо 90, без скачков при 2-секундной смерти).
+    // A dead but connected player still counts online (p1 and dead p2 → duo 90, no jumps during the 2-second death).
     world.killPlayer(p2, world.lastNowMs);
     assert.equal(p2.isDead && p2.connected, true);
     assert.equal(z1.hp, 90);
-    // removePlayer меняет множитель сразу (2→1 подключённых): z1 переходит 90 → 80 до вызова step.
+    // removePlayer changes the multiplier immediately (2→1 connected): z1 goes from 90 to 80 before step.
     world.removePlayer(p2);
     assert.equal(world.players.has(p2.id), false);
     assert.equal(z1.hp, 80);
 
-    // addPlayer с connected: false не повышает множитель до явного setConnected(true).
+    // addPlayer with connected: false does not increase the multiplier until explicit setConnected(true).
     const pOffline = world.addPlayer('p-offline', { x: 500, y: 500, connected: false });
     assert.equal(pOffline.connected, false);
     assert.equal(z1.hp, 80);
     world.setConnected(pOffline, true);
     assert.equal(z1.hp, 90);
-    world.setConnected(pOffline, false); // снова один подключённый p1 → соло 80
+    world.setConnected(pOffline, false); // only p1 connected again → solo 80
     assert.equal(z1.hp, 80);
     assert.equal(z0.hp, 64, 'z0 вернулся к 64 из 80 HP после всех переходов числа игроков');
     assert.equal(p1.hp, 73);
 
-    // Новая волна в соло спавнится с 80 HP и полной нормализованной шкалой 100.
+    // A new solo wave spawns with 80 HP and a full normalized health bar of 100.
     for (const z of world.zombies) world.damageZombie(z, ZOMBIE_MAX_HP * 2, world.lastNowMs);
     assert.ok(world.zombies.every((z) => !z.inWorld));
     runTicks(world, Math.ceil(ZOMBIE_WAVE_DELAY_MS / STEP_MS) + 10, world.lastNowMs);
@@ -212,7 +212,7 @@ test('HP босса: 960 в соло, 1080 в дуо, 1200 при 3+, пропо
     assert.equal(boss.hp, ZOMBIE_BOSS_MAX_HP * 0.8, 'при 1 игроке респавн зомби-босса даёт 2400 * 0.8 = 1920 HP');
     assert.equal(bossSnapshotHp(world), 100);
 
-    // Пересчёт множителя HP работает и для зомби-босса (шкала 0.8 -> 0.9 -> 0.8 пропорциональна без скачка полоски).
+    // HP scaling also works for the zombie boss (0.8 -> 0.9 -> 0.8 proportionally, without health-bar jumps).
     const p2zb = placePlayerWithViewRadius(world, 'p2zb', 900, 900);
     assert.equal(boss.hp, ZOMBIE_BOSS_MAX_HP * 0.9);
     assert.equal(bossSnapshotHp(world), 100);

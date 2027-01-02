@@ -56,7 +56,7 @@ test('computeAdaptiveVolume: значения в ключевых точках, 
     assert.equal(computeAdaptiveVolume(100, 0, 0.32), 0);
     assert.equal(computeAdaptiveVolume(100, -50, 0.32), 0);
 
-    // Конкретные значения двухсегментного профиля (knee = 3400, far = 0.32):
+    // Specific values of the two-segment profile (knee = 3400, far = 0.32):
     assert.ok(Math.abs(computeAdaptiveVolume(1000, 4000, 0.32) - 0.8) < 1e-9, 'd=1000 → 0.8');
     assert.ok(Math.abs(computeAdaptiveVolume(2400, 4000, 0.32) - 0.52) < 1e-9, 'd=2400 → 0.52');
     const v3600 = computeAdaptiveVolume(3600, 4000, 0.32);
@@ -76,12 +76,12 @@ test('computeAdaptiveVolume: значения в ключевых точках, 
 test('stepImpactSounds: до 1 звука каждой из 4 поверхностей за снимок, выбор ближайшего источника', () => {
     const state = initialImpactSoundState();
     const rec = recorder();
-    // Слушатель в (1000, 2000).
+    // Listener at (1000, 2000).
     const events: GameEvent[] = [
         { type: 'impact', id: 'f-far', x: 1800, y: 2000, surface: 'flesh' },
-        { type: 'impact', id: 'f-near', x: 1100, y: 2000, surface: 'flesh' }, // 100 px — ближайший flesh
+        { type: 'impact', id: 'f-near', x: 1100, y: 2000, surface: 'flesh' }, // 100 px: nearest flesh
         { type: 'impact', id: 'm-far', x: 2000, y: 2000, surface: 'metal' },
-        { type: 'impact', id: 'm-near', x: 1300, y: 2000, surface: 'metal' }, // 300 px — ближайший metal
+        { type: 'impact', id: 'm-near', x: 1300, y: 2000, surface: 'metal' }, // 300 px: nearest metal
         { type: 'impact', id: 'w-1', x: 1500, y: 2000, surface: 'wood' },
         { type: 'impact', id: 'c-1', x: 1600, y: 2000, surface: 'concrete' }
     ];
@@ -145,12 +145,12 @@ test('stepImpactSounds: независимый троттлинг поверхн
     const rec = recorder();
     const fleshCalls = () => rec.calls.filter((c) => c.key === 'impact_flesh').length;
 
-    // 1. Свой flesh играет ровно 1 раз за снимок через selfBullet и НЕ взводит общий lastAtMs.flesh.
+    // 1. Local flesh plays exactly once per snapshot via selfBullet and does NOT update shared lastAtMs.flesh.
     const ownFlesh: GameEvent = { type: 'impact', id: 'hero', x: 1010, y: 2000, surface: 'flesh' };
     const batch: GameEvent[] = [
         ownFlesh,
-        { type: 'impact', id: 'hero', x: 1015, y: 2000, surface: 'flesh' }, // второе попадание в нас — тот же 1 звук selfBullet
-        { type: 'impact', id: BOSS_ID, x: 1020, y: 2000, surface: 'metal' }, // босс — металл играет даже при своей стрельбе
+        { type: 'impact', id: 'hero', x: 1015, y: 2000, surface: 'flesh' }, // second hit on us: still one selfBullet sound
+        { type: 'impact', id: BOSS_ID, x: 1020, y: 2000, surface: 'metal' }, // boss metal plays even during our own fire
         { type: 'impact', id: 'box-1', x: 1030, y: 2000, surface: 'wood' },
         { type: 'impact', id: 'wall-1', x: 1040, y: 2000, surface: 'concrete' }
     ];
@@ -165,26 +165,26 @@ test('stepImpactSounds: независимый троттлинг поверхн
     assert.equal(state.lastAtMs.flesh, Number.NEGATIVE_INFINITY, 'общий lastAtMs.flesh остался нетронутым');
     assert.equal(state.playCount.flesh, 0, 'общий счётчик playCount.flesh не изменился');
 
-    // 2. Чужой flesh сразу в том же миллисекундном снимке (t = 2000) звучит через общий канал: свой selfBullet его не заблокировал.
+    // 2. Remote flesh in the same millisecond snapshot (t = 2000) plays through the shared channel: local selfBullet did not block it.
     const alienFlesh: GameEvent[] = [{ type: 'impact', id: 'zombie-1', x: 1100, y: 2000, surface: 'flesh' }];
     stepImpactSounds(alienFlesh, 'hero', 1000, 2000, 2000, state, rec.fn);
     assert.equal(fleshCalls(), 2, 'чужой flesh звучит сразу после своего (общий lastAtMs.flesh был -Infinity)');
     assert.equal(state.lastAtMs.flesh, 2000, 'общий lastAtMs.flesh взведён чужой пулей');
     assert.equal(state.selfBulletAtMs, 2000, 'selfBulletAtMs не изменился от чужой пули');
 
-    // 3. Внутри интервала (t = 2055) оба канала независимо троттлятся, таймеры не сдвигаются.
+    // 3. Within the interval (t = 2055), both channels throttle independently and timers do not move.
     stepImpactSounds([...alienFlesh, ownFlesh], 'hero', 1000, 2000, 2000 + IMPACT_FLESH_INTERVAL_MS - 5, state, rec.fn);
     assert.equal(fleshCalls(), 2, 'внутри IMPACT_FLESH_INTERVAL_MS ни свой, ни чужой flesh не играют повторно');
     assert.equal(state.selfBulletAtMs, 2000);
     assert.equal(state.lastAtMs.flesh, 2000);
 
-    // 4. Ровно на границе интервала selfBullet играет (даже если чужой flesh ещё под троттлингом: проверяем на сдвинутом чужом таймере).
+    // 4. At the interval boundary selfBullet plays even if remote flesh is still throttled (checked with an offset remote timer).
     stepImpactSounds([ownFlesh], 'hero', 1000, 2000, 2000 + IMPACT_FLESH_INTERVAL_MS, state, rec.fn);
     assert.equal(fleshCalls(), 3, 'selfBullet звучит ровно через IMPACT_FLESH_INTERVAL_MS от selfBulletAtMs');
     assert.equal(state.selfBulletAtMs, 2060);
     assert.equal(state.lastAtMs.flesh, 2000, 'свой selfBullet не тронул общий lastAtMs.flesh');
 
-    // 5. Обратная независимость на свежем состоянии: сначала чужой flesh взводит lastAtMs.flesh, а свой selfBullet всё равно звучит.
+    // 5. Reverse independence with fresh state: remote flesh first updates lastAtMs.flesh, yet local selfBullet still plays.
     const reverseState = initialImpactSoundState();
     const revRec = recorder();
     stepImpactSounds(alienFlesh, 'hero', 1000, 2000, 5000, reverseState, revRec.fn);
@@ -201,7 +201,7 @@ test('stepImpactSounds: независимый троттлинг поверхн
     assert.equal(reverseState.selfBulletAtMs, 5005);
     assert.equal(reverseState.lastAtMs.flesh, 5000, 'общий lastAtMs.flesh не сдвинут своим selfBullet');
 
-    // Внутри своего интервала selfBullet молчит, а ровно на selfBulletAtMs + IMPACT_FLESH_INTERVAL_MS срабатывает.
+    // selfBullet stays silent within its interval and plays exactly at selfBulletAtMs + IMPACT_FLESH_INTERVAL_MS.
     stepImpactSounds([ownFlesh], 'hero', 1000, 2000, 5005 + IMPACT_FLESH_INTERVAL_MS - 1, reverseState, revRec.fn);
     assert.equal(revRec.calls.length, 2, 'selfBullet молчит на миллисекунду раньше своего интервала');
     assert.equal(reverseState.selfBulletAtMs, 5005);
@@ -209,7 +209,7 @@ test('stepImpactSounds: независимый троттлинг поверхн
     assert.equal(revRec.calls.length, 3, 'selfBullet срабатывает ровно на границе своего интервала');
     assert.equal(reverseState.selfBulletAtMs, 5065);
 
-    // metal проходит свой интервал независимо от flesh.
+    // metal observes its own interval independently of flesh.
     stepImpactSounds(
         [{ type: 'impact', id: 'm2', x: 1100, y: 2000, surface: 'metal' }],
         'hero',
@@ -230,7 +230,7 @@ test('stepImpactSounds: независимый троттлинг поверхн
 test('stepImpactSounds: тишина ниже MIN_PLAY_VOLUME не обновляет lastAtMs и счётчик, rate чередуется детерминированно', () => {
     const state = initialImpactSoundState();
     const rec = recorder();
-    // Далеко за IMPACT_SOUND_MAX_DIST — volume = 0, playSound не вызывается.
+    // Far beyond IMPACT_SOUND_MAX_DIST: volume = 0 and playSound is not called.
     stepImpactSounds(
         [{ type: 'impact', id: 'w-far', x: 1000 + IMPACT_SOUND_MAX_DIST + 500, y: 2000, surface: 'wood' }],
         'hero',
@@ -244,7 +244,7 @@ test('stepImpactSounds: тишина ниже MIN_PLAY_VOLUME не обновл�
     assert.equal(state.lastAtMs.wood, Number.NEGATIVE_INFINITY, 'неудачный (тихий) спавн не трогает lastAtMs');
     assert.equal(state.playCount.wood, 0, 'счётчик rate не инкрементируется без проигрывания');
 
-    // Ближний удар в тот же момент времени сразу играет (не заблокирован предыдущей тихой попыткой).
+    // A nearby impact at the same time plays immediately (not blocked by the previous silent attempt).
     const rates: number[] = [];
     let t = 500;
     for (let i = 0; i < 6; i++) {
@@ -263,7 +263,7 @@ test('stepImpactSounds: тишина ниже MIN_PLAY_VOLUME не обновл�
     }
     assert.deepEqual(rates, [0.96, 1.04, 1, 0.92, 1.08, 0.96], 'rate идёт по циклу детерминированно и оборачивается');
 
-    // Порог MIN_PLAY_VOLUME соблюдается на слабых хвостах у границы дальности.
+    // The MIN_PLAY_VOLUME threshold applies to quiet tails near the distance limit.
     const edge = recorder();
     const nearEdgeState = initialImpactSoundState();
     stepImpactSounds(
@@ -282,7 +282,7 @@ test('P1-2 stepImpactSounds: удар босса (id BOSS_ID, flesh без damag
     const seconds = 120;
     const totalTicks = seconds * 60;
     const meleeTicks = new Set<number>();
-    for (let t = 60; t < totalTicks; t += 66) meleeTicks.add(t); // удар босса каждые 1100 мс на сетке 60 Гц
+    for (let t = 60; t < totalTicks; t += 66) meleeTicks.add(t); // boss strike every 1100 ms on a 60 Hz grid
 
     interface SimResult {
         strikes: number;
@@ -310,7 +310,7 @@ test('P1-2 stepImpactSounds: удар босса (id BOSS_ID, flesh без damag
             const events: GameEvent[] = [];
             for (let k = (snap - 1) * 2 + 1; k <= snap * 2; k++) {
                 if (opts.bullets) {
-                    // 2 ПП по зомби-боссу: общий каденс 100 мс с шахматным сдвигом стрелков (каждые ~50 мс на сетке тиков).
+                    // 2 SMGs firing at the zombie boss: 100 ms cadence with staggered shooters (about every 50 ms on the tick grid).
                     const periodTicks = 100 / (1000 / 60);
                     for (let s = 0; s < 2; s++) {
                         const prevK = k - 1;
@@ -376,7 +376,7 @@ test('P1-2 stepImpactSounds: удар босса (id BOSS_ID, flesh без damag
         const strikeOnly = sim({ bullets: false, strikes: true, fireDot });
 
         assert.ok(combined.strikes >= 100, 'за 120 с произошло достаточно ударов босса');
-        // Канал пульного flesh полностью независим от ударов босса: и число звуков, и таймер бит-в-бит совпадают с контролем.
+        // The bullet flesh channel is fully independent of boss strikes: sound count and timer exactly match the control.
         assert.equal(
             combined.playCountFlesh,
             control.playCountFlesh,
@@ -387,13 +387,13 @@ test('P1-2 stepImpactSounds: удар босса (id BOSS_ID, flesh без damag
             control.lastAtMsFlesh,
             'ударные impact не трогают lastAtMs.flesh пульного канала'
         );
-        // Разница числа звуков impact_flesh с ударами и без них — ровно сыгранные ударные звуки: ≥ 98% (ожидается 100%).
+        // The difference in impact_flesh counts with and without strikes equals the played strike sounds: ≥ 98% (100% expected).
         const extraStrikeSounds = combined.allFleshCalls.length - control.allFleshCalls.length;
         assert.ok(
             extraStrikeSounds >= 0.98 * combined.strikes,
             `под огнём 2 ПП по боссу (и fireDot=${fireDot}) звучит ≥ 98% ударов: доп. impact_flesh=${extraStrikeSounds} из ${combined.strikes}`
         );
-        // В чистом потоке ударов (с fireDot + stepDamageSound) каждый сыгранный звук — ударный impact_flesh громкостью ≥ 0.7 у жертвы.
+        // In the strike-only stream (with fireDot + stepDamageSound), every played sound is a strike impact_flesh at volume ≥ 0.7 for the victim.
         assert.equal(strikeOnly.allFleshCalls.length, strikeOnly.strikeCalls.length);
         assert.ok(
             strikeOnly.strikeSoundPct >= 98,
@@ -415,7 +415,7 @@ test('P1-2 stepImpactSounds: канал удара босса имеет сво�
     const state = initialImpactSoundState();
     const rec = recorder();
 
-    // Пульный flesh по зомби (id ≠ BOSS_ID, без damage) играет в тот же момент и НЕ мешает удару босса.
+    // A flesh bullet impact on a zombie (id ≠ BOSS_ID, no damage) plays at the same time and does NOT interfere with the boss strike.
     stepImpactSounds(
         [{ type: 'impact', id: 'zombie-1', x: 1010, y: 0, surface: 'flesh' }, ...strikeAt(0, 0)],
         'victim',
@@ -433,7 +433,7 @@ test('P1-2 stepImpactSounds: канал удара босса имеет сво�
     assert.equal(state.lastAtMs.flesh, 1000, 'пульный lastAtMs.flesh обновлён пулей');
     const bulletLastAt = state.lastAtMs.flesh;
 
-    // Через 50 мс (< 100 мс интервала удара) второй удар молчит, но не трогает lastAtMs.flesh.
+    // After 50 ms (< 100 ms strike interval), the second strike is silent and does not touch lastAtMs.flesh.
     stepImpactSounds(strikeAt(0, 0), 'victim', 0, 0, 1050, state, rec.fn);
     assert.equal(
         rec.calls.filter((c) => c.key === 'impact_flesh').length,
@@ -442,7 +442,7 @@ test('P1-2 stepImpactSounds: канал удара босса имеет сво�
     );
     assert.equal(state.lastAtMs.flesh, bulletLastAt, 'подавленный удар не трогает lastAtMs.flesh');
 
-    // Удар босса не трогает lastAtMs.flesh: пуля играет ровно через 60 мс от предыдущей пули (1000+60), несмотря на удары в 1000 и 1050.
+    // Boss strikes do not touch lastAtMs.flesh: the bullet plays exactly 60 ms after the previous bullet (1000+60), despite strikes at 1000 and 1050.
     stepImpactSounds(
         [{ type: 'impact', id: 'zombie-1', x: 1010, y: 0, surface: 'flesh' }],
         'victim',
@@ -458,7 +458,7 @@ test('P1-2 stepImpactSounds: канал удара босса имеет сво�
         'пульный flesh играет строго через IMPACT_FLESH_INTERVAL_MS после предыдущей пули, не от удара босса'
     );
 
-    // Слишком дальний удар (volume < MIN_PLAY_VOLUME) не обновляет таймер удара: ближний тут же играет.
+    // A strike too far away (volume < MIN_PLAY_VOLUME) does not update the strike timer; a nearby one plays immediately.
     stepImpactSounds(strikeAt(IMPACT_SOUND_MAX_DIST + 500, 0), 'victim', 0, 0, 1300, state, rec.fn);
     assert.equal(
         rec.calls.filter((c) => c.key === 'impact_flesh').length,
@@ -478,7 +478,7 @@ test('stepImpactSounds selfBullet: пули робота-босса и друг�
     const rec = recorder();
     const listener = { x: 1000, y: 1000 };
 
-    // 1. Выстрел робота-босса + попадание его пули в нашего героя: сервер шлёт impact с id жертвы ('hero').
+    // 1. Robot boss shot + its bullet hits our hero: the server sends impact with the victim id ('hero').
     const robotShotEvents: GameEvent[] = [
         { type: 'playerShot', playerId: BOSS_ID, weaponId: 'assaultRifle', x: 700, y: 1000, angle: 0 },
         { type: 'impact', id: 'hero', x: 1030, y: 1000, surface: 'flesh' },
@@ -493,7 +493,7 @@ test('stepImpactSounds selfBullet: пули робота-босса и друг�
     assert.equal(state.bossStrikeAtMs, Number.NEGATIVE_INFINITY);
     assert.equal(state.lastAtMs.flesh, Number.NEGATIVE_INFINITY);
 
-    // 2. Пуля другого игрока по нам (через IMPACT_FLESH_INTERVAL_MS) — тоже impact_flesh по hero.
+    // 2. Another player’s bullet hits us (after IMPACT_FLESH_INTERVAL_MS): also impact_flesh on hero.
     const playerShotEvents: GameEvent[] = [
         { type: 'playerShot', playerId: 'p2', weaponId: 'rifle', x: 600, y: 1000, angle: 0 },
         { type: 'impact', id: 'hero', x: 970, y: 1000, surface: 'flesh' },
@@ -504,10 +504,10 @@ test('stepImpactSounds selfBullet: пули робота-босса и друг�
     assert.equal(state.selfBulletCount, 2);
     assert.equal(state.bossStrikeCount, 0);
 
-    // 3. В одном снимке и удар босса (bossStrike), и пуля в нас (selfBullet): звучат ОБА канала, счётчики раздельные.
+    // 3. One snapshot contains both a boss strike (bossStrike) and a bullet hitting us (selfBullet): BOTH channels play with separate counters.
     const mixedEvents: GameEvent[] = [
-        { type: 'impact', id: BOSS_ID, x: 1010, y: 1000, surface: 'flesh' }, // удар босса (без damage, pierce ≠ true)
-        { type: 'impact', id: 'hero', x: 990, y: 1000, surface: 'flesh' }, // пуля в нашего героя
+        { type: 'impact', id: BOSS_ID, x: 1010, y: 1000, surface: 'flesh' }, // boss strike (no damage, pierce ≠ true)
+        { type: 'impact', id: 'hero', x: 990, y: 1000, surface: 'flesh' }, // bullet hitting our hero
         { type: 'playerDamaged', id: 'hero', damage: 22, x: 1000, y: 1000 }
     ];
     const beforeMixed = rec.calls.length;
@@ -519,7 +519,7 @@ test('stepImpactSounds selfBullet: пули робота-босса и друг�
     assert.equal(state.selfBulletCount, 3, 'пуля прошла через selfBullet');
     assert.equal(state.lastAtMs.flesh, Number.NEGATIVE_INFINITY, 'общий пул flesh остался нетронутым');
 
-    // Дополнительно: голосовой stepDamageSound продолжает работать параллельно (аддитивно).
+    // Additionally, vocal stepDamageSound continues to work in parallel (additively).
     const dmg = stepDamageSound(Number.NEGATIVE_INFINITY, 5400, mixedEvents, listener, 'hero', false);
     assert.equal(dmg.play, true, 'голос боли stepDamageSound играет параллельно с мясным impact_flesh');
 });
@@ -530,13 +530,13 @@ test('stepImpactSounds selfBullet: 20 чужих flesh вокруг не съе�
     const swarm: GameEvent[] = Array.from({ length: 20 }, (_, i) => ({
         type: 'impact',
         id: `zombie-${i + 1}`,
-        x: 5 + i * 10, // ближайший чужой в 5 px от слушателя
+        x: 5 + i * 10, // nearest remote impact is 5 px from the listener
         y: i % 2 === 0 ? 20 : -20,
         surface: 'flesh'
     }));
     const selfHit: GameEvent = { type: 'impact', id: 'hero', x: 30, y: 0, surface: 'flesh' };
 
-    // Снимок 1: 20 чужих попаданий по зомби + 1 своё → ровно 1 чужой flesh (общий канал) и ровно 1 свой (selfBullet).
+    // Snapshot 1: 20 remote hits on zombies + 1 local hit → exactly 1 remote flesh (shared channel) and 1 local (selfBullet).
     stepImpactSounds([...swarm, selfHit], 'hero', 0, 0, 1000, state, rec.fn);
     assert.equal(rec.calls.length, 2, 'за снимок ровно 2 звука impact_flesh: один общий чужой и один свой');
     assert.ok(rec.calls.every((c) => c.key === 'impact_flesh'));
@@ -553,17 +553,17 @@ test('stepImpactSounds selfBullet: 20 чужих flesh вокруг не съе�
     assert.equal(state.selfBulletAtMs, 1000);
     assert.equal(state.selfBulletCount, 1);
 
-    // Снимок 2 (t=1030, внутри 60 мс): и общий, и свой канал под своим троттлингом — 0 новых звуков, таймеры не сдвинуты.
+    // Snapshot 2 (t=1030, within 60 ms): both shared and local channels independently throttled; 0 new sounds, timers unchanged.
     stepImpactSounds([...swarm, selfHit], 'hero', 0, 0, 1030, state, rec.fn);
     assert.equal(rec.calls.length, 2, 'повтор внутри 60 мс молчит в обоих каналах');
     assert.equal(state.selfBulletAtMs, 1000);
 
-    // Снимок 3 (t=1035): только чужие пули по зомби — не взводят и не отодвигают selfBulletAtMs.
+    // Snapshot 3 (t=1035): only remote bullets hitting zombies; they do not set or postpone selfBulletAtMs.
     stepImpactSounds(swarm, 'hero', 0, 0, 1035, state, rec.fn);
     assert.equal(rec.calls.length, 2);
     assert.equal(state.selfBulletAtMs, 1000, 'selfBulletAtMs не сбился от чужих пуль в следующих снимках');
 
-    // Снимок 4 (t=1060 = 1000 + 60 мс): только своё попадание — звучит ровно в срок от ПЕРВОГО своего selfBulletAtMs.
+    // Snapshot 4 (t=1060 = 1000 + 60 ms): only local hit, playing exactly on schedule from the FIRST local selfBulletAtMs.
     stepImpactSounds([selfHit], 'hero', 0, 0, 1000 + IMPACT_FLESH_INTERVAL_MS, state, rec.fn);
     assert.equal(rec.calls.length, 3, 'своё попадание звучит строго по своему таймеру, а не по таймеру чужих пуль');
     assert.equal(state.selfBulletAtMs, 1060);
@@ -591,7 +591,7 @@ test('stepImpactSounds selfBullet: пробитие насквозь (pierce: tr
 });
 
 test('stepImpactSounds selfBullet: тишина и края (selfId null, пачка без selfId, пули по зомби-боссу, не-пульный урон)', () => {
-    // 1. selfId === null: канал selfBullet молчит (событие id 'hero' идёт как обычный чужой flesh в общий пул).
+    // 1. selfId === null: selfBullet stays silent (event id 'hero' goes to the shared pool as ordinary remote flesh).
     const nullState = initialImpactSoundState();
     const nullRec = recorder();
     stepImpactSounds(
@@ -608,15 +608,15 @@ test('stepImpactSounds selfBullet: тишина и края (selfId null, пач
     assert.equal(nullState.selfBulletAtMs, Number.NEGATIVE_INFINITY);
     assert.equal(nullState.selfBulletCount, 0);
 
-    // 2. Пачка без id === selfId: playerDamaged по нам (огонь/укус/взрыв), чужие flesh, wood, удар босса — selfBullet молчит.
+    // 2. Batch without id === selfId: playerDamaged on us (fire/bite/explosion), remote flesh, wood, boss strike; selfBullet stays silent.
     const state = initialImpactSoundState();
     const rec = recorder();
     const noSelfImpact: GameEvent[] = [
-        { type: 'playerDamaged', id: 'hero', damage: 14, x: 0, y: 0 }, // укус зомби / урон без пульного impact
+        { type: 'playerDamaged', id: 'hero', damage: 14, x: 0, y: 0 }, // zombie bite / damage without bullet impact
         { type: 'impact', id: 'zombie-1', x: 200, y: 0, surface: 'flesh' },
         { type: 'impact', id: 'box-1', x: 300, y: 0, surface: 'wood' },
         ...strikeAt(50, 0),
-        { type: 'impact', id: 'hero', x: 5, y: 0, surface: 'metal' } // не-flesh поверхность не идёт в selfBullet
+        { type: 'impact', id: 'hero', x: 5, y: 0, surface: 'metal' } // non-flesh surface does not go to selfBullet
     ];
     stepImpactSounds(noSelfImpact, 'hero', 0, 0, 2000, state, rec.fn);
     assert.equal(
@@ -627,7 +627,7 @@ test('stepImpactSounds selfBullet: тишина и края (selfId null, пач
     assert.equal(state.selfBulletAtMs, Number.NEGATIVE_INFINITY, 'selfBulletAtMs не изменился без своего flesh');
     assert.equal(state.selfBulletCount, 0, 'selfBulletCount не изменился без своего flesh');
 
-    // Чистый снимок только с playerDamaged (укус/огонь) вообще не даёт impact_flesh из stepImpactSounds.
+    // A snapshot containing only playerDamaged (bite/fire) produces no impact_flesh from stepImpactSounds.
     const dotRec = recorder();
     stepImpactSounds(
         [{ type: 'playerDamaged', id: 'hero', damage: 7, x: 0, y: 0 }],
@@ -644,8 +644,8 @@ test('stepImpactSounds selfBullet: тишина и края (selfId null, пач
         'playerDamaged без impact не порождает пульный звук (его озвучивает stepDamageSound)'
     );
 
-    // 3. Пуля НАШЕГО героя, попавшая в зомби-босса: id = BOSS_ID (не selfId!), surface flesh, damage > 0.
-    // Играет общим flesh, как раньше, и НЕ срабатывает ни как selfBullet, ни как bossStrike.
+    // 3. OUR hero’s bullet hits the zombie boss: id = BOSS_ID (not selfId!), surface flesh, damage > 0.
+    // Plays through shared flesh as before, and does NOT trigger either selfBullet or bossStrike.
     const bossHitState = initialImpactSoundState();
     const bossHitRec = recorder();
     stepImpactSounds(
@@ -671,7 +671,7 @@ test('stepZombieAggroSounds: 1 крик на снимок и не чаще ин�
     const rec = recorder();
     const events: GameEvent[] = [
         { type: 'zombieAggro', id: 'z-far', x: 1000 + 3200, y: 2000 },
-        { type: 'zombieAggro', id: 'z-near', x: 1000 + 1000, y: 2000 }, // ближайший (1000 px) → самый громкий
+        { type: 'zombieAggro', id: 'z-near', x: 1000 + 1000, y: 2000 }, // nearest (1000 px) → loudest
         { type: 'zombieAggro', id: 'z-mid', x: 1000 + 2200, y: 2000 }
     ];
     stepZombieAggroSounds(events, 1000, 2000, 1000, state, rec.fn);
@@ -682,15 +682,15 @@ test('stepZombieAggroSounds: 1 крик на снимок и не чаще ин�
     assert.ok(Math.abs(rec.calls[0].volume - expectedVol) < 1e-9, 'громкость взята по ближайшему зомби');
     const firstRate = rec.calls[0].rate;
 
-    // Через 200 мс — тишина.
+    // After 200 ms: silence.
     stepZombieAggroSounds(events, 1000, 2000, 1200, state, rec.fn);
     assert.equal(rec.calls.length, 1, 'повтор через 200 мс подавлен интервалом');
-    // Через полный интервал — играет снова с другим rate из цикла.
+    // After the full interval: plays again with a different rate from the cycle.
     stepZombieAggroSounds(events, 1000, 2000, 1000 + ZOMBIE_AGGRO_SCREAM_INTERVAL_MS, state, rec.fn);
     assert.equal(rec.calls.length, 2, 'после ZOMBIE_AGGRO_SCREAM_INTERVAL_MS крик повторяется');
     assert.notEqual(rec.calls[1].rate, firstRate);
 
-    // За пределом ZOMBIE_SCREAM_MAX_HEAR_DIST молчит даже спустя много времени.
+    // Beyond ZOMBIE_SCREAM_MAX_HEAR_DIST it remains silent even after a long time.
     stepZombieAggroSounds(
         [{ type: 'zombieAggro', id: 'z-too-far', x: 1000 + ZOMBIE_SCREAM_MAX_HEAR_DIST + 50, y: 2000 }],
         1000,
@@ -701,7 +701,7 @@ test('stepZombieAggroSounds: 1 крик на снимок и не чаще ин�
     );
     assert.equal(rec.calls.length, 2, 'событие за пределами дальности слышимости отбрасывается на клиенте');
 
-    // На дистанции 3500 px (за пределами computeShotVolume 2200 px!) громкость вызова заметная ≥ 0.15.
+    // At distance 3500 px (beyond computeShotVolume’s 2200 px!), call volume remains noticeable at ≥ 0.15.
     const farRec = recorder();
     stepZombieAggroSounds(
         [{ type: 'zombieAggro', id: 'z-3500', x: 3500, y: 0 }],

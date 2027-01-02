@@ -74,7 +74,7 @@ test('bunker: константы и шаблон — статическое те
     assert.equal(Object.prototype.hasOwnProperty.call(st, 'radius'), false);
     assert.equal(st.radius, undefined);
 
-    // Физическое тело повёрнутого квадрата совпадает с OBB по вершинам (4 вершины на расстоянии 64*sqrt(2) от центра).
+    // The rotated square's physical body matches the OBB vertices (four vertices 64*sqrt(2) from the center).
     assert.equal(b.body.vertices.length, 4);
     for (const v of b.body.vertices) {
         const d = Math.hypot(v.x - b.body.position.x, v.y - b.body.position.y);
@@ -116,7 +116,7 @@ test('validators и parseServerMessage: принимают снапшот с bun
     assert.equal(parsed.objects[0].id, b.id);
     assert.equal(parsed.objects[0].radius, undefined);
 
-    // Координаты чуть за пределами старого квадрата и обычные id bunker-N принимаются (isCoord / isIdString прежние).
+    // Coordinates just outside the old square and ordinary bunker-N IDs are accepted (isCoord / isIdString unchanged).
     const edgeBunker: ObjectState = { ...rawObj, id: 'bunker-77', x: -500, y: 6800 };
     assert.notEqual(parseServerMessage({ ...snapshot, objects: [edgeBunker] }), null);
 
@@ -132,7 +132,7 @@ test('validators и parseServerMessage: принимают снапшот с bun
 });
 
 test('bunker блокирует движение игрока и предиктора (включая дэш и взрывной отброс) на статичном OBB', () => {
-    // 1) Лобовое упорное движение в плоскую грань бункера без касательной скорости: ни сервер, ни предиктор не проходят грань.
+    // 1) Continuous head-on movement into a flat bunker face: neither server nor predictor crosses it.
     const headOn = makeCleanWorld(12);
     const hb = headOn.spawnObject('bunker', 3000, 3000, 0);
     const hp = placePlayer(headOn, 'head-on', 2650, 3000);
@@ -167,7 +167,7 @@ test('bunker блокирует движение игрока и предикт�
             false
         );
     }
-    // Ближняя грань бункера x = 2936, игрок радиуса 30 упирается в неё около x ≈ 2906 и не уходит дальше внутрь бункера.
+    // The near bunker face is x = 2936; the player of radius 30 stops near x ≈ 2906.
     assert.ok(
         hp.body.position.x < 2915 && hp.body.position.x > 2870,
         `серверный игрок прижат к грани бункера: x=${hp.body.position.x}`
@@ -175,7 +175,7 @@ test('bunker блокирует движение игрока и предикт�
     assert.ok(hpred.simPos.x < 2915 && hpred.simPos.x > 2870, `предиктор прижат к грани бункера: x=${hpred.simPos.x}`);
     assert.ok(Math.abs(hpred.simPos.y - 3000) < 1);
 
-    // 2) Поворотный бункер + взрыв бочки рядом: при скольжении вдоль граней и отбросе тела ни на одном тике не пересекают OBB.
+    // 2) Rotated bunker and nearby barrel explosion: sliding and knockback never push bodies into the OBB.
     const angle = 0.45;
     const world = makeCleanWorld(11);
     const b = world.spawnObject('bunker', 3000, 3000, angle);
@@ -238,10 +238,10 @@ test('bunker останавливает пули shotgun/assaultRifle/rifle (д�
             const bx = 3300;
             const by = 3000;
             const bunker = world.spawnObject('bunker', bx, by, bunkerAngle);
-            // Деревянная стенка позади бункера: если бы пуля прошла бункер насквозь (особенно piercing rifle), она пробила бы её.
+            // A bullet passing through the bunker, especially a piercing rifle bullet, would hit the wooden wall behind it.
             const wallBehind = world.spawnObject('thinWall', 3500, by, 0, 0);
             const target = placePlayer(world, `target-${weaponId}-${bunkerAngle}`, 3750, by);
-            // Дуло ровно на линии y = by: muzzlePosition(px, py, 0).y = py + BARREL_LOCAL_Y -> py = by - BARREL_LOCAL_Y.
+            // Place the muzzle on y = by: muzzlePosition(px, py, 0).y = py + BARREL_LOCAL_Y -> py = by - BARREL_LOCAL_Y.
             const shooter = placePlayer(world, `shooter-${weaponId}-${bunkerAngle}`, 2650, by - BARREL_LOCAL_Y);
             shooter.selectedWeapon = weaponId;
             shooter.ammoByWeapon[weaponId] = 40;
@@ -264,7 +264,7 @@ test('bunker останавливает пули shotgun/assaultRifle/rifle (д�
                     world.step(STEP_SECONDS, nowMs);
                 }
             };
-            // Перед реальной очередью убедимся, что дуло снаружи бункера и пуля бы долетела при отсутствии бункера (контроль в другом мире).
+            // Check that the muzzle is outside the bunker and the bullet reaches the target without it (control in another world).
             const muzzleX = shooter.body.position.x + BARREL_LOCAL_X;
             assert.ok(muzzleX < 3050, `дуло снаружи бункера: ${muzzleX}`);
 
@@ -278,7 +278,7 @@ test('bunker останавливает пули shotgun/assaultRifle/rifle (д�
             assert.ok(world.worldObjects.has(bunker.id), 'бункер пережил все попадания');
             assert.equal(bunker.health, Number.POSITIVE_INFINITY);
 
-            // Контроль: без бункера та же установка ранит цель / дерево (проверяем на чистом мире для точной линии y=by).
+            // Control: without the bunker, the same setup hits the target / wood in a clean world on y=by.
             const openWorld = makeCleanWorld(19);
             const openTarget = placePlayer(openWorld, 'open-target', 3750, by);
             const openShooter = placePlayer(openWorld, 'open-shooter', 2650, by - BARREL_LOCAL_Y);
@@ -307,7 +307,7 @@ test('bunker останавливает пули shotgun/assaultRifle/rifle (д�
         }
     }
 
-    // Точечный swept-контроль через injectBullet: пуля с piercing=true гаснет на бункере и не перелетает дальнюю грань.
+    // Swept control via injectBullet: a piercing=true bullet stops at the bunker before its far face.
     const world = makeCleanWorld(23);
     const bunker = world.spawnObject('bunker', 3000, 3000, 0.6);
     const target = placePlayer(world, 'behind', 3300, 3000);
@@ -342,7 +342,7 @@ test('bunker не получает урона и не сдвигается вз�
     const bunker = world.spawnObject('bunker', bx, by, angle);
     const barrel1 = world.spawnObject('barrel', bx - 170, by, 0);
     const barrel2 = world.spawnObject('barrel', bx, by + 180, 0);
-    // Контрольный ящик рядом: он обязан получить отброс от взрыва, чтобы доказать мощность взрыва в этой точке.
+    // A nearby control box must be knocked back to demonstrate the blast strength at this point.
     const controlBox = world.spawnObject('box', bx + 190, by + 20, 0);
     assert.equal(
         collidersOverlap(
@@ -358,7 +358,7 @@ test('bunker не получает урона и не сдвигается вз�
     const startAngle = bunker.body.angle;
     const boxStartX = controlBox.body.position.x;
 
-    // Прямые попадания пуль в бункер (снаружи дула) не меняют его health и положение.
+    // Direct bullet hits on the bunker (from outside the muzzle) do not change its health or position.
     for (let i = 0; i < 6; i++) {
         injectBullet(world, {
             x: bx - 400,
@@ -423,7 +423,7 @@ test('bunker попадает в physicalColliderShapes, colliderFromState и о
     assert.ok(hit.hit !== null && hit.hit.id === bunker.id);
     assert.ok(hit.x < bx && hit.x > px + 500);
 
-    // Точка попадания лежит на поверхности OBB (локальные координаты в пределах 64 и одна ось равна ±64).
+    // The hit point lies on the OBB surface (local coordinates within 64 and one axis equal to ±64).
     const dx = hit.x - fromState.x;
     const dy = hit.y - fromState.y;
     const c = Math.cos(fromState.angle);
@@ -437,7 +437,7 @@ test('bunker попадает в physicalColliderShapes, colliderFromState и о
     const end = laserEndpoint(px, py, 0, 2400, shapes);
     assert.ok(Math.hypot(end.x - hit.x, end.y - hit.y) < 1e-9);
 
-    // Луч насквозь вдоль диагонали повёрнутого бункера тоже не проходит за дальнюю грань.
+    // A ray along the rotated bunker's diagonal also stops before the far face.
     const diag = castRay(bx - 500, by - 500, 1, 1, 2000, shapes, 0);
     assert.ok(diag.hit !== null && diag.hit.id === bunker.id);
     assert.ok(diag.dist < 500 * Math.SQRT2);

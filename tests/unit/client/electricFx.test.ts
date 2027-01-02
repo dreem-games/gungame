@@ -33,7 +33,7 @@ test('окна электричества: ствол 850 мс без однов
     assert.equal(fx.weaponArcWindow(0).windowIndex, fx.weaponArcWindow(849).windowIndex);
     assert.notEqual(fx.weaponArcWindow(0).windowIndex, fx.weaponArcWindow(850).windowIndex);
 
-    // Зарядка: 1 мс перебор всего периода 620 мс — одновременно ≤ 2 дуг, разряды на 0/210/420 длительностью 85 мс.
+    // Charging: sweep the full 620 ms period in 1 ms steps; ≤ 2 simultaneous arcs, discharges at 0/210/420 lasting 85 ms.
     let maxSimul = 0;
     let activeChargingMs = 0;
     for (let t = 0; t < 620; t++) {
@@ -59,7 +59,7 @@ test('окна электричества: ствол 850 мс без однов
         );
     }
 
-    // Готовый ящик: ровно 110 мс из 1300 мс.
+    // Ready box: exactly 110 ms out of 1300 ms.
     let readyActive = 0;
     for (let t = 0; t < 1300; t++) {
         if (fx.benchReadyWindow(t).arc) readyActive += 1;
@@ -225,11 +225,11 @@ test('ensureElectricTextures: ровно 3 запечённые текстуры
         { offset: 1, color: 'rgba(20,90,255,0)' }
     ]);
 
-    // Повторный вызов при exists === true не вызывает createCanvas.
+    // A repeated call with exists === true does not call createCanvas.
     fx.ensureElectricTextures(textures);
     assert.equal(createCalls.length, 3);
 
-    // null из createCanvas не роняет и не вызывает refresh.
+    // A null return from createCanvas does not crash or call refresh.
     const nullTm = makeTextureFake(true);
     assert.doesNotThrow(() => fx.ensureElectricTextures(nullTm.textures));
 });
@@ -389,9 +389,9 @@ test('ElectricFxManager: ринг 16 Image фильтрует upgraded/BOSS_ID/�
     const events: GameEvent[] = [
         shot('e1', 100, 100, { upgraded: false }),
         shot('e2', 100, 100, { upgraded: undefined }),
-        shot(BOSS_ID, 100, 100, { upgraded: true }), // босс никогда не даёт электрических выстрелов игроков
-        shot('far', 5000, 100, { upgraded: true }), // чужой дальше 2200 px
-        shot('self-far', 6000, 6000, { upgraded: true, playerId: 'self' }) // свой — всегда
+        shot(BOSS_ID, 100, 100, { upgraded: true }), // boss shots never produce player electric effects
+        shot('far', 5000, 100, { upgraded: true }), // remote player farther than 2200 px
+        shot('self-far', 6000, 6000, { upgraded: true, playerId: 'self' }) // self always included
     ];
     mgr.handleShotEvents(events, 1000, { x: 0, y: 0 }, 'self');
     let active = images.filter((i) => i.visible && i.active);
@@ -400,7 +400,7 @@ test('ElectricFxManager: ринг 16 Image фильтрует upgraded/BOSS_ID/�
     assert.equal(active[0]?.blendMode, 'ADD');
     assert.equal(active[0]?.alpha, 0.85);
 
-    // Сдвиг на 18 px вперёд по e.angle, поворот e.angle, размеры по типу оружия.
+    // Offset 18 px forward along e.angle, rotation e.angle, dimensions by weapon type.
     mgr.handleShotEvents(
         [
             shot('a', 1000, 2000, { weaponId: 'rifle', angle: Math.PI / 2 }),
@@ -421,20 +421,20 @@ test('ElectricFxManager: ринг 16 Image фильтрует upgraded/BOSS_ID/�
     const sgSlot = active.find((i) => Math.abs(i.x - 982) < 1e-6 && Math.abs(i.y - 2000) < 1e-6);
     assert.equal(sgSlot?.displayWidth, 60);
 
-    // Лимит 4 спавна за вызов: из 10 новых выстрелов появляется только 4.
+    // Limit of 4 spawns per call: only 4 of 10 new shots appear.
     const before = images.filter((i) => i.visible && i.active).length;
     const many = Array.from({ length: 10 }, (_, k) => shot(`m${k}`, 1200 + k, 2000));
     mgr.handleShotEvents(many, 1200, { x: 1000, y: 2000 }, 'self');
     const after = images.filter((i) => i.visible && i.active).length;
     assert.equal(after - before, 4, `за вызов заспавнено ${after - before} вместо 4`);
 
-    // Переполнение ринга не аллоцирует новые Image — замещаются старые слоты по курсору.
+    // Ring overflow allocates no new Images; old slots are replaced at the cursor.
     for (let k = 0; k < 5; k++) {
         mgr.handleShotEvents(many, 1300 + k * 10, { x: 1000, y: 2000 }, 'self');
     }
     assert.equal(images.length, 16, 'общее число Image ринга всегда 16 без аллокаций');
 
-    // Линейное затухание alpha к концу жизни (ttl ≈ 100 мс), затем setVisible(false).setActive(false).
+    // Linear alpha fade toward end of life (ttl ≈ 100 ms), then setVisible(false).setActive(false).
     mgr.handleShotEvents([shot('fade', 500, 500)], 2000, { x: 500, y: 500 }, 'self');
     const fadeSlot = images.find((i) => i.x === 518 && i.y === 500 && i.visible);
     assert.ok(fadeSlot !== undefined);
@@ -497,7 +497,7 @@ test('ElectricFxManager: ауры улучшенного ствола — ≤ 3 
     }
     assert.ok(DEPTHS.weaponElectric > DEPTHS.heroGlove && DEPTHS.weaponElectric < DEPTHS.laser);
     assert.ok(glowAlphas.length > 0 && Math.min(...glowAlphas) >= 0.1 && Math.max(...glowAlphas) <= 0.29 + 1e-9);
-    // Ореол поднимается на +0.08 ровно на границе окна дуги (t=419 → t=420), максимум до 0.28.
+    // Halo rises by +0.08 exactly at the arc window boundary (t=419 → t=420), up to 0.28.
     const periodBase = Math.floor(20_000 / 850) * 850;
     mgr.update(periodBase + 419, targets, VIEW);
     const glowBefore = groupOf(targets[0]).find((i) => i.name === 'weaponElectricGlow')?.alpha ?? 0;
@@ -508,7 +508,7 @@ test('ElectricFxManager: ауры улучшенного ствола — ≤ 3 
         `подъём ореола ${glowBefore} → ${glowAfter}`
     );
 
-    // Куллинг: цель вне worldView + 150 получает скрытые слои ауры.
+    // Culling: a target outside worldView + 150 has hidden aura layers.
     const farTarget = { id: 'far', x: 50_000, y: 50_000, angle: 0 };
     mgr.update(6000, [...targets, farTarget], VIEW);
     assert.equal(mgr.auraCount, 3);
@@ -517,7 +517,7 @@ test('ElectricFxManager: ауры улучшенного ствола — ≤ 3 
         'цель вне камеры получает скрытые слои ауры'
     );
 
-    // Ушедшие цели (p2 и far) уничтожают свои 3 Image и удаляются из Map; p1 остаётся живой.
+    // Departed targets (p2 and far) destroy their 3 Images and leave the Map; p1 remains alive.
     mgr.update(6100, [targets[0]], VIEW);
     assert.equal(mgr.auraCount, 1);
     assert.equal(images.filter((i) => i.destroyed).length, 6, 'две исчезнувшие цели уничтожили ровно свои 6 Image');

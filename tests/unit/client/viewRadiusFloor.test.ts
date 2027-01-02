@@ -23,9 +23,9 @@ interface SentInputPayload {
 }
 
 interface ViewRadiusCaseResult {
-    viewRadius: number | null; // null — если ни одного sendInput не было
+    viewRadius: number | null; // null if no sendInput was called
     sent: SentInputPayload[];
-    advanceCalls: number; // сколько раз вызван predictor.advance (контроль, что update не оборвался)
+    advanceCalls: number; // number of predictor.advance calls (checks that update did not abort)
 }
 
 function runViewRadiusCase(
@@ -35,8 +35,8 @@ function runViewRadiusCase(
         staleCameraWorldView?: { x: number; y: number; width: number; height: number };
         hasSelf?: boolean;
         camZoom?: number; // zoomX = 0.5 * effDpr
-        camPixelWidth?: number; // cam.width — физический буфер (CSS * effDpr)
-        camPixelHeight?: number; // cam.height — физический буфер (CSS * effDpr)
+        camPixelWidth?: number; // cam.width is the physical buffer (CSS * effDpr)
+        camPixelHeight?: number; // cam.height is the physical buffer (CSS * effDpr)
     } = {}
 ): ViewRadiusCaseResult {
     const camZoom = opts.camZoom ?? 0.5;
@@ -83,7 +83,7 @@ function runViewRadiusCase(
         height: camPixelHeight,
         zoomX: camZoom,
         zoomY: camZoom,
-        // Настоящий геттер Phaser BaseCamera: displayWidth = width / zoomX (не поле, жёстко равное worldView.width).
+        // The actual Phaser BaseCamera getter: displayWidth = width / zoomX (not a field fixed to worldView.width).
         get displayWidth(): number {
             return this.width / this.zoomX;
         },
@@ -94,8 +94,8 @@ function runViewRadiusCase(
     Object.assign(scene as unknown as Record<string, unknown>, {
         network,
         inputManager: inputManagerStub,
-        // worldView в preRender пересчитывается позже; sendInput обязан использовать displayWidth/displayHeight камеры,
-        // а не worldView предыдущего кадра (в новом тесте подсовываем staleCameraWorldView = (0,0,0,0) или сдвинутый).
+        // worldView is recalculated later in preRender; sendInput must use camera displayWidth/displayHeight,
+        // not the previous frame worldView (the test supplies staleCameraWorldView = (0,0,0,0) or an offset view).
         cameras: { main: mainCam },
         localHero: {
             sprite: { ...selfPos },
@@ -205,8 +205,8 @@ test('sendInput до первого авторитетного self не выз�
 });
 
 test('sendInput считает viewRadius по ожидаемому клампнутому worldView ТЕКУЩЕГО кадра (viewPos), не по worldView прошлого кадра, и шлёт половины', () => {
-    // Позиция (1100, 1100) у левого-верхнего края: клампнутый worldView = [0, 0, 5120, 2880] (не [1100-2560..] отрицательный),
-    // hw = 2560, hh = 1440 — реальный нужный viewRadius = 4672. Подсовываем «запаздавший» worldView (0,0,0,0) предыдущего кадра.
+    // Position (1100, 1100) near the top-left edge: clamped worldView = [0, 0, 5120, 2880] (not negative [1100-2560..]),
+    // hw = 2560, hh = 1440; the actual required viewRadius = 4672. Supply stale worldView (0,0,0,0) from the previous frame.
     const staleWv = { x: 0, y: 0, width: 0, height: 0 };
     const worldViewThisFrame = { x: 0, y: 0, width: 5120, height: 2880 };
     const r = runViewRadiusCase(worldViewThisFrame, { x: 1100, y: 1100 }, { staleCameraWorldView: staleWv });
@@ -226,9 +226,9 @@ test('sendInput считает viewRadius по ожидаемому клампн
 });
 
 test('sendInput половины и viewRadius не зависят от DPR (DPR=1: cam.width=1280, zoom=0.5 и DPR=2: cam.width=2560, zoom=1 дают hw=1280, hh=720)', () => {
-    // CSS-окно 1280×720 при CAMERA_BASE_ZOOM = 0.5 → мировой worldView 2560×1440 (hw = 1280, hh = 720).
-    // При DPR=1 cam.width = 1280, zoomX = 0.5; при DPR=2 cam.width = 2560 (буфер ×2), zoomX = 1 (0.5 × 2).
-    // Если код ошибочно возьмёт cam.width / 2 вместо cam.displayWidth / 2, на DPR=1 получится hw = 640, а на DPR=2 hw = 1280.
+    // A 1280×720 CSS window at CAMERA_BASE_ZOOM = 0.5 gives a 2560×1440 worldView (hw = 1280, hh = 720).
+    // At DPR=1 cam.width = 1280, zoomX = 0.5; at DPR=2 cam.width = 2560 (buffer ×2), zoomX = 1 (0.5 × 2).
+    // If code incorrectly uses cam.width / 2 instead of cam.displayWidth / 2, DPR=1 gives hw = 640 and DPR=2 gives hw = 1280.
     const worldView = { x: 0, y: 380, width: 2560, height: 1440 };
     const pos = { x: 1100, y: 1100 };
     const expectedRect = computeClampedWorldViewRect(pos.x, pos.y, 1280, 720, WORLD_SIZE);
