@@ -3,9 +3,8 @@
 import type { Page } from '@playwright/test';
 
 import { GRENADE_AMMO_COUNT, PLAYER_RADIUS, WALL_THICKNESS, WORLD_SIZE } from '../../shared/constants.ts';
-import { castRay, colliderFromState, resolveCircle } from '../../shared/geometry.ts';
+import { castRay, colliderFromState, muzzlePosition, resolveCircle } from '../../shared/geometry.ts';
 import type { ColliderShape } from '../../shared/geometry.ts';
-import { muzzlePosition } from '../../shared/geometry.ts';
 import type { ObjectState } from '../../shared/protocol.ts';
 import { WEAPONS } from '../../shared/weapons.ts';
 import { DEAD_FRAMES, DEAD_FRAMES_MASKED, pickSkinVariant } from '../../src/player/heroFrame.ts';
