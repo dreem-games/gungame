@@ -84,7 +84,7 @@ export function computeGrenadeBoxPrompt(input: GrenadeBoxPromptInput): BenchProm
     return { text: 'Запас гранат полон', visible: true, progressRatio: null };
 }
 
-// Одна подсказка на экран: зарядка станка выше всего, иначе ближайший к своему игроку видимый объект (равенство → станок).
+// One prompt per screen: charging bench takes priority; otherwise choose the visible object nearest its player (ties → bench).
 export function pickInteractionPrompt(
     bench: { prompt: BenchPromptState; dist: number },
     box: { prompt: BenchPromptState; dist: number }
@@ -99,7 +99,7 @@ export function pickInteractionPrompt(
     return { prompt: bench.prompt, source: 'bench' };
 }
 
-// Выбор слота с учётом сданных на станок: прямой слот на заблокированный не отправляет, шаг по кругу пропускает занятые слоты.
+// Select a slot accounting for weapons at the bench: direct selection of a blocked slot is not sent; cycling skips blocked slots.
 export function nextAvailableWeaponId(
     currentWeapon: WeaponId,
     benchedIds: readonly WeaponId[] | undefined,

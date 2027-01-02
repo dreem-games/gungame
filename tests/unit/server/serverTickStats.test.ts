@@ -95,7 +95,7 @@ test('RecipientDelta + parseServerMessage: необязательные ackInput
     assert.equal(parsed.ackInputSeq, 42);
     assert.deepEqual(parsed.serverStats, { p95Ms: 0.8, p99Ms: 1.4 });
 
-    // До первого ввода сервер шлёт player.lastInputSeq = -1 — валидное значение.
+    // Before the first input the server sends player.lastInputSeq = -1, a valid value.
     const initial = parseServerMessage({
         ...JSON.parse(plain.json),
         ackInputSeq: -1,
@@ -119,7 +119,7 @@ test('RecipientDelta + parseServerMessage: необязательные ackInput
             `stats ${JSON.stringify(badStats)}`
         );
     }
-    // Большой реальный лаг сервера не отсекается валидатором (статистика не должна скрывать фризы).
+    // The validator accepts large actual server lag (statistics must not hide freezes).
     const slowServer = parseServerMessage({ ...baseRaw, serverStats: { p95Ms: 250.5, p99Ms: 1800 } });
     assert.ok(slowServer !== null && slowServer.type === 'snapshot');
 });

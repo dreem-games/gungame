@@ -2,9 +2,9 @@ import { CAMERA_BASE_ZOOM, RENDER_MAX_DPR } from '../../shared/constants.ts';
 
 import { getActiveGraphicsQuality, maxDprForQuality } from './graphicsQuality.ts';
 
-const SCALE_MODE_NONE = 0; // Phaser.Scale.ScaleModes.NONE (без value-импорта Phaser, чтобы модуль работал и в Node-тестах)
+const SCALE_MODE_NONE = 0; // Phaser.Scale.ScaleModes.NONE (no Phaser value import, so the module also works in Node tests)
 
-// Чистая политика плотности буфера рендерера: [1, maxDpr] (по умолчанию RENDER_MAX_DPR), невалидный dpr — 1.
+// Pure renderer buffer density policy: [1, maxDpr] (default RENDER_MAX_DPR); invalid dpr becomes 1.
 export function computeRenderResolution(dpr: unknown, maxDpr: number = RENDER_MAX_DPR): number {
     if (typeof dpr !== 'number' || !Number.isFinite(dpr) || dpr <= 0) return 1;
     const cap = Number.isFinite(maxDpr) && maxDpr >= 1 ? maxDpr : RENDER_MAX_DPR;
@@ -18,13 +18,13 @@ export function getBrowserDevicePixelRatio(): number {
     );
 }
 
-// Мировая камера имеет эффективный zoom = базовый 0.5 × effDpr: при буфере в физических пикселях baseSize
-// это сохраняет worldView (width = camWidth / zoom = CSS / 0.5) и проекцию указателя getWorldPoint неизменными.
+// The world camera has effective zoom = base 0.5 × effDpr: with a physical-pixel baseSize buffer,
+// this keeps worldView (width = camWidth / zoom = CSS / 0.5) and getWorldPoint pointer projection unchanged.
 export function computeGameCameraZoom(dpr: unknown): number {
     return CAMERA_BASE_ZOOM * computeRenderResolution(dpr);
 }
 
-// Логический размер окна в координатах раскладки HUD (scale.width при физическом gameSize равен physW).
+// Logical viewport size in HUD layout coordinates (scale.width equals physW with a physical gameSize).
 export function computeLogicalViewport(
     scaleWidth: number,
     scaleHeight: number,
@@ -57,10 +57,10 @@ interface ScaleBufferTarget {
     updateBounds(): unknown;
 }
 
-// В Phaser 4.2.1 baseSize — нативное пространство рендера, камер и указателя (canvas.width берётся из baseSize).
-// Переводим scale в режим NONE с gameSize=baseSize=физическому буферу, а CSS-стиль канваса и canvasBounds оставляем
-// равными CSS-окну (effDpr = displayScale = baseSize/canvasBounds): тогда canvas.width = CSS × effDpr, а при zoom камеры
-// CAMERA_BASE_ZOOM×effDpr (мир) и effDpr с origin 0 (UIScene) worldView, прицел мыши и HUD в CSS px не меняются.
+// In Phaser 4.2.1 baseSize is the native render, camera and pointer space (canvas.width comes from baseSize).
+// Set scale to NONE with gameSize=baseSize=physical buffer, while keeping the canvas CSS style and canvasBounds
+// equal to the CSS viewport (effDpr = displayScale = baseSize/canvasBounds): canvas.width = CSS × effDpr, and camera zoom
+// CAMERA_BASE_ZOOM×effDpr (world) and effDpr with origin 0 (UIScene) preserve worldView, mouse aim and HUD in CSS px.
 export function applyScaleBufferDpr(scale: ScaleBufferTarget, cssWidth: number, cssHeight: number, dpr: unknown): void {
     const phys = computePhysicalCanvasSize(cssWidth, cssHeight, dpr);
     scale.scaleMode = SCALE_MODE_NONE;

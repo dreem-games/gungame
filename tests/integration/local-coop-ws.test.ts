@@ -16,7 +16,7 @@ test(
                 { bossCount: 0, zombieCount: 0, mapSeed: 42, seed: 12345 },
                 bag
             );
-            // Сокет открыт, но hello не отправлен (клиентское лобби до старта) — игрок не спавнится и не занимает onlineCount.
+            // The socket is open but hello has not been sent (client lobby before start): no player spawns or occupies onlineCount.
             bag.trackClient(await openTestSocket(url, {}, bag));
             await waitFor(() => server.pendingSockets.size === 1, 2000, 10);
             await new Promise((resolve) => setTimeout(resolve, 50));
@@ -79,7 +79,7 @@ test(
                 `второй игрок не сдвинулся от ввода первого (сдвиг ${Math.abs(sp2.body.position.x - x2Start).toFixed(2)} px)`
             );
 
-            // Первый отключается — вторая сессия продолжает получать снимки.
+            // The first player disconnects; the second session continues receiving snapshots.
             const snapBeforeClose = p2.snapshotCount;
             p1.ws.close(1000);
             await waitFor(() => server.onlineCount === 1, 5000, 20);
@@ -124,7 +124,7 @@ test(
                 `чужая coopGroup НЕ использует близкий спавн группы (дистанция до A ${otherDist.toFixed(0)} px)`
             );
 
-            // Лимит 4 сессии в группе: 3-й и 4-й встают рядом, 5-й сверх лимита — обычный спавн вдали от группы.
+            // Group limit of 4 sessions: the 3rd and 4th spawn nearby; the 5th exceeds the limit and spawns away normally.
             const c3 = await connectWelcomed(url, { helloOverrides: { coopGroup: 'grp-alpha-000000000001' } }, bag);
             const c4 = await connectWelcomed(url, { helloOverrides: { coopGroup: 'grp-alpha-000000000001' } }, bag);
             const c5 = await connectWelcomed(url, { helloOverrides: { coopGroup: 'grp-alpha-000000000001' } }, bag);
@@ -142,7 +142,7 @@ test(
             );
             assert.equal(server.onlineCount, 6, 'созданы ровно 6 сессий (a, b, other, c3, c4, c5)');
 
-            // Плохие форматы coopGroup до сессии закрывают сокет 1008 и не создают сессию (в т.ч. слишком короткий id).
+            // Invalid coopGroup formats before session creation close the socket with 1008 and create no session (including a too-short id).
             await Promise.all(
                 ['bad group with spaces', 'short-id'].map(async (badGroup) => {
                     const bad = await openTestSocket(
@@ -172,7 +172,7 @@ test(
             const a = await connectWelcomed(url, { helloOverrides: { coopGroup: grp } }, bag);
             const tokA = a.lastWelcome?.sessionToken;
             assert.ok(tokA);
-            // Resume той же сессии через 6 с: coopGroupSinceMs и токен меняются по правилам, но начало окна НЕ сдвигается.
+            // Resume the same session after 6 s: coopGroupSinceMs and token follow their rules, but the window start does not move.
             const gs = server as unknown as { simulationTimeMs: number };
             gs.simulationTimeMs += 6_000;
             const aResumed = await connectWelcomed(
@@ -181,7 +181,7 @@ test(
                 bag
             );
             assert.equal(aResumed.id, a.id, 'resume вернул ту же сессию/id');
-            // Ещё через 5 с суммарно от первой сессии прошло 11 с > окна 10 с (хотя от resume прошло бы только 5 с).
+            // After another 5 s, 11 s have elapsed since the first session, exceeding the 10 s window (only 5 s since resume).
             gs.simulationTimeMs += 5_000;
             const late = await connectWelcomed(url, { helloOverrides: { coopGroup: grp } }, bag);
             const pa = server.world.players.get(a.id!)!;

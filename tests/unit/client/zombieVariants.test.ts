@@ -44,7 +44,7 @@ const biped = await loadSrcModule<typeof BipedGaitModule>('src/view/bipedGait.ts
 
 const rootDir = fileURLToPath(new URL('../../../', import.meta.url));
 
-// ---------- Минимальный мок Image/ZombieView ----------
+// ---------- Minimal Image/ZombieView mock ----------
 
 interface MockImage {
     texture: string;
@@ -196,7 +196,7 @@ function footPixelOfImage(leg: MockImage): Point {
     };
 }
 
-// ---------- 1. Паритет с manifest.json и --check ----------
+// ---------- 1. Parity with manifest.json and --check ----------
 
 test('zombieVariants: паритет всех спек/размеров/origin/scale с manifest.json строго ===, check и CLI --check при PATH=""', () => {
     const manifest = JSON.parse(
@@ -239,7 +239,7 @@ test('zombieVariants: паритет всех спек/размеров/origin/s
         assert.equal(spec.localY, m.localY, `${spec.textureKey} localY ===`);
         assert.ok(spec.originX > 0 && spec.originX < 1 && spec.originY > 0 && spec.originY < 1);
     }
-    // Отдельно проверяем исправленный фактический originY c-arm-l и bodyWidthPx поз трупов.
+    // Separately check the corrected actual c-arm-l originY and corpse pose bodyWidthPx.
     const cArmL = byKey.get('zombie-c-arm-l');
     assert.equal(variants.ZOMBIE_VARIANT_LIVING_PARTS.cBare.armL.originY, 211 / 468);
     assert.equal(variants.ZOMBIE_VARIANT_LIVING_PARTS.cBare.armL.originY, cArmL?.originY);
@@ -288,7 +288,7 @@ test('zombieVariants: паритет всех спек/размеров/origin/s
     assert.equal(variants.ZOMBIE_HELMET_SPEC.displayWidth, hatM.displayWidth);
     assert.equal(variants.ZOMBIE_HELMET_SPEC.displayHeight, hatM.displayHeight);
 
-    // corpseScale каждого фактического трупа computeZombieVariantCorpse равен scale манифеста.
+    // corpseScale for each actual computeZombieVariantCorpse result matches the manifest scale.
     for (let n = 1; n <= 16; n++) {
         for (let seq = 0; seq < 8; seq++) {
             const c = variants.computeZombieVariantCorpse(`zombie-${n}`, seq);
@@ -312,7 +312,7 @@ test('zombieVariants: паритет всех спек/размеров/origin/s
     assert.equal(cli.status, 0, `CLI --check при PATH="" должен завершиться 0: ${cli.stderr || cli.stdout}`);
 });
 
-// ---------- 2. 56×8 варианты, позы трупов и головы cBare ----------
+// ---------- 2. 56×8 variants, corpse poses and cBare heads ----------
 
 test('zombieVariants: 56×8 детерминизм, распределение по слотам, смена варианта на +1 и позы на +4, обе головы cBare', () => {
     const ids = variants.ZOMBIE_VARIANT_IDS;
@@ -341,7 +341,7 @@ test('zombieVariants: 56×8 детерминизм, распределение �
             const expectedCycle = Math.floor((n - 1 + seq) / 4);
             assert.equal(corpse.poseIndex, ((expectedCycle % 2) + 2) % 2, 'poseIndex = mod(cycle, 2)');
             assert.equal(corpsePlus4.poseIndex, 1 - corpse.poseIndex, 'на +4 меняется индекс позы трупа');
-            // Внутри одного цикла (начало по (n−1+seq)%4 === 0) 4 жизни дают 4 разных варианта при одной позе трупа.
+            // Within one cycle (starting at (n−1+seq)%4 === 0), 4 lives yield 4 distinct variants with one corpse pose.
             if ((n - 1 + seq) % 4 === 0) {
                 const cycleVariants = [0, 1, 2, 3].map((k) => variants.pickZombieVariantId(id, seq + k));
                 assert.equal(new Set(cycleVariants).size, 4, '4 соседние жизни цикла дают все 4 разных варианта');
@@ -387,7 +387,7 @@ test('zombieVariants: 56×8 детерминизм, распределение �
                 assert.equal(parts.head.textureKey, expectedHead);
                 cHeadTextures.add(parts.head.textureKey);
             }
-            // Пивоты localX/localY совпадают у всех вариантов (канонические пивоты).
+            // localX/localY pivots match across all variants (canonical pivots).
             assert.equal(parts.head.localX, -7.125);
             assert.equal(parts.torso.localX, -11.447);
         }
@@ -399,7 +399,7 @@ test('zombieVariants: 56×8 детерминизм, распределение �
     }
     assert.deepEqual([...cHeadTextures].toSorted(), ['zombie-c-head-a', 'zombie-c-head-b'], 'у cBare обе головы');
 
-    // Смешанные seq и нечисловые/нулевые суффиксы: валидный детерминированный вариант без требования равенства долей.
+    // Mixed seq and nonnumeric/zero suffixes: valid deterministic variant without requiring equal proportions.
     for (const id of ['zombie-7', 'zombie-abc', 'zombie-0', 'zombie-', 'other']) {
         for (const seq of [-5, -1, 0, 1, 2.7, Number.NaN]) {
             const v = variants.pickZombieVariantId(id, seq);
@@ -409,27 +409,27 @@ test('zombieVariants: 56×8 детерминизм, распределение �
     }
 });
 
-// ---------- 3. Матрица жизненного цикла ZombieView и бюджет 56 записей ----------
+// ---------- 3. ZombieView lifecycle matrix and 56-record budget ----------
 
 test('ZombieView матрица alive/dead (same/diff/decreasing seq), поздний обзор, net-switch сброс impact/таймеров и 56 записей', () => {
-    // lastImpact и таймеры каски не переживают смену жизни/уменьшение seq даже в пределах 250 мс.
+    // lastImpact and helmet timers do not survive a life change/decreased seq, even within 250 ms.
     {
         const { view, images } = makeView('zombie-1');
         const rAlive = { id: 'zombie-1', x: 3000, y: 3000, rotation: 0, hp: 100, isDead: false, teleportSeq: 3 }; // cHelmet
         view.update(rAlive, 1 / 60, 900);
-        // Запоминаем impact вдоль +X (dir = (1, 0)) от левого края.
+        // Record an impact along +X (dir = (1, 0)) from the left edge.
         view.noteImpact(
             { type: 'impact', id: 'zombie-1', x: 2970, y: 3000, surface: 'flesh' },
             [makePlayerState('zombie-1', 3000, 3000, 3)],
             1000
         );
         view.update(rAlive, 1 / 60, 1001);
-        // Смена seq 3 → 7 (тоже cHelmet!) за 10 мс после impact: lastImpact должен быть сброшен сменой жизни.
+        // Change seq 3 → 7 (also cHelmet!) 10 ms after impact: the life change must clear lastImpact.
         const rNext = { ...rAlive, teleportSeq: 7 };
         view.update({ ...rNext, hp: 0, isDead: true }, 1 / 60, 1010);
         assert.equal(view.helmet.visible, true);
         view.update({ ...rNext, hp: 0, isDead: true }, 1 / 60, 1010 + 800);
-        // Ожидаемый land по детерминированному запасному углу seq=7 (а не по углу 0 из impact):
+        // Expected land from the deterministic fallback angle for seq=7 (not impact angle 0):
         const fbAngle = variants.zombieHelmetFallbackAngle('zombie-1', 7, 0);
         const expectedSpec = variants.computeZombieHelmetSpec({
             start: { x: 3000, y: 3000 },
@@ -448,9 +448,9 @@ test('ZombieView матрица alive/dead (same/diff/decreasing seq), позд�
         assert.ok(images.every((i) => i.destroyed));
     }
 
-    // Реальный сценарий смены источника мира net по пути GameScene (syncRemotePlayers → syncZombieViewsSource):
-    // на netA зомби накопил lastImpact и летящую каску; при смене на netB старый view получает destroy(),
-    // новый ZombieView с теми же (id, teleportSeq) стартует с чистыми lastImpact и таймерами на мёртвом зомби.
+    // Actual world-source net change through GameScene (syncRemotePlayers → syncZombieViewsSource):
+    // on netA the zombie accumulated lastImpact and a flying helmet; switching to netB destroys the old view,
+    // and a new ZombieView for the same (id, teleportSeq) starts with clean lastImpact and timers for the dead zombie.
     {
         const sceneImages: MockImage[] = [];
         const gameSounds: string[] = [];
@@ -512,7 +512,7 @@ test('ZombieView матрица alive/dead (same/diff/decreasing seq), позд�
             [v.armU, v.armL, v.torso, v.head, v.corpse, v.legL, v.legR, v.helmet] as unknown as MockImage[];
 
         try {
-            // netA: живой зомби виден, получает свежий impact (+X), затем умирает на глазах — полёт и таймеры активны.
+            // netA: living zombie is visible, receives a fresh impact (+X), then dies in view; flight and timers are active.
             syncRemote.call(gs, 16, netA);
             const viewA = gs.zombieViews.get('zombie-1');
             assert.ok(viewA, 'на netA создан ZombieView для zombie-1');
@@ -538,7 +538,7 @@ test('ZombieView матрица alive/dead (same/diff/decreasing seq), позд�
             const screamsOnNetA = gameSounds.filter((k) => k === 'zombie_scream').length;
             assert.equal(screamsOnNetA, 1, 'на виденной смерти netA прозвучал один scream');
 
-            // Смена источника мира на netB: GameScene уничтожает viewA и создаёт новый view для того же (id, teleportSeq).
+            // Switch world source to netB: GameScene destroys viewA and creates a new view for the same (id, teleportSeq).
             gs.network = netB;
             const tBeforeSwitch = performance.now();
             syncRemote.call(gs, 16, netB);
@@ -551,7 +551,7 @@ test('ZombieView матрица alive/dead (same/diff/decreasing seq), позд�
             );
             assert.equal(viewA.helmet.visible, true, 'старый view после destroy() не получает новых изменений');
 
-            // Запоздалый impact от старого источника в уже уничтоженный view игнорируется.
+            // A late impact from the old source to the already-destroyed view is ignored.
             viewA.noteImpact(
                 { type: 'impact', id: 'zombie-1', x: 2970, y: 3000, surface: 'flesh' },
                 [makePlayerState('zombie-1', 3000, 3000, 3)],
@@ -564,7 +564,7 @@ test('ZombieView матрица alive/dead (same/diff/decreasing seq), позд�
                 'уничтоженный view от старого источника не принимает impact'
             );
 
-            // Новый view от netB: lastImpact и таймеры прошлого источника отсутствуют, полёт не запущен.
+            // New view from netB: old source lastImpact and timers are absent; flight has not started.
             assert.equal(internals(viewB).lastImpact, null, 'у нового view нет lastImpact прошлого источника');
             assert.equal(
                 internals(viewB).helmetFlightEnabled,
@@ -572,8 +572,8 @@ test('ZombieView матрица alive/dead (same/diff/decreasing seq), позд�
                 'helmetFlightEnabled сброшен (полёт не повторяется)'
             );
             assert.equal(internals(viewB).helmetLandedDone, true, 'каска сразу считается устоявшейся на земле');
-            // Таймер полёта неактивен (helmetLandedDone=true при helmetFlightEnabled=false — age всегда финальный),
-            // а метка helmetStartAtMs принадлежит свежему кадру netB, а не времени старого полёта netA.
+            // Flight timer is inactive (helmetLandedDone=true with helmetFlightEnabled=false, so age is always final),
+            // and helmetStartAtMs belongs to the fresh netB frame, not the old netA flight time.
             assert.ok(
                 internals(viewB).helmetStartAtMs >= tBeforeSwitch && internals(viewB).helmetStartAtMs <= tAfterSwitch,
                 'метка времени каски — от текущего кадра netB, старый таймер полёта не перенесён'
@@ -594,7 +594,7 @@ test('ZombieView матрица alive/dead (same/diff/decreasing seq), позд�
                 'на netB крик смерти не повторяется'
             );
 
-            // Каска лежит по запасному углу новой жизни (2.6656 рад — влево), а не по lastImpact +X источника netA.
+            // Helmet rests at the new life fallback angle (2.6656 rad, left), not netA’s lastImpact +X.
             const fbAngle = variants.zombieHelmetFallbackAngle('zombie-1', 3, 0);
             const expectedNetB = variants.computeZombieHelmetSpec({
                 start: { x: 3000, y: 3000 },
@@ -607,7 +607,7 @@ test('ZombieView матрица alive/dead (same/diff/decreasing seq), позд�
             assert.ok(Math.hypot(viewB.helmet.x - expectedNetB.land.x, viewB.helmet.y - expectedNetB.land.y) < 1e-6);
             assert.ok(viewB.helmet.x < 3000 - 100, 'каска от netB лежит не в стороне старого impact +X');
 
-            // Дальнейшие кадры нового источника не перезапускают полёт и не двигают лежащую каску.
+            // Later frames from the new source neither restart flight nor move the resting helmet.
             for (let i = 0; i < 5; i++) syncRemote.call(gs, 16, netB);
             assert.equal(viewB.helmet.x, expectedNetB.land.x);
             assert.equal(viewB.helmet.y, expectedNetB.land.y);
@@ -620,7 +620,7 @@ test('ZombieView матрица alive/dead (same/diff/decreasing seq), позд�
         }
     }
 
-    // Систематическая матрица переходов на вариантах a/b/cBare/cHelmet.
+    // Systematic transition matrix for variants a/b/cBare/cHelmet.
     const cases: Array<[string, number]> = [
         ['a', 0], // zombie-1 seq=0 → a
         ['b', 1], // zombie-1 seq=1 → b
@@ -638,19 +638,19 @@ test('ZombieView матрица alive/dead (same/diff/decreasing seq), позд�
         assert.equal(blood.length, 0);
         assert.equal(sounds.length, 0);
 
-        // alive → dead (виденная того же seq)
+        // alive → dead (observed, same seq)
         view.update({ ...base, hp: 0, isDead: true }, 1 / 60, 1020);
         assert.equal(sounds.filter((s) => s === 'zombie_scream').length, 1);
         assert.equal(blood.length, 1);
         assert.equal(view.corpse.visible, true);
         assert.equal(view.helmet.visible, variant === 'cHelmet');
 
-        // dead → dead того же seq
+        // dead → dead with the same seq
         view.update({ ...base, hp: 0, isDead: true }, 1 / 60, 2000);
         assert.equal(sounds.filter((s) => s === 'zombie_scream').length, 1);
         assert.equal(blood.length, 1);
 
-        // dead → alive при другом seq → alive → dead (виденная) → dead → alive same seq
+        // dead → alive with another seq → alive → dead (observed) → dead → alive same seq
         const nextLife = { ...base, teleportSeq: seq + 1, x: 3200, y: 3100, hp: 100, isDead: false };
         view.update(nextLife, 1 / 60, 3000);
         assert.equal(view.corpse.visible, false);
@@ -667,7 +667,7 @@ test('ZombieView матрица alive/dead (same/diff/decreasing seq), позд�
         assert.equal(view.helmet.visible, false);
         assert.equal(blood.length, 2);
 
-        // dead → dead с уменьшением seq (новая жизнь по seq): без звука и крови
+        // dead → dead with decreased seq (new life by seq): no sound or blood
         view.update({ ...nextLife, hp: 0, isDead: true }, 1 / 60, 3300);
         const screamsBefore = sounds.filter((s) => s === 'zombie_scream').length;
         const bloodBefore = blood.length;
@@ -682,7 +682,7 @@ test('ZombieView матрица alive/dead (same/diff/decreasing seq), позд�
         view.destroy();
     }
 
-    // Поздний обзор каждого варианта: сразу труп, каска только у cHelmet и сразу лежит (depth zombieHelmet), без крика/крови.
+    // Late view of each variant: immediately a corpse, helmet only for cHelmet and already resting (depth zombieHelmet), no scream/blood.
     for (const [variant, seq] of cases) {
         const { view, blood, sounds } = makeView('zombie-1');
         view.update(
@@ -698,7 +698,7 @@ test('ZombieView матрица alive/dead (same/diff/decreasing seq), позд�
         view.destroy();
     }
 
-    // 56 записей: 448 созданных Image, 336 видимых при всех живых; у мёртвых 1 или 2 видимых.
+    // 56 records: 448 Images created, 336 visible when all alive; dead zombies have 1 or 2 visible.
     const all: Array<ReturnType<typeof makeView>> = [];
     let createdTotal = 0;
     let aliveVisibleTotal = 0;
@@ -722,7 +722,7 @@ test('ZombieView матрица alive/dead (same/diff/decreasing seq), позд�
     );
 });
 
-// ---------- 4. Ноги: таблица II.3, RemoteInterpolator, non-slip, покой и ZombieView ----------
+// ---------- 4. Legs: table II.3, RemoteInterpolator, non-slip, rest and ZombieView ----------
 
 function footOfLegPose(leg: { hipWorld: Point; angle: number; scale: number }, heading: number): Point {
     const rot = heading + leg.angle;
@@ -905,7 +905,7 @@ test('Zombie ноги: прогоны II.3 и RemoteInterpolator (315/500/630), 
                     );
                     if (p.stanceEntered[i]) entered++;
                     const foot = footOfLegPose(leg, p.legHeading);
-                    // Контроль пикселя (82,20) от origin (16,20): совпадает с footWorld < 1e-9.
+                    // Check pixel (82,20) from origin (16,20): matches footWorld within < 1e-9.
                     assert.ok(Math.hypot(foot.x - leg.footWorld.x, foot.y - leg.footWorld.y) < 1e-9);
                     if (k > 0) {
                         const prevLeg = poses[k - 1].legs[i];
@@ -926,13 +926,13 @@ test('Zombie ноги: прогоны II.3 и RemoteInterpolator (315/500/630), 
 
             if (mode === 'straight' && speed === 630) {
                 assert.equal(entered, 105, `прямая 630 Hz=${Hz}: все 105 входов`);
-                // Фактические пары 253 / 74 / 15 на 60/30/20 Гц — пороги с запасом.
+                // Actual pairs 253 / 74 / 15 at 60/30/20 Hz; thresholds have margin.
                 const minPairs = [245, 70, 13][hzIdx];
                 assert.ok(pairs >= minPairs, `прямая 630 Hz=${Hz}: пар ${pairs} >= ${minPairs}`);
             }
         }
 
-        // Дополнительно 315/500/630 через RemoteInterpolator (30 Гц снимков → Hz рендера).
+        // Also test 315/500/630 via RemoteInterpolator (30 Hz snapshots → render Hz).
         for (const speed of [315, 500, 630]) {
             const poses = runBipedScenario('straight', speed, Hz, true);
             let maxMove = 0;
@@ -958,7 +958,7 @@ test('Zombie ноги: прогоны II.3 и RemoteInterpolator (315/500/630), 
             }
             assert.ok(maxMove <= 2100 / Hz + 1e-6, `interp ${speed} Hz=${Hz}: maxMove ${maxMove} <= 2100/Hz`);
             assert.ok(worstSlip < 1e-7, `interp ${speed} Hz=${Hz}: slip ${worstSlip} < 1e-7`);
-            // Фактические минимумы по скоростям 315/500/630: 250 / 74 / 15 на 60/30/20 Гц — пороги с запасом.
+            // Actual minima across speeds 315/500/630: 250 / 74 / 15 at 60/30/20 Hz; thresholds have margin.
             const minInterpPairs = [240, 70, 12][hzIdx];
             assert.ok(
                 pairs >= minInterpPairs,
@@ -967,12 +967,12 @@ test('Zombie ноги: прогоны II.3 и RemoteInterpolator (315/500/630), 
         }
     }
 
-    // Пауза посреди маха, разворот тела на месте (4π) и быстрый перезапуск — стопы в покое неподвижны, scale в рамках.
+    // Pause mid-swing, rotate body in place (4π), then restart quickly: resting feet stay still and scale stays bounded.
     {
         const st = biped.createBipedState();
         let x = 0;
         const dt = 1 / 60;
-        // Идём, пока нога 0 не окажется в махе.
+        // Walk until leg 0 enters swing.
         let pose = biped.stepBipedGait(
             st,
             { x: 0, y: 0, rotation: 0, teleportSeq: 1, dtSec: dt },
@@ -989,7 +989,7 @@ test('Zombie ноги: прогоны II.3 и RemoteInterpolator (315/500/630), 
             );
         }
         assert.equal(pose.legs[0].inStance, false, 'поймали фазу маха ноги 0 для паузы посреди маха');
-        // Пауза 0.6 с: стопы остаются в reach.
+        // Pause 0.6 s: feet remain within reach.
         for (let k = 0; k < 36; k++) {
             pose = biped.stepBipedGait(
                 st,
@@ -999,7 +999,7 @@ test('Zombie ноги: прогоны II.3 и RemoteInterpolator (315/500/630), 
             );
         }
         const restFeet = pose.legs.map((l) => ({ ...l.footWorld }));
-        // Поворот на 4π на месте: фаза/курс заморожены, стопы в мире не сдвигаются.
+        // Rotate 4π in place: phase/heading are frozen, feet do not move in world space.
         for (let k = 0; k < 120; k++) {
             pose = biped.stepBipedGait(
                 st,
@@ -1014,7 +1014,7 @@ test('Zombie ноги: прогоны II.3 и RemoteInterpolator (315/500/630), 
                 );
             });
         }
-        // Быстрый перезапуск 630 px/s: внутренний reach-scale в [0.45,1.3], ход стопы ограничен, без срыва на прямой.
+        // Fast restart at 630 px/s: internal reach-scale in [0.45,1.3], foot movement bounded, no release on a straight path.
         for (let k = 0; k < 120; k++) {
             const prevX = x;
             x += 630 * dt;
@@ -1035,7 +1035,7 @@ test('Zombie ноги: прогоны II.3 и RemoteInterpolator (315/500/630), 
         }
     }
 
-    // Интеграция ног в ZombieView: реальный пиксель берца (82,20) сидит на footWorld и non-slip на опоре, scale = 0.62.
+    // Leg integration in ZombieView: actual shin pixel (82,20) sits on footWorld with non-slip stance, scale = 0.62.
     {
         const { view, images } = makeView('zombie-1'); // seq 1 → b
         const legImgs = [images[5], images[6]];
@@ -1077,7 +1077,7 @@ test('Zombie ноги: прогоны II.3 и RemoteInterpolator (315/500/630), 
                     );
                 }
             }
-            // Нога, стоящая на месте от кадра к кадру (< 1e-7), действительно держит точку в мире.
+            // A foot stationary between frames (< 1e-7) genuinely holds a world-space point.
             if (prevFeet) {
                 for (let i = 0; i < 2; i++) {
                     const d = Math.hypot(feet[i].x - prevFeet[i].x, feet[i].y - prevFeet[i].y);
@@ -1108,7 +1108,7 @@ function makeCornerPocket(ringR: number, half: number, rotOff: number, cx = 1084
 
 test('Каска единый предикат: computeZombieHelmetSpec возвращает только маршрут-проверенный spec или null (угол бокса, fallback и карманы)', () => {
     const box = makeBoxShape('corner-box', 1000, 1000, 64, 64);
-    // Точка ревьюера: евклидово свободна, но внутри L∞-раздувания нулевого отрезка.
+    // Review point: Euclidean-clear, but inside the L∞ expansion of a zero-length segment.
     const reviewerPoint = { x: 1083.1, y: 1083.1 };
     assert.equal(variants.isZombieHelmetLandingClear(reviewerPoint, [box]), true, 'точка евклидово свободна');
     assert.equal(
@@ -1129,7 +1129,7 @@ test('Каска единый предикат: computeZombieHelmetSpec возв
         'возвращённый spec проходит единый маршрут-предикат'
     );
 
-    // Цикл по многим раскладкам углов (4 угла осевого и повёрнутого бокса + бункер с ящиком), карманов и углов веера.
+    // Sweep many corner layouts (4 corners of axis-aligned and rotated boxes plus bunker with crate), pockets, and fan angles.
     const baseShapes: ColliderShape[] = [
         makeBoxShape('b-axis', 1000, 1000, 64, 64),
         makeBoxShape('b-rot', 1000, 1000, 64, 64, 0.4),
@@ -1189,7 +1189,7 @@ test('Каска единый предикат: computeZombieHelmetSpec возв
     }
     assert.ok(checks > 3000, `свип покрывает много раскладок (${checks})`);
     assert.ok(nonNullCount > 1000, `непустая выборка валидных spec (${nonNullCount})`);
-    // Даже полностью закрытая область даёт допустимый null («либо проверенный маршрут, либо null»), не ломая инвариант.
+    // Even a fully enclosed area yields valid null (“either a verified route or null”) without breaking the invariant.
     const sealed = makeBoxShape('sealed', 500, 500, 400, 400);
     const sealedSpec = variants.computeZombieHelmetSpec({
         start: { x: 500, y: 500 },
@@ -1201,12 +1201,12 @@ test('Каска единый предикат: computeZombieHelmetSpec возв
     assert.ok(nullCount >= 0, `null встречается в свипе только как честный отказ (${nullCount})`);
 });
 
-// ---------- 5. Каска: направления, свежесть, seq, запасной угол и C0 ----------
+// ---------- 5. Helmet: directions, freshness, seq, fallback angle and C0 ----------
 
 test('Каска: направление hit/pierce, свежесть 250 мс и seq, отсутствие/потеря связи impact, C0 стыки и финал без TTL', () => {
     const center = { x: 3000, y: 3000 };
 
-    // Обычный удар слева: dir строго вправо (+1,0), в свободном поле радиус 165 строго по dir.
+    // Normal hit from the left: dir points exactly right (+1,0); in open space radius 165 follows dir exactly.
     const hitFromLeft = { x: 2970, y: 3000, surface: 'flesh' as const };
     const dirLeft = variants.computeZombieImpactDirection(hitFromLeft, center);
     assert.ok(dirLeft);
@@ -1229,7 +1229,7 @@ test('Каска: направление hit/pierce, свежесть 250 мс �
         'touch = center + 0.8*(land-center)'
     );
 
-    // C0 позиции на 0, 480±1e-5, 760±1e-5 и постоянный финал на 30000 мс.
+    // C0 position at 0, 480±1e-5, 760±1e-5 and constant final position at 30000 ms.
     const p0 = variants.computeZombieHelmetPose(specLeft, 0);
     assert.equal(p0.x, specLeft.start.x);
     assert.equal(p0.y, specLeft.start.y);
@@ -1256,7 +1256,7 @@ test('Каска: направление hit/pierce, свежесть 250 мс �
     assert.equal(DEPTHS.zombieHelmet, 0.76);
     assert.equal(DEPTHS.fxDebris, 2.6);
 
-    // pierce с явным angle использует угол полёта, а не вектор center − hit.
+    // pierce with explicit angle uses the flight angle, not the center − hit vector.
     const pierceEv = {
         type: 'impact' as const,
         id: 'zombie-1',
@@ -1270,8 +1270,8 @@ test('Каска: направление hit/pierce, свежесть 250 мс �
     assert.ok(dirPierce);
     assert.ok(Math.abs(dirPierce.x - Math.cos(1.1)) < 1e-12 && Math.abs(dirPierce.y - Math.sin(1.1)) < 1e-12);
 
-    // Интеграция через ZombieView.noteImpact + update.
-    // 1) Свежий обычный hit (20 мс < 250 мс, тот же seq из msg.players) — каска летит по +X.
+    // Integration through ZombieView.noteImpact + update.
+    // 1) Fresh normal hit (20 ms < 250 ms, same seq from msg.players): helmet flies along +X.
     {
         const { view } = makeView('zombie-1');
         view.update(
@@ -1301,7 +1301,7 @@ test('Каска: направление hit/pierce, свежесть 250 мс �
         view.destroy();
     }
 
-    // 2) Свежий pierce с angle=1.1 — каска по углу 1.1.
+    // 2) Fresh pierce with angle=1.1: helmet flies at angle 1.1.
     {
         const { view } = makeView('zombie-1');
         view.update(
@@ -1324,7 +1324,7 @@ test('Каска: направление hit/pierce, свежесть 250 мс �
         view.destroy();
     }
 
-    // 3) Устаревший hit (251 мс > 250 мс) и несовпадение seq — игнорируются, посадка по запасному углу.
+    // 3) Stale hit (251 ms > 250 ms) and seq mismatch are ignored; landing uses the fallback angle.
     for (const scenario of ['stale', 'seqMismatch'] as const) {
         const { view } = makeView('zombie-1');
         view.update(
@@ -1354,7 +1354,7 @@ test('Каска: направление hit/pierce, свежесть 250 мс �
             start: { x: 3000, y: 3000 },
             center: { x: 3000, y: 3000 },
             dirAngle: fbAngle,
-            startRot: view.helmet.rotation, // поза сравнивается по координатам land
+            startRot: view.helmet.rotation, // pose is compared by land coordinates
             colliders: []
         });
         assert.ok(expected);
@@ -1365,7 +1365,7 @@ test('Каска: направление hit/pierce, свежесть 250 мс �
         view.destroy();
     }
 
-    // 4) Связь с жизнью при отсутствии записи в msg.players: использует последнюю позу той же жизни.
+    // 4) Life association without a msg.players entry uses the last pose of the same life.
     {
         const { view } = makeView('zombie-1');
         view.update(
@@ -1378,7 +1378,7 @@ test('Каска: направление hit/pierce, свежесть 250 мс �
             1 / 60,
             995
         );
-        view.noteImpact({ type: 'impact', id: 'zombie-1', x: 2950, y: 3000, surface: 'flesh' }, [], 1000); // players без зомби
+        view.noteImpact({ type: 'impact', id: 'zombie-1', x: 2950, y: 3000, surface: 'flesh' }, [], 1000); // players without the zombie
         view.update(
             { id: 'zombie-1', x: 3010, y: 3000, rotation: 0, hp: 0, isDead: true, teleportSeq: 3 },
             1 / 60,
@@ -1396,7 +1396,7 @@ test('Каска: направление hit/pierce, свежесть 250 мс �
         view.destroy();
     }
 
-    // 5) Нельзя связать с жизнью (нет в msg.players и view ещё не видел зомби) — попадание пропускается.
+    // 5) Cannot associate with a life (absent from msg.players and view has not seen zombie): impact is skipped.
     {
         const { view } = makeView('zombie-1');
         view.noteImpact({ type: 'impact', id: 'zombie-1', x: 2970, y: 3000, surface: 'flesh' }, [], 1000);
@@ -1417,7 +1417,7 @@ test('Каска: направление hit/pierce, свежесть 250 мс �
         );
         const fbAngle = variants.zombieHelmetFallbackAngle('zombie-1', 3, 0);
         const expected = variants.computeZombieHelmetSpec({
-            start: { x: 3000, y: 3000 }, // start влияет только на полёт, не на land
+            start: { x: 3000, y: 3000 }, // start affects only flight, not land
             center: { x: 3000, y: 3000 },
             dirAngle: fbAngle,
             colliders: []
@@ -1430,7 +1430,7 @@ test('Каска: направление hit/pierce, свежесть 250 мс �
         view.destroy();
     }
 
-    // 6) Отсутствие impact (событие не дошло из-за лимита 12/тик) — детерминированная посадка у двух независимых клиентов.
+    // 6) Missing impact (event dropped due to 12/tick limit): deterministic landing across two independent clients.
     {
         const a = makeView('zombie-1');
         const b = makeView('zombie-1');
@@ -1459,7 +1459,7 @@ test('Каска: направление hit/pierce, свежесть 250 мс �
     }
 });
 
-// ---------- 6. Каска: препятствия, периметр, динамическая бочка, закрытая область, потеря id ----------
+// ---------- 6. Helmet: obstacles, perimeter, moving barrel, enclosed area, lost id ----------
 
 function hatOverlapAny(p: Point, shapes: readonly ColliderShape[]): boolean {
     const hat = makeCircleShape('hat', p.x, p.y, 27 - 1e-5);
@@ -1467,7 +1467,7 @@ function hatOverlapAny(p: Point, shapes: readonly ColliderShape[]): boolean {
 }
 
 test('Каска: свободная посадка вне укрытий всех типов и у периметра (collidersOverlap + border), ящики (1079,1000), бочка, закрытая область и TTL', () => {
-    // Укрытия всех типов через colliderFromState (box, bunker, thinWall, weaponBench, barrel, oilTank).
+    // All cover types through colliderFromState (box, bunker, thinWall, weaponBench, barrel, oilTank).
     const obstacleStates = [
         { id: 'box-1', type: 'box', x: 3120, y: 3000, rotation: 0.3, radius: 64 },
         { id: 'bunker-1', type: 'bunker', x: 2880, y: 3000, rotation: 0.5, radius: 64 },
@@ -1494,7 +1494,7 @@ test('Каска: свободная посадка вне укрытий все
         assert.ok(Math.hypot(spec.land.x - center.x, spec.land.y - center.y) <= 210 + 1e-6);
     }
 
-    // Углы периметра и срезы: реальные проходимые центры трупов (resolveCircle с радиусом зомби 28) вдоль всех 4 углов и стен.
+    // Perimeter corners and cuts: actual traversable corpse centers (resolveCircle with zombie radius 28) along all 4 corners and walls.
     const border = borderWallShapes();
     const nearPerimeterPoints: Point[] = [];
     for (let d = 10; d <= 150; d += 35) {
@@ -1535,7 +1535,7 @@ test('Каска: свободная посадка вне укрытий все
         }
     }
 
-    // Контрольный кейс двух ящиков из плана: (1000,1000) и (1158,1000) halfW=halfH=64.
+    // Control case with two crates from the plan: (1000,1000) and (1158,1000), halfW=halfH=64.
     const b1 = makeBoxShape('box-a', 1000, 1000, 64, 64);
     const b2 = makeBoxShape('box-b', 1158, 1000, 64, 64);
     const twoBoxesAll = [b1, b2, ...borderWallShapes()];
@@ -1562,7 +1562,7 @@ test('Каска: свободная посадка вне укрытий все
         assert.equal(collidersOverlap(makeCircleShape('hat', twoSpec.land.x, twoSpec.land.y, 27 - 1e-5), s), false);
     }
 
-    // Динамическая бочка наезжает на посадку: каска переискивает чистую точку и лежит без TTL, при закрытии скрывается и возвращается.
+    // Moving barrel enters the landing point: helmet finds another clear point and rests without TTL; it hides when blocked and returns.
     {
         const collidersRef: { current: ColliderShape[] } = { current: [] };
         const { view } = makeView('zombie-1', { getColliders: () => collidersRef.current });
@@ -1575,7 +1575,7 @@ test('Каска: свободная посадка вне укрытий все
             1000
         );
         view.update(dead, 1 / 60, 1020);
-        view.update(dead, 1 / 60, 1820); // посадилась в (3165, 3000)
+        view.update(dead, 1 / 60, 1820); // landed at (3165, 3000)
         const land0 = { x: view.helmet.x, y: view.helmet.y };
         assert.equal(view.helmet.visible, true);
         assert.ok(Math.hypot(land0.x - 3165, land0.y - 3000) < 1e-5);
@@ -1590,7 +1590,7 @@ test('Каска: свободная посадка вне укрытий все
         });
         assert.ok(barrel);
         collidersRef.current = [barrel];
-        view.update(dead, 1 / 60, 1900); // бочка накрыла land — до 760 мс? Уже лежала (landed) → переискать сразу.
+        view.update(dead, 1 / 60, 1900); // barrel covers land; before 760 ms? Already landed → immediately find a new point.
         assert.equal(view.helmet.visible, true, 'при наезде бочки каска переехала на другое свободное место');
         assert.equal(
             collidersOverlap(makeCircleShape('hat', view.helmet.x, view.helmet.y, 27 - 1e-5), barrel),
@@ -1603,19 +1603,19 @@ test('Каска: свободная посадка вне укрытий все
         assert.equal(view.helmet.x, land1.x);
         assert.equal(view.helmet.y, land1.y);
 
-        // Полностью закрытая область (сплошной блок накрывает весь доступный веер) — каска скрывается и не отображает непроверенную посадку.
+        // Fully enclosed area (solid block covers the entire available fan): helmet hides instead of showing an unchecked landing.
         const sealed = makeBoxShape('sealed', land1.x, land1.y, 400, 400);
         collidersRef.current = [sealed];
         view.update(dead, 1 / 60, 122_100);
         assert.equal(view.helmet.visible, false, 'при полностью закрытой области каска скрыта');
         assert.equal(view.corpse.visible, true, 'сам труп продолжает лежать');
-        // Открытие области — каска появляется снова и лежит на проверенной точке.
+        // Opening the area makes the helmet reappear at a verified resting point.
         collidersRef.current = [];
         view.update(dead, 1 / 60, 122_200);
         assert.equal(view.helmet.visible, true, 'после открытия окружения каска появилась снова');
         assert.equal(view.helmet.depth, 0.76);
 
-        // Потеря id → destroy(): каска и труп исчезают вместе с ZombieView, повторные update/noteImpact безопасны.
+        // Lost id → destroy(): helmet and corpse disappear with ZombieView; repeated update/noteImpact calls are safe.
         const allImgs = [view.armU, view.armL, view.torso, view.head, view.corpse, view.legL, view.legR, view.helmet];
         view.destroy();
         assert.ok(allImgs.every((i) => (i as unknown as MockImage).destroyed));

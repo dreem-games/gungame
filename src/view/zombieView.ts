@@ -57,7 +57,7 @@ export interface ZombieRenderState {
     x: number;
     y: number;
     rotation: number;
-    hp: number; // нормализованный HP 1..100 из PlayerState (у мёртвого 0)
+    hp: number; // normalized HP 1..100 from PlayerState (0 when dead)
     isDead: boolean;
     teleportSeq: number;
 }
@@ -86,7 +86,7 @@ interface BiteClip {
     strikePlayed: boolean;
 }
 
-// 8 плоских Image: 4 живых слоя + труп + 2 ноги + отлетевшая каска. Видимость только через setVisible, без Container.
+// 8 flat Images: 4 living layers + corpse + 2 legs + detached helmet. Visibility only via setVisible, no Container.
 export class ZombieView {
     readonly id: string;
     readonly armU: Phaser.GameObjects.Image;
@@ -175,7 +175,7 @@ export class ZombieView {
             .setName('zombieHelmet');
     }
 
-    // Замах стартует сразу по событию (без INTERP_DELAY_MS), только у живого зомби.
+    // Windup starts immediately on the event (without INTERP_DELAY_MS), only for a living zombie.
     queueBite(nowMs: number): void {
         if (this.destroyed || this.lifeState === 'dead' || !Number.isFinite(nowMs)) return;
         while (this.biteQueue.length >= MAX_PENDING_BITES) this.biteQueue.shift();
@@ -187,7 +187,7 @@ export class ZombieView {
         });
     }
 
-    // Попадание пули по зомби для направления отлёта каски: только impact flesh этого зомби.
+    // Bullet hit on the zombie for helmet flight direction: only this zombie's flesh impact.
     noteImpact(ev: ImpactEvent, players: readonly PlayerState[], nowMs: number = performance.now()): void {
         if (this.destroyed || ev.type !== 'impact' || ev.surface !== 'flesh' || ev.id !== this.id) return;
         const fromSnapshot = players.find(
@@ -202,7 +202,7 @@ export class ZombieView {
             seq = this.lastLifeSeq;
             center = { x: this.lastBodyPose.x, y: this.lastBodyPose.y };
         } else {
-            return; // нельзя связать с жизнью — пропускаем
+            return; // cannot associate with a life, so skip
         }
         const dir = computeZombieImpactDirection(ev, center);
         this.lastImpact = { seq, atMs: Number.isFinite(nowMs) ? nowMs : performance.now(), dir };
@@ -211,14 +211,14 @@ export class ZombieView {
     update(r: ZombieRenderState, dtSec: number, nowMs: number): void {
         if (this.destroyed) return;
 
-        // Любое неравенство (id, teleportSeq), включая пропущенные жизни и уменьшение seq — полный сброс жизни.
+        // Any (id, teleportSeq) mismatch, including skipped lives and decreasing seq, fully resets the life.
         if (this.lastLifeId !== r.id || this.lastLifeSeq !== r.teleportSeq) {
             this.resetForLife(r, this.lastLifeId === null);
         }
 
         if (r.isDead) {
             if (this.lifeState !== 'dead') {
-                // Переход живой → мёртвый того же seq (звук/кровь/полёт один раз) против «появился уже мёртвым».
+                // Alive → dead at the same seq (sound/blood/flight once) versus appearing already dead.
                 this.enterCorpse(r, this.everUpdated, nowMs);
             } else {
                 this.corpse.setPosition(r.x, r.y).setRotation(this.corpseAngle).setAlpha(1).setVisible(true);
@@ -237,7 +237,7 @@ export class ZombieView {
         for (const part of this.livingParts()) part.setVisible(true);
         this.helmet.setVisible(false);
 
-        // Падение HP даёт только брызги (после респавна/смены жизни lastHp уже равен r.hp — фантомных брызг нет).
+        // HP loss only causes splashes (after respawn/life change lastHp already equals r.hp, so no phantom splashes).
         if (this.lastHp !== null && r.hp < this.lastHp) {
             this.emitBlood([{ type: 'playerDamaged', id: this.id, damage: this.lastHp - r.hp, x: r.x, y: r.y }]);
         }
@@ -284,7 +284,7 @@ export class ZombieView {
         this.lastLifeSeq = r.teleportSeq;
         this.variantId = pickZombieVariantId(r.id, r.teleportSeq);
 
-        // Текстуры/размеры живых слоёв назначаются один раз на жизнь (не на каждом кадре).
+        // Living layer textures/sizes are assigned once per life, not every frame.
         const parts = computeZombieVariantLivingParts(r.id, r.teleportSeq);
         for (const [key, img] of this.livingPartImages()) {
             const spec = parts[key];
@@ -301,7 +301,7 @@ export class ZombieView {
         this.corpseAngle = 0;
         this.corpse.setFlipY(false).setScale(ZOMBIE_CORPSE_SCALE).setVisible(false);
         for (const part of this.livingParts()) part.setVisible(false);
-        // На самом первом update сохраняем укусы, пришедшие по WS до первого кадра syncRemotePlayers; на смене жизни чистим.
+        // On the first update retain bites received over WS before the first syncRemotePlayers frame; clear them on life change.
         if (!isFirstUpdate) {
             this.biteQueue.length = 0;
             this.nextBiteVariant = 0;
@@ -411,9 +411,9 @@ export class ZombieView {
         const safeNowMs = Number.isFinite(nowMs) ? nowMs : this.helmetStartAtMs;
         const colliders = this.deps.getColliders?.() ?? [];
 
-        // Абсолютный дедлайн полёта не сдвигается при перенацеливаниях: после него — только земля или скрытие до чистого места.
+        // The absolute flight deadline does not move on retargeting: afterward, land or hide until a clear place appears.
         if (this.helmetLandedDone || !this.helmetFlightEnabled || safeNowMs + 1e-6 >= this.helmetFlightDeadlineMs) {
-            // Устоявшаяся земля: прежняя проверка только land, без перезапуска полёта (стабильный land без доскальзывания).
+            // Settled on the ground: check only land as before, without restarting flight (stable land without sliding).
             this.helmetLandedDone = true;
             if (this.helmetSpec !== null && !isZombieHelmetLandingClear(this.helmetSpec.land, colliders)) {
                 this.helmetSpec = null;
@@ -429,14 +429,14 @@ export class ZombieView {
             return;
         }
 
-        // Полёт/скольжение: проверяем весь маршрут посадки (land, touch и отрезок touch→land).
+        // Flight/slide: check the whole landing route (land, touch and the touch→land segment).
         if (this.helmetSpec !== null && !isZombieHelmetRouteClear(this.helmetSpec, colliders)) {
             this.helmetSpec = null;
         }
         if (this.helmetSpec === null && this.helmetSearchBase !== null) {
             const candidate = computeZombieHelmetSpec({ ...this.helmetSearchBase, colliders });
             if (candidate !== null && this.helmetShownPos !== null) {
-                // Дугу перезапускаем от текущей показанной точки и с нулевого возраста фазы — без скачка на старом ageMs.
+                // Restart the arc at the currently displayed point with zero phase age, avoiding a jump from old ageMs.
                 this.helmetSpec = { ...candidate, start: { x: this.helmetShownPos.x, y: this.helmetShownPos.y } };
                 this.helmetStartAtMs = safeNowMs;
             } else {
@@ -473,7 +473,7 @@ export class ZombieView {
         for (const part of this.livingParts()) part.setVisible(true);
         this.biteQueue.length = 0;
         this.corpsePose = null;
-        this.lastHp = r.hp; // синхронизирован с HP новой жизни — переход 0 → 100 не даёт фантомных брызг
+        this.lastHp = r.hp; // synchronized with new-life HP; 0 → 100 does not cause phantom splashes
         this.lastHeadPose = null;
         this.helmetSpec = null;
         this.helmetSearchBase = null;
@@ -483,7 +483,7 @@ export class ZombieView {
         this.helmetShownPos = null;
         this.lastImpact = null;
         this.helmet.setVisible(false);
-        // Свежий аниматор и история ног: походка/ноги не тянут фазу и позицию из старой точки смерти.
+        // Fresh animator and leg history: gait/legs do not inherit phase or position from the old death location.
         this.animator = new ZombieAnimator(this.id);
         this.gaitState = createBipedState();
     }
@@ -501,7 +501,7 @@ export class ZombieView {
         return [this.armU, this.armL, this.torso, this.head, this.legL, this.legR];
     }
 
-    // Возвращает elapsedMs активного клипа укуса (или null) и проигрывает рык замаха / удар щелчка ровно один раз.
+    // Return elapsedMs of the active bite clip (or null) and play the windup growl / snap impact exactly once.
     private flushBites(nowMs: number, x: number, y: number): number | null {
         let write = 0;
         let activeStartMs: number | null = null;
@@ -514,7 +514,7 @@ export class ZombieView {
             const ageMs = nowMs - b.startAtMs;
             if (ageMs >= ZOMBIE_BITE_ANIM_MS) continue;
             if (!b.windupPlayed) {
-                // После фоновой вкладки целиком пропущенные замах+щелчок не доигрываются звуком в спину.
+                // After a background tab, do not belatedly play entirely missed windup+snap sounds.
                 if (ageMs >= STRIKE_WINDOW_END_MS) continue;
                 b.windupPlayed = true;
                 if (ageMs < ZOMBIE_WINDUP_MS) {

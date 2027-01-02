@@ -37,7 +37,7 @@ const ARC_SIZE_CHARGING = 115;
 const ARC_SIZE_READY = 120;
 const COIL_OFFSET_X = WEAPON_BENCH_WIDTH * 0.28;
 
-// Центры синих зон кадра upgrade_station (352×220): катушки, нижние баллоны, центральная камера и верхние экраны.
+// Centers of blue regions in the upgrade_station frame (352×220): coils, lower cylinders, central chamber and upper screens.
 const BLUE_CLUSTER_HALOS: ReadonlyArray<readonly [number, number, number]> = [
     [168, 103, 112],
     [28, 73, 44],
@@ -52,13 +52,13 @@ export function isBenchBluePixel(r: number, g: number, b: number, alpha: number)
     return alpha > 40 && b > r * 1.25 && b >= g;
 }
 
-// Боковой вид ствола на лотке (как в HUD): базовый — кадр атласа guns, улучшенный — кэшированная CanvasTexture gun-up-*.
+// Side view of the weapon on the tray (as in the HUD): base uses a guns atlas frame, upgraded uses cached CanvasTexture gun-up-*.
 export function benchTrayItemFrame(weaponId: WeaponId, upgraded: boolean): { texture: string; frame?: string } {
     const texture = hudWeaponIconTextureKey(weaponId, upgraded);
     return upgraded ? { texture } : { texture, frame: WEAPONS[weaponId].iconFrame };
 }
 
-// Плавное синусоидальное дыхание свечения синих элементов: idle/готов медленнее и шире, в работе ярче и живее.
+// Smooth sinusoidal breathing of blue-element glow: slower and wider when idle/ready, brighter and livelier while working.
 export function benchGlowAlpha(charging: boolean, nowMs: number): number {
     if (charging) {
         return 0.825 + 0.175 * Math.sin((nowMs * Math.PI * 2) / 1400);
@@ -66,14 +66,14 @@ export function benchGlowAlpha(charging: boolean, nowMs: number): number {
     return 0.65 + 0.3 * Math.sin((nowMs * Math.PI * 2) / 2800);
 }
 
-// Запечённая текстура только синих элементов станка + мягкое гало вокруг кластеров: цвет в пикселях, без тинта.
+// Baked texture of only the blue bench elements plus soft halos around clusters: pixel color, no tint.
 export function ensureBenchBlueGlowTexture(textures: BenchGlowTextureManagerLike): void {
     if (textures.exists(BENCH_BLUE_GLOW_KEY)) return;
     const t = textures.createCanvas(BENCH_BLUE_GLOW_KEY, STATION_FRAME_W, STATION_FRAME_H);
     if (!t) return;
     const ctx = t.context;
 
-    // Мягкие радиальные градиенты вокруг синих кластеров — не зависят от поддержки ctx.filter.
+    // Soft radial gradients around blue clusters do not depend on ctx.filter support.
     for (const [hx, hy, hr] of BLUE_CLUSTER_HALOS) {
         const halo = ctx.createRadialGradient(hx, hy, 2, hx, hy, hr);
         halo.addColorStop(0, 'rgba(95, 228, 255, 0.42)');
@@ -83,7 +83,7 @@ export function ensureBenchBlueGlowTexture(textures: BenchGlowTextureManagerLike
         ctx.fillRect(0, 0, STATION_FRAME_W, STATION_FRAME_H);
     }
 
-    // Точные синие пиксели кадра upgrade_station из атласа level1 поверх гало (в браузере один раз при запечке).
+    // Exact blue pixels from the level1 upgrade_station frame over the halo (once in the browser during baking).
     try {
         const frame = textures.getFrame?.('level1', 'upgrade_station');
         const tex = textures.get?.('level1');
@@ -126,7 +126,7 @@ export function ensureBenchBlueGlowTexture(textures: BenchGlowTextureManagerLike
             }
         }
     } catch {
-        // Если чтение пикселей недоступно, остаются мягкие градиенты кластеров — игра не прерывается.
+        // If pixel reads are unavailable, soft cluster gradients remain; the game continues.
     }
 
     t.refresh();
@@ -280,7 +280,7 @@ export class WeaponBenchOverlay {
             const upgrade = state.upgrade;
             const charging = Boolean(upgrade && upgrade.upgraded === false);
 
-            // Свечение синих элементов: 1:1 поверх корпуса, меняется только alpha по плавной синусоиде.
+            // Blue element glow: 1:1 over the body, only alpha changes along a smooth sine wave.
             entry.glow
                 .setPosition(cx, cy)
                 .setRotation(state.rotation)

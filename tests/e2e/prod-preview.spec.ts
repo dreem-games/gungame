@@ -57,8 +57,8 @@ test('18 (prod). При открытии открывается лобби бе�
 }) => {
     test.setTimeout(45_000);
     await page.goto('/');
-    // Prod-бандл не выставляет __GAME__: ждём фактическое прохождение лобби через Enter, по одному нажатию на опрос,
-    // и проверяем, что после кадров с добавлением игрока hello всё ещё 0 (лобби реально открылось без спавна).
+    // The prod bundle does not expose __GAME__: wait for actual lobby entry via Enter, one press per poll,
+    // and check that hello is still 0 after the frames adding a player (the lobby really opened without spawning).
     let sawTapWithoutHello = false;
     await expect
         .poll(

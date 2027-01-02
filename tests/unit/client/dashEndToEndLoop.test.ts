@@ -318,7 +318,7 @@ function runClosedLoop(opts: {
         });
     }
 
-    // Симуляция обеих сторон останавливается в один момент времени durationMs (сервер не «доигрывает» вперёд без клиента).
+    // Both simulations stop at durationMs; the server does not advance further without the client.
     while (heap.length > 0 && heap[0]!.t <= opts.durationMs + 1e-6) {
         const ev = popEv();
         nowMs = ev.t;
@@ -409,7 +409,7 @@ test('Сквозной цикл на масле и повторные рывки
 });
 
 test('Сквозной цикл при RTT 200 мс: отпускание Shift + Space в одном кадре у порога стамины не даёт серверному отклонению рывка', () => {
-    let phase: 0 | 1 | 2 = 0; // 0 — разгон бегом до ~31, 1 — отпустили Shift+Space в одном кадре, 2 — повторные попытки после окна остановки
+    let phase: 0 | 1 | 2 = 0; // 0: run down to ~31, 1: release Shift and press Space in the same frame, 2: retry after the stopping window
     let releaseTMs = -1;
     const r = runClosedLoop({
         rttMs: 200,
@@ -420,12 +420,12 @@ test('Сквозной цикл при RTT 200 мс: отпускание Shift 
                 if (env.serverStamina <= 31.2) {
                     phase = 1;
                     releaseTMs = t;
-                    // В этом кадре Shift ОТПУЩЕН и Space НАЖАТ одновременно:
+                    // On this frame Shift is RELEASED and Space is PRESSED simultaneously:
                     return { dashEdge: true, moveX: 1, moveY: 0, running: false, aim: 0 };
                 }
                 return { dashEdge: false, moveX: 1, moveY: 0, running: true, aim: 0 };
             }
-            // Повторные нажатия в окне после окна остановки (кулдаун предиктора сам отсекает повторные старты):
+            // Repeat presses after the stopping window (predictor cooldown filters repeated starts):
             const retryDash = phase >= 1 && t - releaseTMs >= 260 && t - releaseTMs < 520;
             if (retryDash) phase = 2;
             return { dashEdge: retryDash, moveX: retryDash ? 1 : 0, moveY: 0, running: false, aim: 0 };

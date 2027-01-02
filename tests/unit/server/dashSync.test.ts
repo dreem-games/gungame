@@ -65,7 +65,7 @@ test('self.dash: сервер передаёт seq принятого дэша �
     assert.deepEqual(readDash(parsed.self), dash, 'опциональное dash проходит валидатор и снимок');
     assert.equal(Object.keys(parsed.self).length, 17, '16 базовых ключей + dash');
 
-    // После 15 тиков движение дэша завершено, но кулдаун ещё идёт: remainingMs = 0 (нельзя экстраполировать 3000 px/s дальше).
+    // After 15 ticks dash movement is over but cooldown remains: remainingMs = 0 (do not extrapolate 3000 px/s further).
     for (let k = 0; k < 14; k++) w.step(STEP_SECONDS, 1000 + (k + 1) * STEP_MS);
     assert.ok(
         Math.abs(p.body.position.x - 3000 - 750) < 2,
@@ -77,7 +77,7 @@ test('self.dash: сервер передаёт seq принятого дэша �
     assert.equal(endDash.remainingMs, 0, 'на последнем тике движения остаток движения = 0 при сохранённом кулдауне');
     assert.ok(endDash.cooldownMs > 0);
 
-    // После истечения кулдауна ключ снова опущен и self возвращается ровно к 16 ключам.
+    // After cooldown expires the key is omitted again and self returns to exactly 16 keys.
     for (let k = 0; k < 50; k++) w.step(STEP_SECONDS, w.lastNowMs + STEP_MS);
     const afterCdSelf = w.buildSelfState(p, w.lastNowMs);
     assert.equal(readDash(afterCdSelf), undefined);
@@ -132,7 +132,7 @@ test('parseServerMessage: валидация self.dash (строгие типы/
 test('Дэш и стамина: ровно 30 стамины при зажатом Shift — сервер и предиктор стартуют одинаково и списывают ровно 30', () => {
     const w = makeCleanWorld(7);
     const p = placePlayer(w, 'edge', 3000, 3000);
-    p.stamina = DASH_STAMINA_COST; // ровно 30: предиктор списывает 30 до шага стамины, старый сервер сжигал 20/60 до проверки
+    p.stamina = DASH_STAMINA_COST; // exactly 30: predictor spends 30 before stamina step; old server spent 20/60 before checking
     w.applyInput(p, baseInput({ seq: 1, moveX: 1, moveY: 0, running: true, dash: true }));
     w.step(STEP_SECONDS, 1000);
 
@@ -154,7 +154,7 @@ test('Дэш и стамина: ровно 30 стамины при зажато
 });
 
 test('Направление дэша берётся из пакета дэша, а не из следующего input, пришедшего до тика (движение и прицел)', () => {
-    // Пакет 1: дэш вправо; пакет 2 до того же тика: движение влево.
+    // Packet 1: dash right; packet 2 before the same tick: move left.
     const w = makeCleanWorld(7);
     const p = placePlayer(w, 'dir1', 3000, 3000);
     const x0 = p.body.position.x;
@@ -172,7 +172,7 @@ test('Направление дэша берётся из пакета дэша,
         `серверный дэш должен идти вправо по пакету дэша (~+750 px), фактически сдвиг ${(p.body.position.x - x0).toFixed(1)}`
     );
 
-    // Стоя на месте: пакет дэша с aimAngle = π/2 (+Y), следующий input меняет aimAngle на 0 (+X) до тика.
+    // Standing still: dash packet with aimAngle = π/2 (+Y), followed by input changing aimAngle to 0 (+X) before the tick.
     const w2 = makeCleanWorld(7);
     const p2 = placePlayer(w2, 'dir2', 3000, 3000);
     const x2 = p2.body.position.x,
@@ -189,7 +189,7 @@ test('Направление дэша берётся из пакета дэша,
         `поздняя смена прицела не должна уводить уже начатый дэш по X (dx=${(p2.body.position.x - x2).toFixed(1)})`
     );
 
-    // Отклонённый кулдауном дэш не меняет seq последнего принятого дэша в self.dash и сбрасывает очередь.
+    // A dash rejected by cooldown leaves the last accepted dash seq in self.dash unchanged and clears the queue.
     const w3 = makeCleanWorld(7);
     const p3 = placePlayer(w3, 'cd', 3000, 3000);
     w3.applyInput(p3, baseInput({ seq: 10, moveX: 1, moveY: 0, dash: true }));
@@ -229,7 +229,7 @@ test('tickAckInputSeq: продвигается только после заве
     assert.equal(readTickAck(p), -1, 'при офлайне tickAckInputSeq сброшен');
     assert.equal((p as unknown as { dashQueued: unknown }).dashQueued, null, 'при офлайне очередь рывка очищена');
 
-    // Дэш в очереди до reconnect-вызова setConnected(true) не должен пережить смену сессии/сокета.
+    // A dash queued before reconnect's setConnected(true) must not survive the session/socket change.
     const w2 = makeCleanWorld(7);
     const p2 = placePlayer(w2, 'ack2', 3000, 3000);
     w2.setConnected(p2, true);

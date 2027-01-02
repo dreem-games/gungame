@@ -222,7 +222,7 @@ test('computeGrenadeBoxPrompt: радиус/ready/смерть и все 3 те�
         assert.ok(r.progressRatio !== null && r.progressRatio >= 0 && r.progressRatio <= 1, 'progressRatio в [0,1]');
     }
 
-    // Момент готовности: readyAtMs <= serverNowMs — показываем состояние готового ящика.
+    // At readiness, readyAtMs <= serverNowMs: show the ready box state.
     assert.equal(
         computeGrenadeBoxPrompt({ ...base, box: cdBox, grenadeAmmo: 1, serverNowMs: 20_000 }).text,
         '[E / X] Пополнить гранаты'
@@ -352,7 +352,7 @@ test('NetworkManager сохраняет supply у grenadeBox из parseServerMes
         const seen1 = nm.getVisibleObjects().find((o) => o.type === 'grenadeBox');
         assert.deepEqual(seen1?.supply, { readyAtMs: 99_000 });
 
-        // Кулдаун завершён: сервер присылает тот же id без supply — старый supply не залипает в NetworkManager.
+        // Cooldown ended: the server sends the same id without supply; NetworkManager does not retain the old supply.
         const m2 = parseServerMessage(mkMsg(makeBox(), false));
         assert.ok(m2 !== null && m2.type === 'snapshot');
         priv.handleSnapshot(fakeSocket, m2);
@@ -393,7 +393,7 @@ test('GameScene.pushBenchPrompt: подсказка grenadeBox в hudAction (б�
         progressRatio: null
     });
 
-    // Мёртвый P1 у ящика, живой P2 (слот 2) рядом с ящиком — подсказка уходит с префиксом «Игрок 2: » и гранатами P2.
+    // Dead P1 and living P2 (slot 2) are near the box: the prompt has the player 2 prefix and uses P2 grenades.
     const hCoop = makePromptMock({
         self: makeSelf({ x: 1150, y: 1000, grenadeAmmo: 0, isDead: true }),
         objects: [box],
@@ -414,7 +414,7 @@ test('GameScene.pushBenchPrompt: подсказка grenadeBox в hudAction (б�
         progressRatio: null
     });
 
-    // Доп. слот не-ready — подсказку не даёт.
+    // An extra slot that is not ready does not produce a prompt.
     const hNotReady = makePromptMock({
         self: null,
         objects: [box],
@@ -431,7 +431,7 @@ test('GameScene.pushBenchPrompt: подсказка grenadeBox в hudAction (б�
     hNotReady.push();
     assert.deepEqual(hNotReady.actions.at(-1), { text: '', visible: false, progressRatio: null });
 
-    // Полоска кулдауна ящика доходит до HUD.
+    // The box cooldown bar reaches the HUD.
     const hCd = makePromptMock({
         self: makeSelf({ x: 1150, y: 1000, grenadeAmmo: 0 }),
         objects: [makeBox({ x: 1000, y: 1000, supply: { readyAtMs: 10_000 } })]
@@ -544,7 +544,7 @@ test('grenadeBox refill plays no sound (no reload or other sfx on ammo refill)',
     assert.equal(sfxCalls.length, 0, 'первый снимок без гранат не даёт SFX');
     assert.equal(soundPlayCalls.length, 0, 'первый снимок без гранат не вызывает sound.play');
 
-    // Пополнение 0 → 2 при живом герое вне baseline: меняется только grenadeAmmo в self, события пустые.
+    // Refill 0 → 2 for a living hero outside baseline: only self.grenadeAmmo changes and events are empty.
     const ammoBeforeRefill = currentSelf.grenadeAmmo;
     sfxCalls.length = 0;
     soundPlayCalls.length = 0;
@@ -557,7 +557,7 @@ test('grenadeBox refill plays no sound (no reload or other sfx on ammo refill)',
     assert.deepEqual(soundPlayCalls, [], 'при пополнении гранат ни один sound.play не вызывается');
     assert.ok(!removedKeys.includes('reload'), 'пополнение гранат не обрывает канал reload');
 
-    // И рост 1 → 2 вне baseline тоже беззвучен.
+    // An increase from 1 → 2 outside baseline is also silent.
     runSnapshot(1, 3);
     sfxCalls.length = 0;
     soundPlayCalls.length = 0;

@@ -20,7 +20,7 @@ export function upgradedBulletTextureKey(
     return null;
 }
 
-// Энергетические пули с повышенным уроном (+X — направление полёта, яркая голова справа): цвет запечён в пикселях CanvasTexture без setTint.
+// High-damage energy bullets (+X is flight direction, bright head on the right): color is baked into CanvasTexture pixels without setTint.
 export function ensureUpgradedBulletTextures(textures: TextureManagerLike): void {
     if (!textures.exists('bullet-up-rifle')) {
         const t = textures.createCanvas('bullet-up-rifle', 72, 18);

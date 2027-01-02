@@ -64,7 +64,7 @@ function makePad(axes: number[] = [0, 0, 0, 0], buttonCount = 16): MutablePad {
 test('applyRadialDeadzone: мёртвая зона, пересчёт радиуса (0.5, dz=0.1) и нечисловые входы', () => {
     assert.deepEqual(applyRadialDeadzone(0, 0), { x: 0, y: 0, magnitude: 0 });
     assert.deepEqual(applyRadialDeadzone(0.1, 0.1, 0.15), { x: 0, y: 0, magnitude: 0 });
-    // Ровно на границе deadzone -> ещё 0.
+    // Exactly at the deadzone boundary -> still 0.
     assert.equal(applyRadialDeadzone(0.15, 0, 0.15).magnitude, 0);
 
     const mid = applyRadialDeadzone(0.5, 0, 0.1);
@@ -73,7 +73,7 @@ test('applyRadialDeadzone: мёртвая зона, пересчёт радиу�
 
     assert.deepEqual(applyRadialDeadzone(NaN, 0.5), { x: 0, y: 0, magnitude: 0 });
     assert.deepEqual(applyRadialDeadzone(Infinity, 0), { x: 0, y: 0, magnitude: 0 });
-    assert.equal(applyRadialDeadzone(5, 0, 0.1).magnitude, 1); // magnitude ограничен 1
+    assert.equal(applyRadialDeadzone(5, 0, 0.1).magnitude, 1); // magnitude is capped at 1
 });
 
 test('InputManager: клавиатура WASD нормализует диагональ, Shift бег, колесо и цифры меняют оружие', () => {
@@ -138,7 +138,7 @@ test('InputManager: правый стик геймпада даёт atan2(rsY, r
     assert.ok(Math.abs(input.rightStick.x - 0.8) < 1e-12 && Math.abs(input.rightStick.y - 0.6) < 1e-12);
     assert.ok(Math.abs(Math.atan2(input.rightStick.y, input.rightStick.x) - Math.atan2(0.6, 0.8)) < 1e-12);
 
-    // Левый стик имеет приоритет над клавиатурой, когда сдвинут из мёртвой зоны.
+    // The left stick takes priority over the keyboard when moved outside the deadzone.
     h.keys.D.isDown = true;
     pad.axes[0] = 0.5;
     pad.axes[1] = 0;
@@ -146,7 +146,7 @@ test('InputManager: правый стик геймпада даёт atan2(rsY, r
     assert.ok(input.moveX < 0.5 && input.moveX > 0.4); // (0.5 - 0.15)/0.85 ≈ 0.4118
     assert.equal(input.moveY, 0);
 
-    // Возврат правого стика в мёртвую зону сбрасывает active.
+    // Returning the right stick to the deadzone clears active.
     pad.axes[2] = 0.1;
     pad.axes[3] = 0.05;
     input.update();
@@ -163,7 +163,7 @@ test('InputManager: Y (геймпад) и R (клавиша) перезаряд�
     for (let frame = 0; frame < 20; frame++) {
         input.update();
         if (input.consumeReload()) reloadCount++;
-        // Повторный consume в том же кадре уже false.
+        // A repeated consume in the same frame is already false.
         assert.equal(input.consumeReload(), false);
     }
     assert.equal(reloadCount, 1, `gamepad Y reload count=${reloadCount}`);
@@ -172,7 +172,7 @@ test('InputManager: Y (геймпад) и R (клавиша) перезаряд�
     input.update();
     assert.equal(input.consumeReload(), false);
 
-    // Клавиша R — тоже фронт нажатия.
+    // The R key also uses a press edge.
     h.keys.R.isDown = true;
     let keyReloads = 0;
     for (let frame = 0; frame < 10; frame++) {
@@ -203,7 +203,7 @@ test('InputManager: R2 огонь по порогу 0.4 и мышь, B рыво�
     assert.equal(input.trigger, false);
     assert.equal(input.moveX, 0);
 
-    // B (индекс 1) — рывок по фронту.
+    // B (index 1) starts a dash on the press edge.
     pad.buttons[1] = makeButton(true, 1);
     input.update();
     assert.equal(input.consumeDash(), true);
@@ -217,7 +217,7 @@ test('InputManager: R2 огонь по порогу 0.4 и мышь, B рыво�
     input.update();
     assert.equal(input.consumeDash(), true);
 
-    // D-pad 14 = prev (-1), 15 = next (+1) — только на фронте.
+    // D-pad 14 = prev (-1), 15 = next (+1), only on the press edge.
     pad.buttons[14] = makeButton(true, 1);
     input.update();
     assert.equal(input.consumeWeaponDelta(2), -1);
@@ -243,7 +243,7 @@ test('InputManager: G и LB (кнопка 4) дают зарядку по уро
     assert.equal(input.consumeGrenadeStart(), false);
     assert.equal(input.consumeGrenadeEnd(), false);
 
-    // Удержание G 20 кадров: один grenadeStart, ни одного grenadeEnd, grenadeHeld=true.
+    // Hold G for 20 frames: one grenadeStart, no grenadeEnd, grenadeHeld=true.
     h.keys.G.isDown = true;
     let starts = 0;
     for (let frame = 0; frame < 20; frame++) {
@@ -254,7 +254,7 @@ test('InputManager: G и LB (кнопка 4) дают зарядку по уро
     assert.equal(input.grenadeHeld, true);
     assert.equal(input.consumeGrenadeEnd(), false);
 
-    // Пока G зажата, добавление LB не даёт лишних фронтов; отпускание G при зажатом LB тоже ещё не бросок.
+    // Adding LB while G is held creates no extra edges; releasing G while LB is held does not throw yet.
     pad.buttons[4] = makeButton(true, 1);
     input.update();
     assert.equal(input.consumeGrenadeStart(), false);
@@ -263,7 +263,7 @@ test('InputManager: G и LB (кнопка 4) дают зарядку по уро
     assert.equal(input.grenadeHeld, true);
     assert.equal(input.consumeGrenadeEnd(), false);
 
-    // Отпускание последней удерживающей кнопки — ровно один grenadeEnd и grenadeHeld=false.
+    // Releasing the last held button produces exactly one grenadeEnd and grenadeHeld=false.
     pad.buttons[4] = makeButton(false, 0);
     input.update();
     assert.equal(input.grenadeHeld, false);
@@ -272,7 +272,7 @@ test('InputManager: G и LB (кнопка 4) дают зарядку по уро
     input.update();
     assert.equal(input.consumeGrenadeEnd(), false);
 
-    // Самостоятельный фронт только по LB.
+    // An independent press edge from LB alone.
     pad.buttons[4] = makeButton(true, 1);
     input.update();
     assert.equal(input.consumeGrenadeStart(), true);
@@ -315,14 +315,14 @@ test('InputManager: работа без scene.input.keyboard и при пада�
     assert.equal(input.consumeConfirm(), false);
     assert.equal(input.moveX, 0);
 
-    // Геймпад A продолжает подтверждать без клавиатуры.
+    // Gamepad A still confirms without a keyboard.
     pad.buttons[0] = makeButton(true, 1);
     input.update();
     assert.equal(input.consumeConfirm(), true);
     input.update();
     assert.equal(input.consumeConfirm(), false);
 
-    // Бросающий провайдер геймпадов перехватывается, клавиатура продолжает работать.
+    // A throwing gamepad provider is caught; the keyboard keeps working.
     const h = makeFakeScene();
     const resilient = new InputManager(h.scene, () => {
         throw new Error('gamepad api failed');
@@ -434,7 +434,7 @@ test('InputManager: клавиша O даёт ровно один consumeCheatMe
     input.update();
     assert.equal(input.consumeCheatMenuToggle(), true, 'повторное нажатие после отпускания даёт новый фронт');
 
-    // Непотреблённый фронт O сбрасывается destroy().
+    // destroy() clears an unconsumed O press edge.
     const h2 = makeFakeScene();
     const byKey = new InputManager(h2.scene, () => []);
     h2.keys.O.isDown = true;

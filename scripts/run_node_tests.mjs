@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
-// Единый раннер node:test без зависимостей: принимает файлы и/или каталоги, запрещает .only/.skip/.todo, skip: true и process.exit.
+// Unified dependency-free node:test runner: accepts files and/or directories, forbids .only/.skip/.todo, skip: true and process.exit.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -61,7 +61,7 @@ export function main(argv = process.argv.slice(2)) {
         return 1;
     }
 
-    // Сбрасываем переменные дочернего раннера, чтобы вложенный node --test сам считал код возврата.
+    // Clear child runner variables so nested node --test calculates its own exit code.
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('NODE_TEST')));
     const result = spawnSync(process.execPath, ['--test', ...files], { stdio: 'inherit', env });
     const code = result.status ?? 1;

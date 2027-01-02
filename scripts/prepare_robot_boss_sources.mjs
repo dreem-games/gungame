@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// РУЧНОЙ скрипт (не вызывается pack_*/тестами/CI): готовит 8 PNG в tools/robot-boss-src/ из сырых холстов tmp/robot_boss/.
-// 7 слоёв тела/головы/рук: crop холста 2048x2048 -> Lanczos resize до точных размеров таблицы (round(crop*0.18)).
-// leg.png: процедурный SDF 128x72 с 4x4 суперсемплингом, записанный через convert из сырого RGBA.
-// После prepare соберите WebP и manifest.json командой: node scripts/pack_robot_boss_textures.mjs
+// MANUAL script (not called by pack_*/tests/CI): prepares 8 PNGs in tools/robot-boss-src/ from raw canvases in tmp/robot_boss/.
+// 7 body/head/arm layers: crop the 2048x2048 canvas -> Lanczos resize to exact table dimensions (round(crop*0.18)).
+// leg.png: procedural 128x72 SDF with 4x4 supersampling, written from raw RGBA using convert.
+// After prepare, build WebP and manifest.json with: node scripts/pack_robot_boss_textures.mjs
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';

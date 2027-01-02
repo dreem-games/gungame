@@ -73,7 +73,7 @@ function stdOf(xs: readonly number[]): number {
     return Math.sqrt(xs.reduce((s, v) => s + (v - m) * (v - m), 0) / xs.length);
 }
 
-// Матрица спрайта ноги вокруг origin пятки (9, 14) в кадре 68×28 — ровно как в Phaser TransformMatrix.
+// Leg sprite matrix around heel origin (9, 14) in a 68×28 frame, exactly as in Phaser TransformMatrix.
 function spritePixelToWorld(
     s: { x: number; y: number; rotation: number; scaleX: number; scaleY: number; originX: number; originY: number },
     px: number,
@@ -126,8 +126,8 @@ function makeLegSpriteMock(): MockLegSprite {
 }
 
 test('heroLegGait wall renderOffset tail: упор в периметр (simPos и self.x стоят) — остаточный хвост renderOffset не шагает ногами', () => {
-    // Сценарий из E2E упора в левый периметр: серверный self.x = 158 и predictor.simPos.x = 158 неподвижны,
-    // а renderOffset остаточно затухает/подпитывается reconcile в полосе ~1,5..5,5 px, давая тренды 20–45 px/s на 0.15 с.
+    // E2E scenario pressed against the left perimeter: server self.x = 158 and predictor.simPos.x = 158 are stationary,
+    // while residual renderOffset decays/is replenished by reconcile within ~1.5..5.5 px, producing 20–45 px/s trends over 0.15 s.
     for (const rotation of [0, Math.PI, 0.6]) {
         const st = createHeroLegGaitState();
         const dt = 1 / 60;
@@ -138,12 +138,12 @@ test('heroLegGait wall renderOffset tail: упор в периметр (simPos �
             prevR: Point | null = null,
             maxDriftAfterStab = 0;
         const totalFrames = Math.round(2.2 * 60);
-        const startFrame = Math.round(0.65 * 60); // 450 мс ожидания + 200 мс стабилизации E2E
+        const startFrame = Math.round(0.65 * 60); // 450 ms wait + 200 ms E2E stabilization
         for (let k = 0; k <= totalFrames; k++) {
-            // Чередуем затухание exp(-dt/0.08) между «снимками» reconcile (раз в 2 кадра) и подброс renderOffset на снимке.
+            // Alternate exp(-dt/0.08) decay between reconcile “snapshots” (every 2 frames) with a renderOffset boost on snapshots.
             const isSnapshotFrame = k % 2 === 0;
             if (isSnapshotFrame) {
-                // reconcile тянет simPos в стену и возвращает: визуально остаётся небольшой остаточный renderOffset
+                // reconcile pulls simPos into the wall and back, visually leaving a small residual renderOffset
                 roX = Math.max(1.3, roX * 0.72) + 1.15;
             } else {
                 roX *= Math.exp(-dt / 0.08);
@@ -255,7 +255,7 @@ test('heroLegGait top-down трансформ: постоянный scaleX=scale
 });
 
 test('heroLegGait: прямая 300/540 fwd и back — 50/68 посадок, non-slip, scale=1 и носок вперёд без пятания', () => {
-    // Фактические минимумы удержанных пар по всем worldDir/back: 300 → [310, 130, 70], 540 → [292, 112, 52] (порог ~0.97×).
+    // Actual retained-pair minima across all worldDir/back: 300 → [310, 130, 70], 540 → [292, 112, 52] (threshold ~0.97×).
     const heldMin: Record<number, [number, number, number]> = {
         300: [300, 126, 67],
         540: [283, 108, 50]
@@ -289,7 +289,7 @@ test('heroLegGait: прямая 300/540 fwd и back — 50/68 посадок, no
                         );
                     }
 
-                    // Первый кадр — сброс с курсом rotation, далее ни одного телепорта/срыва/отказа.
+                    // First frame resets with heading rotation; no subsequent teleports/releases/failures.
                     assert.equal(poses[0].teleportedThisFrame, true, `${label}: первый кадр — reset`);
                     assert.ok(
                         angleDiffAbs(poses[0].legHeading, rotation) < 1e-9,
@@ -323,7 +323,7 @@ test('heroLegGait: прямая 300/540 fwd и back — 50/68 посадок, no
                                 );
                                 assert.equal(p.legs[i].inStance, true);
                                 assert.equal(p.legs[i].anchored, true);
-                                // На посадке стопа садится ВПЕРЕДИ бедра вдоль курса ног и внутри reach-коридора (non-slip ниже).
+                                // At landing the foot lands AHEAD of the hip along leg heading and within the reach corridor (non-slip below).
                                 const hx = p.legs[i].hipWorld.x,
                                     hy = p.legs[i].hipWorld.y;
                                 const fxOff = p.legs[i].footWorld.x - hx,
@@ -375,7 +375,7 @@ test('heroLegGait: прямая 300/540 fwd и back — 50/68 посадок, no
                             enteredByPhase,
                             `${label}: входы по фазе и stanceEntered совпадают (нога ${i})`
                         );
-                        // Каждая нога удерживает стойку от входа до последнего контакта (<1e-7) — проверка от точки входа.
+                        // Each leg holds stance from entry to last contact (<1e-7), measured from the entry point.
                         for (let k = 1; k <= n; k++) {
                             if (!poses[k].stanceEntered[i]) continue;
                             const ref = poses[k].legs[i].footWorld;
@@ -399,7 +399,7 @@ test('heroLegGait: прямая 300/540 fwd и back — 50/68 посадок, no
                             );
                         }
 
-                        // Постоянный масштаб 1 (без резины), origin на footWorld, ось к бедру, носок вперёд вдоль курса ног.
+                        // Constant scale 1 (no stretching), origin at footWorld, axis toward hip, toe forward along leg heading.
                         for (let k = 0; k <= n; k += 1) {
                             const sL = makeLegSpriteMock(),
                                 sR = makeLegSpriteMock();
@@ -443,8 +443,8 @@ test('heroLegGait: прямая 300/540 fwd и back — 50/68 посадок, no
     }
 });
 
-// Реальная альфа-маска кадра 'hero': lossless PNG-фикстура точного кропа кадра (см. fixtures/README.md), координаты кадра из
-// hero.atlas (сверены с hero.json). Пиксели читаются чистым JS (readPngRgba на node:zlib) без внешних утилит.
+// Actual alpha mask of the 'hero' frame: lossless PNG fixture of the exact crop (see fixtures/README.md), frame coordinates from
+// hero.atlas (checked against hero.json). Pixels are read in pure JS (readPngRgba with node:zlib) without external utilities.
 const HERO_ALPHA = (() => {
     const atlasPath = fileURLToPath(new URL('../../../tools/atlases/texture/hero.atlas', import.meta.url));
     const atlasText = fs.readFileSync(atlasPath, 'utf8');
@@ -598,7 +598,7 @@ test('heroLegGait IV.4 top-down: ноги под торсом, в покое п�
         { name: 'idle', gait: 'idle', dx: 0, dy: 0, rot: 0, kind: 'idle' },
         { name: 'spin4pi', gait: 'idle', dx: 0, dy: 0, rot: 0, kind: 'spin' }
     ];
-    // Полный силуэт кадра ноги (берец ∪ брючина) по тем же точкам сетки, что BOOT_PTS/PANTS_PTS.
+    // Full leg-frame silhouette (shin ∪ trouser leg) using the same grid points as BOOT_PTS/PANTS_PTS.
     const ALL_LEG_PTS: Point[] = [];
     for (let y = 0.5; y < LEG_H; y += 1) {
         for (let x = 0.5; x < LEG_W; x += 1) {
@@ -691,7 +691,7 @@ test('heroLegGait IV.4 top-down: ноги под торсом, в покое п�
                     ) < 1e-9,
                     `${m.name}: спрайт повёрнут от опоры к бедру`
                 );
-                // Реальная маска торса: бедро в непрозрачных пикселях реального кадра hero с фактическим base.rotation.
+                // Actual torso mask: hip lies in opaque pixels of the real hero frame at actual base.rotation.
                 assert.ok(
                     torsoMaskContains(rig.base, leg.hipWorld.x, leg.hipWorld.y),
                     `${m.name}: бедро в непрозрачной маске реального торса (alpha=${torsoAlphaAtWorld(rig.base, leg.hipWorld.x, leg.hipWorld.y)})`
@@ -710,7 +710,7 @@ test('heroLegGait IV.4 top-down: ноги под торсом, в покое п�
                 for (const pp of PANTS_PTS) {
                     const w = spritePixelToWorld(s, pp.x, pp.y);
                     if (!torsoMaskContains(rig.base, w.x, w.y)) pVis++;
-                    // Бедренная зона спрайта вокруг hipWorld (при scale=1 конец (66,14) не привязан жёстко к hipWorld).
+                    // Sprite hip region around hipWorld (at scale=1 the end (66,14) is not rigidly attached to hipWorld).
                     if (Math.hypot(w.x - leg.hipWorld.x, w.y - leg.hipWorld.y) <= 20) {
                         hipZone++;
                         if (torsoMaskContains(rig.base, w.x, w.y)) hipOverlap++;
@@ -736,7 +736,7 @@ test('heroLegGait IV.4 top-down: ноги под торсом, в покое п�
             );
 
             if (m.kind === 'spin') {
-                // Вращение на месте 4π: ни фаза, ни курс ног, ни мировые опоры и углы спрайтов не меняются.
+                // Rotate 4π in place: phase, leg heading, world anchors and sprite angles all remain unchanged.
                 assert.ok(Math.abs(pose.phaseCycles - firstPhase) < 1e-12);
                 assert.ok(angleDiffAbs(pose.legHeading, firstHeading) < 1e-12);
                 assert.ok(Math.hypot(sL.x - firstFoot.x, sL.y - firstFoot.y) < 1e-12);
@@ -761,13 +761,13 @@ test('heroLegGait IV.4 top-down: ноги под торсом, в покое п�
         );
         assert.ok(meanPants < 0.1, `${m.name}: штанина почти вся под торсом (снаружи ${meanPants.toFixed(4)} < 0.1)`);
         if (m.kind === 'motion') {
-            // В ходьбе/стрейфе за силуэт торса выступает лишь малая часть кончиков ног, а не широкое «крыло».
+            // While walking/strafing, only a small portion of the toes protrudes beyond the torso silhouette, not a wide “wing”.
             assert.ok(
                 meanLegOutside < 0.2,
                 `${m.name}: средняя доля пикселей ног вне торса мала (${meanLegOutside.toFixed(4)} < 0.2)`
             );
         } else if (m.kind === 'idle') {
-            // Чистый покой по одной альфа-маске торса (без рук/оружия): наружу торчит лишь крошечная кромка (<5%).
+            // Pure rest against the torso alpha mask alone (no arms/weapon): only a tiny edge protrudes (<5%).
             assert.ok(
                 meanLegOutside < 0.05 && meanPants < 0.02,
                 `idle: ноги укрыты торсом (legOut=${meanLegOutside.toFixed(4)} < 0.05, pantsOut=${meanPants.toFixed(4)} < 0.02)`
@@ -782,7 +782,7 @@ test('heroLegGait IV.4 top-down: ноги под торсом, в покое п�
 });
 
 test('heroLegGait: стрейф вверх/вниз, fwd→back без сброса фазы, idle со сдвигом от коррекции', () => {
-    // Стрейф: курс ног идёт по фактическому пути, шаг вдоль пути, p=dot(F−body,d) антикоррелирован, std(p)>std(q)+1.5.
+    // Strafe: leg heading follows actual path, step along path, p=dot(F−body,d) anticorrelates, std(p)>std(q)+1.5.
     for (const [gait, travelAngle, d] of [
         ['strafeUp', -Math.PI / 2, { x: 0, y: -1 }],
         ['strafeDown', Math.PI / 2, { x: 0, y: 1 }]
@@ -817,7 +817,7 @@ test('heroLegGait: стрейф вверх/вниз, fwd→back без сбро�
         }
     }
 
-    // fwd → back на непрерывном пути +X: без reset, фаза монотонно растёт, back флаг меняется, курс поворачивается с rate ≤ 12 рад/с.
+    // fwd → back on continuous +X path: no reset, phase increases monotonically, back flag changes, heading turns at rate ≤ 12 rad/s.
     {
         const st = createHeroLegGaitState();
         const dt = 1 / 60;
@@ -851,7 +851,7 @@ test('heroLegGait: стрейф вверх/вниз, fwd→back без сбро�
         );
     }
 
-    // idle со сдвигом ≥20 px/s от серверной коррекции: gait для ног выбирается через classifyMoveGait(rotation−travel, previousGait).
+    // idle with ≥20 px/s movement from server correction: leg gait selected via classifyMoveGait(rotation−travel, previousGait).
     {
         const st = createHeroLegGaitState();
         const dt = 1 / 60;
@@ -871,7 +871,7 @@ test('heroLegGait: стрейф вверх/вниз, fwd→back без сбро�
             backFlag = p.back;
         }
         assert.equal(backFlag, true, 'idle + сдвиг вперёд (+X) при прицеле назад (π) даёт back для ног');
-        // Микродрейф < 20 px/s при idle: покой движка — стопы стоят.
+        // Micro-drift < 20 px/s during idle: engine rests and feet stay still.
         const restState = createHeroLegGaitState();
         stepHeroLegGait(restState, { x: 5000, y: 5000, rotation: 0, dtSec: dt, teleportSeq: 1, gait: 'idle' });
         const before = restState.biped.footWorld.map((f) => ({ x: f.x, y: f.y }));
@@ -894,9 +894,9 @@ test('heroLegGait: стрейф вверх/вниз, fwd→back без сбро�
 });
 
 test('heroLegGait: гистерезис бега 400/350/900, 100 мс при 540, дэш 3000/250 мс и перенос 50/100/150 без шага', () => {
-    // Гистерезис: 399 не включает, 400 включает, 350 держит, 349 снимает, 350 с выключенного не включает, 900 включает/держит.
+    // Hysteresis: 399 does not enter, 400 enters, 350 holds, 349 exits, 350 from off does not enter, 900 enters/holds.
     const st = createHeroLegGaitState();
-    const dt = 1 / 64; // степень двойки: speed*dt двоично точно, dist/dt не плывёт на пороге 400/350/900
+    const dt = 1 / 64; // power of two: speed*dt is binary-exact, so dist/dt does not drift at the 400/350/900 thresholds
     let x = 3000;
     let prevPhase = 0;
     const runSpeedStep = (speed: number): HeroLegPoseResult => {
@@ -904,7 +904,7 @@ test('heroLegGait: гистерезис бега 400/350/900, 100 мс при 54
         const p = stepHeroLegGait(st, { x, y: 3000, rotation: 0, dtSec: dt, teleportSeq: 1, gait: 'fwd' });
         return p;
     };
-    // Прогрев ходьбой 300
+    // Warm up walking at 300
     let p = runSpeedStep(0);
     prevPhase = p.phaseCycles;
     p = runSpeedStep(300);
@@ -933,7 +933,7 @@ test('heroLegGait: гистерезис бега 400/350/900, 100 мс при 54
         prevPhase = p.phaseCycles;
     }
 
-    // 900 ровно — обычный шаг (не dash: speed > maxAnchorSpeed строго), >900 — dash-перенос без фазы и со сдвигом стоп на (dx,dy).
+    // Exactly 900 is a normal step (not dash: speed > maxAnchorSpeed is strict); >900 translates feet by (dx,dy) without phase advance.
     {
         const s = createHeroLegGaitState();
         const d = 1 / 60;
@@ -962,7 +962,7 @@ test('heroLegGait: гистерезис бега 400/350/900, 100 мс при 54
         });
     }
 
-    // 100 мс при 540 — НЕ dash и не reset: фаза продвигается, скорость 540, running=true.
+    // 100 ms at 540 is NOT a dash or reset: phase advances, speed 540, running=true.
     {
         const s = createHeroLegGaitState();
         stepHeroLegGait(s, { x: 2000, y: 2000, rotation: 0, dtSec: 0.05, teleportSeq: 1, gait: 'fwd' });
@@ -976,7 +976,7 @@ test('heroLegGait: гистерезис бега 400/350/900, 100 мс при 54
         assert.ok(Math.abs(p1.speed - 540) < 1e-6);
     }
 
-    // Дэш 3000 px/s за 250 мс (750 px за dt=0.25 — не >0.25 и в пределах plausible) и переносы 50/100/150 за полный кадр.
+    // Dash at 3000 px/s for 250 ms (750 px at dt=0.25, not >0.25 and plausible), plus 50/100/150 translations per full frame.
     {
         const s = createHeroLegGaitState();
         stepHeroLegGait(s, { x: 1000, y: 1000, rotation: 0, dtSec: 1 / 60, teleportSeq: 1, gait: 'fwd' });
@@ -1043,7 +1043,7 @@ test('heroLegGait: пауза, dt=0 без сдвига и со сдвигом, 
     }
     const phaseWalk = st.biped.phaseCycles;
     const feetWalk = st.biped.footWorld.map((f) => ({ x: f.x, y: f.y }));
-    // Пауза (позиция стоит) — фаза заморожена, стопы в мире стоят, углы спрайтов неизменны.
+    // Pause (stationary position): phase frozen, feet stationary in world space, sprite angles unchanged.
     for (let k = 0; k < 30; k++) {
         const p = stepHeroLegGait(st, { x: 2200, y: 2000, rotation: 1.3 * k, dtSec: dt, teleportSeq: 1, gait: 'idle' });
         assert.equal(p.phaseCycles, phaseWalk);
@@ -1052,7 +1052,7 @@ test('heroLegGait: пауза, dt=0 без сдвига и со сдвигом, 
             assert.ok(Math.hypot(p.legs[i].footWorld.x - feetWalk[i].x, p.legs[i].footWorld.y - feetWalk[i].y) < 1e-9);
         }
     }
-    // dt=0 без сдвига сохраняет позу и не даёт фронтов.
+    // dt=0 without movement preserves pose and produces no edges.
     const feetPause = st.biped.footWorld.map((f) => ({ x: f.x, y: f.y }));
     const p0 = stepHeroLegGait(st, { x: 2200, y: 2000, rotation: 0.5, dtSec: 0, teleportSeq: 1, gait: 'idle' });
     assert.equal(p0.teleportedThisFrame, false);
@@ -1071,7 +1071,7 @@ test('heroLegGait: пауза, dt=0 без сдвига и со сдвигом, 
     });
     assert.equal(pNaN.teleportedThisFrame, false);
 
-    // Сбросы: смена teleportSeq, dt>0.25, скачок > 4000*dt+200, dt=0 со сдвигом — все teleportedThisFrame=true, фаза .25, running=false, без фронтов.
+    // Resets: teleportSeq change, dt>0.25, jump > 4000*dt+200, dt=0 with movement: all teleportedThisFrame=true, phase .25, running=false, no edges.
     const resets: Array<{ x: number; dt: number; seq: number }> = [
         { x: 2201, dt, seq: 2 },
         { x: 2202, dt: 0.3, seq: 1 },
@@ -1116,7 +1116,7 @@ test('heroLegGait: пилообразный renderOffset у стены в idle �
         baseRotL = 0,
         baseRotR = 0;
     for (let k = 1; k <= 90; k++) {
-        // Пила renderOffset ±3 px с периодом 3 кадра (мгновенная скорость до 180 px/s, чистый сдвиг за окно 0.2 с ≈ 0).
+        // renderOffset sawtooth ±3 px with a 3-frame period (instantaneous speed up to 180 px/s, net displacement over 0.2 s ≈ 0).
         const jitter = k % 3 === 0 ? 0 : k % 3 === 1 ? 3 : -3;
         const p = stepHeroLegGait(st, {
             x: 158 + jitter,
@@ -1142,7 +1142,7 @@ test('heroLegGait: пилообразный renderOffset у стены в idle �
     }
 });
 
-// Моки для проверки интеграции LocalHeroController (слот 0 и доп. слоты) и GameScene (удалённые люди и очистка).
+// Mocks for LocalHeroController integration (slot 0 and extra slots) and GameScene (remote humans and cleanup).
 type FullSpriteMock = {
     active: boolean;
     visible: boolean;
@@ -1318,13 +1318,13 @@ test('LocalHeroController ноги: слот 0 и доп. слот незави�
         assert.ok(bStillCount > 50, 'слот B на месте не дёргается от движения слота A (разные legGait)');
         assert.equal(b.isLaserVisible(), false);
 
-        // Legacy без dtSec: поза из applyRigPose сохраняется, scaleX возвращается к 1.
+        // Legacy without dtSec: applyRigPose pose is preserved and scaleX returns to 1.
         a.ctrl.updateVisual(true, false, [], true, undefined, { gait: 'fwd' });
         assert.equal(a.ctrl.legL.scaleX, 1);
         assert.equal(a.ctrl.legR.scaleX, 1);
         assert.equal(a.ctrl.legL.scaleY, 1);
 
-        // snapTo переносит героя далеко — ноги сразу около новой точки, без попытки тянуть старую опору из другой части карты.
+        // snapTo moves hero far away: feet immediately appear near the new point without pulling an old anchor across the map.
         a.ctrl.snapTo(9000, 9000);
         a.ctrl.updateVisual(true, false, [], true, undefined, optsA);
         assert.ok(
@@ -1332,7 +1332,7 @@ test('LocalHeroController ноги: слот 0 и доп. слот незави�
             `после snapTo пятка рядом с новым корпусом: ${a.ctrl.legL.x}, ${a.ctrl.legL.y}`
         );
 
-        // resetPrediction тоже сбрасывает состояние ног.
+        // resetPrediction also resets leg state.
         for (let k = 0; k < 20; k++) {
             a.ctrl.predictor.simPos.x += 5;
             a.ctrl.updateVisual(true, false, [], true, undefined, optsA);
@@ -1346,7 +1346,7 @@ test('LocalHeroController ноги: слот 0 и доп. слот незави�
             'после resetPrediction ноги стартуют у тела'
         );
 
-        // Смерть: ноги скрыты, hero_dead, гейт ног не работает; респавн: ноги снова видимы.
+        // Death: legs hidden, hero_dead, leg gait inactive; respawn: legs visible again.
         a.ctrl.predictor.renderAngle = 0.4;
         a.ctrl.updateVisual(true, true, [], true, -0.72, optsA);
         assert.equal(a.ctrl.legL.visible, false);
@@ -1465,18 +1465,18 @@ test('GameScene remoteLegGaits: только живые чужие люди (н�
         assert.ok(!gs.remoteLegGaits.has(BOSS_ID), 'для NPC босса запись remoteLegGaits не создаётся');
         assert.equal(gs.remoteSprites.has(BOSS_ID), false, 'робот-босс идёт в BossView, не в human риг');
 
-        // Удалённый живой в опоре держит пятку в мире между снимками при интерполяции/сдвиге корпуса: проверим наличие удержанных кадров на интервале.
+        // A living remote player in stance holds the heel in world space between snapshots during interpolation/body movement; check retained frames over the interval.
         const rig1 = gs.remoteRigLayers.get('remote-1');
         assert.ok(rig1);
 
-        // Смерть удалённого: запись удаляется, ноги скрываются.
+        // Remote player death: entry removed, legs hidden.
         remotesRef.current = remotesRef.current.map((r) => (r.id === 'remote-1' ? { ...r, isDead: true, hp: 0 } : r));
         sync();
         assert.equal(gs.remoteLegGaits.has('remote-1'), false, 'при смерти удалённого запись remoteLegGaits удалена');
         const rigDead = gs.remoteRigLayers.get('remote-1');
         assert.ok(rigDead && !rigDead.legL.visible && !rigDead.legR.visible, 'у мёртвого удалённого ноги скрыты');
 
-        // Респавн того же id: свежая запись, ноги снова видимы.
+        // Respawn with the same id: fresh entry, legs visible again.
         remotesRef.current = remotesRef.current.map((r) =>
             r.id === 'remote-1' ? { ...r, isDead: false, hp: 100, teleportSeq: 2, x: 2400, y: 2000 } : r
         );
@@ -1484,7 +1484,7 @@ test('GameScene remoteLegGaits: только живые чужие люди (н�
         assert.equal(gs.remoteLegGaits.has('remote-1'), true, 'после респавна удалённого создана свежая запись');
         assert.ok(rig1.legL.visible && rig1.legR.visible);
 
-        // Удаление id (ушёл из снимка / за viewRadius) и повторное появление того же id.
+        // Remove id (left snapshot / viewRadius) and reintroduce the same id.
         remotesRef.current = remotesRef.current.filter((r) => r.id !== 'remote-1');
         sync();
         assert.equal(gs.remoteLegGaits.has('remote-1'), false, 'при удалении id remoteLegGaits очищается синхронно');
@@ -1502,7 +1502,7 @@ test('GameScene remoteLegGaits: только живые чужие люди (н�
             'повторный id стартует у новой позиции тела, без старой опоры'
         );
 
-        // Смена сессии (welcome) чистит карту.
+        // Session change (welcome) clears the map.
         gs.onNetworkWelcome();
         assert.equal(gs.remoteLegGaits.size, 0, 'onNetworkWelcome очищает remoteLegGaits');
 
@@ -1704,7 +1704,7 @@ test('P1 регрессия heroLegGait: микродрейф 12 px/s в idle 1 
     assert.equal(stopEntered, 0, 'в покое после остановки stanceEntered не растёт');
     assert.ok(maxStopFootMove < 1e-9, `пятки после остановки стоят (${maxStopFootMove})`);
 
-    const bodyStep = 5; // 300 px/s при 60 Гц
+    const bodyStep = 5; // 300 px/s at 60 Hz
     let maxPoseSpeedWalk = 0;
     for (let k = 0; k < 10; k++) {
         x += bodyStep;
@@ -1770,7 +1770,7 @@ test('P1 регрессия heroLegGait: дэш 3000 px/s с gait:idle 150 мс 
             );
         }
 
-        // Смена gait с 'idle' на 'fwd' (пришёл self.vx), дэш продолжается ещё 4 кадра — штатный перенос на шаг корпуса + допуск.
+        // gait changes from 'idle' to 'fwd' (self.vx arrived), dash continues for 4 more frames: normal translation by body step plus tolerance.
         for (let k = 0; k < 4; k++) {
             x += stepPx;
             const prevFeet = st.biped.footWorld.map((f) => ({ x: f.x, y: f.y }));
@@ -1789,7 +1789,7 @@ test('P1 регрессия heroLegGait: дэш 3000 px/s с gait:idle 150 мс 
             });
         }
 
-        // После дэша скорость падает до бега 540 и шага 300 при 'fwd' — никаких отскоков/reset/застревания.
+        // After dash, speed drops to run 540 and walk 300 with 'fwd': no rebounds/reset/sticking.
         for (const spd of [540, 300]) {
             for (let k = 0; k < 20; k++) {
                 x += spd * dt;
@@ -1829,7 +1829,7 @@ test('P1 регрессия heroLegGait: пила renderOffset sin(k*2.3) и с�
         prevFeet = p.legs.map((l) => ({ x: l.footWorld.x, y: l.footWorld.y }));
     }
 
-    // Детерминированный шум поправок в квадрате ±2 px вокруг точки покоя: ни шага, ни running, prevReal каждый кадр обновлён.
+    // Deterministic correction noise within a ±2 px square around rest: no step or running; prevReal updated every frame.
     const s2 = createHeroLegGaitState();
     let seed = 123456789;
     const nextRnd = (): number => {
@@ -1870,7 +1870,7 @@ test('P1 регрессия heroLegGait: prevReal и hold синхронно с�
     }
     assert.ok(Math.abs(st.holdX - x) > 2, 'подготовлено состояние с отличием hold от input');
 
-    // dt = 0 со сдвигом 5 px: по II.3 это reset — prevReal и hold синхронно становятся равны input.
+    // dt = 0 with 5 px movement: per II.3 this resets, synchronizing prevReal and hold to input.
     x += 5;
     const pBad = stepHeroLegGait(st, { x, y, rotation: 0, dtSec: 0, teleportSeq: 1, gait: 'idle' });
     assert.equal(pBad.teleportedThisFrame, true, 'dt=0 со сдвигом 5 px — reset в biped');
@@ -1879,13 +1879,13 @@ test('P1 регрессия heroLegGait: prevReal и hold синхронно с�
     assert.equal(st.holdX, x);
     assert.equal(st.holdY, y);
 
-    // Следующий кадр dt>0 с реальным сдвигом 5 px видит ровно 300 px/s, а не накопленное от старой точки.
+    // Next frame dt>0 with actual 5 px movement sees exactly 300 px/s, not accumulated movement from the old point.
     x += 5;
     const pNext = stepHeroLegGait(st, { x, y, rotation: 0, dtSec: dt, teleportSeq: 1, gait: 'fwd' });
     assert.equal(pNext.teleportedThisFrame, false);
     assert.ok(Math.abs(pNext.realSpeed - 300) < 1e-6, `realSpeed от синхронного prevReal (${pNext.realSpeed})`);
 
-    // Смена teleportSeq со скачком 500 px — тоже синхронный reset prevReal/hold, следующий шаг без ложного speed.
+    // teleportSeq change with a 500 px jump also synchronously resets prevReal/hold; next step has no false speed.
     x += 500;
     const pTel = stepHeroLegGait(st, { x, y, rotation: 0, dtSec: dt, teleportSeq: 2, gait: 'idle' });
     assert.equal(pTel.teleportedThisFrame, true);
@@ -2018,7 +2018,7 @@ test('P1 r2 heroLegGait: дрейф 25 px/s 3 с (60/120 Гц) без скачк
             prevR = { x: sR.x, y: sR.y };
         }
 
-        // Полная остановка на 1 с: пятки стоят и running=false, teleportedThisFrame=0.
+        // Complete stop for 1 s: heels stay still and running=false, teleportedThisFrame=0.
         let stopMaxStep = 0,
             stopRunTrue = 0,
             stopTel = 0;
@@ -2060,7 +2060,7 @@ test('P1 r2 heroLegGait: плавный разгон 0→200→0 в idle (60/120
         let prevL = { x: sL.x, y: sL.y },
             prevR = { x: sR.x, y: sR.y };
 
-        const totalFrames = Math.round(1.9 * Hz); // 0.2 разгон + 0.5 удержание 200 + 0.2 торможение + 1.0 покой
+        const totalFrames = Math.round(1.9 * Hz); // 0.2 acceleration + 0.5 holding 200 + 0.2 deceleration + 1.0 rest
         let telCount = 0,
             runTrueCount = 0,
             enteredHold200 = 0,
@@ -2171,10 +2171,10 @@ function minCircularPairwise(xs: readonly number[]): number {
     return best;
 }
 
-// Регрессия антифазы стрейфа (E2E тест 13 corrOf(pL, pR) < -0.8): гоняем реальную цепочку клиента
-// (сервер World 60 Гц, снимки 30 Гц с транзитом, predictor.reconcile(ageMs)/advance, slideVelocity(simPos) и HeroWalkAnimator)
-// по предыстории теста 13 fwd (KeyD, aim 0) → пауза → back (KeyD, aim π) → пауза → прицел вправо (0) → стрейф (KeyS/KeyW),
-// и проверяем окно 1250 мс после 350 мс перехода на 32 стартовых фазах k/32 и 4 профилях dt с запасом до -0.85.
+// Strafe antiphase regression (E2E test 13 corrOf(pL, pR) < -0.8): run the actual client pipeline
+// (server World at 60 Hz, snapshots at 30 Hz with transit, predictor.reconcile(ageMs)/advance, slideVelocity(simPos), and HeroWalkAnimator)
+// through test 13 history: fwd (KeyD, aim 0) → pause → back (KeyD, aim π) → pause → aim right (0) → strafe (KeyS/KeyW),
+// and check a 1250 ms window after a 350 ms transition over 32 initial phases k/32 and 4 dt profiles, with margin to -0.85.
 test('heroLegGait регрессия: стрейф в противофазе на фазах k/32 и профилях dt — corrOf(pL, pR) < -0.85', (t) => {
     const dtProfiles: ReadonlyArray<{ name: string; nextDtMs: (rng: () => number) => number }> = [
         { name: 'steady60', nextDtMs: () => 1000 / 60 },
@@ -2208,7 +2208,7 @@ test('heroLegGait регрессия: стрейф в противофазе н�
         const rng = mulberry32(seed);
         const dtNextMs = (): number => profile.nextDtMs(rng);
         const transitMs = (): number => 8 + (k % 8) + 16 * rng();
-        // 32 фазы покрывают полный период цикла шага на 300 px/s (4*strideHalf = 72 px → 240 мс).
+        // 32 phases cover the full stride period at 300 px/s (4*strideHalf = 72 px → 240 ms).
         const phaseOffsetMs = (k / 32) * 240;
 
         const world = makeCleanWorld(7, 42);
@@ -2337,8 +2337,8 @@ test('heroLegGait регрессия: стрейф в противофазе н�
             runSpan(corridorMoveMs, { x: Math.cos(ang), y: Math.sin(ang) }, 0);
             runSpan(200, { x: 0, y: 0 }, 0);
         }
-        // 200 + 280 мс покоя как в runGait, затем калибровка РЕАЛЬНОЙ фазы phaseCycles коротким движением вдоль коридора
-        // (на стоянке <20 px/s biped замораживает фазу — поэтому фазовый сдвиг накапливается только в движении).
+        // 200 + 280 ms rest as in runGait, then calibrate ACTUAL phaseCycles with short movement along the corridor
+        // (at rest <20 px/s biped freezes phase, so phase offset accumulates only during movement).
         runSpan(200 + 280, { x: 0, y: 0 }, 0);
         const sh = heroLegMod.HERO_LEG_WALK_GAIT.strideHalf;
         const targetPhase = k / 32;
@@ -2353,13 +2353,13 @@ test('heroLegGait регрессия: стрейф в противофазе н�
             calSpeed = stepFrame(d).lp.speed;
             warmT += d;
         }
-        // Грубый подход с жёстким лимитом 80 кадров (никакого бесконечного цикла).
+        // Coarse approach with a hard limit of 80 frames (no infinite loop).
         for (let it = 0; it < 80; it++) {
             const rem = fract01(targetPhase - fract01(legState.biped.phaseCycles));
             if (rem <= 0.12) break;
             calSpeed = stepFrame(dtNextMs()).lp.speed;
         }
-        // Точный пропорциональный добор по фактической phaseCycles и фактической скорости feed — до 40 микрошагов.
+        // Fine proportional adjustment using actual phaseCycles and feed speed, up to 40 microsteps.
         for (let it = 0; it < 40; it++) {
             const rem = fract01(targetPhase - fract01(legState.biped.phaseCycles));
             if (rem <= 0.002 || rem >= 1 - 0.001) break;
@@ -2676,7 +2676,7 @@ test('P2c heroLegGait: медленный боковой idle/idleDirect мик�
                     seed: 20260 + caseIdx * 101
                 });
                 caseIdx++;
-                // Проверки достижимости режима (одинаково истинны и до, и после фикса — Red падает на шаге стопы ниже).
+                // Check mode reachability (true both before and after the fix; Red fails on the foot step below).
                 assert.equal(r.scaleOk, true, `${label}: scaleX === scaleY === 1 на всех кадрах`);
                 assert.equal(r.teleportsAfterFirst, 0, `${label}: без телепортов/сбросов после первого кадра`);
                 assert.ok(
@@ -2700,7 +2700,7 @@ test('P2c heroLegGait: медленный боковой idle/idleDirect мик�
                     `${label}: non-slip захваченных стоп в стойке < 1e-7 (факт ${r.maxAnchoredSlipPx})`
                 );
 
-                // Собственно проверка капа: медленный idle-кап (~max(50, 2*feedSpeed)) не должен перезаписываться на 30/dtRaw.
+                // Actual cap check: slow idle cap (~max(50, 2*feedSpeed)) must not be overwritten with 30/dtRaw.
                 assert.ok(
                     r.maxLandStepAll <= LANDING_STEP_MAX_PX + 1e-9,
                     `${label}: макс. шаг стопы на посадке <= ${LANDING_STEP_MAX_PX} px (факт ${r.maxLandStepAll.toFixed(3)} px)`
@@ -2893,7 +2893,7 @@ test('P2c heroLegGait: длительный покой → стрейф сраз
             };
         };
 
-        // Длительный неподвижный покой перед нажатием (350 мс инициализации + 1250 мс покоя ≥ 1 с).
+        // Long stationary rest before pressing (350 ms initialization + 1250 ms rest ≥ 1 s).
         let el = 0;
         while (el < 350 + 1250) {
             const d = dtNextMs();
@@ -3098,7 +3098,7 @@ test('P2c heroLegGait: длительный покой → стрейф сраз
         }
     }
 
-    // Отдельно проверяем невакуумный жизненный цикл alignAfterIdle: fwd из длительного покоя его включает и завершает в пределах капа.
+    // Separately check the non-vacuous alignAfterIdle lifecycle: fwd from long rest enables and completes it within the cap.
     for (const dtMode of ['steady60', 'jitter'] as const) {
         let bestMaxRun = 0;
         for (let runIdx = 0; runIdx < 8; runIdx++) {

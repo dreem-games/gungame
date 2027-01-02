@@ -3,7 +3,7 @@ import { HORDE_AUDIO_RETRY_MS } from '../../shared/constants.ts';
 export const HORDE_MUSIC_AUDIO_KEY = 'horde_music';
 export const HORDE_ROAR_AUDIO_KEY = 'horde_roar';
 
-// Полный список SFX игры (25 ключей): 3 критических выстрела (блокирующий PreloadScene из sound/) + 22 фоновых SFX (sfx/).
+// Complete game SFX list (25 keys): 3 critical gunshots (blocking PreloadScene from sound/) + 22 background SFX (sfx/).
 export const CRITICAL_AUDIO_KEYS = ['rifle_shot_sound', 'smg_shot_sound', 'shotgun_shot_sound'] as const;
 
 export const AUDIO_KEYS = [
@@ -38,7 +38,7 @@ export const DEFERRED_SFX_AUDIO_KEYS: readonly string[] = AUDIO_KEYS.slice(CRITI
 
 export type AudioBackendKind = 'webaudio' | 'html5' | 'noaudio';
 
-// Та же ветка, что Phaser SoundManagerCreator.create (по config.audio и device.audio, без instanceof для Node-моков).
+// Same branch as Phaser SoundManagerCreator.create (using config.audio and device.audio, without instanceof for Node mocks).
 export function resolveAudioBackend(
     audioConfig: { noAudio?: boolean; disableWebAudio?: boolean } | null | undefined,
     deviceAudio: { webAudio?: boolean; audioData?: boolean } | null | undefined
@@ -48,8 +48,8 @@ export function resolveAudioBackend(
     return 'html5';
 }
 
-// Фоновая предзагрузка после старта GameScene: НЕ входит в блокирующий PreloadScene.
-// Тот же паттерн BASE_URL + ?v=, что в PreloadScene (имена файлов без хеша — сброс HTTP-кэша при новом билде).
+// Background prefetch after GameScene starts: NOT part of the blocking PreloadScene.
+// Same BASE_URL + ?v= pattern as PreloadScene (filenames are unhashed, so a new build busts the HTTP cache).
 export function buildHordePrefetchAudio(baseUrl: string, version: string): Array<{ key: string; url: string }> {
     const base = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
     const v = `?v=${version}`;
@@ -81,8 +81,8 @@ export interface HordePrefetchInFlight {
 }
 export type HordeAudioPrefetchRegistry = Map<string, HordePrefetchInFlight>;
 
-// Раздельные общие на страницу реестры WebAudio-загрузок: переживают рестарты GameScene (как и game.cache.audio).
-// В unit-тестах передаётся явный свежий `registry` (new Map()), чтобы тесты не делили задачи между собой.
+// Separate page-wide WebAudio download registries survive GameScene restarts (like game.cache.audio).
+// Unit tests pass an explicit fresh `registry` (new Map()) so they do not share tasks.
 const sharedHordeRegistry: HordeAudioPrefetchRegistry = new Map();
 const sharedSfxRegistry: HordeAudioPrefetchRegistry = new Map();
 
@@ -93,7 +93,7 @@ export interface HordeAudioPrefetchDeps {
     put: (key: string, decoded: unknown) => void;
     onError?: (err: unknown) => void;
     now?: () => number;
-    // Проверка, что сам game.cache.audio ещё жив (не уничтожен весь Phaser.Game). Рестарт сцены кэш не уничтожает.
+    // Check that game.cache.audio is still alive (the entire Phaser.Game has not been destroyed). Scene restarts preserve the cache.
     isCacheAlive?: () => boolean;
     registry?: HordeAudioPrefetchRegistry;
 }
@@ -113,8 +113,8 @@ function getEntry(registry: HordeAudioPrefetchRegistry, key: string): HordePrefe
     return entry;
 }
 
-// Загрузка одного ключа через общий реестр: fetch+decode+put — единая задача на ключ, ровно 1 fetch/decode/put на ключ,
-// пока результат не попал в кэш. Промис задачи никогда не отклоняется (catch гасит всё, onError изолирован try/catch).
+// Load a key through the shared registry: fetch+decode+put is one task per key, exactly one fetch/decode/put per key
+// until the result is cached. The task promise never rejects (catch suppresses errors; onError is isolated by try/catch).
 function launchKeyTask(
     key: string,
     url: string,
@@ -123,7 +123,7 @@ function launchKeyTask(
     now: () => number,
     isCacheAlive: () => boolean
 ): Promise<void> {
-    // Старт через микрозадачу — запись в registry происходит ДО любых вызовов deps, реентерабельный start() увидит inFlight.
+    // Start in a microtask: the registry is updated BEFORE any deps calls, so a reentrant start() sees inFlight.
     return Promise.resolve().then(async () => {
         try {
             if (!isCacheAlive() || deps.has(key)) return;
@@ -138,7 +138,7 @@ function launchKeyTask(
             try {
                 deps.onError?.(err);
             } catch {
-                // Обработчик ошибок сам не должен ронять фоновую загрузку или давать unhandledRejection.
+                // The error handler itself must not break background loading or cause unhandledRejection.
             }
         } finally {
             entry.inFlight = null;
@@ -181,12 +181,12 @@ function createPrefetchForItems(
     };
 }
 
-// Фоновая предзагрузка музыки орды и рыка (WebAudio, 2 ключа из music/).
+// Background prefetch of horde music and roar (WebAudio, 2 keys from music/).
 export function createHordeAudioPrefetch(deps: HordeAudioPrefetchDeps): HordeAudioPrefetch {
     return createPrefetchForItems(HORDE_PREFETCH_AUDIO, deps, sharedHordeRegistry);
 }
 
-// Фоновая предзагрузка 22 некритических SFX (WebAudio, public/assets/sfx/, свой общий реестр и свой кулдаун ошибок).
+// Background prefetch of 22 noncritical SFX (WebAudio, public/assets/sfx/, separate shared registry and error cooldown).
 export function createSfxAudioPrefetch(deps: HordeAudioPrefetchDeps): HordeAudioPrefetch {
     return createPrefetchForItems(SFX_PREFETCH_AUDIO, deps, sharedSfxRegistry);
 }
@@ -205,19 +205,19 @@ export interface Html5AudioSharedState {
 
 export interface Html5AudioPrefetchDeps {
     loader: Html5AudioLoaderLike;
-    // cache.audio.exists(key) — только для решения, какие ключи ставить в очередь.
+    // cache.audio.exists(key) is only used to decide which keys to enqueue.
     has: (key: string) => boolean;
-    // Готовность к воспроизведению (isSfxCached: для HTML5 проверяет разблокированность и отсутствие error у тегов).
+    // Playback readiness (isSfxCached checks HTML5 tags are unlocked and have no error).
     isPlayable: (key: string) => boolean;
-    // Объединённый список пакета (22 SFX + 2 хорды): первый же start() ставит весь пакет одним load.start(), а isReady смотрит на items своего списка.
+    // Combined batch (22 SFX + 2 horde tracks): the first start() queues it with one load.start(); isReady checks its own items.
     batchItems?: readonly { key: string; url: string }[];
     shared?: Html5AudioSharedState;
     now?: () => number;
     onError?: (err: unknown) => void;
 }
 
-// HTML5 Audio путь фоновой загрузки: без fetch/decode — очередь штатного this.load.audio(key, url) + один load.start() на пакет.
-// Локальные key ставятся только при отсутствии в cache.audio (не кладём повторно locked-теги — разблокировкой управляет Phaser по жесту).
+// HTML5 Audio background loading: no fetch/decode; use the standard this.load.audio(key, url) queue and one load.start() per batch.
+// Local keys are queued only if absent from cache.audio (do not requeue locked tags; Phaser unlocks them on a gesture).
 export function createHtml5AudioPrefetch(
     items: readonly { key: string; url: string }[],
     deps: Html5AudioPrefetchDeps
@@ -239,7 +239,7 @@ export function createHtml5AudioPrefetch(
         if (shared.busy) shared.busy = false;
         const nowMs = now();
         for (const key of batchKeys) {
-            // Отсутствие в кэше после complete (loaderror, неподдерживаемый формат — AudioFile.create вернул null) = ошибка для retry.
+            // Missing from cache after complete (loaderror or unsupported format, where AudioFile.create returned null) means retryable failure.
             if (!deps.has(key)) lastErrorByKey.set(key, nowMs);
         }
         batchKeys = new Set();
@@ -284,7 +284,7 @@ export function createHtml5AudioPrefetch(
                 try {
                     deps.onError?.(err);
                 } catch {
-                    // Изолируем ошибки onError.
+                    // Isolate onError failures.
                 }
             }
         },

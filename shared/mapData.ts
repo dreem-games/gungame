@@ -9,7 +9,7 @@ export interface MapData {
     spawns: readonly Point2D[];
 }
 
-// 8 разнесённых точек спавна: попарно не ближе 1400 px, вне внутреннего пояса стен [0..128].
+// 8 spread-out spawn points: at least 1400 px apart, outside the inner wall band [0..128].
 export const MAP_DATA: MapData = {
     worldSize: 6144,
     playerRadius: 30,

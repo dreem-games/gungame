@@ -25,8 +25,8 @@ export interface MusicSynthUpdate {
     dashStarted: boolean;
     remotes: readonly MusicThreat[];
     heroPos: { x: number; y: number };
-    suppressed?: boolean; // во время саундтрека орды процедурный синтез замолкает, чтобы не мешать треку
-    volumeScale?: number; // множитель громкости музыки 0..1 из настроек меню (по умолчанию 1)
+    suppressed?: boolean; // procedural synthesis falls silent during the horde soundtrack to avoid interfering
+    volumeScale?: number; // music volume multiplier 0..1 from menu settings (default 1)
 }
 
 interface MusicGraph {
@@ -54,7 +54,7 @@ function disconnectVoice(voice: MusicVoice, stopAt?: number): void {
             try {
                 source.stop(stopAt);
             } catch {
-                /* Уже остановлен. */
+                /* Already stopped. */
             }
         }
     }
@@ -73,7 +73,7 @@ function clampFreq(freq: number, sampleRate: number): number {
     return Number.isFinite(freq) ? Math.max(20, Math.min(freq, upper)) : 220;
 }
 
-// Без cancel* список automation-событий растёт на каждый кадр за всю сессию; с hold он ограничен 1–2 событиями.
+// Without cancel*, the automation event list grows every frame for the entire session; hold limits it to 1–2 events.
 function approachParam(param: AudioParam, target: number, now: number): void {
     if (!Number.isFinite(target)) return;
     if (typeof param.cancelAndHoldAtTime === 'function') {
@@ -86,8 +86,8 @@ function approachParam(param: AudioParam, target: number, now: number): void {
     param.setTargetAtTime(target, now, PARAM_SMOOTH_SEC);
 }
 
-// Процедурный синтез напрямую в AudioContext Phaser (через sound.destination: учитывает mute/volume Phaser).
-// Не использует scene.sound.play/add, поэтому не пересекается с SFX, их removeByKey и E2E-шпионом sound.play.
+// Procedural synthesis directly in Phaser's AudioContext (via sound.destination, respecting Phaser mute/volume).
+// Does not use scene.sound.play/add, so it does not interfere with SFX, their removeByKey or the E2E sound.play spy.
 export class MusicSynth {
     private ctx: AudioContext | null;
     private destination: AudioNode | null;
@@ -123,7 +123,7 @@ export class MusicSynth {
         return new MusicSynth(ctx, destination);
     }
 
-    // События читаются ровно один раз из исходного msg.events (до разделения босс-выстрелов и BossView).
+    // Events are read exactly once from the original msg.events (before boss shots are separated for BossView).
     handleSnapshot(msg: SnapshotMessage, heroPos: { x: number; y: number }, ready: boolean): void {
         if (this.destroyed || !this.ctx || this.ctx.state === 'closed') return;
         const self = msg.self;

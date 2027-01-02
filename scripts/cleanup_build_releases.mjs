@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Планировщик очистки старых build-релизов gungame-build-<40 hex> (по умолчанию dry-run).
+// Cleanup planner for old gungame-build-<40 hex> build releases (dry-run by default).
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';

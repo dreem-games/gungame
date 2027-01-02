@@ -35,7 +35,7 @@ async function closeNetworkSocketForDisconnect(page: Page): Promise<void> {
         const game = window.__GAME__;
         if (!game) throw new Error('no __GAME__');
         const gs = game.scene.getScene('GameScene') as GameScene;
-        // Публичный метод закрытия сокета без очистки токена: состояние reconnecting, авто-таймер не запускается.
+        // The public socket close method preserves the token: state is reconnecting and the automatic timer does not start.
         gs.network.closeSocketForReload();
     });
 }
@@ -89,7 +89,7 @@ test('8. Офлайн: ни движения предсказания, ни ст
         const wsCountOfflineStart = (await readWsTrace(page)).count;
         const soundOffsetOffline = (await readSoundCalls(page)).length;
 
-        // 500 мс зажатых ЛКМ и KeyD на офлайне — окно проверки, что клиент не уходит в предсказание и не шлёт огонь.
+        // Hold LMB and KeyD offline for 500 ms to check that the client neither predicts movement nor sends fire.
         await page.mouse.move(900, 360);
         await page.mouse.down();
         await page.keyboard.down('KeyD');
@@ -182,7 +182,7 @@ test('9. retryNow при задержанном welcome и защита UIScene 
             server.send(message);
         });
         server.onMessage((message) => {
-            // На первом соединении намеренно удерживаем welcome (транспортный край): сокет OPEN, но не welcomed.
+            // On the first connection deliberately hold welcome (a transport edge case): the socket is OPEN but not welcomed.
             if (idx === 0) return;
             ws.send(message);
         });
@@ -221,7 +221,7 @@ test('9. retryNow при задержанном welcome и защита UIScene 
     expect(connectionIndex).toBe(1);
     const wsCountBeforeRetry = (await readWsTrace(page)).count;
 
-    // Реальное нажатие Enter → GameScene consumeConfirm → network.retryNow().
+    // A real Enter press → GameScene consumeConfirm → network.retryNow().
     await tapKey(page, 'Enter');
 
     await expect
@@ -248,7 +248,7 @@ test('9. retryNow при задержанном welcome и защита UIScene 
     ).toBe(1);
     await expect.poll(async () => (await readOverlay(page))?.visible).toBe(false);
 
-    // Готовим счётчик создания UIScene через публичное событие uiReady и ссылки на экземпляры.
+    // Prepare a UIScene creation counter using the public uiReady event and references to instances.
     await page.evaluate(() => {
         const game = window.__GAME__;
         if (!game) throw new Error('no __GAME__');
@@ -304,7 +304,7 @@ test('9. retryNow при задержанном welcome и защита UIScene 
     expect(afterSceneRestart.welcomeCount).toBe(1);
     expect(afterSceneRestart.isReady).toBe(true);
 
-    // Повторное подключение с новым welcome тоже не должно пересоздавать UIScene.
+    // Reconnecting with a new welcome must not recreate UIScene either.
     await page.evaluate(() => {
         const game = window.__GAME__;
         if (!game) throw new Error('no __GAME__');
@@ -409,13 +409,13 @@ test('10. Смена сессии (4001): без войны сокетов, то
         expect(overlayA?.text).toBe(expectedOverlay.text);
         expect(overlayA?.text.toUpperCase()).not.toContain('ENTER');
 
-        // 3 с наблюдения: первый клиент не открывает ни одного нового WS.
+        // Observe for 3 s: the first client opens no new WebSocket.
         const wsCountAAtReplace = (await readWsTrace(page)).count;
         await waitBrowserMs(page, 3000);
         expect((await readWsTrace(page)).count).toBe(wsCountAAtReplace);
         expect((await readOverlay(page))?.visible).toBe(true);
 
-        // Enter тоже не должен перехватывать сессию обратно.
+        // Enter must not reclaim the session either.
         await tapKey(page, 'Enter');
         await waitBrowserMs(page, 300);
         expect((await readWsTrace(page)).count).toBe(wsCountAAtReplace);
@@ -427,7 +427,7 @@ test('10. Смена сессии (4001): без войны сокетов, то
             })
         ).toBe('replaced');
 
-        // Второй клиент спокойно играет и двигается тем же персонажем idA.
+        // The second client continues playing and moving the same character idA.
         const xB0 = (await requireSelf(pageB)).x;
         await pageB.keyboard.down('KeyD');
         try {

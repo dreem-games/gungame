@@ -62,7 +62,7 @@ function probeBossInBrowser(args: ProbeArgs): SceneProbe {
         zombieBossView: unknown;
     };
     const list = gs.children.getAll();
-    // oxlint-disable-next-line unicorn/consistent-function-scoping -- page.evaluate исполняет функцию в изолированном контексте браузера
+    // oxlint-disable-next-line unicorn/consistent-function-scoping -- page.evaluate runs the function in an isolated browser context
     const texKey = (o: Record<string, unknown> | undefined): string | null => {
         const t = o?.texture as { key?: string } | undefined;
         return t && typeof t.key === 'string' ? t.key : null;
@@ -165,7 +165,7 @@ test('Босс в браузере: многослойный робот, ног�
     let teleportSeq = 1;
     let prevMode: 'off' | 'alive' | 'kill' = 'off';
     let prevMoveMode: typeof ctl.moveMode = 'stationary';
-    // Состояние траекторий прокси в контексте Node (переписываем исходящие серверные снимки, не трогая self клиента).
+    // Proxy trajectory state in Node (rewrite outgoing server snapshots without touching the client's self).
     let orbitCenterX = 0;
     let orbitCenterY = 0;
     let orbitT0 = 0;
@@ -206,7 +206,7 @@ test('Босс в браузере: многослойный робот, ног�
                     removedPlayers: [...(rec.removedPlayers as string[])]
                 };
 
-                // Новая жизнь после off/kill — свежий teleportSeq, позиция от текущей точки.
+                // A new life after off/kill gets a fresh teleportSeq and starts at the current position.
                 if (ctl.mode === 'alive' && prevMode !== 'alive') {
                     teleportSeq += 1;
                     ctl.teleportSeq = teleportSeq;
@@ -216,7 +216,7 @@ test('Босс в браузере: многослойный робот, ног�
                     }
                 }
 
-                // Переход между режимами движения без скачка позиции (вход в орбиту центром по первой точке).
+                // Transition between movement modes without a position jump (enter the orbit centered on the first point).
                 if (ctl.moveMode !== prevMoveMode) {
                     if (ctl.moveMode === 'orbit') {
                         const startX = lastBossX || self.x + ctl.offsetX;
@@ -325,7 +325,7 @@ test('Босс в браузере: многослойный робот, ног�
     );
 
     await openAndWaitReady(page);
-    // Жест пользователя + установка spy + ожидание разблокировки аудио (installSoundSpy сам ждёт декода всех 25 SFX).
+    // User gesture + spy setup + wait for audio unlock (installSoundSpy itself waits for all 25 SFX to decode).
     await page.mouse.click(640, 360);
     await installSoundSpy(page);
     await installFlashSpy(page);
@@ -385,7 +385,7 @@ test('Босс в браузере: многослойный робот, ног�
 
     await page.screenshot({ path: 'test-results/boss-healthy.png' });
 
-    // Поворот и сдвиг интерполируются и применяются к торсу/голове/рукам.
+    // Rotation and movement are interpolated and applied to torso/head/arms.
     ctl.rotation = 1.3;
     ctl.offsetX = 330;
     await expect
@@ -395,7 +395,7 @@ test('Босс в браузере: многослойный робот, ног�
         })
         .toBe(true);
 
-    // Стрельба босса идёт через штатные вспышки и звук автомата (с задержкой под интерполированное тело).
+    // Boss fire uses normal flashes and assault rifle sound (delayed to match the interpolated body).
     await expect
         .poll(async () => {
             const sounds = await readSoundCalls(page);
@@ -405,7 +405,7 @@ test('Босс в браузере: многослойный робот, ног�
     const flashes = await readFlashCalls(page);
     expect(flashes.length, 'вспышки дула босса через FlashManager по event.x/y').toBeGreaterThan(2);
 
-    // Стадии повреждения по нормализованному HP из снимка: текстуры торса и рук ok → dmg без изменения origin/scale.
+    // Damage stages use normalized snapshot HP: torso and arm textures change ok → dmg without changing origin/scale.
     ctl.hpPct = 55;
     await expect.poll(async () => (await probe()).bodyTexture).toBe('robot-boss-torso-dmg');
     await expect.poll(async () => (await probe()).armLTexture).toBe('robot-boss-arm-l-dmg');
@@ -421,7 +421,7 @@ test('Босс в браузере: многослойный робот, ног�
     expect(damaged.scaleY).toBeCloseTo(1, 5);
 
     ctl.hpPct = 35;
-    // Искры проверяются в одном poll вместе с ненулевым числом видимых и близостью к рюкзаку (<8 мир. px).
+    // Check sparks in one poll, including a nonzero visible count and proximity to the backpack (<8 world px).
     await expect.poll(async () => (await probe()).sparksOk, { timeout: 8000 }).toBe(true);
     expect((await probe()).bodyTexture).toBe('robot-boss-torso-dmg');
     expect((await probe()).damageOverlayCount).toBe(0);
@@ -432,7 +432,7 @@ test('Босс в браузере: многослойный робот, ног�
         const gs = game.scene.getScene('GameScene');
         let framesWithSpark = 0;
         for (let i = 0; i < 30; i++) {
-            // oxlint-disable-next-line eslint/no-await-in-loop -- покадровая выборка последовательна по rAF
+            // oxlint-disable-next-line eslint/no-await-in-loop -- frame-by-frame sampling is sequential by rAF
             await new Promise((r) => requestAnimationFrame(r));
             const sparks = gs.children
                 .getAll()
@@ -451,18 +451,18 @@ test('Босс в браузере: многослойный робот, ног�
     expect((await probe()).damageOverlayCount).toBe(0);
     await page.screenshot({ path: 'test-results/boss-critical.png' });
 
-    // Орбита без скачка из покоя: радиус 75, угловая скорость 2.4 рад/с (~180 px/s), угол прицела фиксирован.
+    // Orbit without a jump from rest: radius 75, angular speed 2.4 rad/s (~180 px/s), fixed aim angle.
     ctl.hpPct = 100;
     ctl.rotation = 1.3;
     ctl.moveMode = 'orbit';
-    // Даём орбите и интерполятору выйти на скорость, затем меряем прирост robot_step за 1.5 с.
+    // Let the orbit and interpolator reach speed, then measure the increase in robot_step over 1.5 s.
     await page.evaluate(() => new Promise<void>((resolve) => setTimeout(resolve, 500)));
     const stepsBefore = (await readSoundCalls(page)).filter((s) => s.key === 'robot_step').length;
     await page.evaluate(() => new Promise<void>((resolve) => setTimeout(resolve, 1500)));
     const stepsAfter = (await readSoundCalls(page)).filter((s) => s.key === 'robot_step').length;
     expect(stepsAfter - stepsBefore, 'прирост robot_step за 1.5 с орбиты ≥ 3').toBeGreaterThanOrEqual(3);
 
-    // Непрерывный поворот из зафиксированной последней позиции на 2.2t: одна и та же петля robot_turn, невидимая для sound.play spy.
+    // Continuous rotation from the fixed last position by 2.2t: the same robot_turn loop, invisible to the sound.play spy.
     ctl.moveMode = 'turn';
     await expect.poll(countServoPlaying, { timeout: 8000 }).toBe(1);
     await page.evaluate(() => {
@@ -484,7 +484,7 @@ test('Босс в браузере: многослойный робот, ног�
         'spy на sound.play не видит петлю robot_turn (она идёт через sound.add)'
     ).toBe(0);
 
-    // Заморозка угла: за 2 с ноль играющих robot_turn.
+    // Freeze the angle: zero playing robot_turn sounds over 2 s.
     ctl.moveMode = 'fixed';
     await expect.poll(countServoPlaying, { timeout: 2000 }).toBe(0);
     const maxServoAfterFreeze = await page.evaluate(
@@ -505,7 +505,7 @@ test('Босс в браузере: многослойный робот, ног�
     );
     expect(maxServoAfterFreeze, 'после заморозки угла петля серво не возобновляется в тишине').toBe(0);
 
-    // Удаление (смерть) гасит петлю и недоигравший one-shot шага и сразу убирает BossView.
+    // Removal (death) stops the loop and unfinished step one-shot and immediately removes BossView.
     ctl.moveMode = 'turn';
     await expect.poll(countServoPlaying, { timeout: 8000 }).toBe(1);
     ctl.mode = 'kill';
@@ -519,7 +519,7 @@ test('Босс в браузере: многослойный робот, ног�
         .poll(async () => (await readSoundCalls(page)).filter((s) => s.key === 'barrel_explosion').length)
         .toBeGreaterThan(0);
 
-    // Респавн (повторное появление): новый чистый BossView, ровно один, при рестарте сцены старый view и петля остановлены.
+    // Respawn: exactly one fresh BossView; on scene restart the old view and loop are stopped.
     ctl.hpPct = 100;
     ctl.bossKind = 'robot';
     ctl.moveMode = 'stationary';
@@ -564,7 +564,7 @@ test('Босс в браузере: многослойный робот, ног�
         }
         game.scene.getScene('GameScene').scene.restart();
     });
-    // Сразу после вызова restart() переводим босса в покой, чтобы в новой сцене rotation не продолжала вращаться.
+    // Immediately after restart(), put the boss at rest so rotation does not keep turning in the new scene.
     ctl.moveMode = 'stationary';
     await expect
         .poll(
@@ -605,7 +605,7 @@ test('Босс в браузере: многослойный робот, ног�
     expect(afterRestart.bossViewAlive).toBe(true);
     expect(afterRestart.bodyTexture).toBe('robot-boss-torso-ok');
 
-    // Смена вида робот → зомби-босс → робот гасит петлю сервопривода робота при переключении на ZombieBossView.
+    // Switching robot → zombie boss → robot stops the robot servo loop when switching to ZombieBossView.
     ctl.moveMode = 'turn';
     await expect.poll(countServoPlaying, { timeout: 8000 }).toBe(1);
     ctl.bossKind = 'zombie';
@@ -631,7 +631,7 @@ test('Босс в браузере: многослойный робот, ног�
         })
         .toBe(true);
 
-    // Корректное удаление по протоколу (removedPlayers + explosion) и сразу после него — без фантомов и без петли.
+    // Correct protocol removal (removedPlayers + explosion) and immediately afterward: no ghosts or loop.
     ctl.mode = 'kill';
     await expect.poll(async () => (await probe()).bodyCount).toBe(0);
     expect((await probe()).barCount).toBe(0);
@@ -706,7 +706,7 @@ test('Босс в браузере при low графике без EffectsManag
     expect((await probe()).legCount).toBe(2);
     expect((await probe()).bodyTexture).toBe('robot-boss-torso-ok');
 
-    // Переключаем графику live в low без перезагрузки: EffectsManager удаляется (this.effects === null), BossView не зависит от него.
+    // Switch graphics live to low without reload: EffectsManager is removed (this.effects === null), but BossView does not depend on it.
     await page.evaluate(() => {
         const game = window.__GAME__;
         if (!game) return;
@@ -736,7 +736,7 @@ test('Босс в браузере при low графике без EffectsManag
     await expect.poll(async () => (await probe()).smokeCount).toBeGreaterThan(0);
     expect((await probe()).legCount).toBe(2);
 
-    // Возврат в normal и здоровый корпус: view тот же, все слои на месте, без ошибок и предупреждений текстур.
+    // Return to normal and a healthy body: same view, all layers present, no texture errors or warnings.
     await page.evaluate(() => {
         const game = window.__GAME__;
         if (!game) return;
@@ -748,7 +748,7 @@ test('Босс в браузере при low графике без EffectsManag
     ctl.hpPct = 100;
     await expect.poll(async () => (await probe()).bodyTexture).toBe('robot-boss-torso-ok');
     expect((await probe()).flamesMatch3).toBe(false);
-    // Выпущенные клубы дымятся по инерции мира до конца жизни (~1.7 с), новые при HP 100 не спавнятся.
+    // Emitted smoke drifts in world space until its lifetime ends (~1.7 s); no new smoke spawns at HP 100.
     await expect.poll(async () => (await probe()).smokeCount, { timeout: 4000 }).toBe(0);
     expect((await probe()).legCount).toBe(2);
 

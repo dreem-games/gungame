@@ -1,4 +1,4 @@
-// Чистая косметическая математика без Phaser, DOM и глобального ГСЧ (безопасна для loadSrcModule).
+// Pure cosmetic math without Phaser, DOM or a global RNG (safe for loadSrcModule).
 export function hashId(id: string): number {
     let h = 0x811c9dc5;
     for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 0x01000193);
@@ -14,7 +14,7 @@ export function ringIndex(cursor: number, start: number, length: number): number
     return start + (((cursor % length) + length) % length);
 }
 
-// Точный шаг экспоненциального торможения: dx = v0/k*(1-e^(-k*dt)), v1 = v0*e^(-k*dt) (без аллокаций).
+// Exact exponential drag step: dx = v0/k*(1-e^(-k*dt)), v1 = v0*e^(-k*dt) (no allocations).
 export function stepDrag(
     pos: { x: number; y: number },
     vel: { x: number; y: number },
@@ -36,7 +36,7 @@ export function stepDrag(
     vel.y *= damp;
 }
 
-// Огибающая alpha: быстрый fadeIn до maxAlpha, плато и fadeOut в конце жизни (строго в [0, maxAlpha]).
+// Alpha envelope: fast fadeIn to maxAlpha, plateau, then fadeOut at end of life (strictly in [0, maxAlpha]).
 export function alphaEnvelope(
     ageSec: number,
     ttlSec: number,
@@ -51,14 +51,14 @@ export function alphaEnvelope(
     return maxAlpha * Math.min(aIn, aOut);
 }
 
-// Сглаженное изменение размера (ease-out от size0 к size1 за ttlSec).
+// Smooth size change (ease-out from size0 to size1 over ttlSec).
 export function sizeAt(ageSec: number, ttlSec: number, size0: number, size1: number): number {
     const t = ttlSec > 0 && Number.isFinite(ageSec) ? Math.min(1, Math.max(0, ageSec / ttlSec)) : 1;
     return size0 + (size1 - size0) * (1 - (1 - t) * (1 - t));
 }
 
-// Параметры одной капли: масштаб кадра строго растёт с дальностью; за landSec капля проходит ровно dist.
-// d = [малые min, малые max, крупные min, крупные max] дальности в px.
+// Parameters for one droplet: frame scale strictly increases with distance; it travels exactly dist in landSec.
+// d = [small min, small max, large min, large max] distances in px.
 export function dropSpec(
     rng: () => number,
     sMin: number,
@@ -76,7 +76,7 @@ export function dropSpec(
     return { scale, landSec, k, speed, dist };
 }
 
-// Размер и время жизни пятна на земле (ttl 5..9 с — верхняя граница строго < 9).
+// Size and lifetime of a ground stain (ttl 5..9 s, with upper bound strictly < 9).
 export function splatParams(rng: () => number, sizeMin: number, sizeMax: number): { size: number; ttl: number } {
     return { size: sizeMin + (sizeMax - sizeMin) * rng(), ttl: 5 + rng() * 4 };
 }

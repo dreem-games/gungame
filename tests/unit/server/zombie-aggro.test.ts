@@ -44,7 +44,7 @@ test('zombieAggro: тихий игрок на 3000 px не вызывает аг
         for (let i = 0; i < ticks; i++) {
             Matter.Body.setPosition(z0.body, { x: 2500, y: 3072 });
             Matter.Body.setVelocity(z0.body, { x: 0, y: 0 });
-            Matter.Body.setPosition(p.body, { x: 2500 + 3000, y: 3072 }); // ровно 3000 px
+            Matter.Body.setPosition(p.body, { x: 2500 + 3000, y: 3072 }); // exactly 3000 px
             Matter.Body.setVelocity(p.body, { x: 0, y: 0 });
             world.applyInput(p, baseInput({ seq: seqStart + i, aimAngle: Math.PI, trigger: fireTrigger }));
             world.step(1 / 60, (nowMsRef.value += STEP_MS));
@@ -67,7 +67,7 @@ test('zombieAggro: тихий игрок на 3000 px не вызывает аг
     );
     assert.ok(Number.isFinite(agg1[0].x) && Number.isFinite(agg1[0].y));
 
-    // Удерживаем цель непрерывно 180 тиков (3 с в пределах памяти, зомби не доходит до LOS 1000 px за 3 с при стартовых 3000 px).
+    // Keep the target for 180 consecutive ticks (3 s within memory; the zombie cannot reach 1000 px LOS from 3000 px in 3 s).
     hold(180, false, 200);
     assert.equal(z0.ai.targetId, p.id, 'цель удерживается (не сбрасывается в null)');
     assert.equal(
@@ -118,7 +118,7 @@ test('zombieAggro: кулдаун ZOMBIE_AGGRO_EVENT_COOLDOWN_MS и сброс �
     assert.equal(z.ai.targetId, p.id);
     assert.equal(aggroOf(afterCd).length, 1, 'после истечения кулдауна zombieAggro снова эмитится');
 
-    // После reconnect клиент присылает input.viewRadius, прежде чем ждать следующую волну.
+    // After reconnect, the client sends input.viewRadius before waiting for the next wave.
     world.applyInput(p, baseInput({ seq: p.lastInputSeq + 1, viewRadius: p.viewRadius }));
     world.damageZombie(z, ZOMBIE_MAX_HP * 2, nowMs);
     nowMs = runTicks(world, Math.ceil(ZOMBIE_WAVE_DELAY_MS / STEP_MS) + 10, nowMs);
@@ -218,18 +218,18 @@ test('zombieAggro не раздувает очередь сверх MAX_EVENTS_P
     runTicks(world, 3, 0);
     const z = world.zombies[0];
 
-    // Держим зомби и игрока в 500 px на открытом месте перед шагом — на stepZombies зомби должен заагриться зрением.
+    // Place zombie and player 500 px apart in the open before stepping; stepZombies should acquire the player by sight.
     Matter.Body.setPosition(z.body, { x: 3500, y: 3000 });
     Matter.Body.setVelocity(z.body, { x: 0, y: 0 });
     Matter.Body.setPosition(p.body, { x: 3000, y: 3000 });
-    world.damagePlayer(p, 1, world.lastNowMs); // проверка базовой записи playerDamaged
+    world.damagePlayer(p, 1, world.lastNowMs); // check the base playerDamaged record
     assert.ok(world.drainEvents().some((e) => e.type === 'playerDamaged'));
 
     for (let i = 0; i < MAX_EVENTS_PER_SNAPSHOT; i++) {
         p.hp = 100;
         world.damagePlayer(p, 1, world.lastNowMs);
     }
-    // Очередь тика уже заполнена важными playerDamaged до потолка MAX_EVENTS_PER_SNAPSHOT: аггро не должно ни вытеснить их, ни переполнить лимит.
+    // The tick queue is full of important playerDamaged events up to MAX_EVENTS_PER_SNAPSHOT: aggro must not displace them or overflow.
     const tickNow = world.lastNowMs + STEP_MS;
     world.step(1 / 60, tickNow);
     const evs = world.drainEvents();

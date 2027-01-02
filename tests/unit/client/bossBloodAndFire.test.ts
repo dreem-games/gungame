@@ -218,7 +218,7 @@ test('computeBossBloodBurst: детерминизм по (x, y) и различ�
     assert.equal(a.sprays.length, bloodMod.BOSS_BLOOD_SPRAY_COUNT);
     assert.equal(a.droplets.length, bloodMod.BOSS_BLOOD_DROPLET_COUNT);
 
-    // Замкнутая форма торможения r(t): в 0 равна 0, монотонно растёт и ограничена v0/k.
+    // Closed-form braking r(t): zero at t=0, monotonically increasing, bounded by v0/k.
     assert.equal(bloodMod.bossBloodDropletTravel(500, 0), 0);
     assert.ok(bloodMod.bossBloodDropletTravel(500, 200) > bloodMod.bossBloodDropletTravel(500, 100));
     assert.ok(bloodMod.bossBloodDropletTravel(500, 100_000) <= 500 / bloodMod.BOSS_BLOOD_DROP_DRAG + 1e-9);
@@ -288,7 +288,7 @@ test('spawnBossBurst: только кровавые кадры level1 без set
         'ни одного setTint'
     );
 
-    // Замкнутая форма позиций капель: t=0 в центре, дальше строго наружу по каждой капле.
+    // Closed-form droplet positions: at t=0 in the center, then strictly outward for each droplet.
     assert.ok(
         drops.every((d) => Math.hypot(d.x - x, d.y - y) < 1e-9),
         'в момент взрыва все капли в (x, y)'
@@ -303,7 +303,7 @@ test('spawnBossBurst: только кровавые кадры level1 без set
         assert.ok(d2[i] > d1[i] + 1, `капля ${i} продолжает лететь дальше`);
     }
 
-    // Детерминизм позиций капель между двумя независимыми менеджерами.
+    // Droplet positions are deterministic across two independent managers.
     const second = makeMockScene();
     const fx2 = new bloodMod.BloodFxManager(second.scene);
     fx2.spawnBossBurst(x, y, t0);
@@ -315,7 +315,7 @@ test('spawnBossBurst: только кровавые кадры level1 без set
         'позиции капель полностью детерминированы'
     );
 
-    // TTL струй короткий, лужи и капли живут дольше, после полного TTL всё скрыто и неактивно.
+    // Sprays have short TTL; pools and droplets last longer; after the full TTL everything is hidden and inactive.
     fx.update(t0 + bloodMod.BOSS_BLOOD_SPRAY_TTL_MS + 50, []);
     assert.ok(
         sprays.every((s) => !s.visible && !s.active),
@@ -408,7 +408,7 @@ test('FireFxManager и ObjectViewSync: огонь рисуется FireFxManager
         'языки внутри радиуса лужи'
     );
 
-    // Чистый inExpandedView и куллинг вне worldView (+margin).
+    // Pure inExpandedView and culling outside worldView (+margin).
     assert.equal(fireMod.inExpandedView(nearView, 100, 200, 0), true);
     assert.equal(fireMod.inExpandedView(nearView, -1000, 200, 0), false);
     const farView = { x: 5000, y: 5000, width: 100, height: 100 };
@@ -419,11 +419,11 @@ test('FireFxManager и ObjectViewSync: огонь рисуется FireFxManager
         'вне экрана слои скрыты и неактивны'
     );
 
-    // Возврат на экран — видимы снова.
+    // Returning onscreen makes them visible again.
     fx.update([fireState], t0 + 500, nearView);
     assert.ok(glow.visible && flames.every((f) => f.visible));
 
-    // Исчезновение из getVisibleObjects: плавный fade 350 мс, затем уничтожение и удаление из Map.
+    // Disappearance from getVisibleObjects: smooth 350 ms fade, then destruction and removal from the Map.
     fx.update([], t0 + 600, nearView);
     assert.equal(fx.entryCount, 1);
     const alphaStart = glow.alpha;
@@ -436,7 +436,7 @@ test('FireFxManager и ObjectViewSync: огонь рисуется FireFxManager
         'все 4 Image огня уничтожены'
     );
 
-    // Повторное появление id во время fade оживляет запись без создания дублей.
+    // An id reappearing during fade revives its entry without creating duplicates.
     fx.update([{ ...fireState, id: 'fire-9' }], t0 + 2000, nearView);
     const glow9 = images.findLast((i) => i.texture === 'zb-glow');
     assert.ok(glow9);
@@ -508,7 +508,7 @@ test("explosion kind:'blood': нет огненного шара/barrel_explosio
     assert.equal(shakes, 0, 'никакой тряски от взрыва бочки');
     assert.equal(fxReceived.length, 0, 'EffectsManager через playServerEventsFeedback событие blood не получает');
 
-    // Прямой вызов EffectsManager.handleEvents тоже пропускает blood (включая случай id === BOSS_ID).
+    // A direct EffectsManager.handleEvents call also skips blood (including id === BOSS_ID).
     const visuals: unknown[] = [];
     const directFx = Object.assign(Object.create(effectsManagerMod.EffectsManager.prototype), {
         destroyed: false,
@@ -517,13 +517,13 @@ test("explosion kind:'blood': нет огненного шара/barrel_explosio
     directFx.handleEvents([bloodEv, barrelEv], { x: 100, y: 100 }, 'p1');
     assert.equal(visuals.length, 1, 'EffectsManager рисует только barrel, пропуская blood у BOSS_ID');
 
-    // Обычный взрыв бочки по-прежнему работает через playServerEventsFeedback.
+    // A normal barrel explosion still works through playServerEventsFeedback.
     effectsMod.playServerEventsFeedback(fakeScene, [barrelEv], { x: 100, y: 100 }, 'p1', flash, () => {}, fxStub);
     assert.equal(sprites, 1);
     assert.ok(sounds.includes('barrel_explosion'));
     assert.equal(fxReceived.length, 1);
 
-    // Музыкальный пик не взводится от кровавого взрыва, но реагирует на взрыв бочки.
+    // A blood explosion does not trigger a music peak, but a barrel explosion does.
     const peakBlood = musicMoodMod.computeMusicEventPeak({
         events: [bloodEv],
         heroPos: { x: 100, y: 100 },

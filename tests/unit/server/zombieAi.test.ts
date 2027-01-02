@@ -135,7 +135,7 @@ test('zombieAi: зрение работает только на дистанци
         dtSeconds: STEP,
         worldSize: 6144,
         obstacles: [wall],
-        targets: [{ id: 'p1', x: 3600, y: 3000 }] // 600 px < VISION_RANGE, но за стеной
+        targets: [{ id: 'p1', x: 3600, y: 3000 }] // 600 px < VISION_RANGE, but behind the wall
     });
     assert.equal(hidden.vx, 0);
     assert.equal(hidden.vy, 0);
@@ -150,7 +150,7 @@ test('zombieAi: зрение работает только на дистанци
         dtSeconds: STEP,
         worldSize: 6144,
         obstacles: [wall],
-        targets: [{ id: 'p1', x: 3200, y: 3550 }] // сбоку от стены на стороне зомби — есть LOS, дистанция < VISION_RANGE
+        targets: [{ id: 'p1', x: 3200, y: 3550 }] // beside the wall on the zombie side: clear LOS, distance < VISION_RANGE
     });
     assert.ok(Math.hypot(seen.vx, seen.vy) > 0, 'тот же игрок при открытом LOS сразу преследуется');
 });
@@ -216,7 +216,7 @@ test('zombieAi: босс и зомби никогда не становятся 
 
 test('zombieAi: честная память — после потери LOS идёт к последней известной точке, не следит за скрытым игроком и останавливается', () => {
     const openFieldAi = createZombieAiState(0);
-    // Первый тик — игрок виден на открытом месте и обновляет lastKnown.
+    // First tick: the player is visible in the open and updates lastKnown.
     stepZombieAi(openFieldAi, {
         x: 2000,
         y: 2000,
@@ -227,9 +227,9 @@ test('zombieAi: честная память — после потери LOS ид
         obstacles: [],
         targets: [{ id: 'p1', x: 2600, y: 2000 }]
     });
-    // Ставим укрытие прямо между зомби и игроком, а игрок удаляется за укрытие по дуге вне LOS.
+    // Place cover directly between zombie and player, then move the player behind it along an arc outside LOS.
     const cover = makeBoxShape('cover', 2300, 2000, 80, 500, 0);
-    const hideTargets = [{ id: 'p1', x: 2450, y: 2350 }]; // за кромкой cover: LOS от (2000, 2000) закрыт
+    const hideTargets = [{ id: 'p1', x: 2450, y: 2350 }]; // beyond the cover edge: LOS from (2000, 2000) is blocked
     assert.ok(isSegmentBlocked(2000, 2000, hideTargets[0].x, hideTargets[0].y, [cover], 2), 'проверка: LOS закрыт');
     let px = 2000;
     let py = 2000;
@@ -256,7 +256,7 @@ test('zombieAi: честная память — после потери LOS ид
         }
     }
 
-    // 3. По истечении ZOMBIE_TARGET_MEMORY_MS без нового зрения/выстрелов цель сбрасывается и зомби встаёт.
+    // 3. After ZOMBIE_TARGET_MEMORY_MS without renewed sight/shots, the target is cleared and the zombie stops.
     const expired = stepZombieAi(openFieldAi, {
         x: px,
         y: py,
@@ -272,7 +272,7 @@ test('zombieAi: честная память — после потери LOS ид
     assert.ok(Math.abs(expired.rotation - 0.3) < 1e-9);
     assert.equal(openFieldAi.targetId, null);
 
-    // 4. Дойдя до точки памяти ближе ZOMBIE_MEMORY_ARRIVE_RADIUS без LOS, зомби тоже сбрасывает цель и стоит, не идя дальше сквозь укрытие.
+    // 4. Reaching within ZOMBIE_MEMORY_ARRIVE_RADIUS of the remembered point without LOS also clears the target and stops the zombie.
     const arriveAi = createZombieAiState(0);
     stepZombieAi(arriveAi, {
         x: 2000,
@@ -292,12 +292,12 @@ test('zombieAi: честная память — после потери LOS ид
         dtSeconds: STEP,
         worldSize: 6144,
         obstacles: [makeBoxShape('box', 2460, 2000, 10, 60, 0)],
-        targets: [{ id: 'p1', x: 2600, y: 2000 }] // рядом, но за ящиком без LOS
+        targets: [{ id: 'p1', x: 2600, y: 2000 }] // nearby, but behind a box without LOS
     });
     assert.equal(arrive.vx, 0, 'дойдя до точки памяти, зомби не идёт сквозь препятствие вслед за невидимым игроком');
     assert.equal(arriveAi.targetId, null);
 
-    // 5. Новый выстрел этого игрока в радиусе слуха обновляет точку и снова будит зомби.
+    // 5. Another shot by this player within hearing range updates the point and wakes the zombie again.
     const wake = stepZombieAi(arriveAi, {
         x: 2464,
         y: 2000,
@@ -336,7 +336,7 @@ test('zombieAi: A* и локальный обход ведут зомби вок
             worldSize: 6144,
             obstacles,
             targets: [target],
-            // Игрок периодически стреляет, пока зомби не увидит его напрямую вокруг стены.
+            // The player fires periodically until the zombie sees them directly around the wall.
             gunshots: tick % 30 === 1 ? [{ playerId: 'p1', x: target.x, y: target.y }] : []
         });
         rotation = d.rotation;
@@ -411,7 +411,7 @@ test('zombieAi: остановка для удара требует простр
 });
 
 test('zombieAi: перестроение A* не чаще ZOMBIE_REPATH_MS и с учётом staggerMs, даже при спаме выстрелов и пустом пути', () => {
-    // Герметичное кольцо вокруг цели: findBossPath возвращает [], путь пустой на каждом тике.
+    // A sealed ring around the target: findBossPath returns [], so the path is empty on every tick.
     const obstacles: ColliderShape[] = [];
     for (let i = 0; i < 40; i++) {
         const a = (i / 40) * Math.PI * 2;

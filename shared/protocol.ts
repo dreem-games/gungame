@@ -13,19 +13,19 @@ export interface PlayerState {
     hp: number;
     isDead: boolean;
     teleportSeq: number;
-    /** У записи зомби-босса в players (живой или горящий мёртвый до взрыва): вид зомби-босса; у робота и у self ключа нет. */
+    /** Zombie boss kind on its players entry (alive or burning dead before exploding); absent from the robot and self. */
     bossKind?: 'zombie';
-    /** Только живой робот-босс (id === BOSS_ID без bossKind): мировой угол головы и мировые углы [armL, armR]. */
+    /** Live robot boss only (id === BOSS_ID without bossKind): world head angle and world [armL, armR] angles. */
     bossAimAngle?: number;
     bossArmAngles?: [number, number];
 }
 
 export interface SelfDashState {
-    /** seq input, с которого сервер реально начал последний принятый рывок (совпадает с input.seq клиента). */
+    /** Input seq that actually started the last dash accepted by the server (matches the client's input.seq). */
     seq: number;
-    /** Остаток движения рывка от позиции снимка в мс (0 на последнем тике рывка, чтобы не экстраполировать за конец дэша). */
+    /** Dash movement remaining from the snapshot position in ms (0 on the last dash tick to avoid extrapolating past the end). */
     remainingMs: number;
-    /** Остаток серверного кулдауна рывка в мс (> 0 — ключ dash присутствует, вне кулдауна ключ опущен). */
+    /** Remaining server dash cooldown in ms (> 0 when dash is present; omitted outside the cooldown). */
     cooldownMs: number;
 }
 
@@ -39,9 +39,9 @@ export interface SelfState extends PlayerState {
     grenadeAmmo: number;
     upgradedWeaponIds?: WeaponId[];
     benchedWeaponIds?: WeaponId[];
-    /** Остаток фазы саундтрека орды/блока респавна босса в мс; ключ присутствует только пока фаза активна. */
+    /** Remaining horde soundtrack/boss respawn lock phase in ms; present only while the phase is active. */
     hordeRemainingMs?: number;
-    /** Принятый сервером рывок и его кулдаун; присутствует только пока серверный кулдаун активен (вне его self = 16 ключей). */
+    /** Server-accepted dash and its cooldown; present only during server cooldown (otherwise self has 16 keys). */
     dash?: SelfDashState;
 }
 
@@ -81,7 +81,7 @@ export interface ObjectState {
     upgraded?: boolean;
     weaponId?: WeaponId;
     upgrade?: BenchUpgradeState;
-    /** Только у grenadeBox на общем кулдауне; когда ящик готов, ключа нет (JSON в покое/кулдауне стабилен). */
+    /** Only on grenadeBox during its shared cooldown; absent when ready (JSON remains stable during each phase). */
     supply?: GrenadeBoxSupplyState;
 }
 
@@ -112,7 +112,7 @@ export interface ExplosionEvent {
     x: number;
     y: number;
     radius: number;
-    /** Только у kind 'blood' взрыва зомби-босса: угол корпуса в момент взрыва (для оторванных частей на клиенте). */
+    /** Only for a zombie boss explosion of kind 'blood': body angle at explosion (for detached limbs on the client). */
     angle?: number;
 }
 
@@ -122,7 +122,7 @@ export interface ZombieAttackEvent {
     x: number;
     y: number;
     angle: number;
-    /** Только у зомби-босса (id BOSS_ID): вид удара; обычный зомби шлёт zombieAttack без этого поля. */
+    /** Zombie boss only (id BOSS_ID): attack kind; ordinary zombies send zombieAttack without this field. */
     attackKind?: BossAttackKind;
 }
 
@@ -134,10 +134,10 @@ export interface ImpactEvent {
     x: number;
     y: number;
     surface: ImpactSurface;
-    // Опционально только для пробития тела насквозь винтовкой+ (surface 'flesh'): угол полёта пули для струи крови.
+    // Optional only for a rifle+ body penetration (surface 'flesh'): bullet travel angle for the blood spray.
     pierce?: true;
     angle?: number;
-    /** Только у попадания пули в живого зомби-босса (id BOSS_ID, surface 'flesh'): реальный урон пули. */
+    /** Only for a bullet hit on the live zombie boss (id BOSS_ID, surface 'flesh'): actual bullet damage. */
     damage?: number;
 }
 
@@ -203,9 +203,9 @@ export interface SnapshotMessage {
     removedPlayers: string[];
     removedObjects: string[];
     events: GameEvent[];
-    /** Эхо последнего применённого сервером input.seq получателя для расчёта RTT на клиенте. */
+    /** Echo of the recipient's last input.seq applied by the server, for client RTT calculation. */
     ackInputSeq?: number;
-    /** P95/P99 длительности работы главного потока сервера (шаги симуляции и рассылки) за скользящие 5 минут. */
+    /** P95/P99 server main-thread duration (simulation steps and broadcasts) over a rolling 5 minutes. */
     serverStats?: ServerTickStats;
 }
 

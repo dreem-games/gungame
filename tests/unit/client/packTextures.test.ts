@@ -164,12 +164,12 @@ test('pack_textures.mjs: computeAtlasLayout детерминирован, без
     assert.deepEqual(first[35], { name: 'boss', x: 4, y: 1820, width: 310, height: 224 });
     assertNoOverlapWithGap(first, pack.ATLAS_GAP, pack.ATLAS_WIDTH, pack.ATLAS_HEIGHT, pack.ATLAS_PAD);
 
-    // Каждый префикс раскладки совпадает с полной раскладкой в тех же координатах xy.
+    // Every layout prefix matches the full layout at the same xy coordinates.
     for (let k = 0; k <= pack.FRAMES.length; k++) {
         assert.deepEqual(pack.computeAtlasLayout(pack.FRAMES.slice(0, k)), first.slice(0, k));
     }
 
-    // Дописывание новых кадров в конец списка не сдвигает ни одну существующую рамку.
+    // Appending new frames does not move any existing frame.
     const extended = [
         ...pack.FRAMES,
         { name: 'future_a', width: 128, height: 128, srcFile: 'tools/art-src/future_a.png' },
@@ -180,7 +180,7 @@ test('pack_textures.mjs: computeAtlasLayout детерминирован, без
     assert.deepEqual(extLayout.slice(0, pack.FRAMES.length), first);
     assertNoOverlapWithGap(extLayout, pack.ATLAS_GAP, pack.ATLAS_WIDTH, pack.ATLAS_HEIGHT, pack.ATLAS_PAD);
 
-    // Работает и на произвольном переданном наборе размеров без чтения диска.
+    // Also works with arbitrary supplied dimensions without reading disk.
     const custom = [
         { name: 'c1', width: 300, height: 200, srcFile: 'unused' },
         { name: 'c2', width: 150, height: 150, srcFile: 'unused' },
@@ -190,7 +190,7 @@ test('pack_textures.mjs: computeAtlasLayout детерминирован, без
     assert.equal(customLayout.length, 3);
     assertNoOverlapWithGap(customLayout, pack.ATLAS_GAP, pack.ATLAS_WIDTH, pack.ATLAS_HEIGHT, pack.ATLAS_PAD);
 
-    // Переполнение и невалидные спецификации отклоняются исключением.
+    // Overflow and invalid specifications throw an exception.
     const tooMany = Array.from({ length: 20 }, (_, i) => ({
         name: `big_${i}`,
         width: 512,

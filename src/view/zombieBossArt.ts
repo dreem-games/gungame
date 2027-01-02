@@ -1,5 +1,5 @@
-// Чистые константы раскладки слоёв кибер-зомби босса (1 мировой px = 1 px WebP, scale = 1).
-// Числа 1:1 соответствуют tools/zombie-boss-src/manifest.json — паритет проверяется unit-тестом.
+// Pure cyber-zombie boss layer layout constants (1 world px = 1 WebP px, scale = 1).
+// Values match tools/zombie-boss-src/manifest.json exactly; a unit test checks parity.
 
 export const ZB_TORSO_LAYER = {
     textureKey: 'zombie-boss-torso',

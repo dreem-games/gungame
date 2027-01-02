@@ -78,8 +78,8 @@ test('renderResolution: maxDpr = 1 ограничивает DPR до 1 без с
         const lowDpr = getBrowserDevicePixelRatio();
         const lowZoom = computeGameCameraZoom(lowDpr);
         assert.equal(lowDpr, 1);
-        // Мировой обзор = физический буфер / zoom: (1280*2)/1 === (1280*1)/0.5? Считаем относительно общего zoom/буфер отношения.
-        // В Phaser cam.width = baseSize.width: normal -> (CSS*2)/(0.5*2) = 2*CSS, low -> (CSS*1)/(0.5*1) = 2*CSS.
+        // World view = physical buffer / zoom: (1280*2)/1 === (1280*1)/0.5? Compare the common zoom-to-buffer ratio.
+        // In Phaser cam.width = baseSize.width: normal -> (CSS*2)/(0.5*2) = 2*CSS, low -> (CSS*1)/(0.5*1) = 2*CSS.
         const cssW = 1280;
         assert.equal((cssW * normalDpr) / normalZoom, (cssW * lowDpr) / lowZoom);
     } finally {
@@ -223,8 +223,8 @@ test('FlashManager: после живого setLowQuality и возврата ц
     };
     const texFor = (key: string) => textures.get(key)!;
 
-    // Модель Origin/Texture компонентов Phaser: displayOrigin кэшируется и пересчитывается только setOrigin/setFrame,
-    // а CanvasTexture.setSize меняет размер текстуры и кадра, но не трогает существующие Sprite.
+    // Phaser Origin/Texture component model: displayOrigin is cached and recalculated only by setOrigin/setFrame,
+    // while CanvasTexture.setSize changes the texture and frame sizes without touching existing sprites.
     const sprite = {
         x: 0,
         y: 0,
@@ -326,7 +326,7 @@ test('FlashManager: после живого setLowQuality и возврата ц
     const checkCentered = (label: string) => {
         const tex = texFor('flash_0');
         const half = tex.width / 2;
-        // Точка (half, half) в канвасе (вершина конуса и центр ореола) проецируется в мировые координаты через спрайт:
+        // The canvas point (half, half) (cone tip and halo center) maps to world coordinates through the sprite:
         const worldX = sprite.x + (half - sprite.displayOriginX) * sprite.scaleX;
         const worldY = sprite.y + (half - sprite.displayOriginY) * sprite.scaleY;
         assert.ok(

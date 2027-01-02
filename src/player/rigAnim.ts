@@ -17,7 +17,7 @@ const FRAME_W = 212;
 const FRAME_H = 152;
 const TAU = Math.PI * 2;
 
-// Центры швов манжет на слое перчаток, общие для обоих скинов.
+// Cuff seam centers on the glove layer, shared by both skins.
 export const ARM_PIVOT_U_PX = { x: 155, y: 99 };
 export const ARM_PIVOT_B_PX = { x: 110, y: 113 };
 export const ARM_U_ORIGIN = { x: ARM_PIVOT_U_PX.x / FRAME_W, y: ARM_PIVOT_U_PX.y / FRAME_H };
@@ -71,9 +71,9 @@ function fin(v: number): number {
     return Number.isFinite(v) ? v : 0;
 }
 
-// Чистая процедурная поза слоёв: scale всегда 1, в покое/упоре в стену/смерти все смещения строго +0 (никакого дыхания).
-// Перчатки в позе не смещаются ходьбой — они жёстко едут трансформом оружия, двигаются только рукава/плечи, торс и базовые ноги.
-// Инвариант лазера: когда laserVisible=true, weaponTilt===0 и weaponDown===0, а отдача двигает ствол строго вдоль оси лазера.
+// Pure procedural layer pose: scale is always 1; at rest, against a wall or dead, all offsets are exactly +0 (no breathing).
+// Walking does not offset gloves: they follow the weapon transform rigidly; only sleeves/shoulders, torso and base legs move.
+// Laser invariant: when laserVisible=true, weaponTilt===0 and weaponDown===0, and recoil moves the gun strictly along the laser axis.
 export function computeRigPose(input: RigPoseInput): RigPose {
     if (input.isDead) {
         return {
@@ -132,7 +132,7 @@ export function computeRigPose(input: RigPoseInput): RigPose {
             armURot = (dir * 0.021 + 0.012 * sn) * s;
             armBRot = (dir * 0.018 + 0.012 * Math.sin(ph - 0.35)) * s;
             torsoTwist = dir * 0.012 * s;
-            // Переносимая стопа описывает дугу, пока опорная уходит под корпус.
+            // The swinging foot follows an arc while the stance foot moves beneath the body.
             legLFwd = 6 * s * Math.max(0, cs);
             legRFwd = 6 * s * Math.max(0, -cs);
             legLLat = dir * (7 + 13 * sn) * s;
@@ -214,8 +214,8 @@ function setFrameIfNeeded(sprite: RigLayerSprite, key: string): void {
     if (sprite.frame.name !== key) sprite.setFrame(key);
 }
 
-// Единое размещение 7 слоёв героя (ноги под корпусом, торс, ствол, 2 рукава, перчатки поверх ствола) и для своего, и для чужого героя.
-// Живой origin базы/ствола/перчаток = центр головы (HERO_ANCHOR_PX), позиция = серверная (x, y): голова крутится на месте вокруг себя.
+// Shared placement of 7 hero layers (legs under body, torso, gun, 2 sleeves, gloves over gun) for local and remote heroes.
+// Living base/gun/glove origin = head center (HERO_ANCHOR_PX), position = server (x, y): the head rotates in place.
 export function applyRigPose(layers: RigLayers, opts: ApplyRigOptions): void {
     const { base, weapon, armU, armB, gloves, legL, legR } = layers;
     const skin = opts.skinVariant ?? 0;
@@ -240,10 +240,10 @@ export function applyRigPose(layers: RigLayers, opts: ApplyRigOptions): void {
     const wRot = angle + tilt;
 
     base.setVisible(true);
-    // Плечи следуют за оружием частично, оставляя кистям небольшой доворот.
+    // Shoulders partly follow the weapon, leaving the hands a small additional rotation.
     base.setPosition(opts.x, opts.y).setRotation(bodyAngle + tilt * 0.85);
 
-    // Оружие вращается за прицелом (angle), а не за мелкой скруткой торса: лазер и ствол не расходятся.
+    // The weapon follows aim (angle), not the torso's small twist: laser and barrel stay aligned.
     const wLocalX = -fin(pose.weaponBack);
     const wLocalY = fin(pose.weaponDown);
     const ca = Math.cos(angle);
@@ -256,13 +256,13 @@ export function applyRigPose(layers: RigLayers, opts: ApplyRigOptions): void {
     weapon.setVisible(true);
     weapon.setPosition(wx, wy).setRotation(wRot);
 
-    // Перчатки разделяют трансформ оружия полностью: в ходьбе ладони на месте на ружье, на перезарядке/отдаче едут вместе с ним.
+    // Gloves share the full weapon transform: hands stay on the gun while walking and move with reload/recoil.
     setFrameIfNeeded(gloves, heroGloveFrameKey(skin));
     setOriginIfNeeded(gloves, HERO_ORIGIN.x, HERO_ORIGIN.y);
     gloves.setVisible(true);
     gloves.setPosition(wx, wy).setRotation(wRot);
 
-    // Манжеты следуют за перчатками даже при отдаче и наклоне оружия.
+    // Cuffs follow gloves even during recoil and weapon tilt.
     const cw = Math.cos(wRot);
     const sw = Math.sin(wRot);
     const uLocalX = ARM_PIVOT_U_PX.x - HERO_ANCHOR_PX.x;
@@ -285,7 +285,7 @@ export function applyRigPose(layers: RigLayers, opts: ApplyRigOptions): void {
         wRot + twist + fin(pose.armBRot)
     );
 
-    // Наклон оружия при перезарядке не разворачивает стопы.
+    // Reload weapon tilt does not rotate the feet.
     const cb = Math.cos(bodyAngle);
     const sb = Math.sin(bodyAngle);
     const lxL = LEG_HIP_LOCAL_X + fin(pose.legLFwd);

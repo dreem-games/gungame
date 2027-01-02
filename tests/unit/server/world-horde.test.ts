@@ -96,7 +96,7 @@ function killBossNow(world: World, p: ServerPlayer): number {
     const boss = world.boss;
     assert.ok(boss, 'мир создан с боссом');
     if (!boss.inWorld) {
-        // На старте босс спавнится сразу в stepBoss; если ещё не успел — один шаг уже прошёл выше.
+        // The boss spawns immediately in stepBoss at startup; one step has already run above if needed.
         world.step(STEP_SECONDS, (now += STEP_MS));
         keepAlive(world, p);
     }
@@ -137,7 +137,7 @@ test('Константы орды, запуск фазы в killBoss (даже �
     assert.equal(ZOMBIE_MAX_HP, 100);
     assert.equal(ZOMBIE_SPAWN_VIEW_MARGIN, 96);
 
-    const world = makeHordeWorld(42, 0); // zombieCount = 0 — обычная пачка отключена!
+    const world = makeHordeWorld(42, 0); // zombieCount = 0: normal wave disabled!
     const p = placePlayer(world, 'p1', 3072, 3072);
     assert.equal(world.zombies.length, 0);
 
@@ -162,7 +162,7 @@ test('Константы орды, запуск фазы в killBoss (даже �
         'hordeRemainingMs доходит в валидном снимке'
     );
 
-    // Валидатор принимает валидный hordeRemainingMs и отклоняет некорректные значения (строгий null на весь снимок).
+    // The validator accepts valid hordeRemainingMs and rejects invalid values (strict null for the entire snapshot).
     for (const good of [0, 1, HORDE_DURATION_MS, HORDE_DURATION_MS + 60_000]) {
         const raw = JSON.parse(JSON.stringify(makeSnap(world, p, tKill))) as SnapshotMessage;
         raw.self = { ...raw.self, hordeRemainingMs: good };
@@ -188,22 +188,22 @@ test('Босс НЕ респавнится до конца саундтрека 
     const boss = world.boss!;
     const seqAtKill = boss.teleportSeq;
 
-    // Злонамеренно ставим старый таймер респавна 12 с — жёсткий предохранитель обязан заблокировать спавн.
+    // Deliberately set the old 12 s respawn timer; the hard guard must block spawning.
     boss.respawnAtMs = tKill + BOSS_RESPAWN_MS;
 
-    world.step(STEP_SECONDS, tKill + BOSS_RESPAWN_MS + 500); // ~12.5 с — старый респавн 12 с уже позади
+    world.step(STEP_SECONDS, tKill + BOSS_RESPAWN_MS + 500); // ~12.5 s: old 12 s respawn deadline has passed
     assert.equal(boss.inWorld, false, 'через 12.5 с босс НЕ возродился');
     assert.ok(!world.buildPlayerStates().some((s) => s.id === BOSS_ID), 'босса нет в players');
     assert.equal(boss.hp, 0, 'HP босса не восстановлен');
 
-    world.step(STEP_SECONDS, tKill + HORDE_DURATION_MS - 50); // за 50 мс до конца саундтрека
+    world.step(STEP_SECONDS, tKill + HORDE_DURATION_MS - 50); // 50 ms before soundtrack ends
     keepAlive(world, p);
     world.step(STEP_SECONDS, tKill + HORDE_DURATION_MS - 10);
     assert.equal(boss.inWorld, false, 'за 10 мс до hordeEndMs босс всё ещё не возрождён');
     assert.equal(world.isHordeActive(tKill + HORDE_DURATION_MS - 10), true);
 
     keepAlive(world, p);
-    world.step(STEP_SECONDS, tKill + HORDE_DURATION_MS); // ровно hordeEndMs
+    world.step(STEP_SECONDS, tKill + HORDE_DURATION_MS); // exactly hordeEndMs
     assert.equal(world.isHordeActive(tKill + HORDE_DURATION_MS), false, 'после hordeEndMs фаза завершена');
     assert.equal(boss.inWorld, true, 'после окончания саундтрека при живом игроке босс возродился');
     assert.equal(boss.kind, 'zombie', 'после орды возрождается зомби-босс');
@@ -228,7 +228,7 @@ test('Спавн орды идёт первые 156 с и останавлива
     assert.equal(soloMaxAlive, 36);
     assert.equal(soloBatch, 9);
 
-    // A. Без зачистки живых: соло-потолок 36 не превышается ни в одном тике за все 183 с (учитываются и базовые 3 зомби!).
+    // A. Without clearing living zombies: the solo cap of 36 is never exceeded over 183 s (including the 3 base zombies).
     {
         const world = makeHordeWorld(42, 3);
         const p = placePlayer(world, 'p1', 3072, 3072);
@@ -237,7 +237,7 @@ test('Спавн орды идёт первые 156 с и останавлива
         let sawAliveMax = 0;
         const end = tKill + HORDE_DURATION_MS + 2000;
         while (now < end) {
-            now += 200; // шаг виртуальных часов 200 мс
+            now += 200; // virtual clock step 200 ms
             keepAlive(world, p);
             world.step(STEP_SECONDS, now);
             const alive = world.zombies.filter((z) => z.inWorld && z.hp > 0).length;
@@ -250,10 +250,10 @@ test('Спавн орды идёт первые 156 с и останавлива
         assert.ok(sawAliveMax >= soloBatch, 'орда реально заспавнилась до потолка/плотной группы');
     }
 
-    // B. С зачисткой части зомби (поддерживаем счётчик ниже потолка): спавнер продолжает выбросы на 30, 90, 155 с и стопится после 156 с,
-    // хотя саундтрек/блок босса идут ещё до 181.2 с.
+    // B. Clear some zombies to stay below the cap: the spawner continues batches at 30, 90, 155 s and stops after 156 s,
+    // although the soundtrack/boss lock continue until 181.2 s.
     {
-        const world = makeHordeWorld(7, 0); // и при zombieCount = 0 орда идёт полные 156 с
+        const world = makeHordeWorld(7, 0); // even with zombieCount = 0 the horde lasts the full 156 s
         const p = placePlayer(world, 'p1', 3072, 3072);
         const tKill = killBossNow(world, p);
         let now = tKill;
@@ -268,7 +268,7 @@ test('Спавн орды идёт первые 156 с и останавлива
                 lastSpawnTime.set(z.id, z.teleportSeq);
             }
         };
-        // Первый кластер при первом тике фазы:
+        // First cluster on the first tick of the phase:
         keepAlive(world, p);
         world.step(STEP_SECONDS, (now += STEP_MS));
         markSpawns();
@@ -280,7 +280,7 @@ test('Спавн орды идёт первые 156 с и останавлива
         while (now < tKill + HORDE_DURATION_MS - 1000) {
             now += 250;
             keepAlive(world, p);
-            // Раз в ~2 с убиваем половину живых, чтобы освобождать слоты и потолок 40 не блокировал выбросы.
+            // Kill half the living zombies every ~2 s to free slots so the cap of 40 does not block batches.
             const alive = world.zombies.filter((z) => z.inWorld);
             if (alive.length >= 20 && now % 2000 < 300) {
                 for (const z of alive.slice(0, Math.ceil(alive.length / 2)))
@@ -317,7 +317,7 @@ test('Кластеры орды: компактные («рядом друг с 
                 const p = placePlayer(world, 'p1', safeP.x, safeP.y);
                 p.viewRadius = vr;
                 const tKill = killBossNow(world, p);
-                world.step(STEP_SECONDS, tKill + STEP_MS); // выброс первого кластера
+                world.step(STEP_SECONDS, tKill + STEP_MS); // first cluster spawn
                 keepAlive(world, p);
 
                 const alive = world.zombies.filter((z) => z.inWorld && z.hp > 0);
@@ -353,7 +353,7 @@ test('Кластеры орды: компактные («рядом друг с 
                         pairSum += d;
                         pairs++;
                     }
-                    // У каждого есть сосед по выбросу в пределах 2*HORDE_SPAWN_CLUSTER_RADIUS (360 px).
+                    // Each has a batch neighbor within 2*HORDE_SPAWN_CLUSTER_RADIUS (360 px).
                     const nearestMate = Math.min(
                         ...alive
                             .filter((o) => o.id !== alive[i].id)
@@ -375,7 +375,7 @@ test('Кластеры орды: компактные («рядом друг с 
                     `средняя попарная дистанция кластера компактная (${meanPair.toFixed(1)} px ≪ 1400)`
                 );
 
-                // Каждый заспавненный ордой зомби получил speedMult в [1.2, 2] и полный HP 100.
+                // Every horde-spawned zombie received speedMult in [1.2, 2] and full HP 100.
                 const mults = alive.map((z) => z.speedMult);
                 for (const m of mults) {
                     assert.ok(
@@ -391,7 +391,7 @@ test('Кластеры орды: компактные («рядом друг с 
         }
     }
 
-    // Центры последовательных выбросов разные (не всегда одна и та же точка).
+    // Consecutive batch centers differ (not always the same point).
     const world = makeHordeWorld(77, 0);
     const p = placePlayer(world, 'p1', 3072, 3072);
     const tKill = killBossNow(world, p);
@@ -403,20 +403,20 @@ test('Кластеры орды: компактные («рядом друг с 
         while (now < targetMs) {
             now += 100;
             keepAlive(world, p);
-            // Зачищаем половину, чтобы выбросы продолжали идти.
+            // Clear half so batches continue.
             const alive = world.zombies.filter((z) => z.inWorld);
             if (alive.length >= 25) for (const z of alive.slice(0, 15)) world.damageZombie(z, ZOMBIE_MAX_HP * 2, now);
             world.step(STEP_SECONDS, now);
         }
         const fresh = world.zombies.filter((z) => z.inWorld && !beforeIds.has(z.id));
-        // Переиспользованные слоты тоже вступили в новую жизнь — берём телепорты последнего тика спавна.
+        // Reused slots also begin a new life: inspect teleports from the last spawn tick.
         if (fresh.length === 0) {
             const recent = world.zombies.filter((z) => z.inWorld);
             assert.ok(recent.length > 0);
         }
         const allAliveNow = world.zombies.filter((z) => z.inWorld);
         assert.ok(allAliveNow.length > 0);
-        // Средняя точка свежего выброса: отслеживаем по максимальному teleportSeq (новые жизни получают +1 за выброс).
+        // Average point of the fresh batch: track by maximum teleportSeq (new lives get +1 per batch).
         const maxSeq = Math.max(...world.zombies.map((z) => z.teleportSeq));
         const justSpawned = world.zombies.filter((z) => z.inWorld && z.teleportSeq === maxSeq);
         const cx = justSpawned.reduce((s, z) => s + z.body.position.x, 0) / justSpawned.length;
@@ -441,7 +441,7 @@ test('Скорость и агрессия ИИ: moveSpeed реально зад
         `moveSpeed=630 проходит вдвое больше за 1 с (${dFast.toFixed(1)} px)`
     );
 
-    // 2. hordeAggro: цель на 2600 px (> ZOMBIE_VISION_RANGE = 1000), без единого выстрела — зомби идёт к игроку; без флага — стоит.
+    // 2. hordeAggro: target at 2600 px (> ZOMBIE_VISION_RANGE = 1000), no shots; zombie pursues with the flag and stands without it.
     const aiHorde = createZombieAiState(0);
     const aiNormal = createZombieAiState(0);
     let hx = 1000;
@@ -479,7 +479,7 @@ test('Скорость и агрессия ИИ: moveSpeed реально зад
     assert.equal(aiHorde.targetId, 'p1');
     assert.equal(aiHorde.memoryUntilMs, 0, 'в hordeAggro скрытая память lastKnown/memoryUntil не накапливается');
 
-    // Смерть/исчезновение всех людей из targets — цель сбрасывается, зомби стоит без ошибок.
+    // All humans die/disappear from targets: target is cleared and the zombie stands without errors.
     const dEmpty = stepZombieAi(aiHorde, {
         x: hx,
         y: hy,
@@ -494,7 +494,7 @@ test('Скорость и агрессия ИИ: moveSpeed реально зад
     assert.equal(aiHorde.targetId, null);
     assert.equal(dEmpty.vx, 0);
 
-    // 3. Укрытие: при hordeAggro зомби не входит внутрь корпуса стены (обход честный по A*/steer).
+    // 3. Cover: with hordeAggro the zombie does not enter the wall body (A*/steer routes around it).
     const wall = makeBoxShape('wall', 1250, 3072, 50, 300);
     const aiWall = createZombieAiState(0);
     let wx = 950;
@@ -525,7 +525,7 @@ test('В World в фазе орды зомби сближаются с игро�
     const p = placePlayer(world, 'p1', 3072, 3072);
     p.viewRadius = DEFAULT_VIEW_RADIUS;
     const tKill = killBossNow(world, p);
-    world.step(STEP_SECONDS, tKill + STEP_MS); // первый кластер
+    world.step(STEP_SECONDS, tKill + STEP_MS); // first cluster
     keepAlive(world, p);
 
     const aliveNow = () => world.zombies.filter((z) => z.inWorld);
@@ -540,17 +540,17 @@ test('В World в фазе орды зомби сближаются с игро�
     assert.ok(d0 > ZOMBIE_VISION_RANGE, `стартовый кластер далеко за пределами зрения 1000: ${d0.toFixed(0)} px`);
     let now = world.lastNowMs;
     for (let i = 0; i < 240; i++) {
-        now += STEP_MS; // 4 с честных тиков
+        now += STEP_MS; // 4 s of actual ticks
         keepAlive(world, p);
         world.step(STEP_SECONDS, now);
-        for (const z of world.zombies) z.hp = Math.max(z.hp, 1); // удерживаем кластер живым для замера сближения
+        for (const z of world.zombies) z.hp = Math.max(z.hp, 1); // keep cluster alive to measure approach
     }
     const d1 = minDistToPlayer();
     assert.ok(d1 < d0 - 300, `орда сблизилась с игроком на ${(d0 - d1).toFixed(0)} px за 4 с без единого выстрела`);
     for (const z of aliveNow()) assert.equal(z.speedMult >= 1.2 && z.speedMult <= 2, true);
 
-    // Переход через hordeEndMs — единый сброс аггро и скоростных множителей. Разносим игрока и зомби
-    // так, чтобы после сброса ни один зомби не видел игрока по обычному зрению 1000 (иначе вернёт цель легально).
+    // Crossing hordeEndMs resets aggro and speed multipliers once. Separate player and zombies so none sees
+    // the player within normal 1000 vision range after the reset (otherwise it can legitimately reacquire the target).
     keepAlive(world, p);
     Matter.Body.setPosition(p.body, { x: 500, y: 500 });
     Matter.Body.setVelocity(p.body, { x: 0, y: 0 });
@@ -621,8 +621,8 @@ test('Модель слотов орды: 3 полных цикла «убийс
         };
 
         for (let cycle = 1; cycle <= 3; cycle++) {
-            // Каждый цикл проверяет полную орду от смерти РОБОТА: после прошлой орды возрождается зомби-босс,
-            // поэтому добиваем зомби-босса и ждём штатного респавна робота через BOSS_RESPAWN_MS.
+            // Each cycle checks a full horde after the ROBOT's death: the zombie boss respawns after the previous horde,
+            // so kill it and wait for the robot's normal respawn after BOSS_RESPAWN_MS.
             for (let guard = 0; guard < 3000; guard++) {
                 if (world.boss && world.boss.inWorld && world.boss.kind === 'robot') break;
                 now += STEP_MS;
@@ -642,9 +642,9 @@ test('Модель слотов орды: 3 полных цикла «убийс
             world.damageBoss(BOSS_MAX_HP * 2, now);
             assert.equal(world.boss!.inWorld, false);
 
-            // Гоняем фазу с кадрами дельты и частичной зачисткой (пул доп. слотов заполняется).
+            // Run the phase with delta frames and partial clearing (the extra-slot pool fills).
             for (let k = 0; k < 12; k++) {
-                now += 4000; // прыжки по 4 с — выбросы идут, кадры дельты идут
+                now += 4000; // 4 s jumps: spawns and delta frames continue
                 keepAlive(world, p);
                 for (const z of world.zombies)
                     if (z.inWorld && z.slot < 2) world.damageZombie(z, ZOMBIE_MAX_HP * 2, now);
@@ -653,7 +653,7 @@ test('Модель слотов орды: 3 полных цикла «убийс
             }
             assert.ok(world.zombies.length > baseCount || baseCount === 0, `цикл ${cycle}: доп. слоты использовались`);
 
-            // Доводим время до конца саундтрека + 30 с TTL трупов одним виртуальным скачком на несколько шагов (босс возрождается на hordeEndMs).
+            // Advance to soundtrack end + 30 s corpse TTL in a few virtual steps (the boss respawns at hordeEndMs).
             const hEnd = world.hordeEndMs;
             for (let k = 0; k < 6; k++) {
                 now = Math.max(now + 100, hEnd + 50);
@@ -661,11 +661,11 @@ test('Модель слотов орды: 3 полных цикла «убийс
                 world.step(STEP_SECONDS, now);
                 sendDeltaFrame();
             }
-            // Убиваем всех оставшихся живых зомби и продвигаем nowMs за истечение TTL трупов.
+            // Kill all remaining living zombies and advance nowMs past corpse TTL.
             for (const z of world.zombies) if (z.inWorld) world.damageZombie(z, ZOMBIE_MAX_HP * 2, now);
             now += ZOMBIE_CORPSE_SNAPSHOT_MS + 200;
             keepAlive(world, p);
-            // Мелкие шаги после скачка, чтобы дельта отдала removedPlayers вычищенных слотов и клиентская модель синхронизировалась.
+            // Take small steps after the jump so the delta sends removedPlayers for cleared slots and the client model synchronizes.
             for (let k = 0; k < 10; k++) {
                 now += STEP_MS;
                 keepAlive(world, p);

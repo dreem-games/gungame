@@ -23,7 +23,7 @@ test('2. HUD на старте: иконка оружия, патроны, HP, �
 test('3. Скорость локального героя и реконсиляция без рывков на кадрах снапшотов', async ({ page, errors }) => {
     test.setTimeout(60_000);
     await openAndWaitReady(page);
-    // Даём герою встать на месте, чтобы стартовое движение не портило базовую точку.
+    // Let the hero stop so initial movement does not distort the baseline position.
     await waitBrowserMs(page, 350);
     const clearCorridor = async (tries: number): Promise<void> => {
         if (tries <= 0) return;
@@ -121,7 +121,7 @@ test('3. Скорость локального героя и реконсиля�
         'Отставание визуала от экстраполированной серверной позиции ≤ 30 px после 400 мс'
     ).toBeLessThanOrEqual(30);
 
-    // Отсутствие скачка > 40 px между соседними rAF-кадрами (в том числе на кадрах прихода снапшотов), кроме телепорта.
+    // No jump > 40 px between consecutive rAF frames (including snapshot arrival frames), except on teleport.
     let maxStepPx = 0;
     let snapshotArrivalChecks = 0;
     for (let i = 1; i < samples.length; i++) {

@@ -181,12 +181,12 @@ test('bossAi: цель выбирается среди живых видимых
     assert.equal(chosen?.id, 'near');
     assert.equal(ai.targetId, 'near');
 
-    // Новый игрок ещё ближе не отбирает уже выбранную цель без попадания.
+    // A new, closer player does not take over the selected target without a hit.
     targets.push(station('closer', 2000 + 620, 2000));
     const kept = selectBossTarget(ai, 2000, 2000, obstacles, targets, 500);
     assert.equal(kept?.id, 'near');
 
-    // Исчезновение цели (смерть/дисконнект) переключает на оставшегося игрока на следующем тике.
+    // Losing the target (death/disconnect) switches to the remaining player on the next tick.
     const afterDeath = stepBossAi(ai, {
         x: 2000,
         y: 2000,
@@ -202,7 +202,7 @@ test('bossAi: цель выбирается среди живых видимых
     assert.ok(ai.targetId !== 'near');
     assert.notEqual(afterDeath.mode, 'idle');
 
-    // Игрок за пределами AGGRO всё равно даёт направление охоты (босс не стоит столбом).
+    // A player outside AGGRO still provides a hunt direction; the boss does not stand idle.
     const farOnly = createBossAiState(0);
     const hunted = stepBossAi(farOnly, {
         x: 1000,
@@ -222,8 +222,8 @@ test('bossAi: цель выбирается среди живых видимых
 test('bossAi: смерть/дисконнект цели между think-тиками сразу переключает на живого p2 и чистит targetId при пустом списке', () => {
     const obstacles = borderWallShapes(WORLD_SIZE);
     const ai = createBossAiState(0);
-    const p1: BossTargetState = { id: 'p1', x: 2700, y: 3000, vx: 0, vy: 0 }; // 300 px — ближайшая цель
-    const p2: BossTargetState = { id: 'p2', x: 3800, y: 3000, vx: 0, vy: 0 }; // 800 px — видимый следующий
+    const p1: BossTargetState = { id: 'p1', x: 2700, y: 3000, vx: 0, vy: 0 }; // 300 px: nearest target
+    const p2: BossTargetState = { id: 'p2', x: 3800, y: 3000, vx: 0, vy: 0 }; // 800 px: next visible target
     const base = {
         x: 3000,
         y: 3000,
@@ -273,7 +273,7 @@ test('bossAi: пустые/невалидные цели до nextThinkAtMs не
             prevId: 'p-gone',
             targets: [],
             zombies: [
-                { id: 'zombie-1', x: 3000 + BOSS_ZOMBIE_AGGRO_RANGE + 500, y: 3000, vx: 0, vy: 0 }, // за пределом агро-радиуса зомби
+                { id: 'zombie-1', x: 3000 + BOSS_ZOMBIE_AGGRO_RANGE + 500, y: 3000, vx: 0, vy: 0 }, // outside zombie aggro radius
                 { id: 'zombie-2', x: 6000, y: 6000, vx: 0, vy: 0 }
             ]
         },
@@ -286,7 +286,7 @@ test('bossAi: пустые/невалидные цели до nextThinkAtMs не
 
     for (const [i, c] of cases.entries()) {
         const ai = createBossAiState(0);
-        ai.nextThinkAtMs = 10_000; // до think-тика
+        ai.nextThinkAtMs = 10_000; // before think tick
         ai.targetId = c.prevId;
         const d = stepBossAi(ai, {
             ...base,
@@ -310,7 +310,7 @@ test('bossAi: скрытый ближний игрок проигрывает в
     const wall = makeBoxShape('bunker-cover', 2400, 2000, 64, 120, 0);
     const obstacles = [...borderWallShapes(WORLD_SIZE), wall];
     const ai = createBossAiState(0);
-    // Босс (2000, 2000): игрок hidden на (2600, 2000) прямо за стеной x=2400, игрок visible на (2100, 2350) в стороне.
+    // Boss at (2000, 2000): hidden player at (2600, 2000) behind wall x=2400, visible player at (2100, 2350) to the side.
     const chosen = selectBossTarget(
         ai,
         2000,
@@ -324,31 +324,31 @@ test('bossAi: скрытый ближний игрок проигрывает в
 
 test('bossAi: переключение от попадания — ближайший игрок со стороны прилёта пули, конус и cooldown', () => {
     const targets = [
-        station('cur', 3400, 3000), // восток — текущая цель
-        station('southNear', 3000, 3450), // юг — ближайший в стороне прилёта
-        station('southShooter', 3000, 3900), // юг — сам стрелок, но дальше southNear
-        station('north', 3000, 2550) // север — противоположная сторона
+        station('cur', 3400, 3000), // east: current target
+        station('southNear', 3000, 3450), // south: nearest on incoming side
+        station('southShooter', 3000, 3900), // south: shooter, but farther than southNear
+        station('north', 3000, 2550) // north: opposite side
     ];
     const ai = createBossAiState(0);
     ai.targetId = 'cur';
 
-    // Пуля летит на север (dirY = -1) → прилетела с юга: выбирается ближайший южный игрок, а не просто стрелок.
+    // Bullet travels north (dirY = -1), arriving from the south: select the nearest southern player, not simply the shooter.
     const switched = retargetBossOnHit(ai, 1000, 3000, 3000, 0, -1, 'southShooter', targets);
     assert.equal(switched, true);
     assert.equal(ai.targetId, 'southNear');
 
-    // Попадание от другого игрока сразу после переключения не дёргает цель в пределах cooldown.
+    // A hit from another player immediately after switching does not change target during cooldown.
     const tooSoon = retargetBossOnHit(ai, 1100, 3000, 3000, 0, 1, 'north', targets);
     assert.equal(tooSoon, false);
     assert.equal(ai.targetId, 'southNear');
 
-    // Повторное попадание текущей целью не переключает вообще.
+    // Another hit from the current target never switches targets.
     ai.retargetReadyAtMs = 0;
     const selfShot = retargetBossOnHit(ai, 1200, 3000, 3000, -1, 0, 'southNear', targets);
     assert.equal(selfShot, false);
     assert.equal(ai.targetId, 'southNear');
 
-    // После cooldown пустой конус от попадания ведёт к живому стрелку.
+    // After cooldown, an empty hit cone selects the living shooter.
     const fallbackToAttacker = retargetBossOnHit(
         ai,
         1000 + BOSS_RETARGET_COOLDOWN_MS + 50,
@@ -356,13 +356,13 @@ test('bossAi: переключение от попадания — ближай�
         3000,
         1,
         0,
-        'north', // пуля летит на восток → прилетела с запада; западный сектор пуст, стрелок north на севере
+        'north', // bullet travels east → came from west; western sector empty, shooter north is to the north
         targets
     );
     assert.equal(fallbackToAttacker, true);
     assert.equal(ai.targetId, 'north');
 
-    // Попадание от неизвестного/уже мёртвого стрелка без кандидатов в конусе — цель сохраняется без NaN.
+    // A hit from an unknown/already dead shooter with no cone candidates preserves the target without NaN.
     const unknownShooter = retargetBossOnHit(ai, 5000, 3000, 3000, 0, 0, 'ghost', [station('north', 3000, 2550)]);
     assert.equal(unknownShooter, false);
     assert.equal(ai.targetId, 'north');
@@ -381,7 +381,7 @@ test('bossAi: геометрия двух дул при 0, π/2, π и схож�
     const leftBot = bossMuzzlePosition(1000, 2000, Math.PI, 1);
     assert.ok(Math.abs(leftBot.x - (1000 - lx)) < 1e-6 && Math.abs(leftBot.y - (2000 - ly)) < 1e-6);
 
-    // Неподвижная цель в открытом поле: каждый выстрел идёт из фактического дула своего ствола по фактическому углу руки.
+    // Stationary target in the open: each shot starts at its barrel's actual muzzle and follows the actual arm angle.
     const targetX = 1000 + 800;
     const targetY = 2000;
     const sim = runSim({
@@ -405,7 +405,7 @@ test('bossAi: геометрия двух дул при 0, π/2, π и схож�
         );
         const armErr = Math.abs(Math.atan2(Math.sin(s.angle - s.armAngle), Math.cos(s.angle - s.armAngle)));
         assert.ok(armErr <= BOSS_SPREAD_RAD + 1e-9, `угол пули в пределах разброса от ствола (${armErr})`);
-        // Ближайшая точка луча пули к центру цели.
+        // Closest point on the bullet ray to the target center.
         const rx = targetX - s.x;
         const ry = targetY - s.y;
         const proj = rx * s.dirX + ry * s.dirY;
@@ -418,14 +418,14 @@ test('bossAi: геометрия двух дул при 0, π/2, π и схож�
     for (let i = 1; i < barrelSigns.length; i++) {
         assert.notEqual(barrelSigns[i], barrelSigns[i - 1], `стволы должны чередоваться: ${barrelSigns.join(',')}`);
     }
-    // Замер на seed 99: maxMiss ≈ 75.5 px, meanMiss ≈ 38.0 px (раньше maxMiss = 10.79 < 14 — снайперский).
+    // Measured at seed 99: maxMiss ≈ 75.5 px, meanMiss ≈ 38.0 px (previously maxMiss = 10.79 < 14, sniper-like).
     const meanMiss = sumMiss / sim.shots.length;
     assert.ok(maxMiss > 14, `разброс должен быть шире прежнего снайперского (<14 px): maxMiss=${maxMiss.toFixed(2)}`);
     assert.ok(maxMiss < 110, `разброс остаётся боевым, а не в пустоту: maxMiss=${maxMiss.toFixed(2)}`);
     assert.ok(meanMiss < 48, `средний промах по стоячей цели остаётся умеренным: meanMiss=${meanMiss.toFixed(2)}`);
 
-    // Очереди ограничены BURST_SHOTS с паузой BURST_PAUSE_MS — окно для ответного огня/укрытия есть.
-    // Пружина рук может задержать отдельный выстрел очереди на ~0.1 с — окно 8-го выстрела расширено до +120 мс.
+    // Bursts are limited to BURST_SHOTS with a BURST_PAUSE_MS pause, leaving a window for return fire/cover.
+    // The arm spring can delay an individual burst shot by ~0.1 s, so the eighth-shot window extends by 120 ms.
     const firstBurstCount = sim.shots.filter(
         (s) => s.atMs <= sim.shots[0].atMs + 7 * BOSS_FIRE_INTERVAL_MS + 120
     ).length;
@@ -440,7 +440,7 @@ test('bossAi: не подходит просто так близко — отс�
         bossX: 2000,
         bossY: 3000,
         rotation: 0,
-        targets: () => [station('near', 2300, 3000)], // 300 px — ближе BOSS_MIN_DISTANCE
+        targets: () => [station('near', 2300, 3000)], // 300 px: closer than BOSS_MIN_DISTANCE
         durationMs: 2500
     });
     const finalCloseDist = Math.hypot(2300 - close.x, 3000 - close.y);
@@ -450,7 +450,7 @@ test('bossAi: не подходит просто так близко — отс�
     const orbit = runSim({
         bossX: 2000,
         bossY: 3000,
-        targets: () => [station('band', 2800, 3000)], // 800 px — внутри кольца
+        targets: () => [station('band', 2800, 3000)], // 800 px: inside the ring
         durationMs: 3000
     });
     const orbitDist = Math.hypot(2800 - orbit.x, 3000 - orbit.y);
@@ -482,7 +482,7 @@ test('bossAi: при укрытии игрока обходит бункер и 
     );
     assert.ok(sim.shots.length >= 10, `после обхода должна быть стрельба по цели, shots=${sim.shots.length}`);
 
-    // Дистанция при обходе укрытия позволяла сближение меньше обычного предпочтительного кольца.
+    // Navigation around cover allowed approaching closer than the normal preferred ring.
     const dAfter = Math.hypot(targetX - sim.x, targetY - sim.y);
     assert.ok(dAfter <= 1250 + BOSS_FLUSH_DISTANCE);
 });
@@ -492,7 +492,7 @@ test('bossAi: дальний видимый игрок (вне BOSS_FIRE_RANGE) 
         bossX: 1000,
         bossY: 2000,
         rotation: 0,
-        targets: () => [station('farVisible', 3000, 2000)], // 2000 px: LOS открыт, но дальше BOSS_FIRE_RANGE
+        targets: () => [station('farVisible', 3000, 2000)], // 2000 px: LOS clear, but beyond BOSS_FIRE_RANGE
         durationMs: 3000
     });
     assert.ok(hasBossLineOfSight(1000, 2000, 3000, 2000, borderWallShapes(WORLD_SIZE)));
@@ -503,16 +503,16 @@ test('bossAi: дальний видимый игрок (вне BOSS_FIRE_RANGE) 
 });
 
 test('bossAi: isCirclePathClear не ловит ложный t=0 у касающейся стены и не даёт идти сквозь неё; isBossFiringSpot ловит ствол в бункере', () => {
-    // Край ящика на x = -54: босс радиусом 54 стоит вплотную справа (центр 0).
+    // Box edge at x = -54: the boss of radius 54 is flush against its right side (center 0).
     const crate = makeBoxShape('touch-crate', -118, 0, 64, 64, 0);
     assert.equal(isCirclePathClear(0, 0, 96, 0, BOSS_RADIUS + 6, [crate]), true, 'от стены вправо свободно');
     assert.equal(isCirclePathClear(0, 0, -96, 0, BOSS_RADIUS + 6, [crate]), false, 'в стену влево заблокировано');
 
-    // Цель на +X в простреле: открытая клетка стреляет, а позиция с бункером прямо под дулами — нет.
+    // Target on +X with LOS: an open cell can fire, but a position with a bunker under the muzzles cannot.
     const tx = 3000 + 900;
     const ty = 3000;
     assert.equal(isBossFiringSpot(3000, 3000, tx, ty, borderWallShapes(WORLD_SIZE)), true);
-    // Бункер рядом с боссом, прикрывающий оба плеча при наведении на цель.
+    // Bunker next to the boss, covering both shoulders when aiming at the target.
     const rot = Math.atan2(ty - 3000, tx - 3000);
     const mTop = bossMuzzlePosition(3000, 3000, rot, -1);
     const mBot = bossMuzzlePosition(3000, 3000, rot, 1);
@@ -541,7 +541,7 @@ test('findBossPath: обходит препятствие без пересеч�
         py = wp.y;
     }
 
-    // Цель внутри замкнутой коробки с щелью уже корпуса босса — поиск завершается и возвращает валидный массив.
+    // Target inside an enclosed box with a gap narrower than the boss body: search terminates and returns a valid array.
     const sealed = [
         makeBoxShape('w1', 3000, 2700, 200, 20, 0),
         makeBoxShape('w2', 3000, 3300, 200, 20, 0),
@@ -612,7 +612,7 @@ test('broadphase эквивалентность: isCirclePathClear и isSegmentB
             let sx: number;
             let sy: number;
             if (k % 2 === 0) {
-                // Ставим фигуру вблизи границы раздутой зоны отрезка (включая касания углов повёрнутых боксов).
+                // Place the shape near the expanded segment boundary (including tangencies to rotated box corners).
                 const t = rng();
                 const offA = (rng() - 0.5) * 2;
                 const bound = radius + segPad + 80;

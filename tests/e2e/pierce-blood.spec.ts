@@ -7,7 +7,7 @@ import { DEPTHS } from '../../src/view/depths.ts';
 
 import { expect, expectNoErrors, openAndWaitReady, setBloodForE2E, test, waitBrowserMs } from './fixtures.ts';
 
-// Ожидаемые значения контракта литералами (bloodFx.ts не импортируем в Node-раннер: он тянет Phaser через objectView.ts).
+// Expected contract values as literals (do not import bloodFx.ts in the Node runner: it pulls in Phaser via objectView.ts).
 const BLOOD_PIERCE_REACH_PX = 520;
 const BLOOD_PIERCE_TTL_MS = 650;
 
@@ -58,7 +58,7 @@ test('Кровь на вылете винтовки+: стойкий след н
     const box = boxes[0];
     if (!box) return;
 
-    // Ищем направление выстрела в этот ящик: точка пробития на открытом месте, луч из неё попадает в выбранный box.
+    // Find a shot direction toward this crate: the piercing point is in the open and its ray hits the selected box.
     let crateShot: { x: number; y: number; angle: number } | null = null;
     for (let k = 0; k < 32 && !crateShot; k++) {
         const angle = (k * Math.PI * 2) / 32;
@@ -73,7 +73,7 @@ test('Кровь на вылете винтовки+: стойкий след н
     }
     expect(crateShot, 'найден луч пробития, упирающийся в реальный ящик').not.toBeNull();
 
-    // Точка и направление на открытой земле без укрытий в пределах дальности разлёта крови.
+    // A point and direction on open ground without cover within blood splatter range.
     let groundShot: { x: number; y: number; angle: number } | null = null;
     for (let r = 0; r < 6 && !groundShot; r++) {
         for (let k = 0; k < 16 && !groundShot; k++) {
@@ -181,7 +181,7 @@ test('Кровь на вылете винтовки+: стойкий след н
             { groundDepth: DEPTHS.bloodSplatter, crateDepth: DEPTHS.bloodObject }
         );
 
-    // Ждём дольше TTL короткой струи: струи погасли, а кровь на земле и на ящике осталась на тех же местах.
+    // Wait longer than the short spray TTL: sprays have faded, but blood on the ground and crate remains in place.
     await waitBrowserMs(page, BLOOD_PIERCE_TTL_MS + 350);
     const afterJet = await readStains();
     expect(afterJet.burstsVisible, 'после TTL мгновенная струя погасла').toBe(0);
@@ -193,7 +193,7 @@ test('Кровь на вылете винтовки+: стойкий след н
     const visibleGround = afterJet.ground.filter((s) => s.visible);
     expect(visibleGround.length, 'стойкий след на земле остаётся после струи').toBeGreaterThan(10);
     for (const g of visibleGround) {
-        // Центр земляного пятна не лежит внутри OBB ящика (не заполз под спрайт ящика).
+        // The ground stain center is outside the crate OBB (it has not crept under the crate sprite).
         const lx = g.x - box.x;
         const ly = g.y - box.y;
         const c = Math.cos(box.rotation);
@@ -212,7 +212,7 @@ test('Кровь на вылете винтовки+: стойкий след н
     ).toBe(visibleGround.length);
     expect(stillThere.onCrate.filter((s) => s.visible).length).toBe(afterJet.onCrate.filter((s) => s.visible).length);
 
-    // Центры пятен на корпусе ящика лежат внутри живого view ящика.
+    // Stain centers on the crate lie inside its live view.
     const crateBounds = await page.evaluate((boxId) => {
         const game = window.__GAME__;
         if (!game) throw new Error('Нет window.__GAME__');
@@ -225,7 +225,7 @@ test('Кровь на вылете винтовки+: стойкий след н
         expect(Math.hypot(s.x - box.x, s.y - box.y)).toBeLessThan(90);
     }
 
-    // objectViews остаются 1:1 с серверными объектами — кровь не попадает в карту views объектов.
+    // objectViews remain 1:1 with server objects: blood does not enter the object views map.
     const syncClean = await page.evaluate(() => {
         const game = window.__GAME__;
         if (!game) throw new Error('Нет window.__GAME__');
@@ -239,7 +239,7 @@ test('Кровь на вылете винтовки+: стойкий след н
     });
     expect(syncClean, 'objectViews строго 1:1 с серверными объектами').toBe(true);
 
-    // Скриншот полной игровой сцены с контекстом (ящики, земля, стены арены) — кровь занимает небольшую часть кадра.
+    // Screenshot of the full game scene in context (crates, ground, arena walls): blood occupies a small part of the frame.
     await page.screenshot({ path: testInfo.outputPath('pierce-blood-ingame.png') });
     expectNoErrors(errors);
 });

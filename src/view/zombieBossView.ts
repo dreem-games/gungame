@@ -92,9 +92,9 @@ const SMOKE_STYLE_BY_STAGE: Record<
     4: { lifeMs: 1350, startSize: 40, endSize: 115, peakAlpha: 0.58 }
 };
 
-// Индексы 0/1 — у выхлопов (pose.exhaustLocal), индекс 2 — у центра спины (pose.engineLocal).
+// Indices 0/1 are at the exhausts (pose.exhaustLocal), index 2 is at the center of the back (pose.engineLocal).
 const ENGINE_FLAME_SOURCES: readonly ['exhaust0', 'exhaust1', 'engine'] = ['exhaust0', 'exhaust1', 'engine'];
-// Основание языка стоит чуть внутри среза патрубка (+X к центру корпуса), чтобы струя выходила ИЗ трубы без зазора.
+// Place the flame base slightly inside the pipe opening (+X toward the body center), so it exits the pipe without a gap.
 const ENGINE_FLAME_MOUTH_INSET_PX: readonly [number, number, number] = [12, 12, 14];
 
 export const ZB_BURN_RAMP_MS = ZB_DEATH_BURN_MS;
@@ -128,8 +128,8 @@ function burnJitterY(nowMs: number, seed: number, amp: number): number {
     return amp * (0.65 * Math.cos(nowMs * 0.057 + phase * 1.3) + 0.35 * Math.sin(nowMs * 0.163 + phase));
 }
 
-// Кибер-зомби босс: 6 плоских Image-слоёв + ADD-свечения пламени/глаз + пул дыма на запечённых CanvasTexture.
-// Без setTint и без Container: работает и в WebGL, и в Phaser.CANVAS, и при низкой графике (effects === null).
+// Cyber-zombie boss: 6 flat Image layers + ADD flame/eye glows + smoke pool using baked CanvasTextures.
+// No setTint or Container: works in WebGL, Phaser.CANVAS and low graphics (effects === null).
 export class ZombieBossView {
     readonly legL: Phaser.GameObjects.Image;
     readonly legR: Phaser.GameObjects.Image;
@@ -160,6 +160,23 @@ export class ZombieBossView {
         this.heartManager = { add: (key, config) => scene.sound.add(key, config) };
         ensureZombieBossFxTextures(scene.textures);
 
+        const makeLayer = (
+            spec: {
+                readonly textureKey: string;
+                readonly originX: number;
+                readonly originY: number;
+                readonly scale: number;
+            },
+            depth: number,
+            name: string
+        ): Phaser.GameObjects.Image =>
+            scene.add
+                .image(0, 0, spec.textureKey)
+                .setOrigin(spec.originX, spec.originY)
+                .setDepth(depth)
+                .setScale(spec.scale)
+                .setName(name);
+
         this.legL = scene.add
             .image(0, 0, ZB_LEG_LAYER.textureKey)
             .setOrigin(ZB_LEG_LAYER.originX, ZB_LEG_LAYER.originY)
@@ -172,30 +189,10 @@ export class ZombieBossView {
             .setDepth(DEPTHS.heroLegs)
             .setScale(ZB_LEG_LAYER.scale)
             .setName('zombieBossLegR');
-        this.torso = scene.add
-            .image(0, 0, ZB_TORSO_LAYER.textureKey)
-            .setOrigin(ZB_TORSO_LAYER.originX, ZB_TORSO_LAYER.originY)
-            .setDepth(DEPTHS.heroAndProjectile)
-            .setScale(ZB_TORSO_LAYER.scale)
-            .setName('zombieBossTorso');
-        this.head = scene.add
-            .image(0, 0, ZB_HEAD_LAYER.textureKey)
-            .setOrigin(ZB_HEAD_LAYER.originX, ZB_HEAD_LAYER.originY)
-            .setDepth(DEPTHS.zombieHead)
-            .setScale(ZB_HEAD_LAYER.scale)
-            .setName('zombieBossHead');
-        this.armL = scene.add
-            .image(0, 0, ZB_ARM_UPPER_LAYER.textureKey)
-            .setOrigin(ZB_ARM_UPPER_LAYER.originX, ZB_ARM_UPPER_LAYER.originY)
-            .setDepth(DEPTHS.heroArm)
-            .setScale(ZB_ARM_UPPER_LAYER.scale)
-            .setName('zombieBossArmL');
-        this.armR = scene.add
-            .image(0, 0, ZB_ARM_LOWER_LAYER.textureKey)
-            .setOrigin(ZB_ARM_LOWER_LAYER.originX, ZB_ARM_LOWER_LAYER.originY)
-            .setDepth(DEPTHS.heroArm)
-            .setScale(ZB_ARM_LOWER_LAYER.scale)
-            .setName('zombieBossArmR');
+        this.torso = makeLayer(ZB_TORSO_LAYER, DEPTHS.heroAndProjectile, 'zombieBossTorso');
+        this.head = makeLayer(ZB_HEAD_LAYER, DEPTHS.zombieHead, 'zombieBossHead');
+        this.armL = makeLayer(ZB_ARM_UPPER_LAYER, DEPTHS.heroArm, 'zombieBossArmL');
+        this.armR = makeLayer(ZB_ARM_LOWER_LAYER, DEPTHS.heroArm, 'zombieBossArmR');
 
         this.engineGlow = scene.add
             .image(0, 0, ZB_GLOW_TEXTURE)
@@ -206,9 +203,8 @@ export class ZombieBossView {
             .setActive(false)
             .setName('zombieBossEngineGlow');
 
-        const flames: Phaser.GameObjects.Image[] = [];
-        for (let i = 0; i < ENGINE_FLAME_SOURCES.length; i++) {
-            flames.push(
+        const makeFlames = (count: number, namePrefix: string): Phaser.GameObjects.Image[] =>
+            Array.from({ length: count }, (_, i) =>
                 scene.add
                     .image(0, 0, ZB_FLAME_TEXTURE)
                     .setOrigin(FLAME_ORIGIN_X, FLAME_ORIGIN_Y)
@@ -216,25 +212,10 @@ export class ZombieBossView {
                     .setDepth(DEPTHS.fireFlame)
                     .setVisible(false)
                     .setActive(false)
-                    .setName(`zombieBossEngineFlame${i}`)
+                    .setName(`${namePrefix}${i}`)
             );
-        }
-        this.engineFlames = flames;
-
-        const bodyFlames: Phaser.GameObjects.Image[] = [];
-        for (let i = 0; i < BODY_FLAMES_COUNT; i++) {
-            bodyFlames.push(
-                scene.add
-                    .image(0, 0, ZB_FLAME_TEXTURE)
-                    .setOrigin(FLAME_ORIGIN_X, FLAME_ORIGIN_Y)
-                    .setBlendMode('ADD')
-                    .setDepth(DEPTHS.fireFlame)
-                    .setVisible(false)
-                    .setActive(false)
-                    .setName(`zombieBossBodyFlame${i}`)
-            );
-        }
-        this.bodyFlames = bodyFlames;
+        this.engineFlames = makeFlames(ENGINE_FLAME_SOURCES.length, 'zombieBossEngineFlame');
+        this.bodyFlames = makeFlames(BODY_FLAMES_COUNT, 'zombieBossBodyFlame');
 
         this.eyeGlow = scene.add
             .image(0, 0, ZB_EYE_GLOW_TEXTURE)
@@ -306,7 +287,7 @@ export class ZombieBossView {
             nowMs
         });
         if (isDead) {
-            // На горящем трупе ноги не переступают, фаза не идёт даже при дрожании позиции.
+            // Burning corpse legs do not step; phase stays frozen even while the position shakes.
             this.animState.phaseCycles = phaseBefore;
             pose.phaseCycles = phaseBefore;
             pose.smokeIntervalSec = ZB_DEATH_SMOKE_INTERVAL_SEC;
@@ -335,7 +316,7 @@ export class ZombieBossView {
         if (enteringDeath) {
             const dist = Math.hypot(r.x - hero.x, r.y - hero.y);
             const agonyVol = computeAdaptiveVolume(dist, ZB_GROWL_MAX_DIST, ZB_GROWL_FAR_RATIO);
-            // Агония идёт через playSfx — SFX-множитель применяется снаружи ровно один раз.
+            // The death agony uses playSfx, so the SFX multiplier is applied externally exactly once.
             if (agonyVol >= MIN_PLAY_VOLUME && agonyVol > 0) {
                 this.deps.playSound('boss_roar', agonyVol, 0.8);
             }
@@ -351,10 +332,10 @@ export class ZombieBossView {
             heroY: hero.y,
             dtSec
         });
-        // boss_roar идёт через playSfx в GameScene — SFX-громкость умножается там ровно один раз (здесь не масштабируем).
+        // boss_roar uses GameScene.playSfx, which applies SFX volume exactly once (do not scale here).
         for (const cue of roarCues) this.deps.playSound(cue.key, cue.volume, cue.rate);
 
-        // Циклы сердцебиения идут через scene.sound.add напрямую (не playSfx), поэтому getSfxVolumeScale умножаем здесь один раз.
+        // Heartbeat loops use scene.sound.add directly (not playSfx), so multiply by getSfxVolumeScale once here.
         stepZombieBossHeart(this.heartManager, this.heartState, {
             active: !isDead,
             stage: pose.stage,

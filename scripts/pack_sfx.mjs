@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// Сборка 14 звуков игры (6 звуков зомби/попаданий + 6 звуков зомби-босса + 2 звука робот-босса) из записей владельца (tools/sfx-src/*.wav) в .ogg через ffmpeg libvorbis (44100 Гц, mono, -q:a 6).
-// Все 14 пишутся в public/assets/sfx/; ещё 8 базовых некритических .ogg лежат там же после сборки scripts/reencode_assets.sh (всего 22 .ogg в sfx/).
-// В public/assets/sound/ остаются только 3 критических выстрела (44 670 Б), которые грузит PreloadScene. Всего 25 .ogg (3 + 22).
-// Высокое качество по требованию владельца: 44 100 Гц mono Vorbis -q:a 6, без низкого битрейта и без синтеза PCM.
-// --check читает только готовые файлы (включая sample rate/channels из Vorbis id-заголовка), не пишет и не запускает ffmpeg.
+// Build 14 game sounds (6 zombie/hit + 6 zombie boss + 2 robot boss sounds) from owner recordings (tools/sfx-src/*.wav) to .ogg using ffmpeg libvorbis (44100 Hz, mono, -q:a 6).
+// All 14 go to public/assets/sfx/; 8 additional noncritical base .oggs are placed there by scripts/reencode_assets.sh (22 .oggs in sfx/ total).
+// Only 3 critical gunshots (44 670 B), loaded by PreloadScene, remain in public/assets/sound/. Total: 25 .oggs (3 + 22).
+// High quality per owner request: 44 100 Hz mono Vorbis -q:a 6, no low bitrate or PCM synthesis.
+// --check reads only built files (including sample rate/channels from the Vorbis id header), does not write or run ffmpeg.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -70,30 +70,30 @@ function fadeFilter(fadeInSec, durationSec, fadeOutSec) {
 
 function buildFilter(spec) {
     if (spec.key === 'boss_step') {
-        // Удар/отталкивание лапы при беге/рывке: плотный удар 0.046–0.152 с, пик −1.9 dB в первые 10–20 мс.
+        // Foot impact/push-off while running/dashing: dense impact 0.046–0.152 s, peak −1.9 dB in the first 10–20 ms.
         return 'atrim=start=0.046:end=0.152,asetpts=PTS-STARTPTS,pan=mono|c0=0.5*c0+0.5*c1,afade=t=in:st=0:d=0.002,afade=t=out:st=0.072:d=0.034,volume=1.8dB,aresample=44100';
     }
     if (spec.key === 'boss_dodge') {
-        // Боковой рывок/уклонение: свуп 0.305–0.56 с ускорен ×1.3, лимитер держит пик −1.6 dB, звук слышен с первых 10 мс.
+        // Lateral dash/dodge: swoop 0.305–0.56 s sped up ×1.3, limiter holds peak at −1.6 dB, audible within 10 ms.
         return 'atrim=start=0.305:end=0.56,asetpts=PTS-STARTPTS,atempo=1.3,afade=t=in:st=0:d=0.004,afade=t=out:st=0.125:d=0.065,volume=7dB,alimiter=limit=0.88:level=false,aresample=44100';
     }
     if (spec.key === 'boss_roar') {
-        // Рёв зомби-босса 0.035–2.96 с: слышен с первых 15 мс (fade-in 6 мс), хвост мягко затухает 305 мс, пик под лимитером.
+        // Zombie boss roar 0.035–2.96 s: audible within 15 ms (6 ms fade-in), tail fades gently over 305 ms, peak limited.
         return 'atrim=start=0.035:end=2.96,asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.006,afade=t=out:st=2.62:d=0.305,volume=3.5dB,alimiter=limit=0.88:level=false,aresample=44100';
     }
     if (spec.key === 'boss_heart_ok' || spec.key === 'boss_heart_high') {
-        // Бесшовные loop-кроссфейды уже запечены в исходных WAV: afade на кодировании создал бы провал на стыке цикла.
+        // Seamless loop crossfades are already baked into the source WAVs: afade during encoding would create a dip at the loop seam.
         return 'volume=1.0,aresample=44100';
     }
     if (spec.key === 'boss_heart_fire') {
         return 'volume=-0.5dB,aresample=44100';
     }
     if (spec.key === 'robot_step') {
-        // Удар шага робота 0.512–0.802 с: короткая атака 2 мс, затухание хвоста к следующему шагу, пик под лимитером.
+        // Robot footstep impact 0.512–0.802 s: short 2 ms attack, tail fades before the next step, peak limited.
         return `atrim=start=${spec.startSec}:end=${spec.endSec},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.002,afade=t=out:st=0.15:d=0.14,volume=${spec.volume}dB,alimiter=limit=0.8:level=false,aresample=44100`;
     }
     if (spec.key === 'robot_turn') {
-        // Бесшовная петля сервопривода 1.5 с: стационарное окно 0.1–1.5 с, хвост 1.5–1.6 с склеен с началом 0–0.1 с кроссфейдом 100 мс.
+        // Seamless 1.5 s servo loop: steady window 0.1–1.5 s, tail 1.5–1.6 s joined to the 0–0.1 s start with a 100 ms crossfade.
         return 'atrim=start=0:end=1.6,asetpts=PTS-STARTPTS,asplit=3[a][b][c];[a]atrim=start=0.1:end=1.5,asetpts=PTS-STARTPTS[mid];[b]atrim=start=1.5,asetpts=PTS-STARTPTS[end];[c]atrim=end=0.1,asetpts=PTS-STARTPTS[start];[end][start]acrossfade=d=0.1:c1=qsin:c2=qsin[seam];[mid][seam]concat=n=2:v=0:a=1,aresample=44100';
     }
     if (spec.key === 'zombie_growl') {
@@ -112,7 +112,7 @@ function buildFilter(spec) {
     const duration = spec.endSec - spec.startSec;
     const fades = fadeFilter(FADE_IN_SEC, duration, spec.fadeOutSec);
     if (spec.key === 'impact_concrete') {
-        // У бетона тихая средняя часть (исходный mean -29.8 dB): upward-компрессия поднимает крошку, лимитер держит пик чистым.
+        // Concrete has a quiet middle (source mean -29.8 dB): upward compression raises the debris; the limiter keeps the peak clean.
         return [
             `atrim=start=${spec.startSec}:end=${spec.endSec}`,
             'asetpts=PTS-STARTPTS',
@@ -230,7 +230,7 @@ export const SFX_SPECS = [
     }
 ];
 
-// Читает sample rate и channels из Vorbis identification header («\x01vorbis» + version(4) + channels(1) + rate(4) LE) без ffmpeg.
+// Read sample rate and channels from the Vorbis identification header ("\x01vorbis" + version(4) + channels(1) + rate(4) LE) without ffmpeg.
 export function readVorbisStreamInfo(buf) {
     const marker = Buffer.from('\x01vorbis', 'latin1');
     const idx = buf.indexOf(marker);
@@ -258,7 +258,7 @@ function measureDecodedPeakDb(oggPath) {
     return Number(m[1]);
 }
 
-// Только чтение файлов: никаких записей и вызовов ffmpeg.
+// Read files only: no writes or ffmpeg calls.
 export function checkPackedSfx(rootDir = defaultRootDir) {
     const errors = [];
     const soundDir = path.join(rootDir, 'public/assets/sound');

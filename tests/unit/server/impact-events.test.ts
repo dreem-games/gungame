@@ -114,7 +114,7 @@ test('impact: пробитие тела винтовкой+ помечается
     runTicks(world, 2, 0);
     world.drainEvents();
 
-    // Пуля летит по прямой x + y = 4800 под углом -π/4, пробивает первое тело (pierceBodiesLeft = 1) и останавливается во втором.
+    // The bullet travels along x + y = 4800 at -π/4, pierces the first body (pierceBodiesLeft = 1), and stops at the second.
     const b = injectBullet(world, {
         x: 1600,
         y: 3200,
@@ -143,7 +143,7 @@ test('impact: пробитие тела винтовкой+ помечается
     assert.equal('angle' in second, false, 'у непробивного impact нет angle');
     assert.deepEqual(Object.keys(second).toSorted(), ['id', 'surface', 'type', 'x', 'y'], '5 прежних ключей');
 
-    // Пробитие зомби тем же механизмом тоже несёт pierce/angle (клиент выбирает правый кадр по isZombieId(ev.id)).
+    // Piercing a zombie by the same mechanism also carries pierce/angle (the client selects the right frame via isZombieId(ev.id)).
     const zw = new World({ seed: 11, mapSeed: 42, bossCount: 0, zombieCount: 1 });
     clearObjects(zw);
     const zp = placePlayer(zw, 'shooter', 1500, 3000);
@@ -175,7 +175,7 @@ test('impact: пробитие тела винтовкой+ помечается
     assert.equal(zImp[0].pierce, true);
     assert.ok(typeof zImp[0].angle === 'number' && Math.abs(zImp[0].angle) < 0.002);
 
-    // Обычная базовая винтовка (без pierceBodiesLeft) не помечает impact как pierce.
+    // A normal base rifle (without pierceBodiesLeft) does not mark impact as pierce.
     const bw = new World({ seed: 11, mapSeed: 42, bossCount: 0, zombieCount: 0 });
     clearObjects(bw);
     placePlayer(bw, 'shooter', 1000, 3000);
@@ -198,7 +198,7 @@ test('impact: пробитие тела винтовкой+ помечается
     assert.equal('pierce' in bImp[0], false);
     assert.equal('angle' in bImp[0], false);
 
-    // Валидатор пропускает серверный снимок с обоими типами impact (pierce и обычный) без потери полей.
+    // The validator accepts a server snapshot with both impact types (piercing and ordinary) without losing fields.
     const snap = {
         v: 3,
         type: 'snapshot' as const,
@@ -271,7 +271,7 @@ test('impact: босс/weaponBench/bunker/barrel/oilTank → metal, box/thinWall
         return { obj, imp, b };
     };
 
-    // Босс.
+    // Boss.
     world.drainEvents();
     injectBullet(world, { x: 1800, y: 3000, dirX: 1, dirY: 0, speedPxPerSec: 3000, damage: 40, ownerId: shooter.id });
     for (let i = 0; i < 8; i++) {
@@ -409,7 +409,7 @@ test('impact при плотном обстреле: не больше IMPACT_EV
             if (p.isDead || !p.connected) continue;
             const aim = ((tick * 37 + i * 131) % 360) * (Math.PI / 180);
             world.applyInput(p, baseInput({ seq: tick, aimAngle: aim, trigger: true }));
-            // Дополнительный поток урона в одном тике с залпами: проверяем, что impact не вытесняет playerDamaged.
+            // Additional damage in the same tick as volleys: verify impact does not displace playerDamaged.
             world.damagePlayer(p, 0.5, nowMs);
         }
         nowMs += STEP_MS;
@@ -449,7 +449,7 @@ test('impact при плотном обстреле: не больше IMPACT_EV
             assert.ok(parseServerMessage(JSON.parse(built.json)) !== null, `снимок на тике ${tick} валиден`);
             delta.commitAfterSend(input);
         }
-        // Подлечиваем выживших (и воскрешаем упавших по правилам) через публичный API, чтобы шквал продолжался все 4 с.
+        // Heal survivors (and respawn fallen players according to the rules) through the public API to sustain the barrage for 4 s.
         for (const p of humans) {
             if (p.isDead) world.queueRespawn(p);
         }

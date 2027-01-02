@@ -398,13 +398,13 @@ export function generateMap(seed: number, worldSize: number = WORLD_SIZE): Gener
         ...randomPoint(140),
         angle: rng() < 0.5 ? 0 : Math.PI / 2
     }));
-    // Станция ставится последней и без rng на угол: последовательность rng прежних 128 шаблонов не меняется.
+    // The station is placed last without rng for its angle: the previous 128 templates' rng sequence is unchanged.
     place('weaponBench', WEAPON_BENCH_COUNT, () => ({
         ...randomPoint(Math.hypot(WEAPON_BENCH_WIDTH, WEAPON_BENCH_HEIGHT) / 2),
         angle: 0
     }));
 
-    // Ящик гранат ставится последним (после 129 прежних шаблонов): фиксированные 64*2 + 1 = 129 вызовов rng при любом seed.
+    // The grenade box is placed last (after the previous 129 templates): a fixed 64*2 + 1 = 129 rng calls for any seed.
     const grenadeBoxBenchMinDist = 600;
     for (let n = 0; n < GRENADE_BOX_COUNT; n++) {
         const bench = templates.find((t) => t.type === 'weaponBench');
@@ -424,7 +424,7 @@ export function generateMap(seed: number, worldSize: number = WORLD_SIZE): Gener
         const valid = candidates.filter((c) => isSpotFree(c.x, c.y, grenadeBoxBenchMinDist));
         let chosen = valid.length > 0 ? valid[pickIndex % valid.length] : undefined;
         if (!chosen) {
-            // Детерминированный скан сетки без rng: сначала с разносом от станка >= 600, затем любой свободный футпринт.
+            // Deterministic grid scan without rng: first at least 600 from the bench, then any free footprint.
             const step = 128;
             for (const minBenchDist of [grenadeBoxBenchMinDist, 0]) {
                 for (let y = WALL_THICKNESS + 160; y <= worldSize - WALL_THICKNESS - 160 && !chosen; y += step) {
@@ -471,7 +471,7 @@ export function chooseSpawn(
 ): Point2D {
     const free = spawns.filter((s) => isSpawnAreaFree(s.x, s.y, PLAYER_RADIUS + 6, obstacles, worldSize));
     const base = free.length > 0 ? free : [...spawns];
-    // Герой старается появиться вне чужих экранов; если все доступные точки кто-то видит — правило игнорируется.
+    // The player prefers to spawn off other players' screens; if all available points are visible, ignore this rule.
     const unseen =
         viewers.length > 0
             ? base.filter((s) => isSpawnUnseenByPlayers(viewers, s.x, s.y, PLAYER_RADIUS, worldSize))
@@ -498,9 +498,9 @@ export function chooseSpawn(
     return best ? { x: best.x, y: best.y } : { x: worldSize / 2, y: worldSize / 2 };
 }
 
-// Спавн напарника по явному coopGroup рядом с уже вошедшим игроком группы (общий экран локального коопа):
-// кольца вокруг точки напарника, свободно от укрытий (isSpawnAreaFree с запасом +6) и без наложения на тела игроков.
-// Ровно 1 вызов rng (поворот колец); null — если рядом физически нет свободного места (тогда прежний chooseSpawn).
+// Spawn a teammate with an explicit coopGroup near a player already in the group (shared local co-op screen):
+// rings around the teammate, clear of cover (isSpawnAreaFree with +6 margin) and not overlapping player bodies.
+// Exactly 1 rng call (ring rotation); null if no physical space is free nearby (then use the old chooseSpawn).
 export function chooseCoopSpawnNear(
     center: Point2D,
     avoidPoints: readonly Point2D[],
@@ -544,12 +544,12 @@ export interface CoopRespawnThreats {
     shooters: readonly { x: number; y: number; angle: number }[];
 }
 
-// Безопасный респавн погибшего рядом с живыми напарниками группы: кольца до 1000 px (рядом на общем экране, не в другой части карты).
-// Общий жёсткий фильтр: свободно от укрытий (isSpawnAreaFree с +6) и без наложения на тела игроков, точка НЕ на линии огня
-// (босс не простреливает её в пределах BOSS_FIRE_RANGE с прямым коридором пули, чужие стрелки не держат её в конусе прицела с чистым LOS).
-// Ярус A — вне толпы зомби (>=650 px до ближайшего и <=3 зомби в радиусе 1200); ярус B (если A пуст) — хотя бы >=380 px до зомби.
-// Среди годных балансирует близость к напарнику и удалённость от зомби. null — безопасного места рядом нет (обычный chooseSpawn).
-// Ровно 1 вызов rng (начальный угол колец) при любом раскладе.
+// Safe respawn of a dead player near living group teammates: rings up to 1000 px (nearby on the shared screen, not elsewhere on the map).
+// Shared hard filter: clear of cover (isSpawnAreaFree with +6), no overlapping player bodies, point NOT in the line of fire
+// (boss cannot shoot it within BOSS_FIRE_RANGE along a clear bullet corridor, other shooters do not aim at it with clear LOS).
+// Tier A is outside zombie crowds (>=650 px to nearest and <=3 zombies within 1200); tier B (if A is empty) requires >=380 px to zombies.
+// Among valid points, balance proximity to teammates against distance from zombies. null means no safe place nearby (normal chooseSpawn).
+// Exactly 1 rng call (initial ring angle) in every case.
 export function chooseCoopRespawnSafeNear(
     centers: readonly Point2D[],
     avoidPoints: readonly Point2D[],
@@ -644,8 +644,8 @@ export function chooseCoopRespawnSafeNear(
     return best ? { x: best.x, y: best.y } : null;
 }
 
-// Точка появления босса: свободная от укрытий и срезов, внутри ярусов дистанции предпочитает невидимую точку (viewers);
-// если невидимых в ярусе нет — ярус берётся как прежде (правило для противников best-effort, босс не задерживается).
+// Boss spawn point: clear of cover and border cuts, preferring unseen points (viewers) within each distance tier;
+// if the tier has no unseen points, use it as before (enemy visibility is best-effort; do not delay the boss).
 export function chooseBossSpawn(
     spawns: readonly Point2D[],
     players: readonly Point2D[],
@@ -738,14 +738,14 @@ const SUPPLEMENTAL_ARC_ANGLES = 64;
 const SUPPLEMENTAL_ARC_RADIAL_OFFSETS = [0, 48, 128] as const;
 const SUPPLEMENTAL_MAX_PLAYERS = 12;
 
-// Детерминированный спавн зомби вне экрана. Основное множество (inMain) — жёсткий фильтр ДО разноса: для каждого игрока
-// dist ≥ ZOMBIE_RESPAWN_MIN_DIST (2400) и dist ≥ его viewRadius + ZOMBIE_SPAWN_VIEW_MARGIN (96) — и на кандидате, и на
-// итоговом теле ПОСЛЕ resolveCircle. Внутри него чистый maximin (разнос до 1400, затем близость к 2650) по неиспользованным
-// индексам. Если свободные непересекающиеся точки main исчерпаны — доп. детерминированный пул (мелкая сетка 96 + дуги радиусов
-// вокруг игроков, без rng) и добор из внешнего контура строго вне viewRadius (d ≥ viewRadius + 0.5, MIN_DIST, без кольца 2650).
-// Fallback (только если ни main, ни внешний контур не дали ещё одного корпуса): максимизация точного minPlayerDist до
-// ближайшего игрока, затем разнос до 1400 — тоже строго без пересечения корпусов и стен. Вызовов rng всегда ровно
-// 2*ZOMBIE_SPAWN_RANDOM_CANDIDATES (для любого count), выбор без rng и без while-циклов.
+// Deterministic off-screen zombie spawning. The main set (inMain) is a hard filter BEFORE separation: for every player,
+// dist ≥ ZOMBIE_RESPAWN_MIN_DIST (2400) and dist ≥ their viewRadius + ZOMBIE_SPAWN_VIEW_MARGIN (96), both at the candidate and
+// at the final body AFTER resolveCircle. Within it use pure maximin (separation up to 1400, then proximity to 2650) over unused
+// indices. If free non-overlapping main points are exhausted, use a supplemental deterministic pool (fine 96 grid + radius arcs
+// around players, no rng) and fill from the outer contour strictly outside viewRadius (d ≥ viewRadius + 0.5, MIN_DIST, no 2650 ring).
+// Fallback (only if neither main nor the outer contour yielded another body): maximize exact minPlayerDist to the
+// nearest player, then separation up to 1400, still strictly without body or wall intersections. Always exactly
+// 2*ZOMBIE_SPAWN_RANDOM_CANDIDATES rng calls (for any count), selection without rng or while loops.
 export function chooseZombieSpawns(
     count: number,
     players: readonly ZombieSpawnPlayer[],
@@ -881,9 +881,9 @@ export function chooseZombieSpawns(
             }
             let obsOk = true;
             for (const ob of obstacleBounds) {
-                if (ob.shape.id.startsWith('border')) continue; // border в физдвижке нет, периметр и срезы обрабатывает resolveCircle
+                if (ob.shape.id.startsWith('border')) continue; // Borders are not in the physics engine; resolveCircle handles perimeter and cuts.
                 if (Math.hypot(safe.x - ob.shape.x, safe.y - ob.shape.y) > ZOMBIE_RADIUS + ob.reach) continue;
-                // Допуск 0.5 px на касание после pushOutOfCollider (не считаем контакт 1e-13 перекрытием).
+                // Allow 0.5 px for contact after pushOutOfCollider (do not count 1e-13 contact as overlap).
                 if (collidersOverlap(makeCircleShape('sc', safe.x, safe.y, ZOMBIE_RADIUS - 0.5), ob.shape, 0)) {
                     obsOk = false;
                     break;
@@ -902,7 +902,7 @@ export function chooseZombieSpawns(
         if (!picked) picked = pickFrom(safetyList, 'safety', false);
         if (!picked) picked = pickFrom(allList, 'distance', false) ?? pickFrom(allList, 'distance', true);
         if (!picked) {
-            // Вырожденная микроарена: кандидат разрешается через resolveCircle заново с актуальными placedCircles.
+            // Degenerate micro-arena: resolve the candidate again with current placedCircles.
             const cand = allList[0];
             picked = {
                 cand,
@@ -921,13 +921,13 @@ interface HordeCandidate {
     x: number;
     y: number;
     minPlayerDist: number;
-    // Запас до max(viewRadius, MIN_DIST) каждого игрока (минимум по всем игрокам).
+    // Clearance from each player's max(viewRadius, MIN_DIST) (minimum across all players).
     edgeClear: number;
 }
 
 const HORDE_CLUSTER_MAIN_CENTER_MARGIN = HORDE_SPAWN_CLUSTER_RADIUS + ZOMBIE_SPAWN_VIEW_MARGIN;
-const HORDE_TIER1_BODY_CLEAR = 1; // px запаса к max(viewRadius, MIN_DIST) у каждой фактически ставимой позиции
-const HORDE_OBSTACLE_CLEAR_GAP = 1.5; // px зазора от укрытий после resolveCircle — поглощает микро-сдвиг солвера за тик
+const HORDE_TIER1_BODY_CLEAR = 1; // px margin beyond max(viewRadius, MIN_DIST) at each actual spawn position.
+const HORDE_OBSTACLE_CLEAR_GAP = 1.5; // px clearance from cover after resolveCircle, absorbing tiny solver movement during a tick.
 const HORDE_MAX_CENTER_TRIES = 64;
 const HORDE_CENTER_STRIDE = 37;
 
@@ -939,9 +939,9 @@ function inHordeSafetyCenterTier(edgeClear: number): boolean {
     return edgeClear >= HORDE_SPAWN_CLUSTER_RADIUS;
 }
 
-// Общий построитель кандидатов орды: грубая сетка 384 + фиксированные 2*ZOMBIE_SPAWN_RANDOM_CANDIDATES случайных точек,
-// лениво — мелкая сетка 96. Каждая точка пропускается через resolveCircle по статическим укрытиям и проверяется на строгое
-// непересечение с ними (gap 0); для каждой считаются minPlayerDist и edgeClear до max(viewRadius, MIN_DIST).
+// Shared horde candidate builder: coarse 384 grid + fixed 2*ZOMBIE_SPAWN_RANDOM_CANDIDATES random points,
+// with a lazy fine 96 grid. Each point goes through resolveCircle against static cover and is checked for strict
+// non-overlap (gap 0); compute minPlayerDist and edgeClear to max(viewRadius, MIN_DIST) for each.
 function createHordeCandidatePool(obstacles: readonly ColliderShape[], rng: () => number, worldSize: number) {
     const R = ZOMBIE_RADIUS;
     const clearRadius = R + ZOMBIE_SPAWN_CLEARANCE;
@@ -974,7 +974,7 @@ function createHordeCandidatePool(obstacles: readonly ColliderShape[], rng: () =
         const body = makeCircleShape('horde-cand', safe.x, safe.y, R);
         for (const o of nonBorder) {
             if (Math.hypot(safe.x - o.s.x, safe.y - o.s.y) > R + o.reach + 1) continue;
-            if (collidersOverlap(body, o.s, HORDE_OBSTACLE_CLEAR_GAP)) return; // строго ноль пересечения + запас 1.5 px
+            if (collidersOverlap(body, o.s, HORDE_OBSTACLE_CLEAR_GAP)) return; // Strictly zero overlap plus 1.5 px clearance.
         }
         out.push({ x: safe.x, y: safe.y, minPlayerDist: 0, edgeClear: 0 });
     };
@@ -1041,8 +1041,8 @@ function orderCenters(list: readonly HordeCandidate[], uPick: number): HordeCand
     return out;
 }
 
-// Консервативный экран игрока: клампнутый в границы мира прямоугольник worldView по половинам worldView или (если половин нет)
-// весь круг viewRadius вокруг позиции игрока. Тот же мир worldSize, что у вызывающего (по умолчанию WORLD_SIZE).
+// Conservative player screen: worldView rectangle clamped to world bounds using worldView half-sizes, or (if absent)
+// the entire viewRadius circle around the player. Uses the caller's worldSize (default WORLD_SIZE).
 export function isPointInPlayerViewRect(
     player: ZombieSpawnPlayer,
     x: number,
@@ -1066,9 +1066,9 @@ export function isPointInPlayerViewRect(
     return x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height;
 }
 
-// Точка строго вне клампнутого экрана игрока с запасом margin (по умолчанию HORDE_VIEW_RECT_MARGIN_PX = 320 px на сдвиг камеры
-// клиентского предиктора относительно серверного тела). В null-режиме половин — строго вне круга viewRadius (hypot > vr).
-// При margin > 0 любая точка внутри клампнутого прямоугольника rect гарантированно даёт false («не вне экрана»).
+// Point strictly outside the player's clamped screen with margin (default HORDE_VIEW_RECT_MARGIN_PX = 320 px for client predictor
+// camera offset relative to the server body). With null half-sizes, strictly outside the viewRadius circle (hypot > vr).
+// With margin > 0 any point inside the clamped rectangle rect is guaranteed false ("not off screen").
 export function isOutsidePlayerScreen(
     player: ZombieSpawnPlayer,
     x: number,
@@ -1098,9 +1098,9 @@ export function isOutsidePlayerScreen(
     );
 }
 
-// Единое правило «никто не видит» (без тумана войны видимость = попадание в клампнутый worldView экрана):
-// точка с запасом clearanceRadius + SPAWN_UNSEEN_MARGIN_PX вне реального worldView каждого зрителя (при известных
-// viewHalfWidth/viewHalfHeight), а если клиент половины окна не прислал — вне круга viewRadius + тот же запас.
+// Shared "nobody sees it" rule (without fog of war, visibility means inclusion in the clamped screen worldView):
+// point outside every viewer's real worldView with clearanceRadius + SPAWN_UNSEEN_MARGIN_PX margin (when
+// viewHalfWidth/viewHalfHeight are known), or outside viewRadius plus the same margin if the client did not send half-sizes.
 export function isSpawnUnseenByPlayers(
     players: readonly ZombieSpawnPlayer[],
     x: number,
@@ -1139,15 +1139,15 @@ function edgeClearAt(players: readonly ZombieSpawnPlayer[], x: number, y: number
     return ec;
 }
 
-// Планировщик стартовых позиций кластера орды (0..count точек). Все позиции проверены ПОСЛЕ resolveCircle на ноль
-// пересечения с укрытиями (зазор 1.5 px) и корпусами (2R + 14), без bestBackup с нарушением проверок.
-// Лестница трёх ярусов по убыванию невидимости (понижение только при глобальной пустоте пула текущего яруса):
-// 1) Ярус 1 — вне круга max(viewRadius, MIN_DIST)+1 для каждого игрока (пока глобальный пул яруса 1 непуст — только он, 0..n).
-// 2) Ярус 2 — вне всех экранов игроков (worldView прямоугольники через viewHalfWidth/viewHalfHeight либо консервативный круг)
-//    с запасом HORDE_VIEW_RECT_MARGIN_PX: 2a ещё и d >= MIN_DIST, 2b просто вне экранов (недобор 0..n, на экран не ставим).
-// 3) Ярус 3 — только при пустом пуле яруса 2: сначала кандидаты вне реального worldView (margin 0) по minPlayerDist,
-//    затем остаток из общего пула по minPlayerDist, без наложений.
-// rng: ровно 2*ZOMBIE_SPAWN_RANDOM_CANDIDATES + 2 вызова при любом count (до раннего выхода).
+// Planner for initial horde cluster positions (0..count points). All positions are checked AFTER resolveCircle for zero
+// overlap with cover (1.5 px gap) and bodies (2R + 14), without a bestBackup violating checks.
+// Three tiers in decreasing order of invisibility (descend only when the current tier's global pool is empty):
+// 1) Tier 1: outside max(viewRadius, MIN_DIST)+1 for each player (while the global tier 1 pool is nonempty, use only it, 0..n).
+// 2) Tier 2: outside all player screens (worldView rectangles via viewHalfWidth/viewHalfHeight or conservative circles)
+//    with HORDE_VIEW_RECT_MARGIN_PX margin: 2a also requires d >= MIN_DIST, 2b just outside screens (0..n, never on screen).
+// 3) Tier 3: only when tier 2 is empty: first candidates outside the real worldView (margin 0) ordered by minPlayerDist,
+//    then the remainder from the general pool by minPlayerDist, without overlap.
+// rng: exactly 2*ZOMBIE_SPAWN_RANDOM_CANDIDATES + 2 calls for any count (before early return).
 export function chooseHordeClusterPoints(
     count: number,
     players: readonly ZombieSpawnPlayer[],
@@ -1163,7 +1163,7 @@ export function chooseHordeClusterPoints(
     pool.scoreCoarse(players);
     const placed: Point2D[] = existingBodies.map((b) => ({ x: b.x, y: b.y }));
     const result: Point2D[] = [];
-    // +14 px к диаметру: перекрывает максимальный сдвиг уже бегущего корпуса за один тик Engine.update (630 px/s / 60 ≈ 10.5 px) без контакта.
+    // +14 px to the diameter: covers the maximum displacement of an already running body in one Engine.update tick (630 px/s / 60 ≈ 10.5 px) without contact.
     const bodyClearGap = 2 * ZOMBIE_RADIUS + 14;
 
     const fitsBodies = (x: number, y: number): boolean => {
@@ -1257,7 +1257,7 @@ export function chooseHordeClusterPoints(
         return true;
     };
 
-    // ── Ярус 1: вне круга max(viewRadius, MIN_DIST)+1 (прежний проверенный поток без изменений) ──
+    // ── Tier 1: outside max(viewRadius, MIN_DIST)+1 (previous verified flow unchanged) ──
     const mainCenters = pool.coarse.filter((c) => inHordeMainTier(c.edgeClear));
     const wideCenters = pool.coarse.filter((c) => inHordeSafetyCenterTier(c.edgeClear));
     tryCompactCenters(
@@ -1282,10 +1282,10 @@ export function chooseHordeClusterPoints(
         return result;
     }
 
-    // Дальше только при полностью пустом глобальном пуле яруса 1 (result на этой точке пуст — тело ставится только полным набором).
+    // Continue only if the global tier 1 pool is completely empty (result is empty here; bodies are placed only as a full set).
     bestPartial = [];
-    // ── Ярус 2: вне всех экранов игроков (worldView). Глобальный пул вне экранов — независимая свободная решётка 96
-    // (isSpawnAreaFree + isOutsidePlayerScreen), лениво и только здесь, чтобы гейт «есть ли место вне экрана» был честным.
+    // ── Tier 2: outside all player screens (worldView). The global off-screen pool is an independent free 96 grid
+    // (isSpawnAreaFree + isOutsidePlayerScreen), built lazily only here so the "is there off-screen space" gate is accurate.
     const offScreenCands: HordeCandidate[] = [];
     {
         const clearR = ZOMBIE_RADIUS + ZOMBIE_SPAWN_CLEARANCE;
@@ -1302,13 +1302,13 @@ export function chooseHordeClusterPoints(
     const offMinDCands = offScreenCands.filter((c) => okTier2MinD(c.x, c.y));
 
     if (offScreenCands.some((c) => fitsBodies(c.x, c.y))) {
-        // 2a: вне экранов И не ближе MIN_DIST (пока 2a вмещает корпуса).
+        // 2a: outside screens AND at least MIN_DIST away (while 2a has room for bodies).
         if (offMinDCands.some((c) => fitsBodies(c.x, c.y))) {
             tryCompactCenters(orderCenters(offMinDCands, pool.uPick), HORDE_MAX_CENTER_TRIES, okTier2MinD);
             flushBestPartial();
             fillFromPool(offMinDCands, okTier2MinD);
         }
-        // 2b: если 2a больше не вмещает корпусов — добор только вне всех экранов (не в экран при наличии места вне экрана).
+        // 2b: if 2a no longer fits bodies, fill only outside all screens (never on screen while off-screen space exists).
         if (result.length < n && !offMinDCands.some((c) => fitsBodies(c.x, c.y))) {
             tryCompactCenters(orderCenters(offScreenCands, pool.uPick), HORDE_MAX_CENTER_TRIES, outsideAllScreens);
             flushBestPartial();
@@ -1317,8 +1317,8 @@ export function chooseHordeClusterPoints(
         return result;
     }
 
-    // ── Ярус 3: и прямоугольники worldView с margin 320 покрывают карту — сначала вне РЕАЛЬНОГО worldView (margin 0)
-    // в порядке minPlayerDist, и лишь когда реально вне-экранных позиций не хватает — добор из общего minPlayerDist пула.
+    // ── Tier 3: worldView rectangles with margin 320 also cover the map: first outside the REAL worldView (margin 0)
+    // in minPlayerDist order, then fill from the general minPlayerDist pool only if truly off-screen positions are insufficient.
     const fallbackPool = all.toSorted((a, b) => b.minPlayerDist - a.minPlayerDist);
     const outsideRealView = (x: number, y: number): boolean => {
         for (const p of players) if (!isOutsidePlayerScreen(p, x, y, 0, worldSize)) return false;

@@ -73,7 +73,7 @@ test('InputManager: consumeMenuToggle по ESC и кнопке 9 срабаты�
     input.update();
     assert.equal(input.consumeMenuToggle(), false);
 
-    // Клавиша ESC: один фронт за 15 кадров удержания.
+    // ESC key: one press edge over 15 held frames.
     h.keys.ESC.isDown = true;
     let escEdges = 0;
     for (let i = 0; i < 15; i++) {
@@ -91,7 +91,7 @@ test('InputManager: consumeMenuToggle по ESC и кнопке 9 срабаты�
     h.keys.ESC.isDown = false;
     input.update();
 
-    // Кнопка Start/Options (9): один фронт за удержание.
+    // Start/Options button (9): one edge per hold.
     pad.buttons[9] = makeButton(true, 1);
     let padEdges = 0;
     for (let i = 0; i < 12; i++) {
@@ -106,7 +106,7 @@ test('InputManager: consumeMenuToggle по ESC и кнопке 9 срабаты�
     input.update();
     assert.equal(input.consumeMenuToggle(), true, 'кнопка 9 по value > 0.5 тоже даёт фронт');
 
-    // Одновременный ESC + кнопка 9 — всё равно один булев фронт.
+    // Simultaneous ESC + button 9 still yields one boolean edge.
     h.keys.ESC.isDown = true;
     input.update();
     assert.equal(input.consumeMenuToggle(), true);
@@ -140,7 +140,7 @@ test('InputManager: consumeMenuUp/consumeMenuDown по UP/DOWN и D-pad 12/13, 1
     h.keys.DOWN.isDown = false;
     input.update();
 
-    // D-pad 12 = вверх, 13 = вниз — фронты меню, но не смена оружия.
+    // D-pad 12 = up, 13 = down: menu edges, not weapon switches.
     pad.buttons[12] = makeButton(true, 1);
     input.update();
     assert.equal(input.consumeMenuUp(), true);
@@ -159,7 +159,7 @@ test('InputManager: consumeMenuUp/consumeMenuDown по UP/DOWN и D-pad 12/13, 1
     pad.buttons[13] = makeButton(false, 0);
     input.update();
 
-    // D-pad 14/15 остаются сменой оружия.
+    // D-pad 14/15 still switch weapons.
     pad.buttons[14] = makeButton(true, 1);
     input.update();
     assert.equal(input.consumeWeaponDelta(2), -1, 'D-pad 14 по-прежнему prev weapon');
@@ -242,7 +242,7 @@ test('InputManager: consumeMenuBack по кнопке 1 (B) по фронту, �
     input.update();
     assert.equal(input.consumeMenuBack(), true, 'повторное нажатие B даёт menuBack');
 
-    // destroy() обнуляет все 4 непотреблённых menu-фронта.
+    // destroy() clears all 4 unconsumed menu edges.
     const h2 = makeFakeScene();
     const pad2 = makePad();
     const fresh = new InputManager(h2.scene, () => [pad2]);
@@ -257,7 +257,7 @@ test('InputManager: consumeMenuBack по кнопке 1 (B) по фронту, �
     assert.equal(fresh.consumeMenuDown(), false);
     assert.equal(fresh.consumeMenuBack(), false);
 
-    // Без клавиатуры меню на геймпаде продолжает работать.
+    // The gamepad menu still works without a keyboard.
     const noKb = makeFakeScene(false);
     const pad3 = makePad();
     const padOnly = new InputManager(noKb.scene, () => [pad3]);
@@ -504,7 +504,7 @@ test('GameScene меню: Esc открывает меню, немедленно 
     assert.ok(h.actions.at(-1)?.visible, 'до меню видна подсказка станка в радиусе');
 
     const inputsBeforeOpen = h.inputs.length;
-    // inputAccumMs после прошлой отправки = 0, один кадр 16 мс < 33 мс — отправка должна быть внеочередной по opened.
+    // inputAccumMs after the previous send = 0, one frame 16 ms < 33 ms: opened must trigger an immediate send.
     h.keys.ESC.isDown = true;
     h.frame(16);
     assert.equal(h.isMenuOpen(), true);
@@ -520,7 +520,7 @@ test('GameScene меню: Esc открывает меню, немедленно 
     assert.equal(h.menus.at(-1)?.title, 'Меню (сервер не на паузе)');
     assert.equal(h.actions.at(-1)?.visible, false, 'подсказка станка скрыта под модальным меню');
 
-    // Пока меню открыто, удержание WASD/огня и фронты R/E/G/цифр не доходят до сети и предиктора.
+    // While the menu is open, held WASD/fire and R/E/G/number edges reach neither the network nor predictor.
     h.keys.ESC.isDown = false;
     h.keys.R.isDown = true;
     h.keys.E.isDown = true;
@@ -536,7 +536,7 @@ test('GameScene меню: Esc открывает меню, немедленно 
     );
     assert.ok(h.advances.slice(-4).every((a) => a.moveX === 0 && a.enabled === false && a.running === false));
 
-    // Повторный Esc закрывает меню и возвращает управление.
+    // Pressing Esc again closes the menu and restores control.
     h.keys.ESC.isDown = false;
     h.frame();
     h.keys.ESC.isDown = true;
@@ -560,7 +560,7 @@ test('GameScene меню: Enter на «Продолжить» закрывает
     assert.equal(h.counts.retryNow, 0);
     assert.equal(h.counts.closeSocket, 0, 'закрытие меню не вызывает closeSocketForReload');
 
-    // Повторное нажатие Enter уже при закрытом меню и мёртвом герое — обычный respawn.
+    // Pressing Enter again with the menu closed and hero dead performs a normal respawn.
     h.keys.ENTER.isDown = false;
     h.frame();
     h.keys.ENTER.isDown = true;
@@ -631,19 +631,19 @@ test('GameScene меню: геймпад Start (9) открывает меню, 
     h.tapPadButton(9);
     assert.equal(h.isMenuOpen(), true, 'Start (кнопка 9) открыл меню');
 
-    // Выделить «Управление» (D-pad ↑ = 12 циклически с 0 на 3) и войти через A (кнопка 0).
+    // Select Controls (D-pad ↑ = 12 wraps from 0 to 3) and enter with A (button 0).
     h.tapPadButton(12);
     assert.ok(h.menus.at(-1)?.body.includes('▸ Управление'));
     h.tapPadButton(0);
     assert.equal(h.menus.at(-1)?.page, 'controls', 'A на «Управление» открыл страницу справки');
     assert.equal(h.isMenuOpen(), true);
 
-    // B на странице справки возвращает в корень, а не закрывает меню целиком.
+    // B on the help page returns to the root instead of closing the entire menu.
     h.tapPadButton(1);
     assert.equal(h.isMenuOpen(), true, 'B в справке возвращает в корень меню, не закрывая его');
     assert.equal(h.menus.at(-1)?.page, 'menu');
 
-    // B в корне закрывает меню, но не должен вызывать рывок (кнопка 1 одновременно и dash).
+    // B at the root closes the menu but must not trigger a dash (button 1 also controls dash).
     h.sounds.length = 0;
     h.advances.length = 0;
     h.tapPadButton(1);
@@ -749,7 +749,7 @@ test('GameScene меню + реальный NetworkManager: Продолжить
             assert.ok(!r.h.menus.at(-1)?.body.includes('Отключиться'), `${label}: в меню нет «Отключиться»`);
         };
 
-        // Клавиатура: Esc → цикл ↓/↑ → Enter на пункте «Управление» → Esc назад → Enter на «Продолжить».
+        // Keyboard: Esc → cycle ↓/↑ → Enter on Controls → Esc back → Enter on Continue.
         r.h.tapKey('ESC');
         assert.equal(r.h.isMenuOpen(), true);
         assert.equal(selectedBodyIndex(r.h.menus.at(-1)?.body), 0);
@@ -779,7 +779,7 @@ test('GameScene меню + реальный NetworkManager: Продолжить
         assert.equal(r.h.isMenuOpen(), false);
         assertConnected('после Enter на «Продолжить»');
 
-        // Геймпад: Start (9) → D-pad ↑ (12) → A (0) → B (1) → B (1) закрывает без рывка и разрыва.
+        // Gamepad: Start (9) → D-pad ↑ (12) → A (0) → B (1) → B (1) closes without dashing or disconnecting.
         r.h.tapPadButton(9);
         assert.equal(r.h.isMenuOpen(), true);
         r.h.tapPadButton(12);
@@ -801,7 +801,7 @@ test('GameScene меню + реальный NetworkManager: Продолжить
         );
         assertConnected('после B в корне');
 
-        // Открыть по Start и закрыть по Start — связь всё ещё та же.
+        // Open and close with Start; the connection remains the same.
         r.h.tapPadButton(9);
         r.h.tapPadButton(9);
         assert.equal(r.h.isMenuOpen(), false);
@@ -814,7 +814,7 @@ test('GameScene меню + реальный NetworkManager: Продолжить
 test('GameScene меню читов: O при закрытом меню — no-op, при открытом (inputEnabled=false) открывает/закрывает страницу читов', () => {
     const h = makeGameHarness();
 
-    // При закрытом меню O ничего не открывает и не ломает игровой ввод.
+    // With the menu closed, O opens nothing and does not break gameplay input.
     h.tapKey('O');
     assert.equal(h.isMenuOpen(), false, 'O при закрытом меню не открывает меню');
     assert.ok(!h.menus.some((m) => m.page === 'cheats'), 'страница читов при закрытом меню не показывалась');
@@ -831,8 +831,8 @@ test('GameScene меню читов: O при закрытом меню — no-o
     h.frame();
     assert.equal(h.advances.at(-1)?.enabled, false, 'под открытым меню игровой ввод/предиктор выключены');
 
-    // O читается безусловно несмотря на inputEnabled=false и переключает страницу через hudMenu.
-    // При этом удержание O 6 кадров подряд не даёт повторного фронта без отпускания.
+    // O is read unconditionally despite inputEnabled=false and changes the page via hudMenu.
+    // Holding O for 6 consecutive frames does not generate another edge without release.
     h.keys.O.isDown = true;
     h.frame();
     assert.equal(h.isMenuOpen(), true, 'O открыл страницу читов внутри открытого меню');
@@ -853,13 +853,13 @@ test('GameScene меню читов: O при закрытом меню — no-o
     h.keys.O.isDown = false;
     h.frame();
 
-    // Повторная O возвращает в корень, меню остаётся открытым.
+    // Pressing O again returns to the root; the menu remains open.
     h.tapKey('O');
     assert.equal(h.isMenuOpen(), true);
     assert.equal(h.menus.at(-1)?.page, 'menu');
     assert.equal(h.menus.at(-1)?.title, 'Меню (сервер не на паузе)');
 
-    // Esc полностью закрывает меню из корня.
+    // Esc fully closes the menu from the root.
     h.tapKey('ESC');
     assert.equal(h.isMenuOpen(), false);
     assert.equal(h.menus.at(-1)?.visible, false);
@@ -871,18 +871,18 @@ test('GameScene меню читов: toggle шлёт network.sendCheat и мен
     h.tapKey('O');
     assert.equal(h.menus.at(-1)?.page, 'cheats');
 
-    // Enter на 1-м пункте: sendCheat(infiniteAmmo, true) → подпись сразу ВКЛ.
+    // Enter on the first item: sendCheat(infiniteAmmo, true) → label immediately ON.
     h.tapKey('ENTER');
     assert.deepEqual(h.sentCheats, [{ cheat: 'infiniteAmmo', enabled: true }]);
     assert.ok(h.menus.at(-1)?.body.startsWith('▸ Бесконечный магазин: ВКЛ'), 'ВКЛ отображается сразу');
     assert.equal(h.menus.at(-1)?.page, 'cheats', 'переключение не закрывает страницу читов');
 
-    // Стрелка → на том же пункте: sendCheat(infiniteAmmo, false) → снова ВЫКЛ.
+    // Right arrow on the same item: sendCheat(infiniteAmmo, false) → OFF again.
     h.tapKey('RIGHT');
     assert.deepEqual(h.sentCheats.at(-1), { cheat: 'infiniteAmmo', enabled: false });
     assert.ok(h.menus.at(-1)?.body.startsWith('▸ Бесконечный магазин: ВЫКЛ'));
 
-    // При sendCheat === false локальный флаг и подпись НЕ меняются.
+    // When sendCheat === false, the local flag and label do NOT change.
     h.setSendCheatOk(false);
     h.tapKey('DOWN');
     assert.ok(h.menus.at(-1)?.body.includes('▸ Один выстрел - один труп: ВЫКЛ'));
@@ -894,7 +894,7 @@ test('GameScene меню читов: toggle шлёт network.sendCheat и мен
     );
     assert.equal(h.menus.at(-1)?.body.split('\n')[0], '  Бесконечный магазин: ВЫКЛ');
 
-    // Геймпад: D-pad вниз/вверх навигация, A (0) переключение, B (1) назад в корень; оружие не переключается.
+    // Gamepad: D-pad down/up navigates, A (0) toggles, B (1) returns to root; weapon does not switch.
     h.setSendCheatOk(true);
     h.tapPadButton(13);
     assert.ok(h.menus.at(-1)?.body.split('\n')[2].startsWith('▸ '), 'D-pad ↓ выбрал 3-й чит');
@@ -903,15 +903,15 @@ test('GameScene меню читов: toggle шлёт network.sendCheat и мен
     h.tapPadButton(0);
     assert.deepEqual(h.sentCheats.at(-1), { cheat: 'oneShot', enabled: true });
     assert.ok(h.menus.at(-1)?.body.includes('▸ Один выстрел - один труп: ВКЛ'));
-    h.tapPadButton(15); // D-pad → (кнопка 15) в читах переключает чит, а не оружие!
+    h.tapPadButton(15); // D-pad → (button 15) toggles the cheat, not the weapon!
     assert.deepEqual(h.sentCheats.at(-1), { cheat: 'oneShot', enabled: false });
     assert.equal(h.counts.switchWeapon, 0, 'D-pad ←/→ на странице читов не переключает оружие');
 
-    h.tapPadButton(1); // B — назад в корень
+    h.tapPadButton(1); // B returns to root
     assert.equal(h.isMenuOpen(), true);
     assert.equal(h.menus.at(-1)?.page, 'menu');
 
-    // Снова в читы и Esc — тоже назад в корень (а не закрытие меню целиком).
+    // Open cheats again and press Esc: also returns to root rather than closing the entire menu.
     h.tapKey('O');
     assert.equal(h.menus.at(-1)?.page, 'cheats');
     h.tapKey('ESC');
@@ -923,7 +923,7 @@ test('GameScene меню читов: onWelcome сбрасывает локаль
     const h = makeGameHarness();
     h.tapKey('ESC');
     h.tapKey('O');
-    h.tapKey('ENTER'); // infiniteAmmo → ВКЛ
+    h.tapKey('ENTER'); // infiniteAmmo → ON
     assert.ok(h.menus.at(-1)?.body.includes('Бесконечный магазин: ВКЛ'));
 
     (h.scene as unknown as { onNetworkWelcome(): void }).onNetworkWelcome();
@@ -933,11 +933,11 @@ test('GameScene меню читов: onWelcome сбрасывает локаль
     );
     assert.equal(h.menus.at(-1)?.page, 'cheats');
 
-    // Выключение флага при повторном toggling после сброса снова шлёт enabled=true (сервер тоже сброшен).
+    // Toggling the flag again after reset sends enabled=true again (the server was reset too).
     h.tapKey('ENTER');
     assert.deepEqual(h.sentCheats.at(-1), { cheat: 'infiniteAmmo', enabled: true });
 
-    // cleanupScene (SHUTDOWN) сбрасывает меню/читы и снимает onWelcome — отложенный welcome после shutdown UI не трогает.
+    // cleanupScene (SHUTDOWN) resets menu/cheats and removes onWelcome; a delayed welcome after shutdown does not touch the UI.
     (h.scene as unknown as { cleanupScene(): void }).cleanupScene();
     assert.equal(h.menus.at(-1)?.visible, false);
     assert.equal((h.scene as unknown as { pauseMenu: { open: boolean } }).pauseMenu.open, false);
@@ -954,11 +954,11 @@ test('GameScene меню читов + реальный NetworkManager: повт�
 
         r.h.tapKey('ESC');
         r.h.tapKey('O');
-        r.h.tapKey('ENTER'); // infiniteAmmo → ВКЛ
+        r.h.tapKey('ENTER'); // infiniteAmmo → ON
         assert.ok(r.h.menus.at(-1)?.body.includes('Бесконечный магазин: ВКЛ'));
         assert.ok(r.sockets[0]?.sent.some((s) => JSON.parse(s).type === 'cheat'));
 
-        // Новый сокет (openSocket/retryNow → hello → welcome): onWelcome срабатывает и сбрасывает чекбоксы.
+        // New socket (openSocket/retryNow → hello → welcome): onWelcome fires and resets the checkboxes.
         r.nm.retryNow();
         r.handshake();
         assert.ok(r.sockets.length >= 2);

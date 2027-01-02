@@ -72,7 +72,7 @@ test('weaponBench в протоколе и валидаторе: ObjectType пр
     assert.deepEqual(parsed.objects[0], bench);
     assert.equal(parsed.objects[0].radius, undefined);
 
-    // Рядом с обычным bunker — оба типа принимаются в одном снимке без изменения схемы v3.
+    // Alongside a regular bunker, both types are accepted in one snapshot without changing the v3 schema.
     const bunker: ObjectState = { ...bench, id: 'bunker-1', type: 'bunker', rotation: 0.785 };
     const mixed = parseServerMessage(makeSnapshot([bench, bunker]));
     assert.ok(mixed !== null && mixed.type === 'snapshot');

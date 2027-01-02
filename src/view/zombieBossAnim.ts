@@ -7,6 +7,7 @@ import {
     ZOMBIE_MELEE_SOUND_FAR_RATIO
 } from '../../shared/constants.ts';
 
+import { placeLocalOnBody } from './bipedGait.ts';
 import { MIN_PLAY_VOLUME, computeAdaptiveVolume } from './effects.ts';
 import {
     ZB_ARM_LOWER_LAYER,
@@ -22,6 +23,7 @@ import {
     type ZbGaitParams
 } from './zombieBossArt.ts';
 
+export { placeLocalOnBody };
 export {
     ZB_ARM_LAYOUT,
     ZB_ENGINE_LOCAL,
@@ -55,8 +57,8 @@ export interface SoundCue {
 
 const TAU = Math.PI * 2;
 
-// Походка Variant B: фаза интегрируется по фактическому сдвигу тела на текущий stridePeriodPx = 4*strideHalf,
-// стоп-фриз в покое и анти-скачок сети. Run-ноги только на беговых рывках (гистерезис 580/500 вне chase 368..552).
+// Variant B gait: phase integrates actual body displacement over current stridePeriodPx = 4*strideHalf,
+// with rest freeze and network jump protection. Run legs only during running bursts (580/500 hysteresis outside chase 368..552).
 export const ZB_GAIT_MIN_SPEED = 12;
 export const ZB_MAX_DT_SEC = 0.1;
 export const ZB_MAX_PLAUSIBLE_SPEED = 2400;
@@ -64,7 +66,7 @@ export const ZB_FRAME_JUMP_MARGIN_PX = 40;
 export const ZB_RUN_ENTER_SPEED = 580;
 export const ZB_RUN_EXIT_SPEED = 500;
 export const ZB_RUN_BLEND_TAU_SEC = 0.14;
-// Допустимый анатомический размах ноги на мировом якоре: при боковом сносе/развороте вне диапазона стопа отпускает якорь и переступает.
+// Anatomically allowed leg reach at a world anchor: lateral displacement/turn outside the range releases the foot to step again.
 export const ZB_STANCE_ANCHOR_MIN_SCALE = 0.6;
 export const ZB_STANCE_ANCHOR_MAX_SCALE = 1.55;
 
@@ -73,7 +75,7 @@ const ZB_DODGE_LEG_DOMINANCE = 1.3;
 const ZB_DODGE_LEG_SPREAD_RAD = 0.25;
 const ZB_DODGE_LEG_TAU_SEC = 0.08;
 
-// Замах/удар когтями и поза быка.
+// Claw windup/strike and bull pose.
 export const ZB_WINDUP_RAISE_MS = 160;
 export const ZB_WINDUP_MIN_HOLD_MS = 180;
 export const ZB_WINDUP_MAX_HOLD_MS = 420;
@@ -85,7 +87,7 @@ export const ZB_LUNGE_RELEASE_SPEED = 1000;
 export const ZB_BULL_POSE_MIN_SPEED = 1050;
 export const ZB_BULL_POSE_FORWARD_RATIO = 0.7;
 export const ZB_ENGINE_FIRE_CHARGE_BOOST = 1.35;
-// Фазы нового типизированного клипа атаки (attackKind): windup (таймеры сервера) → strike → recover.
+// Phases of the new typed attack clip (attackKind): windup (server timers) → strike → recover.
 export const ZB_ATTACK_STRIKE_MS = 170;
 export const ZB_ATTACK_RECOVER_MS = 200;
 
@@ -106,17 +108,17 @@ export const ZB_SMOKE_INTERVAL_SEC: Readonly<Record<BossStage, number>> = {
     4: 0.05
 };
 
-// Звуки: шаги по liftoff (stance→swing), старт выпада, боковой уворот и рык босса.
+// Sounds: steps on liftoff (stance→swing), lunge start, lateral dodge and boss roar.
 export const ZB_SOUND_MAX_DIST = 2400;
 export const ZB_SOUND_FAR_RATIO = IMPACT_SOUND_FAR_RATIO;
 export const ZB_GROWL_MAX_DIST = 2800;
 export const ZB_GROWL_FAR_RATIO = ZOMBIE_MELEE_SOUND_FAR_RATIO;
-export const ZB_STEP_MIN_INTERVAL_MS = 112; // > 106 мс клипа boss_step, < ~128 мс интервала liftoff быка
+export const ZB_STEP_MIN_INTERVAL_MS = 112; // > 106 ms boss_step clip, < ~128 ms bull liftoff interval
 export const ZB_STEP_MIN_MOVE_SPEED = 60;
-export const ZB_FORWARD_SURGE_SPEED = 1150; // выше пика burst 984, ниже минимума быка 1290 и выпада 1750
-export const ZB_LUNGE_DETECT_SPEED = 1730; // между пиком суржа быка 1710 и плоскими 1750 выпада
-export const ZB_LUNGE_MAX_DURATION_MS = 320; // выпад сервера 230 мс — предохранитель от залипания режима
-export const ZB_LUNGE_SOUND_MIN_INTERVAL_MS = 600; // кулдаун звука старта выпада против дребезга скорости внутри одного выпада
+export const ZB_FORWARD_SURGE_SPEED = 1150; // above burst peak 984, below bull minimum 1290 and lunge 1750
+export const ZB_LUNGE_DETECT_SPEED = 1730; // between bull surge peak 1710 and flat lunge speed 1750
+export const ZB_LUNGE_MAX_DURATION_MS = 320; // server lunge is 230 ms; prevents a stuck mode
+export const ZB_LUNGE_SOUND_MIN_INTERVAL_MS = 600; // lunge-start sound cooldown against speed jitter within one lunge
 export const ZB_LUNGE_STEP_VOLUME = 0.95;
 export const ZB_BULL_STEP_VOLUME = 0.95;
 export const ZB_STEP_RUN_VOLUME = 0.8;
@@ -129,7 +131,7 @@ export const ZB_MAX_SOUND_CUES_PER_FRAME = 4;
 export const ZB_GROWL_BASE_VOLUME = 0.9;
 
 export const ZB_ROAR_SPAWN_MIN_HP = 98;
-export const ZB_ROAR_MIN_INTERVAL_MS = 3000; // клип ~2.925 с — рыки никогда не накладываются
+export const ZB_ROAR_MIN_INTERVAL_MS = 3000; // clip ~2.925 s, so roars never overlap
 export const ZB_ROAR_MAX_DIST = 3800;
 export const ZB_ROAR_FAR_RATIO = 0.25;
 export const ZB_ROAR_BASE_VOLUME = 0.95;
@@ -159,8 +161,8 @@ export interface ZbFootAnchor {
 }
 
 export interface ZombieBossAnimState {
-    phaseCycles: number; // монотонный счётчик циклов (не оборачивается)
-    footAnchors: [ZbFootAnchor, ZbFootAnchor]; // мировые якоря стоп в стойке [legL, legR]
+    phaseCycles: number; // monotonic cycle counter (does not wrap)
+    footAnchors: [ZbFootAnchor, ZbFootAnchor]; // world-space stance foot anchors [legL, legR]
     lastX: number;
     lastY: number;
     hasLast: boolean;
@@ -177,7 +179,7 @@ export interface ZombieBossAnimState {
     windupSerial: number;
     smokeAccumSec: number;
     smokeSideToggle: boolean;
-    // Счётчики звуков идут по внутренним монотонным часам из накопленного dtSec (soundElapsedMs / roarElapsedMs).
+    // Sound counters use internal monotonic clocks from accumulated dtSec (soundElapsedMs / roarElapsedMs).
     soundElapsedMs: number;
     prevStanceL: boolean;
     prevStanceR: boolean;
@@ -199,7 +201,7 @@ export interface ZbLegPartPose {
     lx: number;
     ly: number;
     angle: number;
-    scale: number; // scaleFactor (uniform scale спрайта = leg.scale * scaleFactor применяется во view)
+    scale: number; // scaleFactor (uniform sprite scale = leg.scale * scaleFactor is applied in the view)
     alpha: number;
     inStance: boolean;
 }
@@ -217,8 +219,8 @@ export interface ZombieBossPose {
     legR: ZbLegPartPose;
     torso: ZbPartPose;
     head: ZbPartPose;
-    armL: ZbPartPose; // верхняя рука (arm-u, сторона -Y)
-    armR: ZbPartPose; // нижняя рука (arm-l, сторона +Y)
+    armL: ZbPartPose; // upper arm (arm-u, -Y side)
+    armR: ZbPartPose; // lower arm (arm-l, +Y side)
     eyeLocal: { x: number; y: number };
     engineLocal: { x: number; y: number };
     exhaustLocal: readonly [{ x: number; y: number }, { x: number; y: number }];
@@ -301,20 +303,8 @@ export function zombieBossStageFromRatio(ratio: number): BossStage {
     return ratio > 0.75 ? 1 : ratio > 0.5 ? 2 : ratio > 0.25 ? 3 : 4;
 }
 
-export function placeLocalOnBody(
-    bx: number,
-    by: number,
-    bodyAngle: number,
-    lx: number,
-    ly: number
-): { x: number; y: number } {
-    const c = Math.cos(bodyAngle);
-    const s = Math.sin(bodyAngle);
-    return { x: bx + lx * c - ly * s, y: by + lx * s + ly * c };
-}
-
-// Вариант B манифеста: в стойке fy = side*fyStance постоянен, fx линеен с наклоном -4*strideHalf, liftPop = 1;
-// в махе sin²(πw) даёт C1 на подъёме и постановке, scaleFactor = (hypot(fx,fy)/footLength)*liftPop.
+// Manifest variant B: in stance fy = side*fyStance is constant, fx is linear with slope -4*strideHalf, liftPop = 1;
+// in swing sin²(πw) gives C1 continuity at liftoff and landing, scaleFactor = (hypot(fx,fy)/footLength)*liftPop.
 export function computeZombieBossLegPose(
     phaseU: number,
     side: -1 | 1,
@@ -432,7 +422,7 @@ const ZERO_ATTACK_OFFSETS: ZbAttackOffsets = {
     headAngle: 0
 };
 
-// Ключевые позы верхней части тела: twist — поворот туловища в boss local, armLOffset/armROffset — относительно базовых углов когтей.
+// Upper-body key poses: twist is torso rotation in boss-local space, armLOffset/armROffset are relative to base claw angles.
 const ZB_ATTACK_KEYFRAMES: Readonly<
     Record<ZombieBossAttackKind, { windup: ZbAttackOffsets; strike: ZbAttackOffsets }>
 > = {
@@ -674,13 +664,13 @@ function advanceWindup(
                 w = null;
             }
         } else {
-            // Новый клип: ровно один переход фазы за кадр, чтобы при скачке nowMs не перепрыгивать ключевые позы.
+            // New clip: exactly one phase transition per frame, so a nowMs jump cannot skip key poses.
             const kind = w.attackKind;
             const elapsed = Math.max(0, nowMs - w.startMs);
             if (w.phase === 'windup') {
                 const lungeEarly = kind === 'lunge' && speed >= ZB_LUNGE_RELEASE_SPEED;
                 if (elapsed >= attackWindupMs(kind) || lungeEarly) {
-                    // При раннем срыве lunge по скорости стартуем удар из фактической позы замаха этого кадра, без отката к полному kf.windup.
+                    // On early speed-triggered lunge release, start the strike from this frame's actual windup pose, without reverting to full kf.windup.
                     w.fromOffsets = lerpAttackOffsets(
                         ZERO_ATTACK_OFFSETS,
                         ZB_ATTACK_KEYFRAMES[kind].windup,
@@ -748,8 +738,8 @@ export function stepZombieBossAnim(
         if (dist > ZB_MAX_PLAUSIBLE_SPEED * dtClamped + ZB_FRAME_JUMP_MARGIN_PX) {
             teleportedThisFrame = true;
         } else {
-            // Фаза идёт от проекции реального сдвига корпуса вдоль курса: на прямом ходу равна hypot(dx, dy),
-            // а в стойке fx (наклон -4*strideHalf на фазу) сокращает движение корпуса до нуля 2D-смещения стопы.
+            // Phase follows actual body displacement projected along heading: on straight travel it equals hypot(dx, dy),
+            // Stance fx (slope -4*strideHalf per phase) cancels body motion to zero 2D foot displacement.
             dAlongPx = dx * cosR + dy * sinR;
             rawVx = dx / dtClamped;
             rawVy = dy / dtClamped;
@@ -801,7 +791,7 @@ export function stepZombieBossAnim(
         splayBoost: lerp(ZB_WALK_GAIT.splayBoost, ZB_RUN_GAIT.splayBoost, rb),
         liftScaleAmp: lerp(ZB_WALK_GAIT.liftScaleAmp, ZB_RUN_GAIT.liftScaleAmp, rb)
     };
-    // Текущий эффективный период шага строго из текущего effective strideHalf — инвариант non-slip.
+    // Current effective stride period comes strictly from current effective strideHalf: non-slip invariant.
     const stridePeriodPxEff = 4 * gaitParams.strideHalf;
 
     if (!teleportedThisFrame && dAlongPx > 1e-6 && dtClamped > 1e-4 && speed >= ZB_GAIT_MIN_SPEED) {
@@ -823,9 +813,9 @@ export function stepZombieBossAnim(
         );
     }
 
-    // В стойке стопа закреплена в мировой точке (anchor) только в обычном ходе/беге; боковой уворот и выпад идут
-    // по чистой Variant B с dodge-разлётом без якоря. Если бедро ушло от якоря так, что scale вышел из анатомического
-    // диапазона (боковой снос вдоль укрытия при курсе на цель или поворот на месте), якорь отпускается и стопа переступает.
+    // In stance the foot anchors to a world point only during normal walking/running; lateral dodge and lunge use
+    // pure Variant B with dodge spread and no anchor. If the hip moves far enough from the anchor that scale leaves the anatomical
+    // range (lateral displacement along cover while facing the target or turning in place), release the anchor and step again.
     const allowStanceAnchor = !(Math.abs(lateral) > ZB_DODGE_LEG_MIN_LATERAL || speed >= ZB_LUNGE_DETECT_SPEED);
     const legPart = (
         raw: ReturnType<typeof computeZombieBossLegPose>,
@@ -886,7 +876,7 @@ export function stepZombieBossAnim(
     if (isAttackClip) {
         off = computeAttackClipOffsets(windup, nowMs);
         headBaseAngle = off.headAngle;
-        // В windup/strike поза детерминирована ключевыми кадрами (sway=0), в recover плавно возвращаем покачивание к 1.
+        // Windup/strike pose is determined by keyframes (sway=0); recover smoothly restores sway to 1.
         swayScale = windup.phase === 'recover' ? easeOut((nowMs - windup.recoverStartMs) / ZB_ATTACK_RECOVER_MS) : 0;
     } else {
         let upperOffset = 0;
@@ -995,8 +985,8 @@ export function stepZombieBossAnim(
     };
 }
 
-// Планировщик boss_step (liftoff стопы) и boss_dodge (фронт бокового рывка). Часы внутренние от накопленного dtSec —
-// монотонные и детерминированные в тестах независимо от внешнего nowMs. SFX-слайдер применяется в GameScene.playSfx.
+// Scheduler for boss_step (foot liftoff) and boss_dodge (lateral dash edge). Internal accumulated dtSec clocks are
+// monotonic and deterministic in tests independent of external nowMs. GameScene.playSfx applies the SFX slider.
 export function stepZombieBossSounds(state: ZombieBossAnimState, input: ZombieBossSoundInput): SoundCue[] {
     const dtMs =
         Number.isFinite(input.dtSec) && input.dtSec > 0 ? Math.min(input.dtSec, ZB_SOUND_CLOCK_MAX_DT_SEC) * 1000 : 0;
@@ -1007,7 +997,7 @@ export function stepZombieBossSounds(state: ZombieBossAnimState, input: ZombieBo
     const uB = (uA + 0.5) % 1;
     const stanceL = uA < 0.5;
     const stanceR = uB < 0.5;
-    // Wrap-proof фронт подъёма стопы (liftoff): переход stance → swing строго у одной из двух ног (u = 0.5).
+    // Wrap-proof foot liftoff edge: stance → swing transition on exactly one of the two legs (u = 0.5).
     const liftoff =
         !input.teleportedThisFrame &&
         state.stanceInit &&
@@ -1048,7 +1038,7 @@ export function stepZombieBossSounds(state: ZombieBossAnimState, input: ZombieBo
             state.dashMode = isFastForward ? 'forward' : 'none';
         }
     } else if (isLungeSpeed) {
-        // Вход в выпад: ровно один чёткий толчок старта, никаких страйд-шагов во время самого выпада.
+        // Entering lunge: exactly one distinct starting push, no stride steps during the lunge itself.
         state.dashMode = 'lunge';
         state.lungeStartedAtMs = nowMs;
         if (nowMs - state.lastLungeSoundAtMs >= ZB_LUNGE_SOUND_MIN_INTERVAL_MS) {
@@ -1058,7 +1048,7 @@ export function stepZombieBossSounds(state: ZombieBossAnimState, input: ZombieBo
             state.stepSoundCount += 1;
         }
     } else if (isFastForward) {
-        // Бычий таран (сурж 1290..1710): толчки идут строго по liftoff ног (без отдельного гула на старте).
+        // Bull charge (surge 1290..1710): pushes follow leg liftoffs only (no separate starting rumble).
         state.dashMode = 'forward';
     } else {
         state.dashMode = 'none';
@@ -1093,8 +1083,8 @@ export function stepZombieBossSounds(state: ZombieBossAnimState, input: ZombieBo
     return cues;
 }
 
-// Рык босса (boss_roar): 1 раз на свежий спавн (hp ≥ 98 и слышен), 1 раз на эскалацию стадии в пределах жизни.
-// Не слышный в момент события рык НЕ откладывается на будущее (maxStageSeen/spawnRoarDone уже зафиксированы).
+// Boss roar (boss_roar): once on fresh spawn (hp ≥ 98 and audible), once per stage escalation during the life.
+// A roar inaudible at the event is NOT deferred (maxStageSeen/spawnRoarDone are already recorded).
 export function stepZombieBossRoar(state: ZombieBossAnimState, input: ZombieBossRoarInput): SoundCue[] {
     const dtMs =
         Number.isFinite(input.dtSec) && input.dtSec > 0 ? Math.min(input.dtSec, ZB_SOUND_CLOCK_MAX_DT_SEC) * 1000 : 0;

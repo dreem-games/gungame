@@ -48,7 +48,7 @@ test('новый build в /version.json перезагружает клиент 
     page,
     errors
 }) => {
-    // Node-запрос page.request идёт напрямую на сервер мимо page.route.
+    // The Node page.request goes directly to the server, bypassing page.route.
     const versionResp = await page.request.get('/version.json');
     expect(versionResp.status()).toBe(200);
     expect(versionResp.headers()['content-type'] ?? '').toContain('application/json');
@@ -68,7 +68,7 @@ test('новый build в /version.json перезагружает клиент 
         loadCount += 1;
     });
 
-    // Пока страница на старом бандле (loadCount < 2) отдаём «новый» build; после reload — реальный build бандла.
+    // While the page uses the old bundle (loadCount < 2), serve a "new" build; after reload, serve the bundle's real build.
     await page.route('**/version.json*', async (route) => {
         const build = serveNew && loadCount < 2 ? 'e2e-deployed-next-build' : initialBuild;
         await route.fulfill({
@@ -86,13 +86,13 @@ test('новый build в /version.json перезагружает клиент 
     const tokenBefore = await readTokenStorage(page);
     expect(tokenBefore).toBeTruthy();
 
-    // Первый триггер страницы проходит без MIN_FETCH_GAP (lastFetchAtMs ещё не задан).
+    // The page's first trigger bypasses MIN_FETCH_GAP (lastFetchAtMs is not set yet).
     serveNew = true;
     await page.evaluate(() => {
         document.dispatchEvent(new Event('visibilitychange'));
     });
 
-    // Страница должна перезагрузиться ровно один раз (при этом первая загрузка заняла < 10 с до initial-таймера).
+    // The page must reload exactly once (the first load took < 10 s before the initial timer).
     await expect
         .poll(() => loadCount, { timeout: 10_000, message: 'Ожидание ровно одной авто-перезагрузки на новый build' })
         .toBe(2);
@@ -101,19 +101,19 @@ test('новый build в /version.json перезагружает клиент 
     const selfAfter = await requireSelf(page);
     expect(selfAfter.id).toBe(initialSelf.id);
 
-    // Resume доказан: перезагруженная вкладка отправила hello с тем sessionToken, что был до reload, и получила тот же playerId.
+    // Resume is proven: the reloaded tab sent hello with the pre-reload sessionToken and received the same playerId.
     const trace = await readWsTrace(page);
     const hello = trace.sent.find((m) => m.type === 'hello');
     expect(hello?.sessionToken).toBe(tokenBefore);
     const tokenAfter = await readTokenStorage(page);
     expect(tokenAfter).toBeTruthy();
 
-    // Запись антицикла пережила перезагрузку в sessionStorage.
+    // The anti-loop entry survived the reload in sessionStorage.
     const rec = await readAutoReloadRecord(page);
     expect(rec?.targetBuild).toBe('e2e-deployed-next-build');
     expect(rec?.attempts).toBe(1);
 
-    // Теперь /version.json отдаёт initialBuild, который совпадает с currentBuild нового бандла: повторной перезагрузки нет.
+    // Now /version.json serves initialBuild, matching the new bundle's currentBuild: there is no second reload.
     const sameBuildBody = await dispatchVisibleAndWaitFetch(page);
     expect(sameBuildBody.build).toBe(initialBuild);
     await waitBrowserMs(page, 500);
@@ -155,7 +155,7 @@ test('антицикл: при вечно новой сборке sessionStorage
     expect(recAfterFirst?.targetBuild).toBe('always-different-build');
     expect(recAfterFirst?.attempts).toBe(1);
 
-    // Первый диспатч после reload делает реальный fetch (lastFetchAtMs нового экземпляра пуст), но cooldown блокирует reload.
+    // The first dispatch after reload performs a real fetch (the new instance has no lastFetchAtMs), but cooldown blocks reload.
     const served = await dispatchVisibleAndWaitFetch(page);
     expect(served.build).toBe('always-different-build');
 

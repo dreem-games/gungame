@@ -1,5 +1,5 @@
 // oxlint-disable no-await-in-loop
-// Серии быстрых рестартов сцены на одном общем реестре выполняются строго последовательно.
+// Rapid scene restart sequences sharing one registry run strictly sequentially.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -308,8 +308,8 @@ test('hordeAudioPrefetch: ошибки fetch/decode гасятся через on
         assert.equal(errors.length, 2, 'ошибка decode ушла в onError');
         assert.equal(puts.length, 0, 'при ошибках put не вызывался');
 
-        // Новая семантика stop(): stop() останавливает только выдачу новых задач ЭТИМ экземпляром, но уже идущая
-        // общая задача переживает рестарт сцены и записывает результат в общий game.cache.audio ровно 1 раз.
+        // New stop() semantics: stop() only prevents THIS instance from starting new tasks, but an in-flight
+        // shared task survives a scene restart and writes its result to shared game.cache.audio exactly once.
         const lateD = deferred<ArrayBuffer>();
         const latePuts: string[] = [];
         const lateFetches: string[] = [];
@@ -334,12 +334,12 @@ test('hordeAudioPrefetch: ошибки fetch/decode гасятся через on
         });
         const pStop = createHordeAudioPrefetch(makeLateDeps());
         pStop.start();
-        await flushMicrotasks(3); // fetch уже начался до stop()
+        await flushMicrotasks(3); // fetch already started before stop()
         assert.equal(lateFetches.length, 2, 'обе фоновые загрузки стартовали до stop()');
         pStop.stop();
-        pStop.start(); // после stop() повторный start() этого же экземпляра — строгий no-op
+        pStop.start(); // after stop(), another start() on the same instance is a strict no-op
 
-        // Заменяем fetch так, чтобы оба URL дали свой промис — здесь lateD один на оба, поэтому декодируются 2 ключа раздельно:
+        // Replace fetch so both URLs return their own promise; here lateD is shared, so the 2 keys decode separately:
         lateD.resolve(new ArrayBuffer(8));
         await flushMicrotasks(10);
         assert.equal(
@@ -357,7 +357,7 @@ test('hordeAudioPrefetch: ошибки fetch/decode гасятся через on
             'экземпляр после stop() не запускает новых fetch даже при повторном start()'
         );
 
-        // Новая сцена с тем же общим реестром/кэшем: ключи уже в кэше — ни fetch, ни decode, isReady сразу true.
+        // New scene with the same shared registry/cache: keys are already cached, so no fetch or decode, and isReady is immediately true.
         let nextFetches = 0;
         let nextDecodes = 0;
         const pNext = createHordeAudioPrefetch({
@@ -381,7 +381,7 @@ test('hordeAudioPrefetch: ошибки fetch/decode гасятся через on
         assert.equal(nextFetches, 0, 'новая сцена не качает уже закэшированное');
         assert.equal(nextDecodes, 0, 'новая сцена не декодирует уже закэшированное');
 
-        // Уничтоженный весь Phaser.Game (isCacheAlive: false): ни fetch, ни put; а если игра умерла в полёте fetch — put тоже 0.
+        // Destroyed Phaser.Game (isCacheAlive: false): no fetch or put; if the game dies during fetch, put is also zero.
         let deadPuts = 0;
         let deadFetches = 0;
         const pDeadNow = createHordeAudioPrefetch({
@@ -417,7 +417,7 @@ test('hordeAudioPrefetch: ошибки fetch/decode гасятся через on
         });
         pDiesInFlight.start();
         await flushMicrotasks(3);
-        aliveNow = false; // game.destroy() произошёл, пока шёл fetch
+        aliveNow = false; // game.destroy() occurred while fetch was in flight
         flightD.resolve(new ArrayBuffer(8));
         await flushMicrotasks(6);
         assert.equal(lateFlightPuts.length, 0, 'после уничтожения игры в полёте fetch поздний put не вызывается');
@@ -477,7 +477,7 @@ test('P1 prefetch ретрай после временного сбоя fetch: p
         assert.equal(cache.has(MUSIC_KEY), false, 'battle после ошибки в кэше отсутствует');
         assert.equal(prefetch.isReady(), false);
 
-        // Сразу повторяем — кулдаун ещё идёт, нового fetch быть не должно.
+        // Retry immediately: cooldown is still active, so no new fetch should occur.
         prefetch.start();
         await flushMicrotasks(6);
         assert.equal(battleFetches, 1, 'до истечения HORDE_AUDIO_RETRY_MS повторный fetch не делается');
@@ -488,7 +488,7 @@ test('P1 prefetch ретрай после временного сбоя fetch: p
         await flushMicrotasks(6);
         assert.equal(battleFetches, 1, 'на HORDE_AUDIO_RETRY_MS - 1 повтор ещё запрещён');
 
-        clock += 1; // ровно HORDE_AUDIO_RETRY_MS
+        clock += 1; // exactly HORDE_AUDIO_RETRY_MS
         prefetch.start();
         await flushMicrotasks(10);
         assert.equal(battleFetches, 2, 'после HORDE_AUDIO_RETRY_MS выполнен повторный fetch battle');
@@ -646,7 +646,7 @@ test('P1 prefetch 50 быстрых рестартов сцены (модель 
             const inst = createHordeAudioPrefetch(deps);
             inst.start();
             if (resolveDuringLoop && i === 5) {
-                // Часть fetch успевает завершиться в середине серии рестартов, но decode ещё висит открытым (как в E2E 18в):
+                // Some fetches finish during the restart sequence, but decode remains pending (as in E2E 18b):
                 fetchDeferreds.get(HORDE_PREFETCH_AUDIO[0].url)!.resolve(new TextEncoder().encode('music-50').buffer);
                 fetchDeferreds.get(HORDE_PREFETCH_AUDIO[1].url)!.resolve(new TextEncoder().encode('roar-50').buffer);
                 await flushMicrotasks(4);
@@ -657,7 +657,7 @@ test('P1 prefetch 50 быстрых рестартов сцены (модель 
 
         const instFinal = createHordeAudioPrefetch(deps);
         instFinal.start();
-        await flushMicrotasks(4); // даём микрозадачам запустить fetchBuffer и заполнить fetchDeferreds
+        await flushMicrotasks(4); // let microtasks start fetchBuffer and populate fetchDeferreds
 
         for (const [url, d] of fetchDeferreds) {
             const tag = url.includes('battle') ? 'music-50' : 'roar-50';
@@ -692,7 +692,7 @@ test('P1 prefetch 50 быстрых рестартов сцены (модель 
         assert.equal(instFinal.isReady(), true, '51-й экземпляр после завершения задач видит оба ключа в кэше');
     }
 
-    // Дополнительно: если кэш заполнили ПОКА шёл наш fetch — decode пропускается по повторной проверке has.
+    // Also: if the cache is filled WHILE our fetch is in flight, the repeated has check skips decode.
     const reg2: HordeAudioPrefetchRegistry = new Map();
     const cache2 = new Set<string>();
     const dFetch = deferred<ArrayBuffer>();
@@ -713,7 +713,7 @@ test('P1 prefetch 50 быстрых рестартов сцены (модель 
     });
     p2.start();
     await flushMicrotasks(3);
-    // Пока наш fetch летел, внешний загрузчик уже положил оба буфера в общий кэш:
+    // While our fetch was in flight, an external loader already put both buffers into the shared cache:
     cache2.add(MUSIC_KEY);
     cache2.add(ROAR_KEY);
     dFetch.resolve(new ArrayBuffer(4));
@@ -738,7 +738,7 @@ test('stepHordeMusic: ждёт audioReady, рык ровно через 1000 м�
         playRoar: () => roars++
     };
 
-    // Фаза идёт, но фоновая музыка ещё не в кэше — 10 с ожидания ничего не запускают и отсчёт не тратят.
+    // The phase is active, but background music is not cached yet: 10 s of waiting starts nothing and does not consume the countdown.
     for (let t = 0; t <= 10_000; t += 50) {
         stepHordeMusic(180_000 - t, 1000 + t, false, state, cb);
     }
@@ -747,7 +747,7 @@ test('stepHordeMusic: ждёт audioReady, рык ровно через 1000 м�
     assert.equal(stops, 0);
     assert.equal(state.active, false);
 
-    // Докачалась — музыка стартует один раз в момент готовности, а не в прошлом.
+    // Once loaded, music starts once at readiness, not in the past.
     const tReady = 12_000;
     stepHordeMusic(170_000, tReady, true, state, cb);
     assert.equal(starts, 1);
@@ -768,7 +768,7 @@ test('stepHordeMusic: ждёт audioReady, рык ровно через 1000 м�
     assert.equal(starts, 1, 'при меняющемся hordeRemainingMs музыка никогда не перезапускается');
     assert.equal(roars, 1, 'рых не повторяется');
 
-    // Окончание серверной фазы (ключ исчез / 0) останавливает музыку один раз; неактивные кадры — строгий no-op.
+    // The end of the server phase (key absent / 0) stops music once; inactive frames are strict no-ops.
     stepHordeMusic(undefined, tReady + 181_000, true, state, cb);
     assert.equal(stops, 1);
     assert.equal(state.active, false);
@@ -776,7 +776,7 @@ test('stepHordeMusic: ждёт audioReady, рык ровно через 1000 м�
     stepHordeMusic(undefined, tReady + 182_000, false, state, cb);
     assert.equal(stops, 1, 'повторные кадры вне фазы не вызывают лишний stopMusic');
 
-    // Новая орда после следующего убийства босса — полный новый цикл (даже если на момент убийства кэш уже был готов с прошлого раза).
+    // A new horde after the next boss kill starts a complete new cycle, even if the cache was already ready from last time.
     stepHordeMusic(181_200, 500_000, true, state, cb);
     stepHordeMusic(181_000, 501_000, true, state, cb);
     assert.equal(starts, 2);
@@ -802,7 +802,7 @@ test('pack_music и файлы music/: HQ 44 100 Гц stereo, OggS, пики с�
         assert.ok(buf.length >= spec.minBytes && buf.length <= spec.maxBytes);
     }
 
-    // Исходники MP3 в tools/music-src: непустые, MP3 сигнатура (ID3 или frame sync 0xFF), README.
+    // MP3 sources in tools/music-src: nonempty, MP3 signature (ID3 or frame sync 0xFF), README.
     const srcDir = path.join(rootDir, 'tools/music-src');
     assert.ok(fs.existsSync(path.join(srcDir, 'README.md')));
     for (const name of ['horde_battle.mp3', 'horde_roar.mp3']) {
@@ -813,7 +813,7 @@ test('pack_music и файлы music/: HQ 44 100 Гц stereo, OggS, пики с�
         assert.ok(id3 || sync, `${name} — валидный MP3 заголовок`);
     }
 
-    // --check не вызывает ffmpeg/ffprobe (пустой PATH) и не меняет ни байта файлов.
+    // --check does not call ffmpeg/ffprobe (empty PATH) and does not change any file bytes.
     const before = new Map<string, { size: number; mtimeMs: number }>();
     for (const f of files) {
         const st = fs.statSync(path.join(musicDir, f));
@@ -830,7 +830,7 @@ test('pack_music и файлы music/: HQ 44 100 Гц stereo, OggS, пики с�
         assert.equal(st.mtimeMs, prev.mtimeMs);
     }
 
-    // Длительность пакованного трека соответствует константе фазы (проверяется и скриптом сборки ±0.2 с).
+    // Packed track duration matches the phase constant (also checked by the build script within ±0.2 s).
     assert.ok(Math.abs(HORDE_MUSIC_DURATION_MS / 1000 - 181.2) < 1e-9);
 });
 
@@ -843,7 +843,7 @@ test('Политика «бюджет только на критический �
         const assets = path.join(tmpRoot, 'public/assets');
         for (const sub of ['texture', 'ui', 'font', 'sound', 'music']) {
             fs.mkdirSync(path.join(assets, sub), { recursive: true });
-            fs.writeFileSync(path.join(assets, sub, 'sample.bin'), Buffer.alloc(100)); // по 100 байт в каждой папке
+            fs.writeFileSync(path.join(assets, sub, 'sample.bin'), Buffer.alloc(100)); // 100 bytes in each directory
         }
         fs.mkdirSync(path.join(tmpRoot, 'dist'), { recursive: true });
         fs.writeFileSync(path.join(tmpRoot, 'dist/index.html'), '<html></html>');
@@ -851,7 +851,7 @@ test('Политика «бюджет только на критический �
 
         assert.equal(measureCriticalPreloadBytes(tmpRoot), 400, '4 критические папки × 100 Б = 400 Б, music/ исключён');
 
-        // Кладём огромный 50 МБ файл (разреженно, без записи 50 МБ в RAM) в music/ — criticalPreloadBytes и бюджет НЕ меняются!
+        // Put a huge 50 MB file in music/ (sparse, without writing 50 MB to RAM): criticalPreloadBytes and budget do NOT change!
         const musicBig = path.join(assets, 'music', 'extra-music.ogg');
         fs.writeFileSync(musicBig, '');
         fs.truncateSync(musicBig, 50 * 1024 * 1024);
@@ -861,7 +861,7 @@ test('Политика «бюджет только на критический �
         assert.ok(m1.musicDirBytes >= 50 * 1024 * 1024, 'musicDirBytes виден как информационная метрика');
         assert.equal(evaluateAssetBudgets(m1).ok, true, 'бюджет критического пути проходит несмотря на 50 МБ музыки');
 
-        // А вот большой файл в критической папке texture/ увеличивает criticalPreloadBytes и при превышении 4 МиБ валит бюджет.
+        // A large file in critical texture/ increases criticalPreloadBytes and fails the budget above 4 MiB.
         const texBig = path.join(assets, 'texture', 'huge.webp');
         fs.writeFileSync(texBig, '');
         fs.truncateSync(texBig, CRITICAL_PRELOAD_MAX_BYTES);

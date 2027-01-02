@@ -463,7 +463,7 @@ export class UIScene extends Phaser.Scene {
             wordWrap: { width: Math.max(160, bgW - 24) }
         });
 
-        // Кегль справки снижается только если реальная высота текста не влезает в maxBgH на большем кегле.
+        // Reduce the help font size only if its actual text height exceeds maxBgH at the larger size.
         const candidates = [
             { fontSize: 19, lineSpacing: 5 },
             { fontSize: 18, lineSpacing: 4 },

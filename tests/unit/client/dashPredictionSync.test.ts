@@ -67,14 +67,14 @@ test('Сетевой reconcile: снимки до ack дэша не возвра
     p.snapTo(3000, 3000);
     p.reconcile(serverSelf(3000, 3000, { stamina: 100 }), 30, 10);
 
-    // Локальный дэш стартует с серверным гейтом true.
+    // The local dash starts with the server gate set to true.
     const started = p.advance(STEP_SECONDS, { x: 1, y: 0 }, false, 0, [], WORLD_SIZE, true, true, 1, true);
     assert.equal(started, true, 'дэш стартует при серверном гейте true и полной стамине');
     dashApi(p).noteDashSent(11);
 
     let prevVisualX = p.visual().x;
     assert.ok(prevVisualX > 3000);
-    // 10 кадров (~166 мс при 60 FPS) приходят снимки со старой серверной позицией x=3000 и старым ack=10 (<11):
+    // For 10 frames (~166 ms at 60 FPS), snapshots arrive with old server position x=3000 and old ack=10 (<11):
     for (let i = 0; i < 10; i++) {
         p.reconcile(serverSelf(3000, 3000, { stamina: 100, vx: 0 }), 30, 10);
         const afterRec = p.visual().x;
@@ -97,7 +97,7 @@ test('Сетевой reconcile: снимки до ack дэша не возвра
 });
 
 test('Сетевой reconcile: принятие проверяется по self.dash.seq, отклонённый дэш отменяется даже при кулдауне прежнего дэша', () => {
-    // 1) Принятый сервером дэш: ack >= pending и self.dash.seq === pendingDashSeq -> локальный дэш продолжается, стамина синхронизируется.
+    // 1) Server-accepted dash: ack >= pending and self.dash.seq === pendingDashSeq -> local dash continues, stamina synchronizes.
     const p = new LocalHeroPredictor({ x: 3000, y: 3000 }, 0);
     p.snapTo(3000, 3000);
     p.reconcile(serverSelf(3000, 3000), 30, 10);
@@ -123,7 +123,7 @@ test('Сетевой reconcile: принятие проверяется по sel
         `localStamina синхронизирована с сервером (~70), фактически ${p.localStamina}`
     );
 
-    // 2) Отклонённый дэш: сервер применил input в тике (ack = 30), но self.dash принадлежит ПРЕЖНЕМУ дэшу seq=5 (кулдаун 20 мс ещё идёт).
+    // 2) Rejected dash: server applied input in the tick (ack = 30), but self.dash belongs to the PREVIOUS dash seq=5 (20 ms cooldown remains).
     const p2 = new LocalHeroPredictor({ x: 3000, y: 3000 }, 0);
     p2.snapTo(3000, 3000);
     p2.localStamina = 50;
@@ -149,12 +149,12 @@ test('Сетевой reconcile: принятие проверяется по sel
         `после отклонения локальный дэш не продолжает лететь на 3000 px/s (сдвиг за 10 кадров ${(p2.simPos.x - xAfterReject).toFixed(1)} px)`
     );
 
-    // 3) Пакет дэша потерян (rate limit), но следующие input дошли: ack >= pendingDashSeq, self.dash отсутствует -> отмена локального рывка.
+    // 3) Dash packet lost (rate limit), but later inputs arrive: ack >= pendingDashSeq, self.dash absent -> cancel the local dash.
     const p3 = new LocalHeroPredictor({ x: 3000, y: 3000 }, 0);
     p3.snapTo(3000, 3000);
     assert.equal(p3.advance(STEP_SECONDS, { x: 1, y: 0 }, false, 0, [], WORLD_SIZE, true, true, 1, true), true);
     dashApi(p3).noteDashSent(15);
-    p3.reconcile(serverSelf(3005, 3000, { vx: 0, stamina: 99 }), 30, 16); // ack=16 (>15), но dash отсутствует — дэш не состоялся
+    p3.reconcile(serverSelf(3005, 3000, { vx: 0, stamina: 99 }), 30, 16); // ack=16 (>15), but dash is absent: the dash did not happen
     assert.equal(dashApi(p3).pendingDashSeq, null);
     assert.ok(Math.abs(p3.localStamina - 99) < 1e-6);
 });
@@ -182,7 +182,7 @@ test('Дэш: ровно ~750 px на масле (slowMultiplier) и на 30/60/
             const p = new LocalHeroPredictor({ x: 3000, y: 3000 }, 0);
             p.snapTo(3000, 3000);
             const dt = 1 / fps;
-            const frames = Math.ceil(0.45 * fps); // 450 мс > DURATION (250 мс), move=0 — после дэша движения нет
+            const frames = Math.ceil(0.45 * fps); // 450 ms > DURATION (250 ms), move=0: no movement after the dash
             let startedCount = 0;
             for (let i = 0; i < frames; i++) {
                 if (p.advance(dt, { x: 0, y: 0 }, false, 0, [], WORLD_SIZE, true, i === 0, slowMult, true))
@@ -219,10 +219,10 @@ test('Сбросы предиктора: rollbackLocalDashStart при неуд�
     );
 
     p.localStamina = 25;
-    api.noteDashSent(5000); // старый seq до переподключения (на новом сокете seq пойдёт с 1)
+    api.noteDashSent(5000); // old seq before reconnect (the new socket starts seq at 1)
     api.resetForSession();
     assert.equal(api.pendingDashSeq, null, 'resetForSession сбрасывает ожидающий seq старого соединения');
-    // Первый снимок новой сессии с маленьким ackInputSeq=1 и новым стамина/кулдауном синхронизируется без блокировки старым pending:
+    // The new session’s first snapshot with small ackInputSeq=1 and new stamina/cooldown synchronizes without being blocked by old pending state:
     p.reconcile(serverSelf(3500, 3500, { stamina: 88, dash: { seq: 1, remainingMs: 100, cooldownMs: 800 } }), 20, 1);
     assert.ok(Math.abs(p.localStamina - 88) < 1e-6, 'после reconnect стамина сразу берётся из серверного self');
 });
@@ -231,7 +231,7 @@ test('Локальный кулдаун не даёт спамить рывки 
     const p = new LocalHeroPredictor({ x: 3000, y: 3000 }, 0);
     p.snapTo(3000, 3000);
     p.reconcile(serverSelf(3000, 3000), 20, 1);
-    // Сервер сообщает активный кулдаун прежнего дэша (seq=5) ещё 400 мс — даже при serverGateOk=true локальный таймер держит кулдаун.
+    // Server reports 400 ms remaining on the previous dash cooldown (seq=5); the local timer enforces it even with serverGateOk=true.
     p.reconcile(serverSelf(3000, 3000, { dash: { seq: 5, remainingMs: 0, cooldownMs: 400 } }), 20, 2);
     assert.equal(
         p.advance(STEP_SECONDS, { x: 1, y: 0 }, false, 0, [], WORLD_SIZE, true, true, 1, true),
@@ -342,7 +342,7 @@ test('GameScene.update: в input уходит dash=dashStarted (не сырой 
         };
     };
 
-    // 1) Предиктор отклонил дэш (advance -> false) при фронте клавиши: в сеть НЕ должен уходить dash:true.
+    // 1) Predictor rejected dash (advance -> false) on a key edge: dash:true must NOT be sent.
     const rejected = makeScene(false, true);
     rejected.scene.update(0, 16.7);
     assert.ok(rejected.sentInputs.length > 0, 'input отправлен');
@@ -357,7 +357,7 @@ test('GameScene.update: в input уходит dash=dashStarted (не сырой 
         []
     );
 
-    // 2) Предиктор стартовал дэш, input успешно ушёл: dash:true, noteDashSent(seq) и звук рывка.
+    // 2) Predictor started dash and input was sent: dash:true, noteDashSent(seq), and dash sound.
     const accepted = makeScene(true, true);
     accepted.scene.update(0, 16.7);
     assert.equal(accepted.sentInputs.at(-1)?.dash, true);
@@ -369,7 +369,7 @@ test('GameScene.update: в input уходит dash=dashStarted (не сырой 
         'звук рывка сыгран один раз после успешной отправки'
     );
 
-    // 3) Предиктор стартовал локально, но sendInput вернул false: откат предсказания, без noteDashSent и без звука дэша.
+    // 3) Predictor started locally, but sendInput returned false: roll back prediction, without noteDashSent or dash sound.
     const failedSend = makeScene(true, false);
     failedSend.scene.update(0, 16.7);
     assert.deepEqual(failedSend.notes, []);
@@ -380,7 +380,7 @@ test('GameScene.update: в input уходит dash=dashStarted (не сырой 
         'при неудаче отправки звук дэша не играет'
     );
 
-    // 4) Серверный гейт в advance: серверный кулдаун (self.dash) или низкая серверная стамина закрывают гейт (10-й аргумент false).
+    // 4) Server gate in advance: server cooldown (self.dash) or low server stamina closes the gate (10th argument false).
     const cdClosed = makeScene(false, true, { dash: { seq: 3, remainingMs: 0, cooldownMs: 500 } });
     cdClosed.scene.update(0, 16.7);
     assert.equal(
@@ -412,7 +412,7 @@ test('Подшаги рывка: на 20 FPS дэш не проскакивае�
     const colliders = [bunker];
 
     for (const fps of [20, 30]) {
-        const p = new LocalHeroPredictor({ x: 2820, y: 3000 }, 0); // левее левой грани (2906) на 86 px
+        const p = new LocalHeroPredictor({ x: 2820, y: 3000 }, 0); // 86 px left of the left face (2906)
         p.snapTo(2820, 3000);
         p.reconcile(serverSelf(2820, 3000), 30, 1);
         const dt = 1 / fps;
@@ -420,22 +420,22 @@ test('Подшаги рывка: на 20 FPS дэш не проскакивае�
         for (let i = 0; i < frames; i++) {
             p.advance(dt, { x: 0, y: 0 }, false, 0, colliders, WORLD_SIZE, true, i === 0, 1, true);
         }
-        // Расширенная грань бункера слева = 3000 - 64 - 30 = 2906 px: герой не должен оказаться справа от бункера (3094).
+        // Expanded left bunker face = 3000 - 64 - 30 = 2906 px: the hero must not end up right of the bunker (3094).
         assert.ok(
             p.simPos.x <= 2906 + 2,
             `FPS=${fps}: предиктор дэша не проскакивает бункер на чужую сторону (x=${p.simPos.x.toFixed(1)} <= 2908)`
         );
     }
 
-    // Watchdog застрявшей ошибки: simPos оказался по правую сторону бункера (3094), а сервер — слева (2906, vx=0).
+    // Stuck-error watchdog: simPos ended up right of the bunker (3094), while the server is left (2906, vx=0).
     const stuck = new LocalHeroPredictor({ x: 3094, y: 3000 }, 0);
     stuck.snapTo(3094, 3000);
     stuck.reconcile(serverSelf(3094, 3000), 20, 1);
-    // Сдвигаем simPos вручную на «чужую» сторону (моделируем редкое расхождение коллизий после факта):
+    // Move simPos manually to the opposite side (simulate a rare collision divergence after it occurs):
     stuck.simPos = { x: 3094, y: 3000 };
     stuck.renderOffset = { x: 0, y: 0 };
-    // Но сервер на самом деле слева от бункера — первый reconcile попадёт в legacy snap если >150? Здесь сетевой ack режим:
-    // в сетевом режиме ошибка 188 px < 1000 — раньше без watchdog никогда не сходилась из-за resolveCircle push-back.
+    // But the server is actually left of the bunker; would the first reconcile use legacy snap if >150? This is network ack mode:
+    // in network mode, error 188 px < 1000 previously never converged without the watchdog due to resolveCircle push-back.
     const serverLeft = serverSelf(2906, 3000, { vx: 0, stamina: 80 });
     for (let i = 0; i < 8; i++) {
         stuck.reconcile(serverLeft, 20, 2);
@@ -460,14 +460,14 @@ test('Откат позиции при sendInput=false и проекция ко�
     );
     assert.ok(Math.abs(p.localStamina - 100) < 1e-6);
 
-    // Неполный стик moveX = 0.5 → dashDir имеет длину 0.5; отрицательная проекция коррекции вдоль dashDir должна полностью вычитаться:
+    // Partial stick moveX = 0.5 → dashDir length is 0.5; negative correction projection along dashDir must be fully removed:
     const p2 = new LocalHeroPredictor({ x: 3000, y: 3000 }, 0);
     p2.snapTo(3000, 3000);
     p2.reconcile(serverSelf(3000, 3000), 20, 1);
     assert.equal(p2.advance(STEP_SECONDS, { x: 0.5, y: 0 }, false, 0, [], WORLD_SIZE, true, true, 1, true), true);
     dashApi(p2).noteDashSent(5);
     const simBeforeRec = p2.simPos.x;
-    // Принятый дэш (self.dash.seq = 5), серверная цель позади simPos вдоль dashDir (меньше x):
+    // Accepted dash (self.dash.seq = 5), server target behind simPos along dashDir (smaller x):
     p2.reconcile(
         serverSelf(simBeforeRec - 60, 3000, {
             vx: 0,
@@ -487,12 +487,12 @@ test('Сетевой reconcile вне активной фазы рывка: ра
     const p = new LocalHeroPredictor({ x: 3000, y: 3000 }, 0);
     p.snapTo(3000, 3000);
     p.reconcile(serverSelf(3000, 3000), 20, 1);
-    // Вне дэша ошибка 1200 px > RECONCILE_DASH_HARD_SNAP_PX (1000):
+    // Outside a dash, error 1200 px > RECONCILE_DASH_HARD_SNAP_PX (1000):
     p.reconcile(serverSelf(4200, 3000, { vx: 0 }), 20, 2);
     assert.deepEqual(p.simPos, { x: 4200, y: 3000 });
     assert.deepEqual(p.renderOffset, { x: 0, y: 0 });
 
-    // Ошибка 200 px (между 150 и 1000), но simPos реально смещается к цели при каждом reconcile — watchdog не должен снапить:
+    // Error 200 px (between 150 and 1000), but simPos moves toward the target on every reconcile; watchdog must not snap:
     const beforeX = p.visual().x;
     p.reconcile(serverSelf(4400, 3000, { vx: 0 }), 20, 3);
     const afterX = p.visual().x;
@@ -505,12 +505,12 @@ test('Сетевой reconcile вне активной фазы рывка: ра
 
 test('thinWall на 20/30/60/144 FPS: подшаг ≤ PLAYER_RADIUS не даёт вытолкнуться на чужую сторону даже из касания стены; watchdog ловит разность 92 px', async () => {
     const { makeBoxShape } = await import('../../../shared/geometry.ts');
-    const wall = makeBoxShape('thinWall', 3000, 3000, 16, 16, 0); // полоса коллизии [2954..3046] (полуширина 46 px)
+    const wall = makeBoxShape('thinWall', 3000, 3000, 16, 16, 0); // collision band [2954..3046] (half-width 46 px)
     const colliders = [wall];
     const leftEdge = 3000 - 16 - 30; // 2954
 
     for (const fps of [20, 30, 60, 144]) {
-        // Старт в 2 px от стены слева (2952): подшаг 50 px попадал бы в 3002 (за середину 3000) → выталкивание вправо на чужую сторону.
+        // Start 2 px left of the wall (2952): a 50 px substep would reach 3002 (past center 3000) → push right to the other side.
         const p = new LocalHeroPredictor({ x: leftEdge - 2, y: 3000 }, 0);
         p.snapTo(leftEdge - 2, 3000);
         p.reconcile(serverSelf(leftEdge - 2, 3000), 20, 1);
@@ -525,8 +525,8 @@ test('thinWall на 20/30/60/144 FPS: подшаг ≤ PLAYER_RADIUS не даё
         );
     }
 
-    // Разность сторон thinWall = 92 px (меньше 150): watchdog должен вывести на сторону сервера даже при такой малой ошибке.
-    const stuck = new LocalHeroPredictor({ x: 3000 + 46, y: 3000 }, 0); // 3046 — справа от стены
+    // thinWall side separation = 92 px (less than 150): watchdog must reach the server side even with this small error.
+    const stuck = new LocalHeroPredictor({ x: 3000 + 46, y: 3000 }, 0); // 3046 is right of the wall
     stuck.snapTo(3046, 3000);
     stuck.reconcile(serverSelf(3046, 3000), 20, 1);
     const serverLeft = serverSelf(leftEdge, 3000, { vx: 0, stamina: 80 });

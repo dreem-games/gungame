@@ -46,7 +46,7 @@ function isNonNegFinite(v: unknown): v is number {
     return isFiniteNumber(v) && v >= 0;
 }
 
-// Границы шире любых серверных значений (карта 6144, пули ≤3600 px/s, дэш 3000, взрыв 500), но отсекают мусор.
+// Bounds exceed all server values (map 6144, bullets ≤3600 px/s, dash 3000, explosion 500), but reject garbage.
 const MIN_COORD = -1_024;
 const MAX_COORD = WORLD_SIZE + 1_024;
 const MAX_ABS_SPEED = 20_000;
@@ -168,7 +168,7 @@ export function parseClientCommand(raw: unknown): ClientParseResult {
         case 'grenadeEnd':
             return { ok: true, command: { type: 'grenadeEnd' } };
         case 'cheat':
-            // Никаких target/playerId из кадра: команда действует только на сессию отправителя (чужие ключи срезаются).
+            // No target/playerId from the frame: the command affects only the sender's session (extra keys are stripped).
             return isCheatId(raw.cheat) && typeof raw.enabled === 'boolean'
                 ? { ok: true, command: { type: 'cheat', cheat: raw.cheat, enabled: raw.enabled } }
                 : { ok: false, reason: 'invalid' };

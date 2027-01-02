@@ -44,7 +44,7 @@ interface BulletHitsProbe {
     ): HitLike[];
 }
 
-// Независимый эталон narrowphase без broadphase: точные те же формы и параметры, что у intersectLocalShape в World.ts.
+// Independent narrowphase reference without broadphase: the exact shapes and parameters used by intersectLocalShape in World.ts.
 function refObjectT(x0: number, y0: number, x1: number, y1: number, type: string, angle: number): number | null {
     if (type === 'box') return segmentBoxT(x0, y0, x1, y1, 0, 0, BOX_SIZE / 2, BOX_SIZE / 2, BULLET_RADIUS, angle);
     if (type === 'bunker')
@@ -98,8 +98,8 @@ test('collectBulletHits broadphase: не пропускает срез у вер
     runTicks(world, 2, 0);
     world.drainEvents();
 
-    const probe = world as unknown as BulletHitsProbe;
-    // Отрезок ревьюера: снаружи ромба в начале, пересекает вершину раздутого квадрата (narrow t = 0.72246).
+    const probe: BulletHitsProbe = world.ballistics;
+    // Reviewer's segment: starts outside the diamond and crosses a vertex of the expanded square (narrow t = 0.72246).
     const narrowT = segmentBoxT(
         95.0,
         1.6,
@@ -134,7 +134,7 @@ test('collectBulletHits broadphase: не пропускает срез у вер
         'точка на пересечении с углом не теряется в broadphase'
     );
 
-    // Сквозной шаг World.step с реальной пулей (без рикошета): попадание в угол останавливает пулю и даёт impact metal.
+    // End-to-end World.step with a real bullet (no ricochet): a corner hit stops it and produces a metal impact.
     const b = injectBullet(world, {
         x: 3000 + 95.0,
         y: 3000 + 1.6,
@@ -157,8 +157,8 @@ test('collectBulletHits broadphase: не пропускает срез у вер
         'штатное событие impact metal от угла бункера присутствует'
     );
 
-    // Все 4 типа боксов: точка строго внутри раздутого локального бокса у максимальной вершины сегмента по X,
-    // её мировой сдвиг по X превосходит старый ошибочный радиус hypot(hw, hh) + pad — старый broadphase отсекал такой отрезок.
+    // All four box types: the point is strictly inside the expanded local box near the segment's maximum X vertex,
+    // and its world X offset exceeds the old incorrect radius hypot(hw, hh) + pad, so the old broadphase rejected it.
     const dims: Array<[string, number, number]> = [
         ['box', BOX_SIZE / 2, BOX_SIZE / 2],
         ['bunker', BUNKER_SIZE / 2, BUNKER_SIZE / 2],
@@ -194,14 +194,7 @@ test('collectBulletHits broadphase: не пропускает срез у вер
         const y2 = 3000 + dyOff + 0.01;
         const refT = refObjectT(sx - 3000, y1 - 3000, sx - 3000, y2 - 3000, type, angleOpt);
         assert.ok(refT !== null, `${type}: эталон narrowphase видит попадание сегмента в угол`);
-        const hits = (w as unknown as BulletHitsProbe).collectBulletHits(
-            mkBullet(sx, y1, `corner-${type}`),
-            sx,
-            y2,
-            0,
-            10,
-            new Map()
-        );
+        const hits = w.ballistics.collectBulletHits(mkBullet(sx, y1, `corner-${type}`), sx, y2, 0, 10, new Map());
         assert.ok(
             hits.some((h) => h.targetId === target.id),
             `${type}: collectBulletHits не пропускает попадание у вершины (${dxOff.toFixed(2)} px)`
@@ -220,7 +213,7 @@ test('collectBulletHits broadphase ≡ эталон без broadphase на сл�
     assert.equal(world.grenades.size, 0, 'гранат в этом тесте нет — эталон без гранат точен');
     assert.ok(players.length === 2);
 
-    // Задаём укрытиям небольшие и диагональные углы, чтобы покрыть повёрнутые грани и вершины.
+    // Give cover small and diagonal angles to exercise rotated faces and vertices.
     const objs = [...world.worldObjects.values()].filter((o) => o.inWorld);
     for (const obj of objs) {
         if (obj.type === 'box' || obj.type === 'bunker' || obj.type === 'thinWall') {
@@ -231,13 +224,13 @@ test('collectBulletHits broadphase ≡ эталон без broadphase на сл�
     const borderWalls: readonly ColliderShape[] = borderWallShapes(world.worldSize);
     const prevPositions = new Map<number, { x: number; y: number }>();
     const rng = mulberry32(987654321);
-    const probe = world as unknown as BulletHitsProbe;
+    const probe: BulletHitsProbe = world.ballistics;
     let totalHitListsNonEmpty = 0;
     let totalHitsSum = 0;
     const N = 40_000;
 
     for (let iter = 0; iter < N; iter++) {
-        // Строим prevPositions: реальные позиции + небольшое смещение «было», отличное от next.
+        // Build prevPositions from real positions with a small offset, distinct from next.
         prevPositions.clear();
         for (const obj of objs) {
             prevPositions.set(obj.body.id, { x: obj.body.position.x - 4 + (iter % 3), y: obj.body.position.y + 3 });
@@ -259,7 +252,7 @@ test('collectBulletHits broadphase ≡ эталон без broadphase на сл�
         let sx: number;
         let sy: number;
         if (iter % 3 === 0 && objs.length > 0) {
-            // Половина сегментов начинается прямо рядом с выбранным объектом — максимум граничных случаев у граней.
+            // Half the segments start next to the selected object to maximize edge cases near faces.
             const obj = objs[iter % objs.length];
             sx = obj.body.position.x + (rng() - 0.5) * 160;
             sy = obj.body.position.y + (rng() - 0.5) * 160;

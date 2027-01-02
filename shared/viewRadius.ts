@@ -14,10 +14,10 @@ export interface ViewRadiusRect {
 }
 
 /**
- * Ожидаемый клампнутый в границы мира прямоугольник worldView для камеры с origin 0.5, bounds (0,0,worldSize,worldSize),
- * lerp=1 и целью (originX, originY). Точная алгебра BaseCamera.clampX/Y + Camera.preRender:
- * viewLeft = min(max(0, worldSize - 2*hw), max(0, originX - hw)) — корректно и при 2*hw > worldSize (тогда viewLeft = 0).
- * Чистая функция без DOM/Phaser: используется и сервером (экран для спавна), и клиентом (viewRadius текущего кадра).
+ * Expected worldView rectangle clamped to world bounds for a camera with origin 0.5, bounds (0,0,worldSize,worldSize),
+ * lerp=1 and target (originX, originY). Exact algebra of BaseCamera.clampX/Y + Camera.preRender:
+ * viewLeft = min(max(0, worldSize - 2*hw), max(0, originX - hw)) — also valid when 2*hw > worldSize (then viewLeft = 0).
+ * Pure function without DOM/Phaser: used by both server (spawn screen) and client (current frame's viewRadius).
  */
 export function computeClampedWorldViewRect(
     originX: number,
@@ -34,9 +34,9 @@ export function computeClampedWorldViewRect(
 }
 
 /**
- * Минимальный серверный viewRadius, покрывающий все 4 угла видимого мирового прямоугольника с запасом VIEW_RADIUS_MARGIN_PX.
- * Чистая функция без DOM/Phaser/Node: max дистанция от точки отсчёта (серверной позиции body.position) до 4 углов + запас,
- * округление только вверх до VIEW_RADIUS_STEP_PX и кламп в [MIN_VIEW_RADIUS, MAX_VIEW_RADIUS].
+ * Minimum server viewRadius covering all 4 corners of the visible world rectangle with VIEW_RADIUS_MARGIN_PX margin.
+ * Pure function without DOM/Phaser/Node: maximum distance from the origin (server body.position) to the 4 corners plus margin,
+ * rounded up to VIEW_RADIUS_STEP_PX and clamped to [MIN_VIEW_RADIUS, MAX_VIEW_RADIUS].
  */
 export function computeRequiredViewRadius(view: ViewRadiusRect, originX: number, originY: number): number {
     if (
@@ -49,7 +49,7 @@ export function computeRequiredViewRadius(view: ViewRadiusRect, originX: number,
     ) {
         return DEFAULT_VIEW_RADIUS;
     }
-    // Для прямоугольника max sqrt(dx²+dy²) по 4 углам = hypot(max|dx|, max|dy|) — работает и при отрицательной ширине/высоте.
+    // For a rectangle, max sqrt(dx²+dy²) over 4 corners = hypot(max|dx|, max|dy|), even with negative width/height.
     const dx = Math.max(Math.abs(view.x - originX), Math.abs(view.x + view.width - originX));
     const dy = Math.max(Math.abs(view.y - originY), Math.abs(view.y + view.height - originY));
     const maxCornerDist = Math.hypot(dx, dy);

@@ -25,7 +25,7 @@ const RESOLUTIONS: ReadonlyArray<readonly [number, number]> = [
     [3840, 2160]
 ];
 
-// Точная формула Phaser BaseCamera.clampX/Y + Camera.preRender (origin = 0.5) для камеры с bounds карты.
+// Exact Phaser BaseCamera.clampX/Y + Camera.preRender formula (origin = 0.5) for a camera bounded by the map.
 function phaserWorldView(screenW: number, screenH: number, heroX: number, heroY: number) {
     const dw = screenW / ZOOM;
     const dh = screenH / ZOOM;
@@ -43,7 +43,7 @@ function phaserWorldView(screenW: number, screenH: number, heroX: number, heroY:
     };
 }
 
-// Модель worldView, вписанного в карту (или центрированного по карте, если экран шире арены).
+// Model of worldView fitted inside the map (or centered on it if the screen is wider than the arena).
 function fittedWorldView(screenW: number, screenH: number, heroX: number, heroY: number) {
     const dw = screenW / ZOOM;
     const dh = screenH / ZOOM;
@@ -131,10 +131,10 @@ test('computeRequiredViewRadius: 2560×1440 у угла требует ради�
 test('computeRequiredViewRadius: округление только вверх до VIEW_RADIUS_STEP_PX без потери точного запаса', () => {
     assert.equal(VIEW_RADIUS_STEP_PX, 64);
     assert.equal(VIEW_RADIUS_MARGIN_PX, 256);
-    // hypot(1920, 2560) = 3200 ровно; +256 = 3456 кратно 64 — не округляется вверх лишний шаг.
+    // hypot(1920, 2560) = exactly 3200; +256 = 3456 is divisible by 64, so no extra step is added.
     const exact = computeRequiredViewRadius({ x: 0, y: 0, width: 1920, height: 2560 }, 0, 0);
     assert.equal(exact, 3456);
-    // Чуть больший прямоугольник: дробное превышение обязано округлиться вверх до следующего шага, не вниз.
+    // A slightly larger rectangle: a fractional excess must round up to the next step, not down.
     const slightlyLarger = computeRequiredViewRadius({ x: 0, y: 0, width: 1921, height: 2560 }, 0, 0);
     assert.equal(slightlyLarger, 3456 + VIEW_RADIUS_STEP_PX);
     assert.ok(slightlyLarger >= Math.hypot(1921, 2560) + VIEW_RADIUS_MARGIN_PX);
@@ -245,7 +245,7 @@ test('parseClientCommand: валидатор viewRadius пропускает л�
     assert.deepEqual(parseClientCommand(JSON.parse(hugeJson)), { ok: false, reason: 'invalid' });
 });
 
-// Независимая эталонная реализация по исходникам Phaser BaseCamera.clampX/Y + Camera.preRender (не вызывает общий код):
+// Independent reference implementation based on Phaser BaseCamera.clampX/Y + Camera.preRender (does not call shared code):
 function phaserPreRenderReference(
     fx: number,
     fy: number,
@@ -276,7 +276,7 @@ function phaserPreRenderReference(
 }
 
 test('computeClampedWorldViewRect: независимая сверка с алгеброй BaseCamera.clampX/Y + Camera.preRender (Phaser 4) по свипу', () => {
-    const hwValues = [320, 720, 1280, 2560, 4000]; // 2*4000 = 8000 > WORLD_SIZE (ширина экрана больше арены)
+    const hwValues = [320, 720, 1280, 2560, 4000]; // 2*4000 = 8000 > WORLD_SIZE (screen is wider than the arena)
     const hhValues = [180, 360, 720, 1440, 3300]; // 2*3300 = 6600 > WORLD_SIZE
     const zoomValues = [0.5, 0.75, 1];
     let checks = 0;

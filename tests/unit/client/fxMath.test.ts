@@ -134,8 +134,8 @@ test('ringIndex: при насыщении зоны вытесняется ст�
         'насыщение долгой зоны не вытесняет слоты быстрой зоны'
     );
 
-    // Следующий вызов должен перезаписать слот, который был выдан ровно longLen вызовов назад (старейший).
-    // Проверяем точное правило вытеснения: каждый переиспользуемый слот содержит самую старую живую метку своей зоны.
+    // The next call must overwrite the slot issued exactly longLen calls ago (the oldest).
+    // Verify the exact eviction rule: each reused slot contains the oldest live marker in its zone.
     const live = new Map<number, number>();
     let cFast = 0;
     let cLong = 0;
@@ -170,7 +170,7 @@ test('ringIndex: при насыщении зоны вытесняется ст�
     );
 });
 
-// --- Новые проверки чистой математики Э5 (старые тесты и импорты выше не менялись) ---
+// --- New E5 pure-math checks (the previous tests and imports above are unchanged) ---
 
 function avgDist(arr: Array<{ dist: number }>): number {
     return arr.reduce((s, d) => s + d.dist, 0) / arr.length;
@@ -293,7 +293,7 @@ test('stepDrag: кламп dt 0/16.7/5000 мс, отсутствие NaN, тор
 
 test('alphaEnvelope: пределы [0, maxAlpha], ноль в конце ttl, монотонные fadeIn/fadeOut и долгое плато пятна', () => {
     const { alphaEnvelope } = fx;
-    // Пятно: мгновенный подъём до 0.88, плато первые секунды (не линейный спад с t=0!), таяние последние 1.8 с.
+    // Stain: immediate rise to 0.88, an initial plateau (not linear decay from t=0!), then fade over the last 1.8 s.
     const splat = (age: number) => alphaEnvelope(age, 7, 0, 1.8, 0.88);
     assert.ok(Math.abs(splat(0) - 0.88) < 1e-12);
     assert.ok(Math.abs(splat(1) - 0.88) < 1e-12);
@@ -303,7 +303,7 @@ test('alphaEnvelope: пределы [0, maxAlpha], ноль в конце ttl, �
     assert.equal(splat(7), 0);
     assert.equal(splat(8.5), 0);
 
-    // Дым: быстрый fadeIn 0.1 с до 0.4, плато, длинный fadeOut 1.6 с.
+    // Smoke: fast 0.1 s fadeIn to 0.4, plateau, long 1.6 s fadeOut.
     const smoke = (age: number) => alphaEnvelope(age, 3, 0.1, 1.6, 0.4);
     assert.equal(smoke(0), 0);
     assert.ok(smoke(0.05) > 0 && smoke(0.05) < 0.4);
@@ -393,7 +393,7 @@ test('Модель слота зоны 1: переход капля→splat на
         if (!active) return;
         age += dtMs / 1000;
         if (phase === 'drop' && age >= ttl - 1e-12) {
-            // Тот же слот и тот же индекс переходит в splat: age=0, ttl=пятно, скорость=0, поля капли очищены.
+            // The same slot and index transition to splat: age=0, stain ttl, speed=0, droplet fields cleared.
             phase = 'splat';
             age = 0;
             ttl = landTtl;
@@ -428,7 +428,7 @@ test('Модель слота зоны 1: переход капля→splat на
     assert.equal(maxSplatShift, 0, 'пятно после посадки не двигается ни на пиксель');
     assert.ok(alphaAt900 > 0.5, `на t=900 мс пятно ещё плотное (alpha=${alphaAt900})`);
 
-    // Повторная выдача того же слота под быструю искру: никаких остатков ttl пятна / land / depth=decorGoo.
+    // Reuse the same slot for a fast spark: no leftover stain ttl / land / depth=decorGoo.
     const freshTtl = 0.4;
     const reused = { index: slotIndex, age: 0, ttl: freshTtl, land: 0, depth: DEPTHS.fxHitSpark, frame: 'spark' };
     assert.equal(reused.index, slotIndex, 'тот же самый слот пула');

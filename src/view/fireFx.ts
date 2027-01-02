@@ -73,8 +73,8 @@ function fireRadiusOf(state: ObjectState): number {
     return typeof r === 'number' && Number.isFinite(r) && r > 0 ? r : ZOMBIE_BOSS_FIRE_RADIUS;
 }
 
-// Наземные огненные лужи (type: 'fire'): ADD-свечение на земле + 3 мерцающих языка пламени над ней.
-// Не зависит от EffectsManager (работает при low графике), не создаёт тела и не трогает ObjectViewSync.
+// Ground fire patches (type: 'fire'): ADD glow on the ground + 3 flickering flames above it.
+// Independent of EffectsManager (works with low graphics); creates no bodies and does not touch ObjectViewSync.
 export class FireFxManager {
     private readonly scene: Phaser.Scene;
     private readonly entries = new Map<string, FireEntry>();

@@ -3,16 +3,16 @@ import { computeRequiredViewRadius } from '../../shared/viewRadius.ts';
 
 export const MAX_LOCAL_PLAYERS = COOP_GROUP_MAX_MEMBERS;
 
-/** Цвета меток P1–P4 над локальными героями и их статусных строк на HUD (порядок = индекс слота 0..3). */
+/** Colors for P1–P4 labels above local heroes and their HUD status lines (order = slot index 0..3). */
 export const LOCAL_SLOT_COLORS = ['#ffffff', '#6ee7ff', '#ffd166', '#a8ff78'] as const;
 
-/** Пороги мягкой подсказки «Подойдите ближе друг к другу» (масштаб камеры относительно базового 0.5×DPR, с гистерезисом). */
+/** Thresholds for the gentle "move closer together" hint (camera zoom relative to base 0.5×DPR, with hysteresis). */
 export const COOP_ZOOM_HINT_ENTER = 0.25;
 export const COOP_ZOOM_HINT_EXIT = 0.28;
 
 /**
- * Криптостойкий id группы совместного входа (36 символов UUID или 32 hex из 16 байт).
- * Без Web Crypto возвращает undefined — клиент входит без coopGroup (обычный chooseSpawn), без угадываемого fallback.
+ * Cryptographically secure group-join id (36-character UUID or 32 hex characters from 16 bytes).
+ * Without Web Crypto, returns undefined: the client joins without coopGroup (ordinary chooseSpawn), with no guessable fallback.
  */
 export function makeCoopGroupId(): string | undefined {
     const c = globalThis.crypto;
@@ -34,7 +34,7 @@ export type LobbyState = { players: LobbyDevice[]; started: boolean };
 const deviceEquals = (a: LobbyDevice, b: LobbyDevice): boolean =>
     a.kind === b.kind && (a.kind === 'keyboard' || (b.kind === 'gamepad' && a.padIndex === b.padIndex));
 
-/** Локальное лобби «нажми кнопку, чтобы добавить игрока»: серверу до старта вообще не шлётся hello. */
+/** Local "press a button to add a player" lobby: no hello is sent to the server before starting. */
 export class LobbyMenuTracker {
     private playersList: LobbyDevice[] = [];
     private startedFlag = false;
@@ -44,7 +44,7 @@ export class LobbyMenuTracker {
         return { players: this.playersList.slice(), started: this.startedFlag };
     }
 
-    /** Возвращает true только в кадре перехода лобби в игру (добавлен хотя бы 1 игрок). */
+    /** Returns true only on the frame the lobby starts the game (at least one player has joined). */
     update(raw: LobbyRawInput): boolean {
         const prevPads = new Map(this.prev.pads.map((p) => [p.padIndex, p]));
         const pads = raw.pads
@@ -133,7 +133,7 @@ export function computeLobbyMenuView(state: LobbyState): { title: string; body: 
     };
 }
 
-/** Общая камера локального кооператива: держит точки в кадре (80% вьюпорта) и никогда не выходит за пределы арены. */
+/** Shared local co-op camera: keeps points in frame (80% of the viewport) and never leaves the arena. */
 export function computeCoopCameraView(
     points: readonly { x: number; y: number }[],
     viewWidthPx: number,
@@ -161,7 +161,7 @@ export function computeCoopCameraView(
     const halfH = viewHeightPx / zoom / 2;
     const midX = (minX + maxX) / 2;
     const midY = (minY + maxY) / 2;
-    // zoom <= fitZoom гарантирует span <= 0.8 * worldSpan: точки остаются в кадре при любом клампе центра.
+    // zoom <= fitZoom guarantees span <= 0.8 * worldSpan: points stay in frame regardless of center clamping.
     const cx = 2 * halfW <= worldSize ? Math.min(worldSize - halfW, Math.max(halfW, midX)) : worldSize / 2;
     const cy = 2 * halfH <= worldSize ? Math.min(worldSize - halfH, Math.max(halfH, midY)) : worldSize / 2;
     return { x: cx, y: cy, zoom };
@@ -174,7 +174,7 @@ export function computeSlotStatusText(input: {
     connectionState: string;
     isDead: boolean;
     respawnRemainingMs: number;
-    /** В коопе всегда подписывать «Игрок N» под панелью, даже когда слот жив и подключён. */
+    /** In co-op, always label the panel "Player N", even while the slot is alive and connected. */
     showLabel?: boolean;
 }): string {
     const prefix = `Игрок ${input.slotNumber}`;
@@ -194,9 +194,9 @@ export function computeSlotStatusText(input: {
 }
 
 /**
- * Следующий кадр общей камеры коопа: отдаление применяется СРАЗУ (при внезапном разлёте/респавне никто не уходит за край
- * кадра, пока камера догоняет), приближение и центр сглаживаются экспоненциально. После сглаживания центр ограничивается
- * интервалом, в котором все точки остаются в кадре, а камера — в пределах арены.
+ * Next shared co-op camera frame: zooming out is immediate (nobody leaves the frame during sudden separation or respawn
+ * while the camera catches up); zooming in and the center are exponentially smoothed. After smoothing, the center is clamped
+ * to the interval that keeps every point in frame and the camera within the arena.
  */
 export function stepCoopCamera(
     prev: { x: number; y: number; zoom: number } | null,
@@ -245,12 +245,12 @@ export function stepCoopCamera(
 }
 
 /**
- * Поля input (viewRadius/viewHalfWidth/viewHalfHeight) для коопа с общим экраном.
- * Сервер восстанавливает прямоугольник экрана вокруг тела КАЖДОГО игрока (self.x, self.y), поэтому половины считаются от
- * тела игрока так, чтобы прямоугольник накрыл ВЕСЬ реально видимый участок арены [left..right]×[top..bottom] (общий экран
- * камеры, обрезанный границами мира). При этом halfW/halfH ≤ worldSize и hypot(halfW, halfH) ≤ worldSize*√2 ≈ 8688 <
- * MAX_VIEW_RADIUS = 8896 — валидатор принимает пакет целиком, сервер не сбрасывает половины в null, а круг viewRadius
- * (с запасом VIEW_RADIUS_MARGIN_PX) покрывает весь видимый прямоугольник для RecipientDelta.
+ * Input fields (viewRadius/viewHalfWidth/viewHalfHeight) for shared-screen co-op.
+ * The server reconstructs the screen rectangle around EACH player's body (self.x, self.y), so the half-sizes are measured
+ * from that body to cover the ENTIRE visible arena area [left..right]×[top..bottom] (the shared camera view clipped to world
+ * bounds). Also halfW/halfH ≤ worldSize and hypot(halfW, halfH) ≤ worldSize*√2 ≈ 8688 < MAX_VIEW_RADIUS = 8896:
+ * the validator accepts the entire packet, the server does not reset the half-sizes to null, and the viewRadius circle
+ * (with VIEW_RADIUS_MARGIN_PX margin) covers the entire visible rectangle for RecipientDelta.
  */
 export function computeCoopViewBounds(
     viewCenter: { x: number; y: number },

@@ -70,7 +70,7 @@ test(
         sClient.snapshotListeners.add(snapListener);
 
         try {
-            // Злонамеренные лишние поля x, y (в углу карты), damage, speed должны быть отброшены валидатором
+            // Malicious extra fields x, y (at the map corner), damage, and speed must be stripped by the validator.
             sClient.sendRaw(
                 JSON.stringify({
                     v: 3,
@@ -177,7 +177,7 @@ test(
         tClient.events.length = 0;
         const shotsBefore = world.shotsFired;
 
-        // Стрелок стреляет в цель за ящиком ~1.2 с (минимум 2 выстрела винтовки)
+        // The shooter fires at a target behind a box for ~1.2 s (at least 2 rifle shots).
         sClient.sendJson(inputPayload(1, { aimAngle: angle, trigger: true }));
         await waitFor(() => world.shotsFired >= shotsBefore + 2, 3000, 10);
         await sleep(150);
@@ -192,7 +192,7 @@ test(
             'no playerDamaged events for protected target'
         );
 
-        // Убираем укрытие — та же линия огня сразу начинает ранить цель (доказывает, что луч был верным)
+        // Remove the cover: the same line of fire immediately damages the target, proving the aim was correct.
         tClient.events.length = 0;
         world.removeWorldObjectNow(box.id);
         world.respawning.clear();

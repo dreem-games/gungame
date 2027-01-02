@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Перекодирование из git-ревизии (по умолчанию origin/web) 11 OGG (3 выстрела в sound/, 8 фоновых SFX в sfx/) и 3 lossless WebP (explosion, hero, projectiles).
-# level1 пересобирается из tools/art-src/, а guns — из tools/guns-src/ (оба не берутся из origin/web).
-# Запускается вручную; в CI проверяется только синтаксис (`bash -n`).
+# Re-encode from a git revision (default origin/web) 11 OGGs (3 shots in sound/, 8 background SFX in sfx/) and 3 lossless WebPs (explosion, hero, projectiles).
+# level1 is rebuilt from tools/art-src/ and guns from tools/guns-src/ (neither comes from origin/web).
+# Run manually; CI checks only syntax (`bash -n`).
 set -euo pipefail
 
 for tool in ffmpeg convert identify node cwebp; do
@@ -33,7 +33,7 @@ for name in "${bg_sounds[@]}"; do
     test -s "public/assets/sfx/${name}.ogg"
 done
 
-textures=(explosion hero projectiles) # guns пересобирается ниже из локальных tools/guns-src/*.png
+textures=(explosion hero projectiles) # guns is rebuilt below from local tools/guns-src/*.png
 for name in "${textures[@]}"; do
     git show "${src_ref}:public/assets/texture/${name}.png" > "${work_dir}/${name}.png"
     convert "${work_dir}/${name}.png" -define webp:lossless=true -define webp:exact=true "public/assets/texture/${name}.webp"
@@ -48,7 +48,7 @@ for name in "${textures[@]}"; do
     cmp "${work_dir}/${name}.src.rgba" "${work_dir}/${name}.out.rgba"
 done
 
-# Иконки guns — высокодетальные боковые рендеры (512 px ширина, исходники tools/guns-src/*.png).
+# guns icons are highly detailed side renders (512 px wide, sources tools/guns-src/*.png).
 cp tools/guns-src/rifle.png "${work_dir}/rifle.png"
 cp tools/guns-src/smg.png "${work_dir}/smg.png"
 cp tools/guns-src/shotgun.png "${work_dir}/shotgun.png"

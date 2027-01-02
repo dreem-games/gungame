@@ -31,8 +31,8 @@ test('WS диагностика кадра сервера: каждый сним
     assert.deepEqual(client.errors, []);
     assert.equal(client.closed, false, 'соединение осталось живым');
 
-    // Детерминированная проверка: заранее известный ненулевой сэмпл проходит через пересчёт и настоящий broadcast.
-    // Следующий пересчёт не раньше чем через 1000 мс — вся эта секунда снимки несут именно 123.4.
+    // Deterministic check: a known nonzero sample passes through recalculation and a real broadcast.
+    // The next recalculation is at least 1000 ms away, so snapshots carry exactly 123.4 for that entire second.
     const internals = srv.server as unknown as {
         serverFrameWindow: { reset(): void; push(t: number, d: number): void };
         serverStatsCalculatedAtMs: number;

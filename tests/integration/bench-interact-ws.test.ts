@@ -77,7 +77,7 @@ test(
         const bx = bench.body.position.x;
         const by = bench.body.position.y;
 
-        // Свободная точка в радиусе WEAPON_BENCH_INTERACT_RANGE вне тела станка и других коллайдеров.
+        // A free point within WEAPON_BENCH_INTERACT_RANGE, outside the bench body and other colliders.
         const blockers = world.physicalColliderShapes().filter((s) => s.id !== bench.id);
         const candidates = [
             { x: bx - 150, y: by },
@@ -97,7 +97,7 @@ test(
         assert.ok(p !== undefined);
         placePlayerAt(world, p, spot.x, spot.y);
 
-        // Поддельный benchId далёкого программного станка — сервер обязан работать только с ближайшим в радиусе.
+        // A forged benchId for a distant programmatic bench: the server must only use the nearest bench in range.
         const farBench = world.spawnObject('weaponBench', 4500, 4500, 0);
         assert.ok(Math.hypot(farBench.body.position.x - spot.x, farBench.body.position.y - spot.y) > 1000);
 
@@ -123,23 +123,23 @@ test(
         const chargingReadyAt = objects.get(bench.id)?.upgrade?.readyAtMs;
         assert.equal(typeof chargingReadyAt, 'number');
 
-        // Повторный interact во время зарядки не меняет readyAtMs.
+        // A repeated interact during charging does not change readyAtMs.
         c.sendJson({ v: 3, type: 'interact' });
         await waitFor(() => c.snapshotCount >= 20, 3000, 20);
         assert.equal(objects.get(bench.id)?.upgrade?.readyAtMs, chargingReadyAt);
 
-        // switchWeapon на сданный слот сервер игнорирует.
+        // The server ignores switchWeapon to a deposited slot.
         c.sendJson({ v: 3, type: 'switchWeapon', weaponId: benchedWeapon });
         const snapsBeforeSwitch = c.snapshotCount;
         await waitFor(() => c.snapshotCount >= snapsBeforeSwitch + 3, 2000, 15);
         assert.notEqual(c.self?.weaponId, benchedWeapon, 'серверный self.weaponId не переключился на сданный слот');
         assert.equal(p.selectedWeapon, c.self?.weaponId);
 
-        // Ждём реальную готовность через опрос условия (таймаут 10 с, без слепого sleep).
+        // Wait for actual readiness by polling the condition (10 s timeout, no blind sleep).
         await waitFor(() => objects.get(bench.id)?.upgrade?.upgraded === true, 10_000, 25);
         assert.equal(farBench.bench, undefined);
 
-        // Забираем улучшенное оружие обратно тем же interact.
+        // Retrieve the upgraded weapon with the same interact command.
         c.sendJson({ v: 3, type: 'interact' });
         await waitFor(
             () => {
@@ -157,7 +157,7 @@ test(
             15
         );
 
-        // Ещё несколько кадров: магазин остаётся улучшенным, все сырые снимки проходят валидатор.
+        // Several more frames: the magazine remains upgraded and all raw snapshots pass validation.
         const settledCount = c.snapshotCount;
         await waitFor(() => c.snapshotCount >= settledCount + 5, 3000, 15);
         assert.equal(c.self?.ammo, UPGRADED_WEAPONS[benchedWeapon].maxAmmo);

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 
-// Убираем блочные комментарии и строки целострочных комментариев, чтобы текст документации не давал ложных срабатываний.
+// Remove block comments and whole-line comments so documentation text does not produce false positives.
 function codeOnly(source: string): string {
     return source
         .replace(/\/\*[\s\S]*?\*\//g, '')
@@ -28,7 +28,7 @@ test('Границы модулей: server/ не читает системны�
     const windowNeedle = ['window', ''].join('.');
     const documentNeedle = ['document', ''].join('.');
 
-    // Негативные фикстуры: проверяем, что сам детектор ловит запрещённые обращения и пропускает комментарии.
+    // Negative fixtures: verify the detector catches forbidden accesses and ignores comments.
     const fakeBadSource = `const t = ${wallClockNeedle}();\n// ${windowNeedle}open('x')`;
     assert.ok(codeOnly(fakeBadSource).includes(wallClockNeedle), 'детектор ловит Date.now в коде');
     assert.equal(codeOnly('// ' + wallClockNeedle + '()').includes(wallClockNeedle), false, 'комментарий не считается');

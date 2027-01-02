@@ -118,23 +118,23 @@ export interface BossAiState {
     headAngle: number;
     bodyAimAngle: number;
     hasAngles: boolean;
-    /** Мировые углы стволов: [0] — sign=-1 (armL), [1] — sign=+1 (armR). */
+    /** World barrel angles: [0] is sign=-1 (armL), [1] is sign=+1 (armR). */
     armAngles: [number, number];
-    /** Знаковые мировые угловые скорости стволов (рад/с). */
+    /** Signed world angular velocities of the barrels (rad/s). */
     armOmegas: [number, number];
     bodyTurning: boolean;
     sweepPhase: number;
     sweepAmp: number;
-    /** Суммарный (leaky) долг ms геометрической LOS-блокировки очередного ствола: растёт при !losOk, медленно тает при чистом луче, 0 при выстреле очередного ствола. */
+    /** Accumulated (leaky) geometric LOS block debt in ms for the preferred barrel: grows on !losOk, slowly decays on clear LOS, resets when it fires. */
     barrelBlockDebtMs: number;
-    /** Идёт принудительный выход к другой огневой точке под очередной ствол (внутреннее серверное состояние). */
+    /** Forced movement to another firing position for the preferred barrel is active (internal server state). */
     barrelRepositioning: boolean;
-    /** Точка цели принудительного выхода под очередной ствол (только серверное состояние ИИ). */
+    /** Forced repositioning goal for the preferred barrel (server-only AI state). */
     barrelEscapeGoalX: number;
     barrelEscapeGoalY: number;
-    /** До какого nowMs удерживается выбранная цель выхода (не переключается между кандидатами каждые 500 мс). */
+    /** nowMs until which the chosen escape goal is held (no switching candidates every 500 ms). */
     barrelEscapeGoalUntilMs: number;
-    /** Момент nowMs, раньше которого поиск огневой точки выхода не повторяется после неудачного поиска (goal === null). */
+    /** Earliest nowMs to retry the escape firing position search after failure (goal === null). */
     barrelEscapeRetryAtMs: number;
 }
 
@@ -145,9 +145,9 @@ export interface BossAiInput {
     nowMs: number;
     dtSeconds: number;
     worldSize: number;
-    obstacles: readonly ColliderShape[]; // включает OBB границ и срезов (как physicalColliderShapes)
-    targets: readonly BossTargetState[]; // только живые подключённые игроки
-    zombies?: readonly BossTargetState[]; // живые зомби — опциональные цели ближнего огня (никогда для охоты)
+    obstacles: readonly ColliderShape[]; // Includes border and cut OBBs (as in physicalColliderShapes).
+    targets: readonly BossTargetState[]; // Living connected players only.
+    zombies?: readonly BossTargetState[]; // Living zombies are optional close-range firing targets (never for hunting).
     rng: () => number;
 }
 
@@ -157,16 +157,16 @@ export interface BossShotIntent {
     angle: number;
     dirX: number;
     dirY: number;
-    /** Внутреннее поле сервера (каким стволом выстрел); в playerShot не сериализуется. */
+    /** Internal server field identifying the firing barrel; not serialized in playerShot. */
     barrelSign?: -1 | 1;
 }
 
 export interface BossAiDecision {
-    vx: number; // px/s желаемая скорость корпуса без отброса
+    vx: number; // Desired body velocity in px/s without knockback.
     vy: number; // px/s
-    rotation: number; // новый угол корпуса
-    headAngle: number; // мгновенный азимут головы на текущую цель
-    armAngles: [number, number]; // мировые углы стволов [armL(-1), armR(+1)]
+    rotation: number; // New body angle.
+    headAngle: number; // Instant head azimuth toward the current target.
+    armAngles: [number, number]; // World barrel angles [armL(-1), armR(+1)].
     mode: BossMode;
     shot: BossShotIntent | null;
 }
@@ -214,10 +214,10 @@ export function createBossAiState(nowMs = 0): BossAiState {
     };
 }
 
-// Переиспользуемый скретч только для синхронного расчёта AABB внутри одной итерации (без аллокаций и удержания между вызовами).
+// Reusable scratch only for synchronous AABB calculation within one iteration (no allocations or retention between calls).
 const shapeAabbScratch = new Float64Array(4);
 
-// Точный мировой AABB фигуры, раздутый на pad, записывается в out [minX, minY, maxX, maxY].
+// Write the exact world AABB of the shape expanded by pad to out [minX, minY, maxX, maxY].
 function computeShapeAabb(s: ColliderShape, pad: number, out: Float64Array): void {
     if (s.kind !== 'box') {
         const r = s.r + pad;
@@ -231,7 +231,7 @@ function computeShapeAabb(s: ColliderShape, pad: number, out: Float64Array): voi
     const sn = s.angle === 0 ? 0 : Math.sin(s.angle);
     const hw = s.halfW + pad;
     const hh = s.halfH + pad;
-    // AABB раздутого в локальных осях на pad бокса (halfW+pad, halfH+pad), а не AABB бокса + pad в мировых осях.
+    // AABB of the box expanded by pad in local axes (halfW+pad, halfH+pad), not the world AABB plus pad.
     const ex = hw * Math.abs(c) + hh * Math.abs(sn);
     const ey = hw * Math.abs(sn) + hh * Math.abs(c);
     out[0] = s.x - ex;
@@ -253,7 +253,7 @@ export function isSegmentBlocked(
     const segMinY = y0 < y1 ? y0 : y1;
     const segMaxY = y0 > y1 ? y0 : y1;
     for (const s of shapes) {
-        // AABB broadphase: непересекающиеся AABB никогда не пересекаются и сами по себе — точный тест только для кандидатов.
+        // AABB broadphase: shapes with disjoint AABBs cannot intersect; use the exact test only for candidates.
         computeShapeAabb(s, pad, shapeAabbScratch);
         if (
             shapeAabbScratch[0] > segMaxX ||
@@ -268,10 +268,10 @@ export function isSegmentBlocked(
     return false;
 }
 
-// Проверка пути круга радиуса radius сэмплами каждые BOSS_STEER_SAMPLE_STEP px: точечные проверки не страдают
-// от t=0, когда старт касается раздутого бокса (в отличие от сегментного pad-теста от центра касающегося босса).
-// Огневая позиция для босса с длинными стволами: LOS центра и хотя бы один ствол без пересечения укрытий
-// при наведении корпуса на цель в пределах дальности огня (центр с LOS может иметь руки внутри соседнего бункера).
+// Check the path of a circle of radius radius at BOSS_STEER_SAMPLE_STEP px intervals: point tests do not suffer
+// from t=0 when the start touches an expanded box (unlike a padded segment test from the touching boss's center).
+// Firing position for a boss with long barrels: center LOS and at least one barrel clear of cover
+// with the body aimed at a target in firing range (a center with LOS can have arms inside a nearby bunker).
 export function isBossFiringSpot(
     x: number,
     y: number,
@@ -292,9 +292,9 @@ export function isBossFiringSpot(
     return false;
 }
 
-// Те же самые контрольные точки i/steps (i = 1..steps) и тот же segmentShapeT, но вместо перебора «точки × все укрытия»
-// для каждого укрытия один раз считается окно t внутри его раздутого AABB и проверяются только индексы i внутри этого окна.
-// Любая точка, попадающая в саму фигуру, лежит и в её AABB → ни одно пересечение не пропускается, ложных не появляется.
+// The same sample points i/steps (i = 1..steps) and segmentShapeT, but instead of iterating points × all cover,
+// calculate the t window inside each cover's expanded AABB once and check only i indices in that window.
+// Any point inside the shape is also inside its AABB → no intersections missed and no false ones added.
 export function isCirclePathClear(
     x0: number,
     y0: number,
@@ -320,7 +320,7 @@ export function isCirclePathClear(
         const maxY = shapeAabbScratch[3];
         if (minX > segMaxX || maxX < segMinX || minY > segMaxY || maxY < segMinY) continue;
 
-        // Отсечение отрезка t ∈ [0, 1] полосами [minX, maxX] и [minY, maxY] (без поворотов и без вызовов геометрии).
+        // Clip the segment t ∈ [0, 1] against slabs [minX, maxX] and [minY, maxY] (no rotations or geometry calls).
         let t0 = 0;
         let t1 = 1;
         if (dx === 0) {
@@ -352,8 +352,8 @@ export function isCirclePathClear(
             if (t0 > t1) continue;
         }
 
-        // Небольшой запас 1e-9 в индексах перекрывает погрешность округления t = i / steps: лишние i всё равно
-        // проверяются точным segmentShapeT и отбрасываются, а ни один индекс из исходного множества не теряется.
+        // A small 1e-9 index margin covers rounding error in t = i / steps: extra i values are still
+        // checked by exact segmentShapeT and rejected, while no index from the original set is lost.
         const iStart = Math.max(1, Math.ceil(t0 * steps - 1e-9));
         const iEnd = Math.min(steps, Math.floor(t1 * steps + 1e-9));
         for (let i = iStart; i <= iEnd; i++) {
@@ -453,15 +453,15 @@ export function selectBossTarget(
             visibleZombies.push({ t: z, d });
         }
     }
-    // Приоритет первичного выбора: ближайшая видимая цель среди людей в BOSS_AGGRO_RANGE и зомби в BOSS_ZOMBIE_AGGRO_RANGE
-    // (при равенстве minDistItem отдаёт меньшему id — человеку). Fallback охоты — только люди, никогда зомби.
+    // Initial target priority: nearest visible human in BOSS_AGGRO_RANGE or zombie in BOSS_ZOMBIE_AGGRO_RANGE
+    // (on a tie minDistItem chooses the smaller id, the human). Hunting fallback is humans only, never zombies.
     const chosen = minDistItem([...visibleNear, ...visibleZombies]) ?? minDistItem(near) ?? minDistItem(all);
     applyTargetSwitch(ai, chosen ? chosen.id : null, nowMs);
     return chosen;
 }
 
-// Если в босса попала пуля другого игрока: ближайший живой игрок в секторе ±45° откуда прилетела пуля
-// (исключая текущую цель); если сектор пуст — сам стрелок. Cooldown гасит дрожание цели от очередей.
+// When another player's bullet hits the boss: choose the nearest living player in the ±45° sector it came from
+// (excluding the current target); if empty, choose the shooter. Cooldown prevents target jitter from bursts.
 export function retargetBossOnHit(
     ai: BossAiState,
     nowMs: number,
@@ -548,8 +548,8 @@ function heapPop(heap: HeapItem[]): HeapItem | undefined {
     return top;
 }
 
-// A* по клеткам BOSS_NAV_CELL с запретом срезания диагональных углов и сглаживанием свободных прямых.
-// firingOnly=true: цель — ближайшая достижимая клетка с прострелом по (targetX, targetY) вне круга BOSS_FLUSH_DISTANCE.
+// A* on BOSS_NAV_CELL cells without diagonal corner cutting, smoothing clear straight segments.
+// firingOnly=true: goal is the nearest reachable cell with LOS to (targetX, targetY) outside the BOSS_FLUSH_DISTANCE circle.
 export function findBossPath(
     startX: number,
     startY: number,
@@ -567,7 +567,7 @@ export function findBossPath(
     const minB = WALL_THICKNESS + clearR;
     const maxB = worldSize - WALL_THICKNESS - clearR;
 
-    const freeMemo = new Uint8Array(total); // 0 — неизвестно, 1 — свободна, 2 — занята
+    const freeMemo = new Uint8Array(total); // 0 = unknown, 1 = free, 2 = occupied.
     const centerOf = (idx: number): Point => ({
         x: ((idx % cols) + 0.5) * cell,
         y: (Math.floor(idx / cols) + 0.5) * cell
@@ -706,7 +706,7 @@ export function findBossPath(
     }
     raw.reverse();
 
-    // String-pulling: пропускаем промежуточные узлы, если отрезок свободен для круга корпуса с запасом.
+    // String-pulling: skip intermediate nodes if the segment is clear for the body circle plus margin.
     const out: Point[] = [];
     let ax = startX;
     let ay = startY;
@@ -812,7 +812,7 @@ function evaluateBarrelShot(
     };
 }
 
-// Огневая ли точка (cx, cy) именно для заданного ствола sign с учётом плеча, упреждения, конуса руки и 3 LOS ствола.
+// Whether (cx, cy) is a firing position for barrel sign, accounting for shoulder, lead, arm cone and three barrel LOS checks.
 function isBarrelFiringSpotForSign(
     cx: number,
     cy: number,
@@ -890,8 +890,8 @@ function steerVelocity(
     return { x: 0, y: 0 };
 }
 
-// Локальный веер из BOSS_BARREL_REPOSITION_DIRECTIONS (16) направлений, отсортированных по близости к цели выхода:
-// штатный steerVelocity с шагом 0.55 рад перепрыгивает узкие коридоры вбок и выдаёт (0,0), мелкий веер находит проход.
+// Local fan of BOSS_BARREL_REPOSITION_DIRECTIONS (16) directions sorted by proximity to the escape goal:
+// ordinary steerVelocity with 0.55 rad steps skips narrow sideways corridors and returns (0,0); the finer fan finds a passage.
 function escapeMoveVelocity(
     x: number,
     y: number,
@@ -919,8 +919,8 @@ function escapeMoveVelocity(
     return { x: 0, y: 0 };
 }
 
-// Ближайшая проверенная точка, где ОЧЕРЕДНОЙ ствол sign (геометрия плеча/дуло/конус/3 LOS) сможет стрелять.
-// Без rng — детерминированно по входу; предпочитает ближние точки с прямым чистым подходом, иначе ближние по радиусу.
+// Nearest verified point where the PREFERRED barrel sign (shoulder/muzzle/cone/3 LOS geometry) can fire.
+// No rng: deterministic from input; prefers nearby points with a clear direct approach, otherwise closest by radius.
 function findBarrelEscapeGoal(
     x: number,
     y: number,
@@ -975,23 +975,23 @@ export function stepBossAi(ai: BossAiState, input: BossAiInput): BossAiDecision 
         if (isValidZombieTarget(z)) {
             target = z;
         } else {
-            // Зомби-цель отпускается сразу при смерти, уходе за BOSS_ZOMBIE_AGGRO_RANGE или потере LOS — без погони A*.
+            // Drop a zombie target immediately on death, leaving BOSS_ZOMBIE_AGGRO_RANGE or losing LOS, without A* pursuit.
             applyTargetSwitch(ai, null, nowMs);
-            ai.nextThinkAtMs = 0; // немедленный пересмотр человека уже на этом тике
+            ai.nextThinkAtMs = 0; // Reconsider human targets immediately this tick.
             target = null;
         }
     }
     if (!target) {
-        // Цели нет (первый выбор, смерть/офлайн человека, отпущенный зомби) — пересмотр в этот же тик, не ждём think-тика.
+        // No target (initial selection, human death/disconnect, dropped zombie): reconsider this tick without waiting for a think tick.
         ai.nextThinkAtMs = nowMs + BOSS_THINK_INTERVAL_MS;
         target = selectBossTarget(ai, x, y, obstacles, targets, nowMs, zombieList);
     } else if (nowMs + EPS_MS >= ai.nextThinkAtMs) {
         ai.nextThinkAtMs = nowMs + BOSS_THINK_INTERVAL_MS;
         if (target && isZombieId(target.id)) {
-            // Ближнюю зомби-цель доводим до убийства/выхода из радиуса, не переключаясь на каждый тик мимоходом.
+            // Keep the nearby zombie target until it dies or leaves range, rather than switching every tick.
         } else {
-            // Политика приоритета: человек удерживается, пока видим и ближе ближайшего видимого зомби в BOSS_ZOMBIE_AGGRO_RANGE.
-            // Близкий видимый зомби перехватывает огонь, если он ближе текущей цели-человека или человек сейчас не на LOS.
+            // Priority policy: retain a human while visible and closer than the nearest visible zombie in BOSS_ZOMBIE_AGGRO_RANGE.
+            // A nearby visible zombie takes fire if closer than the current human target or the human is not in LOS.
             const humanVisible = hasBossLineOfSight(x, y, target.x, target.y, obstacles);
             const humanDist = Math.hypot(target.x - x, target.y - y);
             const nearZ = minDistItem(
@@ -1069,13 +1069,13 @@ export function stepBossAi(ai: BossAiState, input: BossAiInput): BossAiDecision 
             ai.path.shift();
         }
         const wp = ai.path[0];
-        // Путь исчерпан — стоим до следующего перестроения, а не идём вслепую прямо на цель за укрытием.
+        // Path exhausted: stand until the next replan rather than walking blindly toward a target behind cover.
         if (!wp) return { x: 0, y: 0 };
         const wdx = wp.x - x;
         const wdy = wp.y - y;
         const wLen = Math.hypot(wdx, wdy);
         if (wLen < 1e-6) return { x: 0, y: 0 };
-        // Точный шаг без перелёта через точку пути: последний шаг сокращается ровно до остатка.
+        // Exact step without overshooting the waypoint: shorten the last step to the remaining distance.
         const dt = input.dtSeconds > 1e-6 ? input.dtSeconds : 1 / 60;
         const stepPx = Math.min(BOSS_MOVE_SPEED * dt, wLen);
         return { x: ((wdx / wLen) * stepPx) / dt, y: ((wdy / wLen) * stepPx) / dt };
@@ -1108,8 +1108,8 @@ export function stepBossAi(ai: BossAiState, input: BossAiInput): BossAiDecision 
             x: target.x,
             y: target.y
         });
-        // В фазе сближения начатый путь A* или закрытая для корпуса прямая идут через followPath до конца пути:
-        // иначе локальный lookahead 96 px перебивал бы маршрут каждые 1–2 шага и качался у кармана.
+        // While closing in, follow an existing A* path or a body-blocked direct route through followPath to its end:
+        // otherwise the local 96 px lookahead would interrupt the route every 1–2 steps and oscillate at a pocket.
         const straightBlocked = !isCirclePathClear(
             x,
             y,
@@ -1138,7 +1138,7 @@ export function stepBossAi(ai: BossAiState, input: BossAiInput): BossAiDecision 
             }
         }
     } else if (canSee) {
-        // Корпус видит цель, но длинные стволы задевают укрытие: идём по A* к ближайшей реально стреляющей точке.
+        // The body sees the target but long barrels hit cover: use A* to the nearest genuinely viable firing position.
         mode = 'reposition';
         const fp = followPath();
         vx = fp.x;
@@ -1167,7 +1167,7 @@ export function stepBossAi(ai: BossAiState, input: BossAiInput): BossAiDecision 
     }
     ai.moveLos = canSee;
 
-    // Удерживаемый боковой сдвиг (reposition) или выход из застревания (escape): направление не дёргается каждый тик.
+    // Committed lateral move (reposition) or stuck escape: direction does not jitter every tick.
     if (ai.commitKind === 'reposition' && !(canSee && !anyBarrelClear && nowMs + EPS_MS < ai.commitUntilMs)) {
         ai.commitKind = 'none';
         ai.commitUntilMs = 0;
@@ -1180,7 +1180,7 @@ export function stepBossAi(ai: BossAiState, input: BossAiInput): BossAiDecision 
         vy = ai.commitVy;
     }
 
-    // Застревание: за окно BOSS_STUCK_CHECK_MS корпус с намерением идти почти не сдвинулся → выход на окно commit.
+    // Stuck: the body intended to move but barely moved during BOSS_STUCK_CHECK_MS → escape for the commit window.
     if (nowMs + EPS_MS >= ai.progressAtMs + BOSS_STUCK_CHECK_MS) {
         const moved = Math.hypot(x - ai.progressX, y - ai.progressY);
         const wantsMove = Math.hypot(vx, vy) > 1;
@@ -1212,11 +1212,11 @@ export function stepBossAi(ai: BossAiState, input: BossAiInput): BossAiDecision 
         ai.progressAtMs = nowMs;
     }
 
-    // Голова смотрит мгновенно на текущую цель без упреждения и лимита скорости.
+    // The head instantly faces the current target without lead or speed limit.
     const angleToTarget = Math.atan2(dy, dx);
     ai.headAngle = canonicalAngle(angleToTarget);
 
-    // Корпус — инерция курса (tau) + гистерезис мёртвой зоны, ограничение BOSS_TURN_RAD_PER_SEC.
+    // Body: heading inertia (tau) + dead-zone hysteresis, limited by BOSS_TURN_RAD_PER_SEC.
     const courseTarget =
         !canSee && Math.hypot(vx, vy) > BOSS_BODY_COURSE_MIN_SPEED ? Math.atan2(vy, vx) : angleToTarget;
     if (dtSec > 0) {
@@ -1232,7 +1232,7 @@ export function stepBossAi(ai: BossAiState, input: BossAiInput): BossAiDecision 
             ? turnTowards(input.rotation, ai.bodyAimAngle, BOSS_TURN_RAD_PER_SEC * dtSec)
             : input.rotation;
 
-    // Руки — независимые угловые пружины с перелётом, сканированием и конусом ±BOSS_ARM_YAW_MAX_RAD вокруг корпуса.
+    // Arms: independent angular springs with overshoot, sweep and a ±BOSS_ARM_YAW_MAX_RAD cone around the body.
     if (dtSec > 0) ai.sweepPhase = (ai.sweepPhase + BOSS_ARM_SWEEP_RATE * dtSec) % (Math.PI * 2);
     const wantWorld: [number, number] = [0, 0];
     const leadPts: [Point, Point] = [
@@ -1271,7 +1271,7 @@ export function stepBossAi(ai: BossAiState, input: BossAiInput): BossAiDecision 
             w = Math.max(-BOSS_ARM_MAX_OMEGA, Math.min(BOSS_ARM_MAX_OMEGA, w));
             let nextAngle = ai.armAngles[idx] + w * subDt;
             const rel = angleDiff(rotation, nextAngle);
-            // Конус шарнира ±BOSS_ARM_YAW_MAX_RAD от корпуса (ограничиваем угол, упругий момент продолжает качать руку).
+            // Joint cone ±BOSS_ARM_YAW_MAX_RAD from the body (limit the angle while spring torque keeps swinging the arm).
             if (rel > BOSS_ARM_YAW_MAX_RAD) nextAngle = rotation + BOSS_ARM_YAW_MAX_RAD;
             else if (rel < -BOSS_ARM_YAW_MAX_RAD) nextAngle = rotation - BOSS_ARM_YAW_MAX_RAD;
             ai.armAngles[idx] = canonicalAngle(nextAngle);
@@ -1279,8 +1279,8 @@ export function stepBossAi(ai: BossAiState, input: BossAiInput): BossAiDecision 
         }
     }
 
-    // Геометрическая (LOS) блокировка очередного ствола при canSee — отдельно от пружинного перелёта angleOk/omegaOk:
-    // пока луч очередного ствола чист, таймер сброшен даже если пружина ещё качается.
+    // Geometric (LOS) block of the preferred barrel when canSee is separate from spring overshoot angleOk/omegaOk:
+    // while the preferred barrel's ray is clear, the timer is reset even if the spring is still swinging.
     const preferred = ai.nextBarrelSign;
     const prefIdx = preferred === -1 ? 0 : 1;
     const prefCheck = evaluateBarrelShot(
@@ -1294,9 +1294,9 @@ export function stepBossAi(ai: BossAiState, input: BossAiInput): BossAiDecision 
         leadPts[prefIdx],
         obstacles
     );
-    // Чистая геометрическая блокировка очередного ствола: проверяем лучи/дуло при ГЕОМЕТРИЧЕСКОМ идеальном прицеле руки
-    // (want в пределах конуса ±BOSS_ARM_YAW_MAX_RAD от текущего корпуса), а не в качающемся угле пружины — поэтому ни мах
-    // пружины angleOk/omegaOk, ни дальность до цели сюда не попадают: долг растёт только от закрытого LOS.
+    // Pure geometric block of the preferred barrel: check rays/muzzle at the GEOMETRIC ideal arm aim
+    // (want within ±BOSS_ARM_YAW_MAX_RAD of the current body), not the swinging spring angle, so neither spring motion
+    // angleOk/omegaOk nor target distance enters this check: debt grows only from blocked LOS.
     const prefRelWant = angleDiff(rotation, wantWorld[prefIdx]);
     const prefGeomArmAngle = rotation + Math.max(-BOSS_ARM_YAW_MAX_RAD, Math.min(BOSS_ARM_YAW_MAX_RAD, prefRelWant));
     const prefGeom = evaluateBarrelShot(
@@ -1312,8 +1312,8 @@ export function stepBossAi(ai: BossAiState, input: BossAiInput): BossAiDecision 
     );
     const geomBlocked = canSee && !prefGeom.losOk;
 
-    // Суммарный долг LOS-блокировки (толерантен к коротким фликерам при обходе): растёт на dt при geomBlocked,
-    // тает с коэффициентом BOSS_BARREL_DEBT_DECAY_RATIO на чистом луче, держится при потере canSee и обнуляется при выстреле очередного ствола.
+    // Accumulated LOS block debt (tolerant of brief flicker while navigating): grows by dt on geomBlocked,
+    // decays by BOSS_BARREL_DEBT_DECAY_RATIO on clear LOS, holds when canSee is lost, and resets when the preferred barrel fires.
     const dtMs = dtSec * 1000;
     if (canSee) {
         if (geomBlocked) ai.barrelBlockDebtMs += dtMs;
@@ -1321,16 +1321,16 @@ export function stepBossAi(ai: BossAiState, input: BossAiInput): BossAiDecision 
     }
     const losBlockedMs = ai.barrelBlockDebtMs;
 
-    // Принудительное перепозиционирование под очередной ствол — только когда штатные режимы оставили корпус стоять
-    // (vx=vy=0 в ловушке P1, чтобы не перебивать нормальный followPath/strafe из укрытия): удерживаем цель на окно commit.
+    // Force repositioning for the preferred barrel only when normal modes leave the body stationary
+    // (vx=vy=0 in the P1 trap, so normal followPath/strafe out of cover is not interrupted): hold the goal for the commit window.
     if (
         canSee &&
         losBlockedMs >= BOSS_BARREL_BLOCK_REPOSITION_MS &&
         Math.hypot(vx, vy) < BOSS_BARREL_REPOSITION_STILL_SPEED
     ) {
-        // Удерживаемая цель (barrelRepositioning) живёт до commit-окна/достижения; ранний сброс barrelRepositioning
-        // сразу разрешает новый поиск. После goal === null оставляем штатные vx/vy и откладываем повторный поиск на
-        // BOSS_BARREL_ESCAPE_RETRY_MS через отдельный barrelEscapeRetryAtMs (не блокируя будущий успешный commit).
+        // The committed goal (barrelRepositioning) lasts until the commit window ends or it is reached; early reset of barrelRepositioning
+        // immediately allows a new search. After goal === null retain normal vx/vy and defer another search by
+        // BOSS_BARREL_ESCAPE_RETRY_MS using separate barrelEscapeRetryAtMs (without blocking a later successful commit).
         let hasEscapeGoal = ai.barrelRepositioning;
         if (
             !hasEscapeGoal ||
@@ -1381,10 +1381,10 @@ export function stepBossAi(ai: BossAiState, input: BossAiInput): BossAiDecision 
     }
 
     if (nowMs + EPS_MS >= ai.nextShotAtMs && ai.burstLeft > 0 && canSee) {
-        // Обычно стреляет только очередной ствол nextBarrelSign — строгое чередование в открытом поле.
+        // Normally only the preferred nextBarrelSign fires: strict alternation in open terrain.
         let chosen: BarrelShotEval | null = evalBarrelShotReady(prefCheck) ? prefCheck : null;
         if (!chosen && losBlockedMs >= BOSS_BARREL_BLOCK_FALLBACK_MS) {
-            // Страховка от полной ловушки: очередной ствол длительно закрыт по LOS, а другой полностью готов.
+            // Fallback against a complete trap: preferred barrel LOS has been blocked for a long time and the other is fully ready.
             const other: -1 | 1 = preferred === -1 ? 1 : -1;
             const otherIdx = other === -1 ? 0 : 1;
             const otherCheck = evaluateBarrelShot(
@@ -1407,7 +1407,7 @@ export function stepBossAi(ai: BossAiState, input: BossAiInput): BossAiDecision 
             const spread = (input.rng() + input.rng() - 1) * BOSS_SPREAD_RAD;
             const angle = canonicalAngle(armAngle + spread);
             shot = { x: m.x, y: m.y, angle, dirX: Math.cos(angle), dirY: Math.sin(angle), barrelSign: firedSign };
-            // После страховочного выстрела other следующим снова идёт очередной preferred (его индекс/очередность сохраняется).
+            // After a fallback shot by other, preferred remains next (its index/order is preserved).
             ai.nextBarrelSign = firedSign === 1 ? -1 : 1;
             ai.burstLeft -= 1;
             if (ai.burstLeft <= 0) ai.burstResumeAtMs = nowMs + BOSS_BURST_PAUSE_MS;

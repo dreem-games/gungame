@@ -134,7 +134,7 @@ test('P1-1: короткий клик дробовика+ между отпра�
         'ammo убавился ровно на 1 (12 → 11)'
     );
 
-    // Ждём выхода за кулдаун выстрела дробовика+ (250 мс) — фронты внутри кулдауна по правилам сервера сгорают.
+    // Wait for the upgraded shotgun cooldown (250 ms); trigger edges during cooldown are discarded by the server.
     runFrames(
         h,
         Array.from({ length: 30 }, () => false)
@@ -188,7 +188,7 @@ test('P1-1: удержание триггера передаёт trigger:true в
 
 test('P1-1: защёлкнутый клик сбрасывается при смерти героя и не даёт выстрела после неё', () => {
     const h = makeLatchHarness('shotgun');
-    h.stepFrame(true); // 1 кадр: клик защёлкнут, но input ещё не отправлялся (накоплено < 33 мс).
+    h.stepFrame(true); // First frame: the click is latched, but input has not been sent yet (< 33 ms accumulated).
     assert.equal(h.sent.length, 0, 'предусловие: первый input ещё не отправлен, нажатие только в защёлке');
 
     h.player.hp = 0;
@@ -206,7 +206,7 @@ test('P1-1: защёлкнутый клик сбрасывается при см
 
 test('P1-1: защёлкнутый клик сбрасывается при смене self.weaponId, новый клик после смены работает', () => {
     const h = makeLatchHarness('shotgun');
-    h.stepFrame(true); // защёлкнутый клик старым оружием до серверного переключения
+    h.stepFrame(true); // click latched with the old weapon before the server-side switch
     assert.equal(h.sent.length, 0);
 
     h.player.selectedWeapon = 'rifle';
@@ -232,7 +232,7 @@ test('P1-1: защёлкнутый клик сбрасывается при см
 
 test('P1-1: потеря isReady()/офлайн сбрасывает защёлку и prevTriggerLevel — после реконнекта липкого true нет', () => {
     const h = makeLatchHarness('shotgun');
-    h.stepFrame(true); // защёлкнули
+    h.stepFrame(true); // latched
     assert.equal(h.sent.length, 0);
 
     h.setReady(false);

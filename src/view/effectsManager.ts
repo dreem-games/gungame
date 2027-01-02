@@ -10,7 +10,7 @@ import { isBloodEnabled } from '../core/bloodSetting.ts';
 import { DEPTHS } from './depths.ts';
 import { alphaEnvelope, clampDtSec, dropSpec, ringIndex, sizeAt, splatParams, stepDrag } from './fxMath.ts';
 
-// Единый пул 700 Image: зона 0 = индексы 0..479 (480 быстрых), зона 1 = индексы 480..699 (220 долгих под капли→splat).
+// Shared pool of 700 Image objects: zone 0 = indices 0..479 (480 fast), zone 1 = indices 480..699 (220 long-lived droplet→splat).
 const POOL_SIZE = 700;
 const FAST_SLOTS = 480;
 const SHELL_POOL_SIZE = 256;
@@ -23,9 +23,9 @@ const ZONE_START = [0, FAST_SLOTS];
 const ZONE_SIZE = [FAST_SLOTS, POOL_SIZE - FAST_SLOTS];
 const CULL_SQ = 2200 * 2200;
 const TAU = Math.PI * 2;
-// Кадр ring 256² имеет пик альфы ободка на r=97 px → радиус светящегося ободка на экране = (size / 256) * 97.
+// The 256² ring frame has peak rim alpha at r=97 px → on-screen glowing rim radius = (size / 256) * 97.
 const RING_SIZE_K = 256 / 97;
-const MAX_TRAIL_SPEED = DASH_SPEED + BLAST_KNOCKBACK_SPEED; // 4800 px/s: выше дэша 3000 + отброса 1800, ниже телепортов
+const MAX_TRAIL_SPEED = DASH_SPEED + BLAST_KNOCKBACK_SPEED; // 4800 px/s: above dash 3000 + knockback 1800, below teleports
 const DUST_INTERVAL = 0.1;
 const TRAIL_INTERVAL = 0.016;
 
@@ -52,7 +52,7 @@ type FxSlot = {
     ttl: number;
     size: number;
     size2: number;
-    land: number; // > 0: капля бочки при age >= ttl превращается в splat с жизнью land; 0: обычное исчезновение
+    land: number; // > 0: barrel droplet becomes a splat with lifetime land at age >= ttl; 0: ordinary disappearance
     variant: number;
     vx: number;
     vy: number;
@@ -275,7 +275,7 @@ export class EffectsManager {
                     img.setVisible(false).setActive(false);
                     continue;
                 }
-                // Переход капли бочки в пятно на том же слоте и том же Image (зона 1 не меняется).
+                // Turn a barrel droplet into a stain in the same slot and Image (zone 1 remains unchanged).
                 s.ttl = s.land;
                 s.land = 0;
                 s.age = 0;
@@ -334,9 +334,9 @@ export class EffectsManager {
             const dy = e.y - heroPos.y;
             const far = dx * dx + dy * dy > CULL_SQ;
             if (e.type === 'explosion') {
-                // Взрыв kind:'blood' смерти зомби-босса рисует BloodFxManager.spawnBossBurst, без огненных частиц.
+                // BloodFxManager.spawnBossBurst draws the zombie boss kind:'blood' death explosion without fire particles.
                 if (e.kind === 'blood') continue;
-                // Взрыв робота — без нефтяной жижи бочки: общий арсенал кольца, свечения, искр, осколков и дыма.
+                // Robot explosion: no barrel oil goo; use the shared ring, glow, sparks, debris and smoke.
                 const visualKind = e.id === BOSS_ID ? 'grenade' : e.kind;
                 if (!far) this.spawnExplosionVisual(e.x, e.y, visualKind, e.radius);
             } else if (e.type === 'playerShot') {
@@ -426,7 +426,7 @@ export class EffectsManager {
             );
         }
         if (oil) {
-            // Нефтяной разрыв танка: 48 тёмных капель в быстрой зоне 0, исчезают без пятен (сервер сам ставит 9 луж).
+            // Oil tank rupture: 48 dark droplets in fast zone 0, disappear without stains (server places 9 puddles itself).
             for (let i = 0; i < 48; i++) {
                 const a = (i / 48) * TAU + rng() * 0.13;
                 const d = dropSpec(rng, 0.5, 1.15, [280, 340, 360, 420], 0.65, 1.05);
@@ -434,7 +434,7 @@ export class EffectsManager {
                 s.k = d.k;
             }
         } else if (kind === 'barrel') {
-            // Жижа бочки: 3 стартовых крупных splat + 32 капли (долгая зона 1 сразу при выбросе), капля→splat на том же слоте.
+            // Barrel goo: 3 initial large splats + 32 droplets (long-lived zone 1 from emission), droplet→splat in the same slot.
             for (let i = 0; i < 3; i++) {
                 const a = (i / 3) * TAU + rng() * 1.2;
                 const r0 = radius * (0.06 + rng() * 0.12);
@@ -484,7 +484,7 @@ export class EffectsManager {
         const sa = Math.sin(angle);
         const startX = x - ca * 58 - sa * 14;
         const startY = y - sa * 58 + ca * 14;
-        // Локальный +Y героя в мире = (-sa, ca): бросок под angle + π/2 кладёт гильзу вбок от корпуса на открытую землю.
+        // Hero-local +Y in world space = (-sa, ca): eject at angle + π/2 to place the shell beside the body on open ground.
         const dir = angle + Math.PI / 2 + (rng() * 0.36 - 0.18);
         const speed = 210 + rng() * 60;
         const scale = weaponId === 'assaultRifle' ? SHELL_SCALE_SMG : weaponId === 'rifle' ? SHELL_SCALE_RIFLE : 1;

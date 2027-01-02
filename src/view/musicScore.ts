@@ -7,7 +7,7 @@ export interface ScoreEvent {
     velocity: number;
 }
 
-// Бас отдельно; в верхних голосах — терция, квинта, септима и нона.
+// Bass separately; the upper voices contain the third, fifth, seventh and ninth.
 const dm = { root: 38, pad: [53, 57, 60, 64] };
 const bb = { root: 34, pad: [50, 57, 60, 65] };
 const gm = { root: 43, pad: [53, 58, 62, 69] };
@@ -26,7 +26,7 @@ export const LEITMOTIF: readonly Note[] = [
     [23, 60, 1],
     [24, 62, 3]
 ];
-// Два ответа на нисходящий хвост темы. Второй вступает на шестнадцатую позже.
+// Two responses to the descending tail of the theme. The second enters a sixteenth note later.
 const ANSWER: readonly Note[] = [
     [0, 70, 3],
     [4, 69, 2],
@@ -51,7 +51,7 @@ function melody(bar: number, step: number, decorated: boolean): Note | undefined
     const ornament = phrase === 1 || decorated || cycle === 2;
     if (ornament && pos === 3) return [pos, 67 + shift, 0.8];
     if (ornament && pos === 15) return [pos, 67 + shift, 0.7];
-    // В следующих проведениях меняются затакт, артикуляция и верхний голос каданса.
+    // Subsequent statements vary the pickup, articulation and upper voice of the cadence.
     if (cycle % 2 && pos === 9) return [pos, 67 + shift, 0.8];
     if (cycle === 3 && pos === 28) return [pos, 69 + shift, 2];
     const note = LEITMOTIF.find(([at]) => at === pos);

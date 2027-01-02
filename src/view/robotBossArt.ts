@@ -1,6 +1,6 @@
-// Чистые константы раскладки слоёв робот-босса (1 мировой px = 1 px WebP при scale = 1, sourceScale = 0.18).
-// Все origin/pivot/size/sourceCrop равны tools/robot-boss-src/manifest.json как IEEE-754 double (без округлений);
-// строгое паритет-равенство `===` с manifest проверяется unit-тестом robotBossAnim.test.ts.
+// Pure robot boss layer layout constants (1 world px = 1 WebP px at scale = 1, sourceScale = 0.18).
+// All origin/pivot/size/sourceCrop values match tools/robot-boss-src/manifest.json as IEEE-754 doubles (no rounding);
+// robotBossAnim.test.ts checks strict `===` parity with the manifest.
 
 import type { BipedGaitParams, BipedGaitTune } from './bipedGait.ts';
 
@@ -81,7 +81,7 @@ export const RB_LEG_LAYER = {
     footPxY: 36
 } as const;
 
-// Соответствуют полю pivotLocal верхнего уровня manifest.json (пивот головы от центра корпуса).
+// Match the top-level pivotLocal field in manifest.json (head pivot relative to the torso center).
 export const RB_PIVOT_LOCAL = { x: -8.01, y: 0.72 } as const;
 export const RB_HEAD_PIVOT_LOCAL = RB_PIVOT_LOCAL;
 export const RB_EYE_LOCAL = { x: 30.34, y: 0.89 } as const;
@@ -119,7 +119,7 @@ export const RB_GAIT_TUNE: BipedGaitTune = {
     maxAnchorSpeed: Infinity
 };
 
-// Имена 7 CanvasTexture FX робота (запекаются один раз, цвет в пикселях, без setTint на FX Image).
+// Names of the robot's 7 CanvasTexture FX (baked once with pixel colors, without setTint on FX Image).
 export const RB_FX_TEXTURES = {
     eyeGlow: 'robot-boss-eye-glow',
     flame: 'robot-boss-flame',

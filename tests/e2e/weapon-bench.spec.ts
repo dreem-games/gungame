@@ -22,7 +22,7 @@ import {
     waitBrowserMs
 } from './fixtures.ts';
 
-// Ожидаемый боковой вид на лотке: базовый кадр guns или текстура gun-up-*, без загрузки Phaser в Node.
+// Expected side view on the tray: a base guns frame or gun-up-* texture, without loading Phaser in Node.
 const UP_TRAY_TEXTURE: Record<WeaponId, string> = {
     rifle: 'gun-up-rifle',
     assaultRifle: 'gun-up-smg',
@@ -128,7 +128,7 @@ test('Станок модификации: E кладка → 7 с зарядк�
 }) => {
     test.setTimeout(120_000);
 
-    // Карта E2E веб-сервера детерминирована (mapSeed = 42 в GameServer по умолчанию).
+    // The E2E web server map is deterministic (GameServer defaults to mapSeed = 42).
     const generated = generateMap(42);
     const benchTemplates = generated.templates.filter((t) => t.type === 'weaponBench');
     expect(benchTemplates, 'на карте ровно 1 станок').toHaveLength(1);
@@ -137,7 +137,7 @@ test('Станок модификации: E кладка → 7 с зарядк�
     if (!benchT) return;
 
     const initial = await openAndWaitReady(page);
-    // Ближайшая к стартовой позиции героя сторона станка в радиусе действия, но вне OBB (halfH 60 + r 30 = 90 по y, 96 + 30 = 126 по x).
+    // The bench side nearest the hero's start is in range but outside the OBB (halfH 60 + r 30 = 90 on y, 96 + 30 = 126 on x).
     const offsets = [
         { x: benchT.x - 145, y: benchT.y },
         { x: benchT.x + 145, y: benchT.y },
@@ -160,7 +160,7 @@ test('Станок модификации: E кладка → 7 с зарядк�
         )
         .toBeLessThanOrEqual(WEAPON_BENCH_INTERACT_RANGE - 20);
 
-    // Станок виден клиенту (в пределах viewRadius) и его координаты совпадают с картой, нижняя подсказка видна.
+    // The bench is visible to the client (within viewRadius), its coordinates match the map, and the bottom prompt is visible.
     await expect.poll(async () => (await readBenchScene(page)).benchInVisible).toBe(true);
     const seenBench = await page.evaluate(() => {
         const game = window.__GAME__;
@@ -181,7 +181,7 @@ test('Станок модификации: E кладка → 7 с зарядк�
     const w = beforeDeposit.weaponId;
     expect(beforeDeposit.upgradedWeaponIds?.includes(w) ?? false).toBe(false);
 
-    // 2. Нажатие E кладёт текущее оружие на станок.
+    // 2. Pressing E deposits the current weapon on the bench.
     await tapKey(page, 'KeyE');
 
     await expect
@@ -214,9 +214,9 @@ test('Станок модификации: E кладка → 7 с зарядк�
     expect(chargingScene.worldProgressVisible).toBe(true);
     expect(chargingScene.worldProgressWidth).toBeGreaterThan(0);
     expect(chargingScene.worldProgressWidth).toBeLessThanOrEqual(120.5);
-    // Подсказка видна, но ящик не создаёт дополнительных ключей в objectViews (проверяем ниже 1:1 аудитом).
+    // The prompt is visible, but the box creates no extra objectViews keys (checked by the 1:1 audit below).
 
-    // 3. Повторное E во время зарядки не меняет readyAtMs и предмет.
+    // 3. Pressing E again during charging does not change readyAtMs or the item.
     const readyAtBeforeRepeat = chargingScene.benchUpgrade?.readyAtMs;
     await tapKey(page, 'KeyE');
     await waitBrowserMs(page, 250);
@@ -225,7 +225,7 @@ test('Станок модификации: E кладка → 7 с зарядк�
     expect(repeatScene.benchUpgrade?.readyAtMs).toBe(readyAtBeforeRepeat);
     expect(repeatScene.benchUpgrade?.upgraded).toBe(false);
 
-    // Сданный слот нельзя выбрать — ни прямой командой через network, ни цифрой на клавиатуре.
+    // The deposited slot cannot be selected, either by a direct network command or a keyboard digit.
     const currentBeforeSwitchTry = (await requireSelf(page)).weaponId;
     await page.evaluate((weaponId) => {
         const game = window.__GAME__;
@@ -236,7 +236,7 @@ test('Станок модификации: E кладка → 7 с зарядк�
     await waitBrowserMs(page, 450);
     await expect.poll(async () => (await requireSelf(page)).weaponId).toBe(currentBeforeSwitchTry);
     expect((await requireSelf(page)).weaponId).not.toBe(w);
-    // 4. Ждём готовности по условию (таймаут ≥ 12 с, не слепой sleep).
+    // 4. Wait for readiness by condition (timeout ≥ 12 s, not a blind sleep).
     await expect
         .poll(async () => (await readBenchScene(page)).benchUpgrade?.upgraded, {
             timeout: 15_000,
@@ -265,7 +265,7 @@ test('Станок модификации: E кладка → 7 с зарядк�
     const readyScene = await readBenchScene(page);
     expect(readyScene.trayAspect ?? 0).toBeCloseTo(expectedTrayAspect(w), 3);
 
-    // Забор по E.
+    // Retrieve with E.
     await tapKey(page, 'KeyE');
     await expect
         .poll(
@@ -285,7 +285,7 @@ test('Станок модификации: E кладка → 7 с зарядк�
         )
         .toBe(true);
 
-    // Аудит: ключи objectViews строго 1:1 с id видимых серверных объектов, никаких фантомов оверлея и тел физики.
+    // Audit: objectViews keys match visible server object IDs 1:1, with no phantom overlays or physics bodies.
     await expect
         .poll(
             async () =>

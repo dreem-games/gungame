@@ -116,14 +116,14 @@ test('Heart: новый loop add({loop:true, volume:0}) + play() 1 раз, fade-
     assert.equal(h0.volume, 0, 'на t=0 громкость нового голоса 0');
     assert.equal(st.voices.length, 1);
 
-    // Половина кроссфейда (225 мс) и полный 450 мс.
+    // Halfway through the crossfade (225 ms) and at the full 450 ms.
     heart.stepZombieBossHeart(mgr, st, params({ stage: 1, dtSec: 0.225 }));
     const target0 = heart.ZB_HEART_VOLUME * heart.HEART_TRACK_GAIN.boss_heart_ok;
     assert.ok(Math.abs(h0.volume - target0 * 0.5) < 1e-3, `середина fade-in ${h0.volume} ≈ ${target0 * 0.5}`);
     heart.stepZombieBossHeart(mgr, st, params({ stage: 1, dtSec: 0.225 }));
     assert.ok(Math.abs(h0.volume - target0) < 1e-6, `на t=450 мс полная громкость ${h0.volume} ≈ ${target0}`);
 
-    // Смена трека 1 → 4: старый гаснет за 450 мс и получает stop+destroy ровно один раз.
+    // Track change 1 → 4: the old track fades over 450 ms and receives stop+destroy exactly once.
     heart.stepZombieBossHeart(mgr, st, params({ stage: 4, dtSec: 0 }));
     assert.equal(mgr.handles.length, 2);
     assert.equal(st.voices.length, 2, 'во время кроссфейда ровно 2 живых голоса');
@@ -140,7 +140,7 @@ test('Heart: новый loop add({loop:true, volume:0}) + play() 1 раз, fade-
     assert.equal(st.voices.length, 1);
     assert.ok(Math.abs(hFire.volume - heart.ZB_HEART_VOLUME * 0.8) < 1e-6, 'новый fire-трек достиг целевой громкости');
 
-    // Ещё 1 с стабильного состояния — старый не трогается повторно.
+    // Another second of steady state does not touch the old track again.
     for (let i = 0; i < 20; i++) heart.stepZombieBossHeart(mgr, st, params({ stage: 4, dtSec: 0.05 }));
     assert.equal(h0.stopCalls, 1);
     assert.equal(h0.destroyCalls, 1);
@@ -150,7 +150,7 @@ test('Heart: новый loop add({loop:true, volume:0}) + play() 1 раз, fade-
 test('Heart: 10 с стабильной работы без add/play/stop/destroy и без лишних setVolume при неизменной громкости', () => {
     const mgr = makeFakeManager();
     const st = heart.createZombieBossHeartState();
-    // Fade-in полностью завершён.
+    // Fade-in is fully complete.
     heart.stepZombieBossHeart(mgr, st, params({ stage: 2, dtSec: 0 }));
     for (let t = 0; t < 450; t += 50) heart.stepZombieBossHeart(mgr, st, params({ stage: 2, dtSec: 0.05 }));
 
@@ -162,7 +162,7 @@ test('Heart: 10 с стабильной работы без add/play/stop/destro
         stop: h.stopCalls,
         destroy: h.destroyCalls
     };
-    for (let i = 0; i < 200; i++) heart.stepZombieBossHeart(mgr, st, params({ stage: 3, dtSec: 0.05 })); // stage 3 → тот же boss_heart_high!
+    for (let i = 0; i < 200; i++) heart.stepZombieBossHeart(mgr, st, params({ stage: 3, dtSec: 0.05 })); // stage 3 → the same boss_heart_high!
     assert.equal(mgr.handles.length, before.handles, 'за 10 с ни одного нового add');
     assert.equal(h.playCalls, before.play, '0 новых play()');
     assert.equal(h.setVolumeCalls, before.setVol, 'при неизменной целевой громкости лишних setVolume нет');
@@ -186,7 +186,7 @@ test('Heart: дистанционная аттенюация, fade-out за 450 
         `дальше → тише (${volFarther} < ${volNear})`
     );
 
-    // Ушли за 1800 px: за 500 мс плавно затихает, затем stop+destroy и НЕ крутится в фоне.
+    // Move beyond 1800 px: smooth fade over 500 ms, then stop+destroy; it does NOT keep playing in the background.
     for (let i = 0; i < 10; i++) {
         heart.stepZombieBossHeart(mgr, st, params({ distPx: 2000, dtSec: 0.05 }));
         assert.ok(st.voices.length <= 1);
@@ -200,7 +200,7 @@ test('Heart: дистанционная аттенюация, fade-out за 450 
     assert.equal(mgr.handles.length, countAfterFar, 'пока вне дальности новые циклы не стартуют');
     assertCleanLifecycle(mgr.handles);
 
-    // Вернулись ближе — свежий старт с fade-in 450 мс.
+    // Move closer again: fresh start with a 450 ms fade-in.
     heart.stepZombieBossHeart(mgr, st, params({ distPx: 100, dtSec: 0 }));
     assert.equal(mgr.handles.length, countAfterFar + 1);
     const h1 = mgr.handles.at(-1)!;
@@ -234,7 +234,7 @@ test('Heart: слайдер SFX 0.5 масштабирует ровно в 0.5 �
     );
     assertCleanLifecycle(mgr.handles);
 
-    // Слайдер обратно на 100% при активном и близком боссе — чистый рестарт.
+    // Return the slider to 100% with an active nearby boss: clean restart.
     for (let t = 0; t < 500; t += 50) heart.stepZombieBossHeart(mgr, st, params({ sfxVolumeScale: 1, dtSec: 0.05 }));
     assert.equal(st.voices.length, 1);
     assert.ok(Math.abs(mgr.handles.at(-1)!.volume - heart.ZB_HEART_VOLUME) < 1e-6);
@@ -275,10 +275,10 @@ test('Heart: быстрые переключения стадий 1→4→2 за
     heart.stepZombieBossHeart(mgr, st, params({ stage: 4, dtSec: 0 })); // t=50: 1→4
     assert.ok(st.voices.length <= 2);
     heart.stepZombieBossHeart(mgr, st, params({ stage: 4, dtSec: 0.05 })); // t=100
-    heart.stepZombieBossHeart(mgr, st, params({ stage: 2, dtSec: 0 })); // t=100 (или <200 мс): 4→2 в середине кроссфейда
+    heart.stepZombieBossHeart(mgr, st, params({ stage: 2, dtSec: 0 })); // t=100 (or <200 ms): 4→2 in the middle of a crossfade
     assert.ok(st.voices.length <= 2, 'после повторного перехода голосов ≤ 2');
 
-    // Доводим до полного затухания всех хвостов (t = 100+500 мс и далее).
+    // Continue until all tails have faded completely (t = 100+500 ms and later).
     for (let i = 0; i < 40; i++) {
         heart.stepZombieBossHeart(mgr, st, params({ stage: 2, dtSec: 0.05 }));
         assert.ok(st.voices.length <= 2, `итерация ${i}: живых записей голосов ≤ 2`);
@@ -294,7 +294,7 @@ test('Heart: быстрые переключения стадий 1→4→2 за
 });
 
 test('Heart: mute sfx=0 и audioUnlocked=false во время кроссфейда/fade-out — ни одного setVolume>0 после mute, stop+destroy ровно 1 раз', () => {
-    // A. Кроссфейд 1→4, слайдер 0.5 в середине, затем 0 во время активного хвоста.
+    // A. Crossfade 1→4, slider to 0.5 midway, then 0 while a tail is active.
     const mgrA = makeFakeManager();
     const stA = heart.createZombieBossHeartState();
     heart.stepZombieBossHeart(mgrA, stA, params({ stage: 1, sfxVolumeScale: 1, dtSec: 0 }));
@@ -321,12 +321,12 @@ test('Heart: mute sfx=0 и audioUnlocked=false во время кроссфей�
     assert.equal(stA.voices.length, 0);
     assertCleanLifecycle(mgrA.handles);
 
-    // B. Тишина по дальности (уже идёт silence fade-out хвоста), затем sfxVolumeScale=0 посреди хвоста.
+    // B. Silence due to distance (silence fade-out already underway), then sfxVolumeScale=0 midway through the tail.
     const mgrB = makeFakeManager();
     const stB = heart.createZombieBossHeartState();
     heart.stepZombieBossHeart(mgrB, stB, params({ stage: 1, distPx: 0, dtSec: 0 }));
     heart.stepZombieBossHeart(mgrB, stB, params({ stage: 1, distPx: 0, dtSec: 0.45 }));
-    heart.stepZombieBossHeart(mgrB, stB, params({ stage: 1, distPx: 2500, dtSec: 0.1 })); // fade-out от дальности 100 мс
+    heart.stepZombieBossHeart(mgrB, stB, params({ stage: 1, distPx: 2500, dtSec: 0.1 })); // 100 ms fade-out due to distance
     const hB = mgrB.handles[0];
     assert.ok(hB.volume > 0.5, 'хвост по дальности ещё звучит до mute');
     const muteFromB = hB.volumes.length;
@@ -341,7 +341,7 @@ test('Heart: mute sfx=0 и audioUnlocked=false во время кроссфей�
     assert.equal(hB.destroyCalls, 1);
     assert.equal(stB.voices.length, 0);
 
-    // C. Потеря audioUnlocked посреди кроссфейда: тоже мгновенный 0 без положительного хвоста и полная остановка.
+    // C. Losing audioUnlocked during crossfade also immediately mutes without a positive-volume tail and stops completely.
     const mgrC = makeFakeManager();
     const stC = heart.createZombieBossHeartState();
     heart.stepZombieBossHeart(mgrC, stC, params({ stage: 1, dtSec: 0 }));
@@ -376,14 +376,14 @@ test('Heart: слайдер 1 → 0.5 во время fade-out масштаби�
     const expectedBeforeScale = full0 * (1 - 150 / 450);
     assert.ok(Math.abs(hOut.volume - expectedBeforeScale) < 1e-9, 'хвост на 150 мс идёт по линейному графику');
 
-    // Перевод слайдера 1 → 0.5 без сдвига времени: громкость хвоста ровно вдвое ниже.
+    // Move slider 1 → 0.5 without advancing time: tail volume is exactly halved.
     heart.stepZombieBossHeart(mgr, st, params({ stage: 4, sfxVolumeScale: 0.5, dtSec: 0 }));
     assert.ok(
         Math.abs(hOut.volume - expectedBeforeScale * 0.5) < 1e-9,
         `после 1→0.5 громкость хвоста ${hOut.volume} = ${expectedBeforeScale} * 0.5`
     );
 
-    // Дальнейшее затухание монотонно уменьшается и всегда ≤ startVol*(1-p)*0.5.
+    // Subsequent fade decreases monotonically and stays ≤ startVol*(1-p)*0.5.
     let prevVol = hOut.volume;
     for (let i = 1; i <= 6; i++) {
         heart.stepZombieBossHeart(mgr, st, params({ stage: 4, sfxVolumeScale: 0.5, dtSec: 0.05 }));
@@ -404,7 +404,7 @@ test('Heart: stopZombieBossHeart останавливает и уничтожа�
     const mgr = makeFakeManager();
     const st = heart.createZombieBossHeartState();
     heart.stepZombieBossHeart(mgr, st, params({ stage: 1, dtSec: 0 }));
-    heart.stepZombieBossHeart(mgr, st, params({ stage: 4, dtSec: 0.1 })); // середина кроссфейда: 2 голоса
+    heart.stepZombieBossHeart(mgr, st, params({ stage: 4, dtSec: 0.1 })); // mid-crossfade: 2 voices
     assert.equal(st.voices.length, 2);
 
     heart.stopZombieBossHeart(st);
@@ -414,7 +414,7 @@ test('Heart: stopZombieBossHeart останавливает и уничтожа�
         assert.equal(h.stopCalls, 1, `${h.key} stop ровно 1 раз`);
         assert.equal(h.destroyCalls, 1, `${h.key} destroy ровно 1 раз`);
     }
-    // Повторный вызов — строгий no-op.
+    // A repeated call is a strict no-op.
     heart.stopZombieBossHeart(st);
     for (const h of mgr.handles) {
         assert.equal(h.stopCalls, 1);
@@ -422,8 +422,8 @@ test('Heart: stopZombieBossHeart останавливает и уничтожа�
     }
 });
 
-// Доводит уже уходящий хвост до конца fade-out с постоянным слайдером: монотонное убывание к 0, stop+destroy ровно 1 раз
-// и ни одного setVolume после уничтожения.
+// Finish fading an outgoing tail with a constant slider: monotonic decrease to 0, stop+destroy exactly once
+// and no setVolume calls after destruction.
 function assertOutgoingFinishesSmoothly(
     mgr: HeartSoundManagerLike & { handles: FakeLoop[] },
     st: ReturnType<HeartModule['createZombieBossHeartState']>,
@@ -476,7 +476,7 @@ function warmHeartFull(
 }
 
 test('Heart P2-B: одновременная смена стадии и слайдера SFX в одном step не даёт скачка громкости хвоста (startScale=lastScale)', () => {
-    // A. Стадия 1 → 2 и слайдер 1.0 → 0.5 ровно в одном step(dtSec = 1/60): раньше хвост оставался 0.95 вместо 0.475.
+    // A. Stage 1 → 2 and slider 1.0 → 0.5 in the same step(dtSec = 1/60): previously the tail remained 0.95 instead of 0.475.
     {
         const mgr = makeFakeManager();
         const st = heart.createZombieBossHeartState();
@@ -495,7 +495,7 @@ test('Heart P2-B: одновременная смена стадии и слай
         assert.equal(st.voices[0].key, 'boss_heart_high');
     }
 
-    // B. Стадия 1 → 4 и слайдер 0.8 → 1.0 ровно в одном step: хвост масштабируется множителем 1.0/0.8 от prevVol.
+    // B. Stage 1 → 4 and slider 0.8 → 1.0 in the same step: tail scales by 1.0/0.8 from prevVol.
     {
         const mgr = makeFakeManager();
         const st = heart.createZombieBossHeartState();
@@ -512,9 +512,9 @@ test('Heart P2-B: одновременная смена стадии и слай
         assert.equal(st.voices[0].key, 'boss_heart_fire');
     }
 
-    // C. Вход в silence fade-out из-за падения слайдера в том же кадре, что и смена стадии:
-    //    1) слайдер 1.0 → 0.04 (targetVol падает ниже MIN_PLAY_VOLUME, но sfxScale > 0 — плавный хвост с ratio 0.04);
-    //    2) слайдер 1.0 → 0 (мгновенный 0 без единого setVolume > 0, затем stop+destroy ровно 1 раз).
+    // C. Enter silence fade-out because the slider drops in the same frame as the stage change:
+    //    1) slider 1.0 → 0.04 (targetVol falls below MIN_PLAY_VOLUME, but sfxScale > 0: smooth tail with ratio 0.04);
+    //    2) slider 1.0 → 0 (instant 0 without any setVolume > 0, then stop+destroy exactly once).
     {
         const mgr = makeFakeManager();
         const st = heart.createZombieBossHeartState();
@@ -556,7 +556,7 @@ test('Heart P2-B: слайдер 0.5 → 0.25 позже в середине к�
     const prevVol = warmHeartFull(mgr, st, 1, 1);
     const hOut = mgr.handles[0];
 
-    // Одновременная смена стадии 1→4 и слайдера 1.0→0.5 (dtSec = 0, чтобы проверить точный линейный график (1 - p)).
+    // Simultaneous stage change 1→4 and slider change 1.0→0.5 (dtSec = 0 to check the exact linear curve (1 - p)).
     heart.stepZombieBossHeart(mgr, st, params({ stage: 4, sfxVolumeScale: 0.5, dtSec: 0 }));
     const firstOut = prevVol * 0.5;
     assert.ok(Math.abs(hOut.volume - firstOut) < 1e-9);
@@ -568,7 +568,7 @@ test('Heart P2-B: слайдер 0.5 → 0.25 позже в середине к�
     const volBeforeLaterChange = hOut.volume;
     assert.ok(Math.abs(volBeforeLaterChange - prevVol * (1 - 150 / 450) * 0.5) < 1e-9);
 
-    // Поздний кадр: слайдер 0.5 → 0.25 при неизменном startScale=1.0 → хвост ровно вдвое тише предыдущего кадра.
+    // Later frame: slider 0.5 → 0.25 with startScale=1.0 unchanged → tail exactly half as loud as the previous frame.
     heart.stepZombieBossHeart(mgr, st, params({ stage: 4, sfxVolumeScale: 0.25, dtSec: 0 }));
     assert.ok(
         Math.abs(hOut.volume - volBeforeLaterChange * 0.5) < 1e-9,

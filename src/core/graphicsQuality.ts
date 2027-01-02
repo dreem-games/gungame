@@ -25,7 +25,7 @@ export function saveGraphicsQuality(mode: GraphicsQuality, storage?: TokenStorag
     try {
         (storage ?? defaultLocalStorage()).setItem(GRAPHICS_QUALITY_STORAGE_KEY, normalizeGraphicsQuality(mode));
     } catch {
-        // Отказ storage не должен мешать переключению режима в текущей сессии.
+        // Storage failure must not prevent switching modes during the current session.
     }
 }
 

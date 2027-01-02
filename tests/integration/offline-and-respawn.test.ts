@@ -1,4 +1,4 @@
-/* oxlint-disable eslint/no-await-in-loop -- респавн повторяется серией попыток до подтверждения сервером */
+/* oxlint-disable eslint/no-await-in-loop -- respawn is retried until the server confirms it */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
@@ -53,7 +53,7 @@ test(
         const sSession = sessionForPlayer(server, sClient.id!);
         await waitFor(() => sSession.delta.prevPlayers.has(v2Client.id!) && v2Player.inWorld);
 
-        // Обрыв связи жертвы v2 (terminate без close-фрейма)
+        // Victim v2 loses connection (terminate without a close frame).
         v2Client.ws.terminate();
         await waitFor(() => !v2Player.connected);
         const qx = v2Player.body.position.x;
@@ -74,7 +74,7 @@ test(
         await sleep(150);
         assert.ok(Math.hypot(v2Player.body.position.x - qx, v2Player.body.position.y - qy) < 0.01);
 
-        // Стрелок стреляет ровно в точку (qx, qy), где стоял v2 — пули проходят сквозь эту точку
+        // The shooter fires exactly at (qx, qy), where v2 stood; bullets pass through that point.
         const angle = aimAngleFromMuzzleTo(sPlayer.body.position.x, sPlayer.body.position.y, qx, qy);
         const muzzle = muzzlePosition(sPlayer.body.position.x, sPlayer.body.position.y, angle);
         sClient.sendJson(inputPayload(1, { aimAngle: angle, trigger: true }));
@@ -110,7 +110,7 @@ test(
         assert.ok(Math.hypot(v2Player.body.position.x - qx, v2Player.body.position.y - qy) < 0.01);
         assert.equal(v2Player.inWorld, false);
 
-        // Контрольная онлайн-жертва v3 ставится ровно в те же координаты — пули той же линии её ранят
+        // Place online control victim v3 at exactly the same coordinates: bullets on the same line damage it.
         placePlayerAt(world, v3Player, qx, qy);
         await waitFor(() => v3Player.hp < 100, 3000, 10);
         sClient.sendJson(inputPayload(2, { aimAngle: angle, trigger: false }));
@@ -140,19 +140,19 @@ test(
         assert.equal(entry.socket, null);
         assert.ok(Number.isFinite(entry.expiresAtMs));
 
-        // За 1 мс виртуального времени до истечения сессия ещё жива
+        // At 1 ms of virtual time before expiry, the session is still alive.
         server.pruneExpiredSessions(entry.expiresAtMs - 1);
         assert.equal(server.sessionsByToken.get(entry.token), entry);
         assert.equal(server.world.players.get(vId), vPlayer);
 
-        // Ровно в момент истечения grace — удалена из sessionsByToken и world.players
+        // Exactly at grace expiry, it is removed from sessionsByToken and world.players.
         server.pruneExpiredSessions(entry.expiresAtMs);
         assert.equal(server.sessionsByToken.has(entry.token), false);
         assert.equal(server.sessionsByToken.has(tokenV), false);
         assert.equal(server.world.players.has(vId), false);
         assert.equal(entry.socket, null);
 
-        // Переподключение со старым истёкшим токеном не воскрешает старого персонажа
+        // Reconnecting with the old expired token does not revive the old player.
         const reconnected = await connectWelcomed(url, { sessionToken: tokenV }, bag);
         assert.notEqual(reconnected.id, vId);
         assert.notEqual(reconnected.token, tokenV);
@@ -276,7 +276,7 @@ test(
         await waitFor(() => pClient.lastSnapshot !== null);
 
         const preDeathTeleportSeq = player.teleportSeq;
-        // Фикстурное понижение HP до 5, дальнейший смертельный урон — настоящий взрыв бочки от пули по WS
+        // The fixture lowers HP to 5; subsequent fatal damage comes from a real barrel explosion caused by a WS bullet.
         world.damagePlayer(player, 95, server.simulationTimeMs);
         assert.equal(player.hp, 5);
         assert.equal(player.isDead, false);
@@ -302,7 +302,7 @@ test(
         assert.equal(bodyRefCount(server, player), 0);
         assert.equal(player.inWorld, false);
 
-        // Ранний respawn до 2 с игнорируется
+        // An early respawn before 2 s is ignored.
         pClient.sendJson({ v: 3, type: 'respawn' });
         await sleep(120);
         pClient.sendJson({ v: 3, type: 'respawn' });
@@ -310,7 +310,7 @@ test(
         assert.equal(player.isDead, true, 'early respawn must not resurrect player');
         assert.equal(pClient.lastSnapshot!.self.isDead, true);
 
-        // Ждём истечения серверного таймера смерти (по реальному simulationTimeMs через снапшоты)
+        // Wait for the server death timer to expire (using actual simulationTimeMs from snapshots).
         await waitFor(
             () => pClient.lastSnapshot?.self.isDead === true && pClient.lastSnapshot.self.respawnRemainingMs === 0,
             5000,
@@ -348,7 +348,7 @@ test(
         assert.equal(bodyRefCount(server, player), 1);
         assert.equal(player.inWorld, true);
 
-        // Живой клиент шлёт respawn: нет лечения, нет пополнения магазина, нет телепорта
+        // A live client sends respawn: no healing, ammo refill, or teleport.
         pClient.sendJson(inputPayload(10, { aimAngle: 0, trigger: true }));
         await waitFor(() => player.ammoByWeapon.rifle < WEAPONS.rifle.maxAmmo, 2000, 5);
         pClient.sendJson(inputPayload(11, { aimAngle: 0, trigger: false }));

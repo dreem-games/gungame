@@ -1,5 +1,5 @@
 // oxlint-disable no-await-in-loop
-// Реальные движения мыши и смена DPR-контекстов идут последовательно на одной странице.
+// Real mouse movements and DPR context changes run sequentially on one page.
 import { expect, test } from '@playwright/test';
 import type { BrowserContext, Page } from '@playwright/test';
 
@@ -74,8 +74,8 @@ interface PointerSample {
 
 async function readPointerSample(page: Page, clientX: number, clientY: number): Promise<PointerSample> {
     await page.mouse.move(clientX, clientY);
-    // Ждём реальной доставки DOM mousemove в activePointer (CSS px, с учётом displayScale) — без слепого sleep.
-    // Одновременно проверяет правильность displayScale: позиция в буфере, делённая на масштаб буфера, равна CSS-мыши.
+    // Wait for DOM mousemove to actually reach activePointer (CSS px, accounting for displayScale), without a blind sleep.
+    // This also checks displayScale: buffer position divided by buffer scale equals the CSS mouse position.
     await expect
         .poll(
             async () =>
@@ -194,12 +194,12 @@ test('DPR: буфер рендера масштабируется до RENDER_MA
             expect(Math.abs(sample.ammoScreenCssX - baseSample.ammoScreenCssX)).toBeLessThanOrEqual(1);
             expect(Math.abs(sample.ammoScreenCssY - baseSample.ammoScreenCssY)).toBeLessThanOrEqual(1);
 
-            // Максимум |f(dx+δx, dy+δy) − f(dx, dy)| на δx,δy ∈ [−2, 2] для баз (±600,0)/(0,±400) = 0.005478050108 рад (< 0.0105).
+            // Maximum |f(dx+δx, dy+δy) − f(dx, dy)| for δx,δy ∈ [−2, 2] at bases (±600,0)/(0,±400) = 0.005478050108 rad (< 0.0105).
             const maxAimAngleDeltaRad = 0.0105;
             for (let i = 0; i < points.length; i++) {
                 const [cx, cy] = points[i]!;
                 const got = await readPointerSample(target.page, cx, cy);
-                // Аналитическое ожидание от точного центра окна (effDpr сокращается при zoom = CAMERA_BASE_ZOOM * effDpr):
+                // Analytical expectation from the exact window center (effDpr cancels out at zoom = CAMERA_BASE_ZOOM * effDpr):
                 const expectedOffsetWorldX = (cx - baseSample.rectWidth / 2) / CAMERA_BASE_ZOOM;
                 const expectedOffsetWorldY = (cy - baseSample.rectHeight / 2) / CAMERA_BASE_ZOOM;
                 const expectedAimAngle =
@@ -211,7 +211,7 @@ test('DPR: буфер рендера масштабируется до RENDER_MA
             }
 
             if (dpr === RENDER_MAX_DPR) {
-                // Esc меню открывается; центр через матрицу камеры UI на экране — (640, 360) CSS ± 2 px.
+                // The Esc menu opens; its screen center via the UI camera matrix is (640, 360) CSS ± 2 px.
                 await target.page.mouse.move(640, 360);
                 await tapKey(target.page, 'Escape');
                 await expect
@@ -221,7 +221,7 @@ test('DPR: буфер рендера масштабируется до RENDER_MA
                 expect(Math.abs(menu1280.cssX - 640)).toBeLessThanOrEqual(2);
                 expect(Math.abs(menu1280.cssY - 360)).toBeLessThanOrEqual(2);
 
-                // Живой resize на DPR=2 при открытом меню: буфер 2048×1280, CSS 1024×640, worldView 2048×1280.
+                // Live resize at DPR=2 with the menu open: buffer 2048×1280, CSS 1024×640, worldView 2048×1280.
                 await target.page.setViewportSize({ width: 1024, height: 640 });
                 await expect
                     .poll(
@@ -240,12 +240,12 @@ test('DPR: буфер рендера масштабируется до RENDER_MA
                     )
                     .toBe(true);
 
-                // После resize указатель в (300, 200) даёт сдвиг от центра worldView ((300-512)/0.5, (200-320)/0.5) = (-424, -240).
+                // After resize, pointer (300, 200) yields offset ((300-512)/0.5, (200-320)/0.5) = (-424, -240) from worldView center.
                 const resizedPointer = await readPointerSample(target.page, 300, 200);
                 expect(Math.abs(resizedPointer.offsetWorldX - -424)).toBeLessThanOrEqual(4);
                 expect(Math.abs(resizedPointer.offsetWorldY - -240)).toBeLessThanOrEqual(4);
 
-                // Экранный центр открытого меню через ucam.matrixCombined пересчитался в (512, 320) CSS ± 3 px.
+                // The open menu's screen center via ucam.matrixCombined was recalculated to (512, 320) CSS ± 3 px.
                 await expect
                     .poll(
                         async () => {
@@ -258,7 +258,7 @@ test('DPR: буфер рендера масштабируется до RENDER_MA
             }
 
             expect(target.errors).toEqual([]);
-            // Закрываем target-контекст сразу: на SwiftShader не накапливаются рендерящиеся canvas предыдущих DPR.
+            // Close the target context immediately so SwiftShader does not accumulate rendering canvases from previous DPRs.
             await target.context.close();
         }
 

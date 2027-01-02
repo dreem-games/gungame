@@ -136,7 +136,7 @@ function aimFromTo(sx: number, sy: number, tx: number, ty: number): number {
     return canonicalAngle(angle);
 }
 
-// --- 1. Протокол v:3 и валидаторы ---
+// --- 1. Protocol v:3 and validators ---
 
 test('zombieAttack: attackKind whitelist на BOSS_ID (6 ключей), срезание на других id, отказ невалидного, 5 ключей без поля', () => {
     assert.equal(PROTOCOL_VERSION, 3);
@@ -161,7 +161,7 @@ test('zombieAttack: attackKind whitelist на BOSS_ID (6 ключей), срез
         );
     }
 
-    // На обычном зомби валидный attackKind срезается до бит-в-бит 5 ключей; невалидный всё равно отклоняется.
+    // On a normal zombie, valid attackKind is stripped to the same 5 keys; invalid values are still rejected.
     const ordinary = parseGameEvent({
         type: 'zombieAttack',
         id: 'zombie-1',
@@ -216,7 +216,7 @@ test('impact: damage только на BOSS_ID+flesh, валидация чис�
         assert.equal(parseGameEvent(raw), null, `damage=${String(badDamage)} отклонён`);
         assert.equal(parseServerMessage(validSnapshot({ events: [raw] })), null);
     }
-    // Невалидный damage отклоняется и в ветке pierce (даже если бы поверхность/id позволяли срезание).
+    // Invalid damage is also rejected in the pierce branch, even if surface/id would allow stripping it.
     assert.equal(
         parseGameEvent({
             type: 'impact',
@@ -281,7 +281,7 @@ test('parsePlayerState и parseServerMessage принимают горящего
     assert.deepEqual(snap.players[0], burning);
 });
 
-// --- 2. Цикл смерти «разгорание → взрыв» и RecipientDelta ---
+// --- 2. Death cycle "burn → explosion" and RecipientDelta ---
 
 function assertBurningBossEntry(world: World, x: number, y: number): void {
     const entries = world.buildPlayerStates().filter((s) => s.id === BOSS_ID);
@@ -300,7 +300,7 @@ function assertBurningBossEntry(world: World, x: number, y: number): void {
 
 test('World: смерть зомби-босса → ZB_DEATH_BURN_MS горения → ровно 1 blood-взрыв с angle → робот через BOSS_RESPAWN_MS', () => {
     const world = makeWorld(0);
-    const bystander = placePlayer(world, 'near', 3000, 3192); // 120 px от корпуса: и в melee, и в зоне старого взрыва
+    const bystander = placePlayer(world, 'near', 3000, 3192); // 120 px from body: within melee and the old blast zone
     let now = STEP_MS;
     world.step(STEP_SECONDS, now);
     const boss = spawnZombieBossAt(world, 3000, 3072, 1);
@@ -331,7 +331,7 @@ test('World: смерть зомби-босса → ZB_DEATH_BURN_MS горен�
         false
     );
 
-    // Пули пролетают сквозь горящий труп: попаданий и impact по BOSS_ID нет (ttlSec ограничивает путь до периметра).
+    // Bullets pass through the burning corpse: no hits or impact on BOSS_ID (ttlSec limits travel to the perimeter).
     injectBullet(world, {
         x: 2920,
         y: 3072,
@@ -368,7 +368,7 @@ test('World: смерть зомби-босса → ZB_DEATH_BURN_MS горен�
         );
     }
 
-    // Точное попадание шагом на explodeAt: ровно один explosion kind blood с валидным angle, запись исчезает.
+    // Step exactly to explodeAt: exactly one blood explosion with valid angle, and the record disappears.
     const explodeAt = boss.respawnAtMs - BOSS_RESPAWN_MS;
     const dtToExplode = (explodeAt - now) / 1000;
     now = explodeAt;
@@ -403,7 +403,7 @@ test('World: смерть зомби-босса → ZB_DEATH_BURN_MS горен�
     assert.ok(Math.hypot(bystander.knockback.x, bystander.knockback.y) < 1e-6, 'blood-взрыв не отбрасывает');
     assert.equal(world.hordeEndMs, hordeEndBefore);
 
-    // До конца BOSS_RESPAWN_MS робот не возрождается и повторных blood-взрывов нет; на таймере — робот без bossKind.
+    // Before BOSS_RESPAWN_MS expires, no robot respawn or repeated blood explosions; at the deadline, robot without bossKind.
     const beforeRespawn = explodeAt + BOSS_RESPAWN_MS - STEP_MS;
     while (now + 1e-4 < beforeRespawn) {
         const nextNow = Math.min(beforeRespawn, now + STEP_MS);
@@ -437,7 +437,7 @@ test('World: blood-взрыв при шаге с опозданием +50 мс �
     const explodeAt = tKill + ZB_DEATH_BURN_MS;
     const scheduledRespawn = explodeAt + BOSS_RESPAWN_MS;
 
-    // Шаг сразу до explodeAt - 1 мс: ещё горит, затем прыжок на explodeAt + 50 мс.
+    // Step to explodeAt - 1 ms: still burning, then jump to explodeAt + 50 ms.
     world.step((explodeAt - 1 - tKill) / 1000, explodeAt - 1);
     assert.equal(world.drainEvents().filter((e) => e.type === 'explosion').length, 0);
     assertBurningBossEntry(world, 3000, 3072);
@@ -532,7 +532,7 @@ test('Взрыв зомби-босса при заполненном буфер�
     world.damageBoss(boss.hp + 10, tKill);
     const explodeAt = tKill + ZB_DEATH_BURN_MS;
 
-    // Заполняем внутренний буфер ровно 256 важными playerDamaged через публичный API (жертва жива, hp поднято перед каждым).
+    // Fill the internal buffer with exactly 256 important playerDamaged events via the public API (victim alive, HP restored before each).
     for (let k = 0; k < MAX_EVENTS_PER_SNAPSHOT; k++) {
         self.hp = 100;
         world.damagePlayer(self, 1, tKill + k * 0.001);
@@ -578,7 +578,7 @@ test('Взрыв зомби-босса при заполненном буфер�
     assert.equal(msg.events.filter((e) => e.type === 'explosion' && e.kind === 'blood').length, 1);
 });
 
-// --- 3. Атаки ИИ, шаг корпуса, звук удара, сильный отброс, урон пуль ---
+// --- 3. AI attacks, body step, impact sound, strong knockback, bullet damage ---
 
 function pureAiInput(nowMs: number, patch: Partial<ZombieBossAiInput> = {}): ZombieBossAiInput {
     return {
@@ -629,20 +629,20 @@ test('ИИ: windupAttackKind для melee по последовательнос�
     assert.ok(meleeKinds.length >= 5, `за ~6.2 с минимум 5 melee-замахов: ${meleeKinds.length}`);
     assert.deepEqual(meleeKinds.slice(0, 5), ['jabR', 'hookL', 'jabL', 'hookR', 'jabR']);
 
-    // Чистый chase (без замаха) возвращает windupAttackKind === null.
+    // Pure chase without windup returns windupAttackKind === null.
     const chaseAi = createZombieBossAiState(0);
     const chaseD = stepZombieBossAi(chaseAi, pureAiInput(0, { targets: [{ id: 'p1', x: 900, y: 0 }] }));
     assert.equal(chaseD.windupAngle, null);
     assert.equal(chaseD.windupAttackKind, null);
 
-    // lunge: стадия 3, дистанция 300 в [ZB_LUNGE_MIN_DIST..ZB_LUNGE_MAX_DIST], вне melee и ниже порога burst (>300).
+    // lunge: stage 3, distance 300 in [ZB_LUNGE_MIN_DIST..ZB_LUNGE_MAX_DIST], outside melee and below burst threshold (>300).
     const lungeAi = createZombieBossAiState(0);
     const lungeD = stepZombieBossAi(lungeAi, pureAiInput(0, { stage: 3, targets: [{ id: 'p1', x: 300, y: 0 }] }));
     assert.equal(lungeD.mode, 'lungeWindup');
     assert.ok(lungeD.windupAngle !== null);
     assert.equal(lungeD.windupAttackKind, 'lunge');
 
-    // bull: стадия 4, дистанция 800 в [ZB_BULL_MIN_DIST..ZB_BULL_MAX_DIST].
+    // bull: stage 4, distance 800 in [ZB_BULL_MIN_DIST..ZB_BULL_MAX_DIST].
     const bullAi = createZombieBossAiState(0);
     const bullD = stepZombieBossAi(bullAi, pureAiInput(0, { stage: 4, targets: [{ id: 'p1', x: 800, y: 0 }] }));
     assert.equal(bullD.mode, 'bullWindup');
@@ -651,7 +651,7 @@ test('ИИ: windupAttackKind для melee по последовательнос�
 });
 
 test('ИИ: на щелчке melee корпус шагает вперёд с ZB_MELEE_STEP_SPEED, при стене на пути шага скорость 0, а удар есть', () => {
-    // Свободный шаг: на тике щелчка и в окне продолжения скорость вперёд по направлению rot.
+    // Unblocked step: on the strike tick and during the continuation window, velocity points forward along rot.
     const ai = createZombieBossAiState(0);
     const start = stepZombieBossAi(ai, pureAiInput(0, { targets: [{ id: 'p1', x: 130, y: 0 }] }));
     assert.equal(start.mode, 'meleeWindup');
@@ -674,7 +674,7 @@ test('ИИ: на щелчке melee корпус шагает вперёд с ZB
     assert.ok(Math.hypot(cont.vx, cont.vy) >= ZB_MELEE_STEP_SPEED * 0.99, 'шаг продолжается на следующем тике');
     assert.equal(cont.mode, 'chase');
 
-    // Стена перекрывает путь шага (введена уже после начала замаха): скорость 0, meleeStepUntilMs = 0, но strikeId выдан.
+    // Wall blocks the step path (introduced after windup begins): speed 0, meleeStepUntilMs = 0, but strikeId is returned.
     const wallAi = createZombieBossAiState(0);
     stepZombieBossAi(wallAi, pureAiInput(0, { targets: [{ id: 'p1', x: 150, y: 0 }] }));
     const wall = makeBoxShape('bunker-step-wall', 95, 0, 10, 120, 0);
@@ -694,7 +694,7 @@ test('ИИ: на щелчке melee корпус шагает вперёд с ZB
         'окно поражения melee открыто даже при стене на пути шага'
     );
 
-    // Блок во время окна продолжения шага: окно шага обнуляется, дальше работает обычный chase (не скорость шага ZB_MELEE_STEP_SPEED).
+    // Block during the step continuation window: clear the window and resume normal chase, not ZB_MELEE_STEP_SPEED.
     const contAi = createZombieBossAiState(0);
     stepZombieBossAi(contAi, pureAiInput(0, { targets: [{ id: 'p1', x: 130, y: 0 }] }));
     const freeStrike = stepZombieBossAi(contAi, pureAiInput(ZB_MELEE_WINDUP_MS));
@@ -725,7 +725,7 @@ test('World melee: impact звука удара есть при 12 пульны�
     world.step(STEP_SECONDS, now);
     const boss = spawnZombieBossAt(world, bossX, bossY, 1);
 
-    // 12 манекенов в стороне для одновременного пульного шквала ровно на тике щелчка melee.
+    // 12 dummies to the side for a simultaneous bullet barrage exactly on the melee strike tick.
     const bystanders: ServerPlayer[] = [];
     for (let k = 0; k < IMPACT_EVENTS_MAX_PER_TICK; k++) {
         bystanders.push(placePlayer(world, `by-${k}`, 700 + k * 140, 700));
@@ -783,7 +783,7 @@ test('World melee: impact звука удара есть при 12 пульны�
                 bossXBeforeStrike = prevBx;
                 strikeTickImpacts = evs.filter((e): e is ImpactEvent => e.type === 'impact');
                 meleeDamagedInSwingWindow = 1;
-                // Изолируем один замах: следующий по кулдауну 680 мс запрещаем, досматриваем окно шага и отброс (~0.5 с).
+                // Isolate one windup: prohibit the next at the 680 ms cooldown and observe the step and knockback window (~0.5 s).
                 boss.zbAi.nextMeleeAtMs = 1e12;
             }
         } else {
@@ -836,7 +836,7 @@ test('World melee: impact звука удара есть при 12 пульны�
 });
 
 test('World lunge и bull: фактическое попадание даёт impact звука без damage в том же тике и windup attackKind', () => {
-    // Выпад (стадия 3, дистанция 300).
+    // Lunge (stage 3, distance 300).
     const wLunge = makeWorld(0);
     const pL = placePlayer(wLunge, 'pL', 2300, 3072);
     wLunge.step(STEP_SECONDS, STEP_MS);
@@ -865,7 +865,7 @@ test('World lunge и bull: фактическое попадание даёт im
     assert.equal(sawLungeWindupKind, true);
     assert.equal(lungeHitChecked, true, 'lunge реально попал по цели');
 
-    // Бык (стадия 4, дистанция 600 на залоченной линии).
+    // Bull (stage 4, distance 600 on the locked line).
     const wBull = makeWorld(0);
     const pB = placePlayer(wBull, 'pB', 2600, 3072);
     wBull.step(STEP_SECONDS, STEP_MS);
@@ -945,7 +945,7 @@ test('Пули игроков по боссам: ПП→damage 10, винтов�
         return collected;
     };
 
-    // ПП (assaultRifle) базовый → 10.
+    // Base SMG (assaultRifle) → 10.
     const smgImps = fireOneShotAndCollectImpacts('assaultRifle');
     assert.equal(smgImps.length, 1, 'одна пуля ПП дала один impact по зомби-боссу');
     assert.deepEqual(smgImps[0], {
@@ -958,7 +958,7 @@ test('Пули игроков по боссам: ПП→damage 10, винтов�
     });
     assert.equal(smgImps[0]?.damage, 10);
 
-    // Винтовка базовая → 55.
+    // Base rifle → 55.
     const rifleImps = fireOneShotAndCollectImpacts('rifle');
     assert.equal(rifleImps.length, 1, 'одна пуля винтовки дала один impact');
     assert.equal(rifleImps[0]?.surface, 'flesh');
@@ -967,7 +967,7 @@ test('Пули игроков по боссам: ПП→damage 10, винтов�
     assert.equal(Object.keys(rifleImps[0] ?? {}).length, 6);
     assert.deepEqual(parseGameEvent(rifleImps[0]), rifleImps[0]);
 
-    // Винтовка+ → 120 (в серверном self потолок магазина общий — валидатор не отвергает).
+    // Rifle+ → 120 (server self uses the shared magazine ceiling, so the validator accepts it).
     shooter.upgradedByWeapon.rifle = true;
     const rifleUpImps = fireOneShotAndCollectImpacts('rifle');
     assert.equal(rifleUpImps.length, 1);
@@ -977,7 +977,7 @@ test('Пули игроков по боссам: ПП→damage 10, винтов�
     assert.notEqual(bossHpScale, 0);
     assert.ok(boss.hp < ZOMBIE_BOSS_MAX_HP * bossHpScale);
 
-    // Базовая винтовка по роботу — прежний 5-ключевой metal без damage.
+    // Base rifle against robot: unchanged 5-key metal impact without damage.
     const wRobot = makeWorld(0);
     const rShooter = placePlayer(wRobot, 'rShooter', 2200, 3072);
     wRobot.step(STEP_SECONDS, STEP_MS);

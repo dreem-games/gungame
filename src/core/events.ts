@@ -20,7 +20,7 @@ export type HudWeaponPayload = {
     iconFrame: string;
     ammo: number;
     upgraded?: boolean;
-    /** Слот локального игрока (0/отсутствует — основной HUD слева сверху, 1..3 — дополнительные панели). */
+    /** Local player slot (0/absent: primary HUD at top left; 1..3: additional panels). */
     slot?: number;
 };
 export type HudHealthPayload = { hp: number; slot?: number };

@@ -33,16 +33,16 @@ export const BORDER_CUT_LEG = 520;
 export const BORDER_CUT_EXT = 48;
 
 export const BULLET_RADIUS = 4;
-// Зона игнорирования у дула строго больше свипа BULLET_RADIUS, чтобы граница t=0 не убивала пулю в тик рождения.
+// The muzzle ignore zone is strictly larger than the BULLET_RADIUS sweep, so a t=0 boundary does not kill a newly spawned bullet.
 export const MUZZLE_IGNORE_RADIUS = BULLET_RADIUS + 1;
 export const BULLET_TTL_SEC = 3;
-// Рикошет винтовки+ только при скользящем ударе: sin(угла к плоскости стены) строго < sin(30°) = 0.5.
+// Rifle+ ricochets only on glancing hits: sin(angle to the wall plane) strictly < sin(30°) = 0.5.
 export const RICOCHET_MAX_PLANE_SIN = 0.5;
-// Погрешность Math.sin(Math.PI/6) (~5.6e-17): допуск отодвигает порог на ~2e-9°, чтобы ровно 30° не рикошетило.
+// Math.sin(Math.PI/6) error (~5.6e-17): tolerance shifts the threshold by ~2e-9° so exactly 30° does not ricochet.
 export const RICOCHET_SIN_EPSILON = 1e-9;
-// Отступ новой стартовой точки наружу по нормали от стены после отскока (защита от самопересечения).
+// Offset the new start point outward along the wall normal after a ricochet (prevents self-intersection).
 export const RICOCHET_EPSILON_PX = 1;
-// Дуло относительно серверного центра игрока (= центра головы в кадре живого героя): кадр оружия держит дуло в (211, 112) при origin (95, 76).
+// Muzzle relative to the server player center (= head center in the live hero frame): weapon frame muzzle at (211, 112), origin (95, 76).
 export const BARREL_LOCAL_X = 116;
 export const BARREL_LOCAL_Y = 36;
 
@@ -62,7 +62,7 @@ export const BLAST_MAX_DAMAGE = 100;
 export const BLAST_PUSH_RADIUS = 700;
 export const BLAST_KNOCKBACK_SPEED = 1800;
 export const KNOCKBACK_DECAY_PER_SEC = 8;
-// Короткое серверное окно защиты от продавливания корпусом NPC через thinWall сразу после отброса/клампа (не сериализуется).
+// Short server-side guard window against NPC bodies pushing a player through thinWall after knockback/clamping (not serialized).
 export const THIN_WALL_KNOCKBACK_GUARD_MS = 500;
 export const KNOCKBACK_MIN_SPEED = 5;
 export const BARREL_CHAIN_DELAY_MS = 60;
@@ -98,23 +98,19 @@ export const HEALTH_REGEN_INTERVAL_MS = 500;
 export const HEALTH_REGEN_AMOUNT = 2;
 export const HEALTH_MAX = 100;
 
-// Босс-робот с двумя автоматами (1 по умолчанию в обычной игре, 0 в программных тестах без опции).
+// Robot boss with two automatic guns (1 by default in normal play, 0 in programmatic tests without the option).
 export const BOSS_ID = 'boss';
 export const BOSS_MAX_HP = 1200;
 export const BOSS_RADIUS = 54;
 export const BOSS_MASS = 350;
 
 export const BOSS_SOURCE_SCALE = 0.18;
-export const BOSS_ORIGIN_X = 107 / 365;
-export const BOSS_ORIGIN_Y = 0.5;
-export const BOSS_DISPLAY_WIDTH = 1825 * BOSS_SOURCE_SCALE;
-export const BOSS_DISPLAY_HEIGHT = 1320 * BOSS_SOURCE_SCALE;
 export const BOSS_MUZZLE_LOCAL_X = 1275 * BOSS_SOURCE_SCALE;
 export const BOSS_MUZZLE_LOCAL_Y = 458 * BOSS_SOURCE_SCALE;
 
 export const BOSS_MOVE_SPEED = 200;
 export const BOSS_STRAFE_SPEED = 155;
-// Корпус поворачивается медленно и с инерцией курса/мёртвой зоной, не привязан к мгновенному рывку игрока.
+// The body turns slowly with course inertia and a dead zone, independent of the player's instantaneous dash.
 export const BOSS_TURN_RAD_PER_SEC = 1.5;
 export const BOSS_KNOCKBACK_FACTOR = 0.35;
 
@@ -135,8 +131,8 @@ export const BOSS_ARM_SWEEP_RATE = 3.2;
 export const BOSS_ARM_SWEEP_AMP_TAU_SEC = 0.15;
 export const BOSS_ARM_SWEEP_ERR_GAIN = 0.35;
 export const BOSS_ARM_SWEEP_PHASE_OFFSET = 0.7;
-// Непрерывная LOS-блокировка очередного ствола при canSee: сначала принудительный выход к другой огневой точке,
-// при ещё не решённой блокировке — страховочный выстрел готовым другим стволом на тех же таймерах огня.
+// Continuous LOS blockage of the next barrel while canSee: first force movement to another firing spot;
+// if still blocked, allow a fallback shot from the ready other barrel using the same firing timers.
 export const BOSS_BARREL_BLOCK_REPOSITION_MS = 800;
 export const BOSS_BARREL_BLOCK_FALLBACK_MS = 1500;
 export const BOSS_BARREL_DEBT_DECAY_RATIO = 0.5;
@@ -153,7 +149,7 @@ export const BOSS_FIRE_INTERVAL_MS = 100;
 export const BOSS_SPREAD_RAD = 0.045;
 export const BOSS_FIRE_RANGE = 1250;
 export const BOSS_BULLET_RANGE = 1600;
-// Допуск угла фактического ствола к линии прицела (не угла корпуса).
+// Tolerance between the actual barrel angle and the aim line (not the body angle).
 export const BOSS_FIRE_ANGLE_TOLERANCE = 0.08;
 export const BOSS_MAX_LEAD_SEC = 0.28;
 export const BOSS_BURST_SHOTS = 8;
@@ -161,7 +157,7 @@ export const BOSS_BURST_PAUSE_MS = 350;
 export const BOSS_REACTION_MS = 220;
 
 export const BOSS_AGGRO_RANGE = 2600;
-// Зомби босс замечает и атакует только близко к себе (в пределах BOSS_FIRE_RANGE = 1250), за далёкими зомби не идёт.
+// The boss notices and attacks zombies only nearby (within BOSS_FIRE_RANGE = 1250); it does not pursue distant zombies.
 export const BOSS_ZOMBIE_AGGRO_RANGE = 1200;
 export const BOSS_MIN_DISTANCE = 580;
 export const BOSS_PREFERRED_DISTANCE = 800;
@@ -196,65 +192,64 @@ export const BOSS_SPARK_HP_RATIO = 0.4;
 export const BOSS_CRITICAL_HP_RATIO = 0.2;
 export const BOSS_SPARK_INTERVAL_MS = 200;
 export const BOSS_SPARK_DURATION_MS = 70;
-export const BOSS_SMOKE_CYCLE_MS = 1600;
 
-// Зомби-босс (второй босс цикла: робот -> орда -> зомби-босс -> робот через BOSS_RESPAWN_MS).
-// Стадии по доле HP от текущего масштабированного максимума; границы совпадают с клиентским нормализованным r.hp.
+// Zombie boss (second boss in the cycle: robot -> horde -> zombie boss -> robot after BOSS_RESPAWN_MS).
+// Stages use HP fraction of the current scaled maximum; thresholds match the client's normalized r.hp.
 export const ZOMBIE_BOSS_MAX_HP = 2400;
 export const ZOMBIE_BOSS_STAGE2_RATIO = 0.75;
 export const ZOMBIE_BOSS_STAGE3_RATIO = 0.5;
 export const ZOMBIE_BOSS_STAGE4_RATIO = 0.25;
-export const ZOMBIE_BOSS_WALK_SPEED = 350; // стадия 1: между шагом героя (300) и бегом (540) — герой убегает бегом
-export const ZOMBIE_BOSS_CHASE_SPEED = 460; // погоня стадий 2–4 между рывками
-export const ZOMBIE_BOSS_RUN_SPEED = 820; // беговой рывок стадий 2–3 (быстрее бега героя 540)
-export const ZB_DEATH_BURN_MS = 1600; // мс горения тела зомби-босса (isDead: true) до кровавого взрыва; робот возрождается через BOSS_RESPAWN_MS после этого взрыва
+export const ZOMBIE_BOSS_WALK_SPEED = 350; // stage 1: between hero walk (300) and run (540), so the hero can run away
+export const ZOMBIE_BOSS_CHASE_SPEED = 460; // stage 2–4 chase between bursts
+export const ZOMBIE_BOSS_RUN_SPEED = 820; // stage 2–3 running burst (faster than hero run at 540)
+export const ZB_DEATH_BURN_MS = 1600; // ms the zombie boss corpse burns (isDead: true) before the blood explosion; robot respawns BOSS_RESPAWN_MS after it
 
 export const ZB_NAV_CLEARANCE = 6;
 export const ZB_TURN_RAD_PER_SEC = 6.5;
-export const ZOMBIE_BOSS_WALK_STRIDE_PERIOD_PX = 152; // walk/chase stridePeriodPx = 4 * strideHalf(38); полуцикл = 76 px земли на шаг
-export const ZOMBIE_BOSS_RUN_STRIDE_PERIOD_PX = 176; // burst/bullCharge stridePeriodPx = 4 * strideHalf(44); полуцикл = 88 px земли на шаг
-export const ZOMBIE_BOSS_REST_PHASE_U = 0.25; // начальная фаза походки (restPhaseU клиента)
+export const ZOMBIE_BOSS_WALK_STRIDE_PERIOD_PX = 152; // walk/chase stridePeriodPx = 4 * strideHalf(38); half-cycle = 76 ground px per step
+export const ZOMBIE_BOSS_RUN_STRIDE_PERIOD_PX = 176; // burst/bullCharge stridePeriodPx = 4 * strideHalf(44); half-cycle = 88 ground px per step
+export const ZOMBIE_BOSS_REST_PHASE_U = 0.25; // initial gait phase (client restPhaseU)
 export const ZOMBIE_BOSS_WALK_SURGE_AMP = 0.2; // walk 350*[0.8..1.2] = 280..420, chase 460*[0.8..1.2] = 368..552 px/s
 export const ZOMBIE_BOSS_RUN_SURGE_AMP = 0.2; // burst 820*[0.8..1.2] = 656..984 px/s
 export const ZOMBIE_BOSS_BULL_SURGE_AMP = 0.14; // bullCharge 1500*[0.86..1.14] = 1290..1710 px/s
-export const ZB_STEER_LOOKAHEAD_CHASE_MULT = 2.2; // lookahead обхода = BOSS_RADIUS * mult
+export const ZB_STEER_LOOKAHEAD_CHASE_MULT = 2.2; // avoidance lookahead = BOSS_RADIUS * mult
 export const ZB_STEER_LOOKAHEAD_BURST_MULT = 3;
 export const ZB_STEER_LOOKAHEAD_SHORT_MULT = 1.5;
 export const ZB_CHASE_STOP_DIST = 122;
 
-// Ближняя атака когтями (замах с событием zombieAttack, широкий cleave в окне шага: максимум 1 удар на игрока за замах).
+// Melee claw attack (windup with zombieAttack event, wide cleave during the step window: at most 1 hit per player per swing).
 export const ZB_MELEE_RANGE = 215;
 export const ZB_MELEE_HIT_RANGE = 285;
 export const ZB_MELEE_WINDUP_MS = 240;
 export const ZB_MELEE_DAMAGE = 22;
 export const ZB_MELEE_KNOCKBACK_SPEED = 2000;
 export const ZB_MELEE_INTERVAL_MS = 680;
-export const ZB_MELEE_STEP_SPEED = 1250; // px/s вперёд на шаге удара melee с тика щелчка
-export const ZB_MELEE_STEP_MS = 170; // мс шага корпуса после щелчка melee (~212 px, останавливается об укрытия)
-export const ZB_MELEE_WINDUP_SPEED = 360; // px/s подшагивание вперёд к цели во время замаха melee
-export const ZB_MELEE_TURN_RAD_PER_SEC = 10; // рад/с доворот корпуса к цели во время замаха и окна шага melee
-export const ZB_MELEE_SWING_MS = 170; // мс активного окна поражения melee от щелчка (работает даже при упоре шага в стену)
-export const ZB_MELEE_ARC_COS = Math.cos((85 * Math.PI) / 180); // cos(85°): конус melee ±85° вокруг boss.body.angle
-export const ZB_MELEE_BODY_PAD = 35; // доп. ближний радиус у корпуса (54+30+35 = 119 px), бьёт во все стороны у тела
+export const ZB_MELEE_STEP_SPEED = 1250; // px/s forward during the melee strike step from the strike tick
+export const ZB_MELEE_STEP_MS = 170; // ms body step after the melee strike (~212 px, stops at cover)
+export const ZB_MELEE_WINDUP_SPEED = 360; // px/s forward toward the target during melee windup
+export const ZB_MELEE_TURN_RAD_PER_SEC = 10; // rad/s body turn toward target during windup and melee step window
+export const ZB_MELEE_SWING_MS = 170; // ms active melee hit window from strike (even when the step is blocked by a wall)
+export const ZB_MELEE_ARC_COS = Math.cos((85 * Math.PI) / 180); // cos(85°): melee cone ±85° around boss.body.angle
+export const ZB_MELEE_BODY_PAD = 35; // additional close body radius (54+30+35 = 119 px), hits in every direction near the body
 
-// Беговые рывки стадий 2–3 и запрет выпада/уворота после бега (от конца рывка).
+// Stage 2–3 running bursts and lunge/dodge lockout after running (from the end of the burst).
 export const ZB_BURST_MIN_DIST = 300;
 export const ZB_BURST_MS = 700;
 export const ZB_BURST_COOLDOWN_MS = 1100;
 export const ZB_POST_RUN_NO_DASH_MS = 950;
 
-// Разбрасывание ящиков box начиная со стадии 2 (скорости в px/s, делятся на TICK_HZ для Matter.Body.setVelocity).
+// Scatter box objects starting at stage 2 (speeds in px/s, divided by TICK_HZ for Matter.Body.setVelocity).
 export const ZB_BOX_SCATTER_RADIUS = 190;
 export const ZB_BOX_SCATTER_SPEED = 1350;
-export const ZB_BOX_SCATTER_RADIAL_WEIGHT = 0.65; // доля радиального «от босса» вектора в направлении разброса ящика
-export const ZB_BOX_SCATTER_MOVE_WEIGHT = 0.75; // доля вектора скорости босса в направлении разброса ящика
-export const ZB_BOX_SCATTER_SPIN = 0.22; // рад/тик
+export const ZB_BOX_SCATTER_RADIAL_WEIGHT = 0.65; // weight of the radial "away from boss" vector in box scatter direction
+export const ZB_BOX_SCATTER_MOVE_WEIGHT = 0.75; // weight of boss velocity in box scatter direction
+export const ZB_BOX_SCATTER_SPIN = 0.22; // rad/tick
 export const ZB_BOX_DEEP_PUSH_MULT = 1.35;
 export const ZB_BULL_BOX_SCATTER_MULT = 1.5;
-export const ZB_BARREL_PUSH_RADIUS = 132; // радиус от центра зомби-босса для расталкивания бочек (54+64+14 запас до контакта)
-export const ZB_BARREL_PUSH_SPEED = 1000; // px/s радиального отталкивания бочек прочь от корпуса/ног зомби-босса
+export const ZB_BARREL_PUSH_RADIUS = 132; // radius from zombie boss center for pushing barrels (54+64+14 margin before contact)
+export const ZB_BARREL_PUSH_SPEED = 1000; // px/s radial barrel push away from zombie boss body/feet
 
-// Выпад вперёд с ударом стадии 3.
+// Stage 3 forward lunge with a hit.
 export const ZB_LUNGE_MIN_DIST = 130;
 export const ZB_LUNGE_MAX_DIST = 460;
 export const ZB_LUNGE_WINDUP_MS = 220;
@@ -268,7 +263,7 @@ export const ZB_POST_LUNGE_RECOVER_MS = 350;
 export const ZB_LUNGE_FRONT_DOT = 0.2;
 export const ZB_LUNGE_BODY_PAD = 25;
 
-// Боковой уворот стадий 3–4 от крупного одиночного урона или упавшей рядом гранаты (не во время и после бега).
+// Stage 3–4 lateral dodge from a large single hit or nearby grenade (not during or immediately after running).
 export const ZB_BIG_HIT_DAMAGE = 45;
 export const ZB_STIMULUS_TTL_MS = 350;
 export const ZB_GRENADE_DODGE_DIST = 330;
@@ -280,25 +275,25 @@ export const ZB_DODGE_SPEED = 2100;
 export const ZB_DODGE_DIST = 360;
 export const ZB_DODGE_CLEAR_PAD = 4;
 
-// Стадия 4 «бык»: замах с жёстким локом направления в конце, прямой рывок без наведения, остановка об стену и огненный след.
+// Stage 4 "bull": windup with direction locked at the end, straight charge without steering, wall stop and fire trail.
 export const ZB_BULL_MIN_DIST = 220;
 export const ZB_BULL_MAX_DIST = 1500;
 export const ZB_BULL_WINDUP_MS = 850;
 export const ZB_BULL_LOCK_MS = 350;
-export const ZB_BULL_TURN_RATE = 4.5; // рад/с
+export const ZB_BULL_TURN_RATE = 4.5; // rad/s
 export const ZB_BULL_CHARGE_MS = 1250;
 export const ZB_BULL_SPEED = 1500;
 export const ZB_BULL_HIT_RANGE = 130;
 export const ZB_BULL_HIT_DAMAGE = 38;
 export const ZB_BULL_KNOCKBACK_SPEED = 2600;
 export const ZB_BULL_RECOVER_MS = 500;
-export const ZB_BULL_COOLDOWN_MS = 2200; // от конца рывка быка
+export const ZB_BULL_COOLDOWN_MS = 2200; // from the end of the bull charge
 export const ZB_BULL_STAGGER_MS = 750;
 export const ZB_BULL_WALL_STOP_RATIO = 0.35;
 export const ZB_BULL_WALL_STOP_TICKS = 2;
-export const ZB_BULL_SMASH_FRONT_DOT = 0.5; // cos(60°): снос thinWall быком только в переднем секторе ±60° вокруг bullDir
+export const ZB_BULL_SMASH_FRONT_DOT = 0.5; // cos(60°): bull smashes thinWall only in the front sector ±60° around bullDir
 
-// Огненные лужи зомби-босса (не коллайдят; урон героям и поджог бочек с задержкой).
+// Zombie boss fire patches (no collision; damage heroes and ignite barrels after a delay).
 export const ZOMBIE_BOSS_FIRE_RADIUS = 115;
 export const ZOMBIE_BOSS_FIRE_TTL_MS = 9000;
 export const ZOMBIE_BOSS_FIRE_DAMAGE = 7;
@@ -309,9 +304,9 @@ export const ZB_FIRE_SPAWN_STEP_PX = 95;
 export const ZB_FIRE_MERGE_DIST_PX = 105;
 export const ZB_MAX_FIRE_PATCHES = 64;
 export const BARREL_FIRE_BURN_MS = 2400;
-export const BARREL_FIRE_BURN_JITTER_MS = 600; // порог бочки 2400..2999 мс по стабильному хэшу id
+export const BARREL_FIRE_BURN_JITTER_MS = 600; // barrel threshold 2400..2999 ms from a stable id hash
 
-// Зомби-преследователи (пачка по 3 в разнесённых точках вдали от игроков; по умолчанию включены в server/main.ts и Vite gameWs).
+// Zombie pursuers (groups of 3 at separated points away from players; enabled by default in server/main.ts and Vite gameWs).
 export const ZOMBIE_ID_PREFIX = 'zombie-';
 export const ZOMBIE_GROUP_SIZE = 3;
 export const ZOMBIE_MAX_GROUP_SIZE = 32;
@@ -329,18 +324,18 @@ export const ZOMBIE_BITE_STRIKE_MS = 130;
 export const ZOMBIE_BITE_RECOVER_MS = 230;
 export const ZOMBIE_BITE_ANIM_MS = ZOMBIE_WINDUP_MS + ZOMBIE_BITE_STRIKE_MS + ZOMBIE_BITE_RECOVER_MS;
 export const ZOMBIE_WAVE_DELAY_MS = 8000;
-export const ZOMBIE_VIEW_INPUT_WAIT_MAX_MS = 1500; // максимальное ожидание первого конечного input.viewRadius от клиента перед спавном обычной группы (по nowMs шага, не системных часов)
+export const ZOMBIE_VIEW_INPUT_WAIT_MAX_MS = 1500; // maximum wait for first finite client input.viewRadius before spawning a normal group (step nowMs, not wall clock)
 export const ZOMBIE_RESPAWN_MIN_DIST = 2400;
 export const ZOMBIE_RESPAWN_IDEAL_DIST = 2650;
 export const ZOMBIE_SPAWN_CLEARANCE = 16;
 export const ZOMBIE_SPAWN_MIN_SEPARATION = 1400;
-export const ZOMBIE_SPAWN_VIEW_MARGIN = 96; // запас вне viewRadius: поглощает сдвиг resolveCircle и дискретность шага viewRadius (64)
+export const ZOMBIE_SPAWN_VIEW_MARGIN = 96; // margin outside viewRadius: absorbs resolveCircle displacement and viewRadius quantization (64)
 export const ZOMBIE_SPAWN_RANDOM_CANDIDATES = 256;
 export const ZOMBIE_SPAWN_GRID_STEP = 384;
 export const ZOMBIE_AI_STAGGER_MS = 173;
-// Зрение — небольшая дистанция + прямая видимость (меньше MIN_VIEW_RADIUS = 1400: игрок видит зомби раньше).
+// Vision: short range + line of sight (less than MIN_VIEW_RADIUS = 1400, so players see zombies first).
 export const ZOMBIE_VISION_RANGE = 1000;
-// Слух реагирует только на реальные выстрелы людей (не босса) и даёт память о позиции выстрела, а не wallhack.
+// Hearing reacts only to actual human shots (not the boss) and remembers the shot position, not a wallhack.
 export const ZOMBIE_GUNSHOT_HEARING_RANGE = 3600;
 export const ZOMBIE_TARGET_MEMORY_MS = 5000;
 export const ZOMBIE_MEMORY_ARRIVE_RADIUS = 72;
@@ -352,74 +347,74 @@ export const ZOMBIE_STUCK_CHECK_MS = 900;
 export const ZOMBIE_STUCK_MIN_PROGRESS = 26;
 export const ZOMBIE_ESCAPE_COMMIT_MS = 380;
 export const ZOMBIE_STEER_LOOKAHEAD = 80;
-// Мёртвая запись зомби (труп без тела Matter) остаётся в players столько мс; волна спавнится раньше через ZOMBIE_WAVE_DELAY_MS.
+// A dead zombie record (corpse without a Matter body) stays in players for this many ms; the wave spawns earlier after ZOMBIE_WAVE_DELAY_MS.
 export const ZOMBIE_CORPSE_SNAPSHOT_MS = 30_000;
-// Две позы трупа на общем кропе (поэтому origin 0.5/0.5 и единый ZOMBIE_CORPSE_SCALE без скачка центра/пропорций).
+// Two corpse poses share a crop (hence origin 0.5/0.5 and one ZOMBIE_CORPSE_SCALE without center/aspect jumps).
 export const ZOMBIE_CORPSE_TEXTURE_KEYS = ['zombie-corpse-1', 'zombie-corpse-2'] as const;
 export const ZOMBIE_CORPSE_WEBP_WIDTH = 576;
 export const ZOMBIE_CORPSE_WEBP_HEIGHT = 330;
-// 576*0.363 = 209.088 px по кадру, 330*0.363 = 119.79 px высота кадра; равномерный setScale(0.363), пропорция 1920:1100 сохранена.
+// 576*0.363 = 209.088 px frame width, 330*0.363 = 119.79 px frame height; uniform setScale(0.363) preserves the 1920:1100 aspect ratio.
 export const ZOMBIE_CORPSE_SCALE = 0.363;
 export const ZOMBIE_CORPSE_ANGLE_JITTER_RAD = 0.18;
-// Фаза орды после гибели босса: трек horde_battle.ogg длится ~181.185 с, орда спавнится первые 156 с (2.6 мин),
-// босс не возрождается до конца саундтрека (hordeEndMs = hordeStartMs + HORDE_DURATION_MS).
+// Horde phase after boss death: horde_battle.ogg lasts ~181.185 s, the horde spawns for the first 156 s (2.6 min),
+// and the boss cannot respawn until the soundtrack ends (hordeEndMs = hordeStartMs + HORDE_DURATION_MS).
 export const HORDE_SPAWN_DURATION_MS = 156_000;
 export const HORDE_MUSIC_DURATION_MS = 181_200;
 export const HORDE_DURATION_MS = HORDE_MUSIC_DURATION_MS;
 export const HORDE_ROAR_DELAY_MS = 1000;
-export const HORDE_AUDIO_RETRY_MS = 3_000; // кулдаун повтора фоновой загрузки аудио орды на ключ после ошибки и троттлинг повторного start()
+export const HORDE_AUDIO_RETRY_MS = 3_000; // per-key horde audio background retry cooldown after errors and repeated start() throttle
 export const HORDE_SPAWN_INTERVAL_MS = 5000;
 export const HORDE_SPAWN_BATCH_SIZE = 10;
 export const HORDE_MAX_ALIVE = 40;
-// Множитель размера орды по числу подключённых игроков: ≤1 → 0.9 (36/9), 2 → 1 (40/10), 3 → 1.2 (48/12), ≥4 → 1.4 (56/14).
+// Horde size multiplier by connected players: ≤1 → 0.9 (36/9), 2 → 1 (40/10), 3 → 1.2 (48/12), ≥4 → 1.4 (56/14).
 export const HORDE_SOLO_SIZE_MULT = 0.9;
 export const HORDE_SIZE_MULT_3P = 1.2;
 export const HORDE_SIZE_MULT_4P = 1.4;
-// Множитель размера обычной пачки (при autoScaleZombies) и пауза между волнами: 1 → ×1/8 с, 2 → ×2/7 с, 3 → ×3/6 с, ≥4 → ×4/5 с.
+// Normal group size multiplier (with autoScaleZombies) and wave delay: 1 → ×1/8 s, 2 → ×2/7 s, 3 → ×3/6 s, ≥4 → ×4/5 s.
 export const ZOMBIE_WAVE_SIZE_MULT_2P = 2;
 export const ZOMBIE_WAVE_SIZE_MULT_3P = 3;
 export const ZOMBIE_WAVE_SIZE_MULT_4P = 4;
 export const ZOMBIE_WAVE_DELAY_2P_MS = 7_000;
 export const ZOMBIE_WAVE_DELAY_3P_MS = 6_000;
 export const ZOMBIE_WAVE_DELAY_4P_MS = 5_000;
-// HP враждебных NPC (босса и зомби) по числу подключённых игроков: 1 → −20%, 2 → −10%, 3+ → базовое. HP героев не меняется.
+// Enemy NPC HP (boss and zombies) by connected players: 1 → −20%, 2 → −10%, 3+ → base. Hero HP is unchanged.
 export const ENEMY_HP_MULT_1P = 0.8;
 export const ENEMY_HP_MULT_2P = 0.9;
 export const HORDE_SPAWN_CLUSTER_RADIUS = 180;
-export const HORDE_VIEW_RECT_MARGIN_PX = 320; // запас отступа яруса «вне клампнутого worldView»: покрывает расхождение предиктора камеры и серверного тела до ~304 px (дэш/отброс/сеть)
+export const HORDE_VIEW_RECT_MARGIN_PX = 320; // "outside clamped worldView" tier margin: covers camera predictor/server body divergence up to ~304 px (dash/knockback/network)
 export const ZOMBIE_HORDE_SPEED_MIN_MULT = 1.2;
 export const ZOMBIE_HORDE_SPEED_MAX_MULT = 2;
-// Пробитие одного героя/зомби пулей прокачанной винтовки (не босса и не укрытий).
+// Upgraded rifle bullet penetrates one hero/zombie (not the boss or cover).
 export const UPGRADED_RIFLE_PIERCE_BODIES = 1;
-// Крик аггро и смерти (zombie_scream.ogg 1.50 с): серверный zombieAggro доходит дальше viewRadius до SCREAM_MAX_HEAR_DIST.
+// Aggro and death scream (zombie_scream.ogg 1.50 s): server zombieAggro reaches beyond viewRadius up to SCREAM_MAX_HEAR_DIST.
 export const ZOMBIE_SCREAM_MAX_HEAR_DIST = 4000;
 export const ZOMBIE_AGGRO_EVENT_COOLDOWN_MS = 12_000;
-// При минимальном rate 0.95 длина крика 1.50 / 0.95 ≈ 1.58 с < 1.65 с — повторные крики аггро не накладываются.
+// At minimum rate 0.95 the scream lasts 1.50 / 0.95 ≈ 1.58 s < 1.65 s, so repeated aggro screams do not overlap.
 export const ZOMBIE_AGGRO_SCREAM_INTERVAL_MS = 1650;
 export const ZOMBIE_SCREAM_VOLUME = 0.95;
 export const ZOMBIE_SCREAM_FAR_RATIO = 0.32;
-// Звуки замаха и щелчка укуса (ZombieView) слышны близко, без жёсткого потолка 2200 px computeShotVolume.
+// Bite windup and strike sounds (ZombieView) are audible nearby, without computeShotVolume's hard 2200 px limit.
 export const ZOMBIE_MELEE_SOUND_MAX_DIST = 2800;
 export const ZOMBIE_MELEE_SOUND_FAR_RATIO = 0.2;
 
 export const BARREL_RESPAWN_MS = 50_000;
-// Минимальная дистанция от центра живого героя до центра возрождаемой бочки (вне урона/отброса её взрыва, не «вплотную»).
+// Minimum distance from a live hero's center to a respawning barrel's center (outside its explosion damage/knockback, not touching).
 export const BARREL_RESPAWN_MIN_PLAYER_DIST = 800;
-// Запас за пределами прямоугольника экрана (сверх габарита объекта) для «никто не видит»: накрывает сдвиг камеры клиентского
-// предиктора predictor.visual() относительно серверного тела при беге/дэше и задержке сети (иначе точка вне серверного rect могла быть на экране).
+// Margin outside the screen rectangle (beyond object extent) for "nobody sees": covers the client predictor camera's
+// predictor.visual() displacement from the server body during running/dashing and network latency (otherwise a point outside the server rect could be visible).
 export const SPAWN_UNSEEN_MARGIN_PX = 512;
 
-// Меню диагностики: скользящее окно перцентилей времени работы серверного кадра (5 мин) и период пересчёта/обновления строки (1 с).
+// Diagnostics menu: rolling server frame duration percentile window (5 min) and recalculation/line refresh period (1 s).
 export const SERVER_TICK_STATS_WINDOW_MS = 300_000;
 export const SERVER_TICK_STATS_REFRESH_MS = 1_000;
-// Возраст последнего измерения пинга/снимка статистики, после которого меню показывает прочерк (защита от замерзших цифр при зависшем канале).
+// Age of the last ping measurement/statistics snapshot after which the menu shows a dash (prevents stale numbers on a stalled connection).
 export const MENU_DIAGNOSTICS_STALE_MS = 3_000;
 export const THIN_WALL_RESPAWN_MS = 45_000;
 export const OIL_TANK_RESPAWN_MS = 60_000;
 export const SWITCH_DELAY_MS = 250;
 
 export const MAX_PLAYERS = 100;
-// Потолок players в кадре: 99 чужих людей + босс + MAX_ZOMBIE_RECORDS зомби/трупов, +2 запаса; общий для валидатора и бюджета RecipientDelta.
+// players limit per frame: 99 other humans + boss + MAX_ZOMBIE_RECORDS zombies/corpses, +2 spare; shared by validator and RecipientDelta budget.
 export const MAX_ZOMBIE_RECORDS = Math.max(ZOMBIE_MAX_GROUP_SIZE, Math.round(HORDE_MAX_ALIVE * HORDE_SIZE_MULT_4P));
 export const MAX_PLAYERS_PER_SNAPSHOT = MAX_PLAYERS + MAX_ZOMBIE_RECORDS + 2;
 export const MAX_IDLE_SESSIONS = 300;
@@ -431,36 +426,36 @@ export const INPUT_BUCKET_RATE = 60;
 export const INPUT_BUCKET_BURST = 120;
 
 export const MIN_VIEW_RADIUS = 1400;
-// Потолок клампа viewRadius: углы worldView в углу карты на 4K (3840×2160 при зуме 0.5, ~8596.7 px) + запас 256 → 8896.
+// viewRadius clamp ceiling: worldView corners at a map corner on 4K (3840×2160 at zoom 0.5, ~8596.7 px) + 256 margin → 8896.
 export const MAX_VIEW_RADIUS = 8896;
-// Локальный кооп-вход по coopGroup: токен ≥20 символов, не больше 4 сессий в группе и окно близкого спавна 10 с от первой.
+// Local co-op join via coopGroup: token ≥20 characters, at most 4 sessions per group and a 10 s nearby-spawn window from the first.
 export const COOP_GROUP_MIN_LENGTH = 20;
 export const COOP_GROUP_MAX_MEMBERS = 4;
 export const COOP_GROUP_JOIN_WINDOW_MS = 10_000;
-// Клиентский кооп: если снимки от слота 0 не приходили дольше этого порога, источник мира переключается на свежий сокет напарника.
+// Client co-op: if slot 0 snapshots are older than this threshold, switch the world source to a teammate's fresh socket.
 export const COOP_WORLD_SOURCE_STALE_MS = 1_000;
-// Безопасный респавн рядом с живым напарником кооп-группы: кольца до 1000 px (не другая часть карты), вне толпы зомби и линий огня.
+// Safe respawn near a live co-op teammate: rings up to 1000 px (not another part of the map), away from zombie crowds and lines of fire.
 export const COOP_RESPAWN_MIN_ZOMBIE_DIST = 650;
 export const COOP_RESPAWN_FALLBACK_ZOMBIE_DIST = 380;
 export const COOP_RESPAWN_ZOMBIE_CROWD_RADIUS = 1200;
 export const COOP_RESPAWN_MAX_NEARBY_ZOMBIES = 3;
 export const COOP_RESPAWN_SHOOTER_RANGE = 2000;
-export const COOP_RESPAWN_SHOOTER_CONE_COS = Math.cos(0.35); // конус прицела стрелка ±0.35 рад (~20°) вокруг input.aimAngle
+export const COOP_RESPAWN_SHOOTER_CONE_COS = Math.cos(0.35); // shooter aim cone ±0.35 rad (~20°) around input.aimAngle
 export const DEFAULT_VIEW_RADIUS = 2715;
-export const RENDER_MAX_DPR = 2; // потолок плотности буфера рендерера (DPR > 2 не раздувает буфер в 9 раз)
-export const CAMERA_BASE_ZOOM = 0.5; // базовый мировой зум камеры героя; эффективный zoom = CAMERA_BASE_ZOOM * effDpr
+export const RENDER_MAX_DPR = 2; // renderer buffer density ceiling (DPR > 2 does not inflate the buffer ninefold)
+export const CAMERA_BASE_ZOOM = 0.5; // hero camera base world zoom; effective zoom = CAMERA_BASE_ZOOM * effDpr
 export const VIEW_RADIUS_MARGIN_PX = 256;
 export const VIEW_RADIUS_STEP_PX = 64;
 
-// Косметические события impact пуль: лимит за тик и резерв слотов под важные события (не вытесняют playerShot/playerDamaged).
+// Cosmetic bullet impact events: per-tick limit and reserved slots for important events (do not displace playerShot/playerDamaged).
 export const IMPACT_EVENTS_MAX_PER_TICK = 12;
 export const IMPACT_EVENT_IMPORTANT_RESERVE = 64;
-// Потолок слышимости impact на клиенте не выше DEFAULT_VIEW_RADIUS (события вне viewRadius отсекаются в RecipientDelta).
+// Client impact hearing range is capped at DEFAULT_VIEW_RADIUS (RecipientDelta filters events outside viewRadius).
 export const IMPACT_SOUND_MAX_DIST = DEFAULT_VIEW_RADIUS;
 export const IMPACT_SOUND_FAR_RATIO = 0.18;
 export const ADAPTIVE_VOLUME_KNEE_RATIO = 0.85;
 export const IMPACT_FLESH_INTERVAL_MS = 60;
-// Независимый троттлинг мясного звука удара босса по игроку: защищает только от мгновенного дубля, не троттлится пулями.
+// Independent throttle for the flesh sound of a boss hitting a player: prevents immediate duplicates only, unaffected by bullets.
 export const IMPACT_BOSS_STRIKE_INTERVAL_MS = 100;
 export const IMPACT_METAL_INTERVAL_MS = 90;
 export const IMPACT_WOOD_INTERVAL_MS = 70;
@@ -470,7 +465,7 @@ export const IMPACT_WOOD_VOLUME = 0.85;
 export const IMPACT_CONCRETE_INTERVAL_MS = 80;
 export const IMPACT_CONCRETE_VOLUME = 0.85;
 export const HORDE_MUSIC_VOLUME = 0.45;
-export const HORDE_MUSIC_VOLUME_BOOST = 1.1; // +10% к громкости трека на волне (орде) зомби
+export const HORDE_MUSIC_VOLUME_BOOST = 1.1; // +10% track volume during the zombie wave (horde)
 export const HORDE_ROAR_VOLUME = 0.9;
 
 export const MAX_PAYLOAD_BYTES = 16_384;
@@ -485,9 +480,9 @@ export const INTERPOLATION_HISTORY_MS = 1000;
 export const MAX_INTERP_SAMPLES = 40;
 export const MAX_EXTRAPOLATION_MS = 50;
 export const SNAPSHOT_EXTRAPOLATION_MAX_MS = 100;
-// В сетевой коррекции вне активного рывка жёсткий снап только при катастрофическом расхождении (меньшие ошибки гасятся renderOffset).
+// Outside an active dash, network reconciliation hard-snaps only on catastrophic divergence (smaller errors decay through renderOffset).
 export const RECONCILE_DASH_HARD_SNAP_PX = 1000;
-// Порог ошибки для watchdog зацикливания на коллайдере: 60 px меньше разности сторон даже самого тонкого укрытия thinWall (92 px).
+// Error threshold for the collider-loop watchdog: 60 px is less than the crossing distance of even the thinnest cover, thinWall (92 px).
 export const RECONCILE_STUCK_ERR_PX = 2 * PLAYER_RADIUS;
 export const MAX_TURN_RAD_PER_SEC = 18;
 export const MAX_OBJECTS_PER_SNAPSHOT = 2000;
@@ -549,32 +544,32 @@ export function grenadeThrowSpeedPxPerSec(power: number): number {
     return GRENADE_MIN_SPEED_PX_PER_SEC + (GRENADE_MAX_SPEED_PX_PER_SEC - GRENADE_MIN_SPEED_PX_PER_SEC) * p;
 }
 
-// Свободный путь до остановки при равномерном торможении за GRENADE_STOP_MS (для серверной модели и индикатора).
+// Free travel distance to rest under uniform deceleration over GRENADE_STOP_MS (for server model and indicator).
 export function grenadeFreeTravelPx(speedPxPerSec: number): number {
     return 0.5 * speedPxPerSec * (GRENADE_STOP_MS / 1000);
 }
 
-// Станция модификации оружия weaponBench: физический размер, количество на карте и параметры цикла улучшения.
+// weaponBench modification station: physical size, map count and upgrade cycle parameters.
 export const WEAPON_BENCH_WIDTH = 192;
 export const WEAPON_BENCH_HEIGHT = 120;
 export const WEAPON_BENCH_COUNT = 1;
 export const WEAPON_BENCH_UPGRADE_MS = 7000;
 export const WEAPON_BENCH_INTERACT_RANGE = 200;
 
-// Ящик пополнения запаса гранат grenadeBox: размер коллайдера совпадает со спрайтом 560×380 (пропорция 28:19).
+// grenadeBox grenade supply crate: collider size matches the 560×380 sprite (28:19 aspect ratio).
 export const GRENADE_BOX_WIDTH = 112;
 export const GRENADE_BOX_HEIGHT = 76;
 export const GRENADE_BOX_COUNT = 1;
 export const GRENADE_BOX_COOLDOWN_MS = 20_000;
 export const GRENADE_BOX_INTERACT_RANGE = 200;
 
-// Читы сессии (только сервер, не сериализуются в self/PlayerState): флаги хранятся per-player и применяются в World.
+// Session cheats (server only, not serialized in self/PlayerState): flags are per-player and applied in World.
 export const CHEAT_IDS = ['infiniteAmmo', 'oneShot', 'infiniteStamina', 'invincible'] as const;
 export type CheatId = (typeof CHEAT_IDS)[number];
 export type CheatFlags = Record<CheatId, boolean>;
-// Дробина с читом: базовая 5*300 = 1500, дробина+ 6*300 = 1800; СМГ 10*300 = 3000, винтовка 55*300 = 16500 — пуля СМГ/винтовки и одна дробина+ убивают любого босса (робот 1200, зомби-босс до 1600) с 1 попадания, базовый дробовик — залпом дробин.
+// With the cheat: base pellet 5*300 = 1500, pellet+ 6*300 = 1800; SMG 10*300 = 3000, rifle 55*300 = 16500 — an SMG/rifle bullet or one pellet+ kills any boss (robot 1200, zombie boss up to 1600) in one hit; the base shotgun needs a pellet volley.
 export const CHEAT_ONE_SHOT_DAMAGE_MULT = 300;
-// Минимальный интервал выстрела при infiniteAmmo для стволов с fireIntervalMs <= 0: без релоада базовый дробовик иначе стреляет каждый тик 60 Гц и забивает снимок тысячами пуль; положительные fireIntervalMs других стволов не меняются.
+// Minimum infiniteAmmo firing interval for weapons with fireIntervalMs <= 0: without reload the base shotgun would otherwise fire every 60 Hz tick and flood snapshots with thousands of bullets; other weapons' positive fireIntervalMs values are unchanged.
 export const CHEAT_INFINITE_AMMO_MIN_FIRE_INTERVAL_MS = 250;
 
 export function createDefaultCheatFlags(): CheatFlags {

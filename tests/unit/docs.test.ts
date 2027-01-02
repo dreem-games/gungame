@@ -19,7 +19,7 @@ import { WEAPONS, WEAPON_IDS } from '../../shared/weapons.ts';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
-// Имена временных/легаси файлов собираются из частей, чтобы сам тест не ловился grep-проверками по репозиторию.
+// Temporary/legacy filenames are assembled from parts so repository grep checks do not match this test itself.
 const TEMP_PLAN_DOC = ['plan', 'md'].join('.');
 const LEGACY_TASK_DOC = ['TASK', 'md'].join('.');
 const LEGACY_SERVER_JS = ['server', 'js'].join('.');

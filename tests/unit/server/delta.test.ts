@@ -92,10 +92,10 @@ test('RecipientDelta: canSend на границе 65536, baseline удалени
     assert.equal(delta.needsBaseline, true);
 
     const p1 = makePlayerState('p1', 1000, 1000);
-    const p2 = makePlayerState('p2', 1100, 1000); // виден (100px)
-    const pFar = makePlayerState('p3', 5000, 5000); // невиден (>1400px)
+    const p2 = makePlayerState('p2', 1100, 1000); // visible (100px)
+    const pFar = makePlayerState('p3', 5000, 5000); // not visible (>1400px)
     const o1 = makeObjectState('o1', 1200, 1000);
-    const oFar = makeObjectState('oFar', 5000, 1000); // невиден (4000px > радиуса 1400)
+    const oFar = makeObjectState('oFar', 5000, 1000); // not visible (4000px > radius 1400)
 
     const input = makeInput({
         players: [toPlayerEntry(p1), toPlayerEntry(p2), toPlayerEntry(pFar)],
@@ -130,7 +130,7 @@ test('RecipientDelta: canSend на границе 65536, baseline удалени
     assert.equal(delta.prevPlayers.size, 1);
     assert.equal(delta.prevObjects.size, 1);
 
-    // Неизменный следующий кадр: sparse delta без players/objects, но self всегда полный.
+    // Unchanged next frame: sparse delta without players/objects, but self is always complete.
     const sameBuilt = delta.buildJson({ ...input, tick: 2 });
     assert.ok(sameBuilt !== null && sameBuilt.isBaseline === false);
     const sameMsg = parseServerMessage(JSON.parse(sameBuilt.json));
@@ -142,7 +142,7 @@ test('RecipientDelta: canSend на границе 65536, baseline удалени
     assert.deepEqual(sameMsg.self, input.self);
     delta.commitAfterSend({ ...input, tick: 2 });
 
-    // Изменился p2, o1 вышел за радиус / удалён -> дельта содержит только changed и removed*, prev* не копит мёртвые ключи.
+    // p2 changed, o1 left the radius / was removed -> the delta contains only changed and removed*, and prev* retains no dead keys.
     const p2Moved = makePlayerState('p2', 1150, 1000, { hp: 70 });
     const oNew = makeObjectState('oNew', 1300, 1000);
     const input3 = makeInput({
@@ -165,7 +165,7 @@ test('RecipientDelta: canSend на границе 65536, baseline удалени
     assert.deepEqual(msg3.removedPlayers, []);
     assert.deepEqual(msg3.removedObjects, ['o1']);
 
-    // До коммита prevObjects ещё содержит старый набор.
+    // Before commit, prevObjects still contains the old set.
     assert.equal(delta.prevObjects.has('o1'), true);
     delta.commitAfterSend(input3);
     assert.equal(delta.prevObjects.has('o1'), false, 'commit удаляет устаревшие ключи из prevObjects');
@@ -177,12 +177,12 @@ test('RecipientDelta: canSend на границе 65536, baseline удалени
 test('RecipientDelta: события фильтруются по radius, жертва всегда получает своё playerDamaged, лимиты 1000/256 соблюдаются', () => {
     const delta = new RecipientDelta();
     const events: GameEvent[] = [
-        { type: 'playerShot', playerId: 'p2', weaponId: 'rifle', x: 1000 + 1400, y: 1000, angle: 0 }, // ровно на радиусе
-        { type: 'playerShot', playerId: 'p2', weaponId: 'rifle', x: 1000 + 1400.5, y: 1000, angle: 0 }, // чуть за радиусом
-        { type: 'explosion', id: 'b1', kind: 'barrel', x: 500, y: 500, radius: 500 }, // внутри
-        { type: 'explosion', id: 'b2', kind: 'oilTank', x: 5_500, y: 5_500, radius: 500 }, // далеко
-        { type: 'playerDamaged', id: 'p1', damage: 25, x: 6_500, y: 6_500 }, // жертва — сам получатель, очень далеко
-        { type: 'playerDamaged', id: 'p2', damage: 25, x: 6_500, y: 6_500 } // чужой урон очень далеко
+        { type: 'playerShot', playerId: 'p2', weaponId: 'rifle', x: 1000 + 1400, y: 1000, angle: 0 }, // exactly on radius
+        { type: 'playerShot', playerId: 'p2', weaponId: 'rifle', x: 1000 + 1400.5, y: 1000, angle: 0 }, // just outside radius
+        { type: 'explosion', id: 'b1', kind: 'barrel', x: 500, y: 500, radius: 500 }, // inside
+        { type: 'explosion', id: 'b2', kind: 'oilTank', x: 5_500, y: 5_500, radius: 500 }, // far away
+        { type: 'playerDamaged', id: 'p1', damage: 25, x: 6_500, y: 6_500 }, // victim is the recipient, very far away
+        { type: 'playerDamaged', id: 'p2', damage: 25, x: 6_500, y: 6_500 } // damage to another player very far away
     ];
     delta.collectEvents(events.map(toEventEntry), 1000, 1000, 1400, 'p1');
     assert.equal(delta.pendingEvents.length, 3, 'на радиусе, внутри радиуса и урон самому получателю — 3 события');
@@ -191,7 +191,7 @@ test('RecipientDelta: события фильтруются по radius, жер�
         ['shot', 'b1', 'p1']
     );
 
-    // Отправили baseline -> события ушли один раз и очищены после commitAfterSend.
+    // Sent baseline -> events were sent once and cleared after commitAfterSend.
     const input = makeInput();
     const b1 = delta.buildJson(input);
     assert.ok(b1 !== null);
@@ -207,7 +207,7 @@ test('RecipientDelta: события фильтруются по radius, жер�
     assert.ok(m2 !== null && m2.type === 'snapshot');
     assert.equal(m2.events.length, 0, 'после успешной отправки событие не дублируется');
 
-    // Пропуск по backpressure сбрасывает накопленные события (не доходят после пропуска), previous НЕ трогает.
+    // A backpressure skip clears accumulated events (they are not delivered later) without touching previous.
     delta.prevPlayers.set('p2', 'json-before');
     const prevSnapshot = new Map(delta.prevPlayers);
     delta.collectEvents(
@@ -223,7 +223,7 @@ test('RecipientDelta: события фильтруются по radius, жер�
     assert.equal(delta.pendingEvents.length, 0, 'при backpressure-пропуске pendingEvents сброшены');
     assert.deepEqual(delta.prevPlayers, prevSnapshot, 'previous при skip не тронут');
 
-    // После skip новое событие доставляется в следующем baseline ровно один раз, событие из skipped не воскресает.
+    // After a skip, a new event is delivered exactly once in the next baseline; the skipped event does not return.
     delta.collectEvents(
         [toEventEntry({ type: 'playerDamaged', id: 'p1', damage: 5, x: 1000, y: 1000 })],
         1000,
@@ -240,7 +240,7 @@ test('RecipientDelta: события фильтруются по radius, жер�
     delta.commitAfterSend(input);
     assert.equal(delta.prevPlayers.has('p2'), false, 'baseline commit перезаписал previous видимым набором');
 
-    // Потолки памяти: pendingEvents ≤ 1000, а в JSON уходит ≤256 событий (лимит валидатора MAX_EVENTS_PER_SNAPSHOT).
+    // Memory limits: pendingEvents ≤ 1000, and JSON contains ≤256 events (validator limit MAX_EVENTS_PER_SNAPSHOT).
     const many: EventEntry[] = [];
     for (let i = 0; i < 1050; i++) {
         many.push(toEventEntry({ type: 'playerDamaged', id: 'p2', damage: i, x: 1000, y: 1000 }));
@@ -293,7 +293,7 @@ test('RecipientDelta: объекты, срезанные бюджетом кад
     assert.equal(client.size, MAX_OBJECTS_PER_SNAPSHOT);
     delta.commitAfterSend(in1);
 
-    // Сдвигаем в начало новые объекты: первые в бюджете теперь другие id, часть прежних 2000 вытеснена.
+    // Move new objects to the front: different IDs now fit the budget, displacing some of the previous 2000.
     const rotated = [...objects.slice(30), ...objects.slice(0, 30)];
     const in2 = makeInput({ objects: rotated, tick: 2 });
     const b2 = delta.buildJson(in2);
@@ -309,7 +309,7 @@ test('RecipientDelta: объекты, срезанные бюджетом кад
 test('RecipientDelta: бюджет players не превышает MAX_PLAYERS_PER_SNAPSHOT, выборка стабильна, вытесненные уходят через removedPlayers без призраков', () => {
     const total = MAX_PLAYERS_PER_SNAPSHOT + 40;
     const basePlayers = Array.from({ length: total + 1 }, (_, i) => {
-        if (i === 0) return makePlayerState('p1', 1000, 1000); // self получателя
+        if (i === 0) return makePlayerState('p1', 1000, 1000); // recipient self
         return makePlayerState(`other-${i}`, 1000 + (i % 20), 1000 + (i % 17));
     });
     const baseEntries = basePlayers.map(toPlayerEntry);
@@ -353,7 +353,7 @@ test('RecipientDelta: бюджет players не превышает MAX_PLAYERS_P
     assert.equal(m1.players.length, MAX_PLAYERS_PER_SNAPSHOT, 'baseline заполняет ровно бюджет первых видимых');
     assert.equal(clientPlayers.size, MAX_PLAYERS_PER_SNAPSHOT);
 
-    // Кадр 2: ротация входного массива — новые id входят в первые по бюджету, часть старых вытесняется бюджетом, но не выходила из radius.
+    // Frame 2: rotating the input puts new IDs in the budget and displaces old ones still within radius.
     const rotated = [...baseEntries.slice(41), ...baseEntries.slice(0, 41)];
     const in2 = makeInput({ players: rotated, radius: 1400, tick: 2 });
     const m2 = applyAndCommit(delta, in2, 'rotated delta');
@@ -364,14 +364,14 @@ test('RecipientDelta: бюджет players не превышает MAX_PLAYERS_P
     );
     assert.equal(clientPlayers.size, MAX_PLAYERS_PER_SNAPSHOT);
 
-    // Кадр 3: тот же порядок и неизменные состояния — выборка стабильна, ни спама в players, ни вытеснений в removedPlayers.
+    // Frame 3: same order and unchanged states: stable selection, no players spam or removedPlayers evictions.
     const in3 = makeInput({ players: rotated, radius: 1400, tick: 3 });
     const m3 = applyAndCommit(delta, in3, 'stable repeat');
     assert.equal(m3.players.length, 0, 'неизменные выбранные игроки не пересылаются каждый кадр');
     assert.equal(m3.removedPlayers.length, 0, 'при стабильном порядке бюджет не переключает подмножества туда-сюда');
 
-    // Кадр 4: снимаем первые 50 игроков из входа (ушли/погибли) — освободившийся бюджет отдаёт место ранее отсечённым id,
-    // и они ДОЛЖНЫ прийти полными объектами в players (раньше их не было в prevPlayers, а не просто отфильтрованы как unchanged).
+    // Frame 4: remove the first 50 players from input (left/died); the freed budget admits previously excluded IDs,
+    // which MUST arrive as complete objects in players (they were absent from prevPlayers, not merely unchanged).
     const survivors = rotated.slice(50);
     const in4 = makeInput({ players: survivors, radius: 1400, tick: 4 });
     const m4 = applyAndCommit(delta, in4, 'after removing head entries');
@@ -383,7 +383,7 @@ test('RecipientDelta: бюджет players не превышает MAX_PLAYERS_P
         .toSorted();
     assert.deepEqual([...clientPlayers.keys()].toSorted(), expectedBudgetIds);
 
-    // Кадр 5: backpressure skip при неизменном входе — prevPlayers и клиент не расходятся, baseline восстанавливает точное зеркало.
+    // Frame 5: backpressure skip with unchanged input: prevPlayers and client remain in sync, baseline restores an exact mirror.
     delta.markBackpressureSkipped();
     const in5 = makeInput({ players: survivors, radius: 1400, tick: 5 });
     const m5 = applyAndCommit(delta, in5, 'post-backpressure baseline');
@@ -429,7 +429,7 @@ test('Свойство дельта ≡ baseline: 200 seed × 100 шагов, м
 
         for (let s = 0; s < 100; s++) {
             tick++;
-            // Перемещения, рождение/смерть (hp/isDead), смена teleportSeq, удаления объектов.
+            // Movement, spawn/death (hp/isDead), teleportSeq changes, object removals.
             if (rng() < 0.05) {
                 playersBase[Math.floor(rng() * 6)].teleportSeq += 1;
             }
@@ -443,7 +443,7 @@ test('Свойство дельта ≡ baseline: 200 seed × 100 шагов, м
             }
             const objs: ObjectState[] = [];
             for (const base of objsBase) {
-                if (rng() < 0.12) continue; // объект временно отсутствует в мире (смерть/удаление)
+                if (rng() < 0.12) continue; // object temporarily absent from world (death/removal)
                 const ox = Math.min(6_080, Math.max(64, base.x + (rng() - 0.5) * 150));
                 const oy = Math.min(6_080, Math.max(64, base.y + (rng() - 0.5) * 150));
                 const o = makeObjectState(base.id, ox, oy, {
@@ -502,7 +502,7 @@ test('Свойство дельта ≡ baseline: 200 seed × 100 шагов, м
                 serverTimeMs: tick * 33.333
             };
 
-            // Ровно порядок GameServer.broadcast: collectEvents -> canSend -> (skip) или buildJson -> commitAfterSend.
+            // Exact GameServer.broadcast order: collectEvents -> canSend -> (skip) or buildJson -> commitAfterSend.
             delta.collectEvents(input.events, centerX, centerY, radius, selfId);
 
             if (rng() < 0.18) {
@@ -528,7 +528,7 @@ test('Свойство дельта ≡ baseline: 200 seed × 100 шагов, м
                 throw new Error(`seed=${seed} шаг=${s}: isBaseline=${built.isBaseline}, ожидалось ${expectBaseline}`);
             }
 
-            // Валидатор принимает КАЖДЫЙ отправленный сервером снапшот (baseline и разреженную дельту).
+            // The validator accepts EVERY server snapshot (baseline and sparse delta).
             const msg = parseServerMessage(JSON.parse(built.json));
             if (!msg || msg.type !== 'snapshot') {
                 throw new Error(`seed=${seed} шаг=${s}: parseServerMessage отклонил отправленный снапшот`);
@@ -543,7 +543,7 @@ test('Свойство дельта ≡ baseline: 200 seed × 100 шагов, м
                 baselineCount++;
             }
 
-            // Правила §7: baseline заменяет Map, иначе upsert + removed*.
+            // Rules of §7: baseline replaces the Map; otherwise upsert + removed*.
             for (const p of msg.players) {
                 if (p.id === selfId) throw new Error(`seed=${seed} шаг=${s}: self найден в players`);
                 clientPlayers.set(p.id, canonP(p));
@@ -555,14 +555,14 @@ test('Свойство дельта ≡ baseline: 200 seed × 100 шагов, м
             }
             for (const id of msg.removedObjects) clientObjects.delete(id);
 
-            // self есть и полный каждый кадр.
+            // self is present and complete on every frame.
             if (JSON.stringify(msg.self) !== JSON.stringify(self)) {
                 throw new Error(`seed=${seed} шаг=${s}: self в сообщении не совпадает с серверным self`);
             }
 
             delta.commitAfterSend(input);
 
-            // Эталонная видимость сервера для этого получателя на момент отправки.
+            // Reference server visibility for this recipient at send time.
             const r2 = radius * radius;
             const expectedP = new Map<string, string>();
             for (const p of playersBase) {
@@ -575,7 +575,7 @@ test('Свойство дельта ≡ baseline: 200 seed × 100 шагов, м
                 if ((o.x - centerX) ** 2 + (o.y - centerY) ** 2 <= r2) expectedO.set(o.id, canonO(o));
             }
 
-            // Точное совпадение множеств id (по размеру и двустороннему членству) и значений полей.
+            // Exact match of ID sets (size and membership in both directions) and field values.
             if (clientPlayers.size !== expectedP.size || clientObjects.size !== expectedO.size) {
                 throw new Error(
                     `seed=${seed} шаг=${s}: размеры клиента ${clientPlayers.size}/${clientObjects.size} != сервера ${expectedP.size}/${expectedO.size}`
@@ -594,7 +594,7 @@ test('Свойство дельта ≡ baseline: 200 seed × 100 шагов, м
                 if (!expectedO.has(id)) throw new Error(`seed=${seed} шаг=${s}: лишний объект ${id} в модели клиента`);
             }
 
-            // Инвариант памяти previous: размер prev* не превышает размер отправленного видимого набора.
+            // previous memory invariant: prev* size does not exceed the sent visible set.
             if (delta.prevPlayers.size > expectedP.size || delta.prevObjects.size > expectedO.size) {
                 throw new Error(`seed=${seed} шаг=${s}: prev* накопил мёртвые ключи`);
             }
@@ -649,8 +649,8 @@ test('RecipientDelta при меняющемся viewRadius: рост доста
     const players = [
         makePlayerState('p1', cx, cy),
         makePlayerState('nearP', cx + 900, cy),
-        makePlayerState('midP', cx + 2400, cy + 2200), // ~3255 px (> старого потолка 2900)
-        makePlayerState('farP', cx + 4050, cy - 4050) // ~5728 px, координаты внутри [-1024, 7168] валидатора
+        makePlayerState('midP', cx + 2400, cy + 2200), // ~3255 px (> old ceiling 2900)
+        makePlayerState('farP', cx + 4050, cy - 4050) // ~5728 px, coordinates within validator range [-1024, 7168]
     ].map(toPlayerEntry);
     const objects = [
         makeObjectState('nearO', cx + 800, cy),
@@ -695,7 +695,7 @@ test('RecipientDelta при меняющемся viewRadius: рост доста
     const mid = 4800;
     const wide = MAX_VIEW_RADIUS;
 
-    // Стартовый узкий радиус: первый кадр — baseline.
+    // Initial narrow radius: the first frame is a baseline.
     const input0 = buildRadiusInput(narrow);
     const first = delta.buildJson(input0);
     assert.ok(first && first.isBaseline);
@@ -705,7 +705,7 @@ test('RecipientDelta при меняющемся viewRadius: рост доста
     delta.commitAfterSend(input0);
     assertExactMirror(narrow, 'initial narrow');
 
-    // buildJson без commitAfterSend не мутирует prev* и повторяет один и тот же кадр.
+    // buildJson without commitAfterSend does not mutate prev* and repeats the same frame.
     const beforeCommitPrev = JSON.stringify([...delta.prevObjects.entries()]);
     const inputGrow = buildRadiusInput(mid);
     const b1 = delta.buildJson(inputGrow);
@@ -719,7 +719,7 @@ test('RecipientDelta при меняющемся viewRadius: рост доста
         'prevObjects меняется только в commitAfterSend'
     );
 
-    // Применяем b1 как клиент и коммитим: ранее скрытые mid-объекты (>2900 px) пришли обычной дельтой.
+    // Apply b1 as a client and commit: previously hidden mid objects (>2900 px) arrived in a normal delta.
     const mGrow = parseServerMessage(JSON.parse(b1.json));
     assert.ok(mGrow && mGrow.type === 'snapshot' && !mGrow.baseline);
     assert.ok(mGrow.objects.some((o) => o.id === 'midO1') && mGrow.objects.some((o) => o.id === 'midO2'));
@@ -728,7 +728,7 @@ test('RecipientDelta при меняющемся viewRadius: рост доста
     delta.commitAfterSend(inputGrow);
     assertExactMirror(mid, 'после роста до mid дельтой');
 
-    // Стабильный следующий кадр на том же радиусе: никаких повторных объектов/removed.
+    // Stable next frame at the same radius: no repeated objects/removed.
     const steadyInput = buildRadiusInput(mid);
     const steadyBuilt = delta.buildJson(steadyInput);
     assert.ok(steadyBuilt);
@@ -742,7 +742,7 @@ test('RecipientDelta при меняющемся viewRadius: рост доста
     applySnapshotToClient(steady, clientObjects, clientPlayers);
     delta.commitAfterSend(steadyInput);
 
-    // Сужение до 1400 без baseline: вышедшие объекты и игроки приходят в removed* и исчезают у клиента.
+    // Shrinking to 1400 without a baseline sends departed objects and players in removed*, removing them from the client.
     const shrinkInput = buildRadiusInput(narrow);
     const shrinkBuilt = delta.buildJson(shrinkInput);
     assert.ok(shrinkBuilt && !shrinkBuilt.isBaseline);
@@ -754,7 +754,7 @@ test('RecipientDelta при меняющемся viewRadius: рост доста
     delta.commitAfterSend(shrinkInput);
     assertExactMirror(narrow, 'после сужения до narrow (нет призраков)');
 
-    // Повторный рост до wide возвращает все ранее скрытые объекты (mid и far, дальше 2900) дельтой.
+    // Expanding back to wide returns all previously hidden objects (mid and far, beyond 2900) in a delta.
     const regrowInput = buildRadiusInput(wide);
     const regrowBuilt = delta.buildJson(regrowInput);
     assert.ok(regrowBuilt && !regrowBuilt.isBaseline);
@@ -779,7 +779,7 @@ test('RecipientDelta: смена viewRadius во время backpressure-про�
     const self = makeSelf({ id: 'p1', x: cx, y: cy });
     const objects = [
         makeObjectState('nearO', cx + 500, cy),
-        makeObjectState('farO', cx + 3800, cy) // 3800 px: виден только на широком радиусе
+        makeObjectState('farO', cx + 3800, cy) // 3800 px: visible only at wide radius
     ].map(toObjectEntry);
     const farEvent: GameEvent = {
         type: 'playerShot',
@@ -818,13 +818,13 @@ test('RecipientDelta: смена viewRadius во время backpressure-про�
         return msg;
     };
 
-    // Накапливаем широкое состояние.
+    // Accumulate the wide state.
     delta.collectEvents([toEventEntry(farEvent)], cx, cy, 5200, 'p1');
     runSend(5200);
     assert.ok(clientObjects.has('farO'), 'на широком радиусе farO виден');
     assert.equal(delta.prevObjects.size, 2);
 
-    // Сужаем радиус до 1400 в момент перегруза буфера: кадр пропускается, previous НЕ трогается, needsBaseline = true.
+    // Shrink the radius to 1400 during buffer backpressure: skip the frame, leave previous untouched, set needsBaseline = true.
     delta.collectEvents([toEventEntry(farEvent), toEventEntry(selfHit)], cx, cy, 1400, 'p1');
     assert.equal(delta.canSend(MAX_BUFFERED_BYTES + 1), false);
     delta.markBackpressureSkipped();
@@ -834,7 +834,7 @@ test('RecipientDelta: смена viewRadius во время backpressure-про�
     assert.equal(delta.pendingEvents.length, 0, 'старые события сброшены при backpressure');
     assert.equal(delta.pendingEventJsons.length, 0);
 
-    // Baseline на узком радиусе обязан вычистить farO без призраков и прийти с пустыми removed* и старыми событиями.
+    // The narrow-radius baseline must clear farO without ghosts and arrive with empty removed* and old events.
     const recoverNarrow = runSend(1400);
     assert.equal(recoverNarrow.baseline, true);
     assert.deepEqual(recoverNarrow.removedObjects, []);
@@ -847,7 +847,7 @@ test('RecipientDelta: смена viewRadius во время backpressure-про�
     assert.equal(delta.prevObjects.size, 1);
     assert.equal(delta.prevObjects.has('farO'), false);
 
-    // События фильтруются текущим радиусом: событие на 3800 px не попадает при 1400, попадает при 5200.
+    // Events are filtered by current radius: an event at 3800 px is excluded at 1400 and included at 5200.
     delta.collectEvents([toEventEntry(farEvent), toEventEntry(selfHit)], cx, cy, 1400, 'p1');
     const narrowEv = runSend(1400);
     assert.ok(!narrowEv.events.some((e) => e.type === 'playerShot'), 'playerShot на 3800 px вне радиуса 1400');
@@ -856,7 +856,7 @@ test('RecipientDelta: смена viewRadius во время backpressure-про�
         'собственный playerDamaged доходит всегда'
     );
 
-    // Сужение во время ещё одного backpressure-пропуска с широкого радиуса -> baseline на широком радиусе восстанавливает полный набор.
+    // Shrinking during another backpressure skip from the wide radius -> a wide-radius baseline restores the full set.
     delta.collectEvents([toEventEntry(farEvent)], cx, cy, 5200, 'p1');
     const wideEv = runSend(5200);
     assert.ok(

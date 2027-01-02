@@ -27,6 +27,7 @@ import {
     ROBOT_SMOKE_BACK_SPEED,
     ROBOT_SMOKE_INTERVAL_SEC,
     ROBOT_SMOKE_MAX_PER_FRAME,
+    ROBOT_SMOKE_POOL_SIZE,
     ROBOT_SMOKE_VEL_INHERIT,
     bossArmMuzzlePosition,
     bossMuzzlePosition,
@@ -50,7 +51,7 @@ export interface BossRenderState {
     x: number;
     y: number;
     rotation: number;
-    hp: number; // нормализованный HP 0..100 из PlayerState
+    hp: number; // normalized HP 0..100 from PlayerState
     teleportSeq?: number;
     isDead?: boolean;
     bossAimAngle?: number;
@@ -79,7 +80,7 @@ export function bossDamageStage(hpPct: number): { cracks: boolean; sparks: boole
     };
 }
 
-// Плавное свечение с лёгким живым мерцанием красной оптики босса: сумма двух синусоид строго в [0.55, 1.0].
+// Smooth boss red optics glow with subtle lively flicker: sum of two sinusoids strictly in [0.55, 1.0].
 export function bossEyeGlowAlpha(nowMs: number): number {
     return 0.775 + 0.15 * Math.sin(nowMs * 0.0042) + 0.075 * Math.sin(nowMs * 0.0113 + 1.3);
 }
@@ -92,7 +93,7 @@ const HIT_TINT_COLOR = 0xffc0a0;
 const FX_TEX_SIZE = 128;
 const FX_MAX_FRAME_DT_SEC = 0.1;
 
-// Разветвлённые узоры молний рюкзака в пикселях холста 128×128 (два разных паттерна для смены кадров).
+// Branching backpack lightning patterns in 128×128 canvas pixels (two patterns for alternating frames).
 const ARC_A_PATHS: ReadonlyArray<ReadonlyArray<readonly [number, number]>> = [
     [
         [14, 50],
@@ -156,7 +157,7 @@ function drawArcPattern(
 ): void {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    // 3 прохода: голубой ореол 18 px, средний контур 13 px, белое ядро 9 px — видно и при зуме 0.25, и в Canvas2D.
+    // 3 passes: cyan halo 18 px, middle outline 13 px, white core 9 px; visible at zoom 0.25 and in Canvas2D.
     ctx.strokeStyle = 'rgba(40, 170, 255, 0.4)';
     ctx.lineWidth = 18;
     strokePaths(ctx, paths);
@@ -168,7 +169,7 @@ function drawArcPattern(
     strokePaths(ctx, paths);
 }
 
-// 7 запекаемых один раз CanvasTexture с цветом в пикселях: работают в WebGL, Phaser.CANVAS и при low графике без setTint на FX Image.
+// 7 CanvasTextures baked once with pixel colors: work in WebGL, Phaser.CANVAS and low graphics without setTint on FX Image.
 function ensureRobotBossFxTextures(scene: Phaser.Scene): void {
     const tm = scene.textures;
     if (!tm.exists(RB_FX_TEXTURES.eyeGlow)) {
@@ -202,7 +203,7 @@ function ensureRobotBossFxTextures(scene: Phaser.Scene): void {
         const t = tm.createCanvas(RB_FX_TEXTURES.flame, FX_TEX_SIZE, FX_TEX_SIZE);
         if (t) {
             const ctx = t.context;
-            // Основание у y≈114 (origin 0.88), остриё строго вверх в координатах текстуры (-Y) в (64, 8).
+            // Base at y≈114 (origin 0.88), tip straight up in texture coordinates (-Y) at (64, 8).
             const halo = ctx.createRadialGradient(64, 94, 4, 64, 92, 58);
             halo.addColorStop(0, 'rgba(255, 160, 40, 0.5)');
             halo.addColorStop(0.55, 'rgba(245, 90, 12, 0.28)');
@@ -323,8 +324,8 @@ interface SmokeSlot {
 }
 
 /**
- * Многослойный робот-босс: 2 non-slip ноги, торс ok/dmg, голова (быстрее торса) с оптикой, 2 руки-ствола на оси r.rotation,
- * рюкзак FX (свечение/дуги/огонь/дым), hit-tint торса и петля сервопривода. Без setTint на FX Image и без HP-полоски.
+ * Layered robot boss: 2 non-slip legs, ok/dmg torso, head (faster than torso) with optics, 2 gun arms along r.rotation,
+ * backpack FX (glow/arcs/fire/smoke), torso hit tint and servo loop. No setTint on FX Image and no HP bar.
  */
 export class BossView {
     readonly legL: Phaser.GameObjects.Image;
@@ -374,47 +375,29 @@ export class BossView {
             }
         };
 
-        this.legL = scene.add
-            .image(0, 0, RB_LEG_LAYER.textureKey)
-            .setOrigin(RB_LEG_LAYER.originX, RB_LEG_LAYER.originY)
-            .setScale(RB_LEG_LAYER.scale)
-            .setDepth(DEPTHS.heroLegs)
-            .setName('bossLegL');
+        const makeLayer = (
+            spec: {
+                readonly textureKey: string;
+                readonly originX: number;
+                readonly originY: number;
+                readonly scale: number;
+            },
+            depth: number,
+            name: string
+        ): Phaser.GameObjects.Image =>
+            scene.add
+                .image(0, 0, spec.textureKey)
+                .setOrigin(spec.originX, spec.originY)
+                .setScale(spec.scale)
+                .setDepth(depth)
+                .setName(name);
 
-        this.legR = scene.add
-            .image(0, 0, RB_LEG_LAYER.textureKey)
-            .setOrigin(RB_LEG_LAYER.originX, RB_LEG_LAYER.originY)
-            .setScale(RB_LEG_LAYER.scale)
-            .setDepth(DEPTHS.heroLegs)
-            .setName('bossLegR');
-
-        this.body = scene.add
-            .image(0, 0, RB_TORSO_LAYER.textureKey)
-            .setOrigin(RB_TORSO_LAYER.originX, RB_TORSO_LAYER.originY)
-            .setScale(RB_TORSO_LAYER.scale)
-            .setDepth(DEPTHS.heroAndProjectile)
-            .setName('bossBody');
-
-        this.head = scene.add
-            .image(0, 0, RB_HEAD_LAYER.textureKey)
-            .setOrigin(RB_HEAD_LAYER.originX, RB_HEAD_LAYER.originY)
-            .setScale(RB_HEAD_LAYER.scale)
-            .setDepth(DEPTHS.zombieHead)
-            .setName('bossHead');
-
-        this.armL = scene.add
-            .image(0, 0, RB_ARM_L_LAYER.textureKey)
-            .setOrigin(RB_ARM_L_LAYER.originX, RB_ARM_L_LAYER.originY)
-            .setScale(RB_ARM_L_LAYER.scale)
-            .setDepth(DEPTHS.heroArm)
-            .setName('bossArmL');
-
-        this.armR = scene.add
-            .image(0, 0, RB_ARM_R_LAYER.textureKey)
-            .setOrigin(RB_ARM_R_LAYER.originX, RB_ARM_R_LAYER.originY)
-            .setScale(RB_ARM_R_LAYER.scale)
-            .setDepth(DEPTHS.heroArm)
-            .setName('bossArmR');
+        this.legL = makeLayer(RB_LEG_LAYER, DEPTHS.heroLegs, 'bossLegL');
+        this.legR = makeLayer(RB_LEG_LAYER, DEPTHS.heroLegs, 'bossLegR');
+        this.body = makeLayer(RB_TORSO_LAYER, DEPTHS.heroAndProjectile, 'bossBody');
+        this.head = makeLayer(RB_HEAD_LAYER, DEPTHS.zombieHead, 'bossHead');
+        this.armL = makeLayer(RB_ARM_L_LAYER, DEPTHS.heroArm, 'bossArmL');
+        this.armR = makeLayer(RB_ARM_R_LAYER, DEPTHS.heroArm, 'bossArmR');
 
         this.eyeGlow = scene.add
             .image(0, 0, RB_FX_TEXTURES.eyeGlow)
@@ -472,7 +455,7 @@ export class BossView {
             );
         }
 
-        for (let i = 0; i < 16; i++) {
+        for (let i = 0; i < ROBOT_SMOKE_POOL_SIZE; i++) {
             const img = scene.add
                 .image(0, 0, RB_FX_TEXTURES.smoke)
                 .setOrigin(0.5, 0.5)
@@ -528,7 +511,7 @@ export class BossView {
         });
 
         if (pose.lifeReset && this.hasRenderedOnce) {
-            // Смена жизни/seq: сбрасываем чужие эффекты и старые выстрелы далеко от нового центра, новые выстрелы сохраняем.
+            // Life/seq change: clear old effects and shots far from the new center, keeping new shots.
             let write = 0;
             for (let i = 0; i < this.pendingShots.length; i++) {
                 const item = this.pendingShots[i];
@@ -546,7 +529,7 @@ export class BossView {
         }
         this.hasRenderedOnce = true;
 
-        // Ноги: мировой бедренный пивот из gait, единый равномерный scale и rotation = legHeading + angle.
+        // Legs: world hip pivot from gait, uniform scale and rotation = legHeading + angle.
         const legParts = [this.legL, this.legR];
         for (let i = 0; i < 2; i++) {
             const leg = pose.legs[i];
@@ -556,7 +539,7 @@ export class BossView {
                 .setScale(leg.scale);
         }
 
-        // Корпус с подвеской, голова на шейном пивоте торса со своим более быстрым углом, руки строго по r.rotation и (r.x, r.y).
+        // Body with suspension, head at torso neck pivot with its own faster angle, arms strictly at r.rotation and (r.x, r.y).
         this.body.setPosition(pose.baseX, pose.baseY).setRotation(pose.torsoAngle);
         const headPos = placeLocalOnBody(
             pose.baseX,
@@ -619,7 +602,7 @@ export class BossView {
         this.updateBackpackFire(stage.critical, nowMs, pose.baseX, pose.baseY, pose.torsoAngle);
         this.updateSmoke(stage.critical && !r.isDead, fxDt, pose.baseX, pose.baseY, pose.torsoAngle, pose.vx, pose.vy);
 
-        // Звуки робота: петля сервопривода поворота и one-shot шаг по постановке стопы (оба гейтятся кэшем и разблокировкой).
+        // Robot sounds: turn servo loop and one-shot landing step (both gated by cache and audio unlock).
         const heroPos = this.deps.getHeroPos();
         const distPx = Math.hypot(r.x - heroPos.x, r.y - heroPos.y);
         const audioUnlocked = this.deps.isAudioUnlocked ? this.deps.isAudioUnlocked() : true;
@@ -655,8 +638,8 @@ export class BossView {
         this.flushDueShots(nowMs);
     }
 
-    // В Phaser runtime setTexture принимает (key, frame, updateSize, updateOrigin); тип Image сужает сигнатуру до 2 аргументов.
-    // Передаём undefined + false + false, чтобы смена WebP ok/dmg не трогала origin и масштаб слоя.
+    // Phaser runtime setTexture accepts (key, frame, updateSize, updateOrigin); the Image type narrows it to 2 arguments.
+    // Pass undefined + false + false so switching ok/dmg WebP leaves the layer origin and scale untouched.
     private setLayerTexture(img: Phaser.GameObjects.Image, key: string): void {
         const fn = img.setTexture as (
             textureKey: string,
@@ -748,7 +731,7 @@ export class BossView {
             const local = RB_BACKPACK.flameLocals[i];
             const pos = placeLocalOnBody(baseX, baseY, torsoAngle, local.x, local.y);
             const flicker = Math.sin(nowMs * 0.023 + i * 1.7) * 0.12;
-            // Боковые языки 0.42..0.62, центральный 0.32..0.48; ширина пропорциональна ~0.85 длины.
+            // Side flames 0.42..0.62, center 0.32..0.48; width is approximately 0.85 of length.
             const scaleY =
                 i === 2 ? 0.4 + 0.08 * Math.sin(nowMs * 0.027 + 1.3) : 0.52 + 0.1 * Math.sin(nowMs * 0.021 + i * 2.1);
             const scaleX = scaleY * 0.85;
@@ -789,7 +772,7 @@ export class BossView {
                 break;
             }
         }
-        // Пул рассчитан на ≤14 одновременных клубов; при аномальном переполнении не обрезаем живой клуб раньше срока.
+        // Pool is sized for ≤14 simultaneous puffs; abnormal overflow does not cut a live puff short.
         if (!slot) return;
 
         const serial = this.smokeSerial++;
@@ -823,7 +806,7 @@ export class BossView {
         vxBody: number,
         vyBody: number
     ): void {
-        // Выпущенные клубы движутся по своим мировым vx/vy (инерция мира) и доживают даже после выхода HP из critical.
+        // Emitted puffs move by their own world vx/vy (world inertia) and live out their lifetime even after HP leaves critical.
         const dtMs = dtSec * 1000;
         for (const slot of this.smokeSlots) {
             if (!slot.active) {
@@ -850,7 +833,7 @@ export class BossView {
         if (!this.wasCritical) {
             this.wasCritical = true;
             this.smokeTimerSec = 0;
-            // На первом кадре входа в critical сразу 1 клуб.
+            // Emit one puff immediately on the first frame entering critical.
             this.spawnSmoke(baseX, baseY, torsoAngle, vxBody, vyBody);
             return;
         }
@@ -867,7 +850,7 @@ export class BossView {
 
     private flushDueShots(nowMs: number): void {
         if (this.pendingShots.length === 0) return;
-        // Созревшие и свежие играем (не больше лимита за кадр), протухшие после лага/фона отбрасываем без залпа звуков.
+        // Play due, fresh shots (up to the per-frame limit); discard stale shots after lag/backgrounding without a sound burst.
         let write = 0;
         const due: PlayerShotEvent[] = [];
         for (let i = 0; i < this.pendingShots.length; i++) {
@@ -895,7 +878,7 @@ export class BossView {
     destroy(): void {
         if (this.destroyed) return;
         this.destroyed = true;
-        // Владелец петли — только этот handle через stopRobotTurnServo (никакого removeByKey('robot_turn')).
+        // This handle alone owns the loop via stopRobotTurnServo (never removeByKey('robot_turn')).
         stopRobotTurnServo(this.servoState);
         this.deps.removeSound?.('robot_step');
         this.pendingShots.length = 0;
@@ -915,6 +898,6 @@ export class BossView {
         this.packFlames.length = 0;
         for (const slot of this.smokeSlots) slot.img.destroy();
         this.smokeSlots.length = 0;
-        // Кэшированные CanvasTexture в TextureManager остаются для следующих инстансов.
+        // Cached CanvasTextures remain in TextureManager for future instances.
     }
 }

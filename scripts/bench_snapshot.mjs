@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Бенчмарк дельты против полного видимого среза (PR 4.1): ms сборки на получателя и средний КБ JSON на клиента в секунду.
-// Запуск вручную: node scripts/bench_snapshot.mjs
+// Benchmark delta versus the full visible snapshot (PR 4.1): build ms per recipient and average JSON KB per client per second.
+// Run manually: node scripts/bench_snapshot.mjs
 import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 

@@ -41,7 +41,7 @@ export type PauseMenuEvent = {
     right?: boolean;
     back?: boolean;
     confirm?: boolean;
-    /** Фронт клавиши O: открыть страницу читов из открытого меню (menu/controls) или вернуться в корень с читов (закрытое меню не открывает). */
+    /** O key edge: open cheats from the open menu (menu/controls), or return from cheats to the root (does not open a closed menu). */
     cheatMenu?: boolean;
 };
 export type PauseMenuAction = 'none' | 'opened' | 'closed';
@@ -50,7 +50,7 @@ export type PauseMenuStep = {
     action: PauseMenuAction;
     volumeStep?: { target: VolumeKind; deltaPercent: number };
     graphicsToggle?: boolean;
-    /** Запрос переключения чита: GameScene применяет enabled к локальным флагам только после успешного sendCheat. */
+    /** Cheat toggle request: GameScene applies enabled to local flags only after sendCheat succeeds. */
     cheatToggle?: { cheat: CheatId; enabled: boolean };
 };
 
@@ -74,7 +74,7 @@ export function stepPauseMenu(state: PauseMenuState, ev: PauseMenuEvent, cheats?
         return { state, action: 'none' };
     }
     if (state.page === 'cheats') {
-        // Как на странице controls: Esc / Start (toggle) и B (back) возвращают в корень; O тоже возвращает в корень.
+        // As on the controls page, Esc / Start (toggle), B (back), and O return to the root.
         if (ev.cheatMenu || ev.toggle || ev.back) {
             return { state: { open: true, page: 'menu', selectedIndex: 0 }, action: 'none' };
         }

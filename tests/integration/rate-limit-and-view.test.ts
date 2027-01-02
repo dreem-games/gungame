@@ -47,7 +47,7 @@ test(
         }
         const sendElapsedMs = performance.now() - sendStart;
 
-        // Ждём обработки всех 20 000 сообщений: rate-limited отброшены до JSON.parse, остальные разобраны
+        // Wait for all 20,000 messages to be processed: rate-limited messages are dropped before JSON.parse, the rest parsed.
         await Promise.all(attackers.map((a) => flushClientSocket(a, 10_000)));
         await waitFor(() => {
             const s = server.getStats();
@@ -74,7 +74,7 @@ test(
 
         await waitFor(() => (observer.lastSnapshot?.tick ?? 0) > obsTickBefore + 5, 3000);
 
-        // После затихания корзина пополняется (~60/с) и свежий input снова двигает персонажа
+        // After traffic subsides, the bucket refills (~60/s) and fresh input moves the player again.
         const mover = attackers[0];
         const moverPlayer = server.world.players.get(mover.id!)!;
         const spawn = MAP_DATA.spawns[0];
@@ -108,11 +108,11 @@ test(
         assert.equal(player.viewHalfWidth, null);
         assert.equal(player.viewHalfHeight, null);
 
-        // Валидная пара проходит всю цепочку parseClientCommand -> GameServer -> World.applyInput:
+        // A valid pair passes through parseClientCommand -> GameServer -> World.applyInput:
         client.sendJson(inputPayload(1, { viewRadius: 2715, viewHalfWidth: 1280, viewHalfHeight: 720 }));
         await waitFor(() => player.viewHalfWidth === 1280 && player.viewHalfHeight === 720);
 
-        // Невалидные (одиночное поле, 0, строка, null) игнорируются после сессии без закрытия сокета и не затирают поля:
+        // Invalid pairs (single field, 0, string, null) are ignored after session creation without closing the socket or overwriting fields:
         client.sendJson(inputPayload(2, { viewHalfWidth: 900 }));
         client.sendJson(inputPayload(3, { viewHalfWidth: 0, viewHalfHeight: 720 }));
         client.sendJson(inputPayload(4, { viewHalfWidth: '1280', viewHalfHeight: 720 }));
@@ -122,7 +122,7 @@ test(
         assert.equal(client.closed, false, 'невалидные input после сессии не закрывают сокет');
         assert.equal(player.lastInputSeq, 6, 'невалидные кадры отброшены валидатором до applyInput (lastInputSeq = 6)');
 
-        // Отсутствие полей возвращает оба в null (консервативный круг viewRadius):
+        // Omitting the fields resets both to null (conservative viewRadius circle):
         client.sendJson(inputPayload(7, { viewRadius: 3000 }));
         await waitFor(() => player.viewHalfWidth === null && player.viewHalfHeight === null);
         assert.equal(player.viewRadius, 3000);
@@ -149,7 +149,7 @@ test(
         assert.equal(player.viewRadius, DEFAULT_VIEW_RADIUS);
         assert.equal(DEFAULT_VIEW_RADIUS, 2715);
 
-        // input без viewRadius сохраняет дефолтный безопасный радиус, не NaN
+        // Input without viewRadius retains the safe default radius, not NaN.
         client.sendJson(inputPayload(1));
         await flushClientSocket(client);
         assert.equal(player.viewRadius, DEFAULT_VIEW_RADIUS);
@@ -163,7 +163,7 @@ test(
         await waitFor(() => player.viewRadius === MAX_VIEW_RADIUS);
         assert.equal(player.viewRadius, MAX_VIEW_RADIUS);
 
-        // Центр арены — открытая зона по построению карты
+        // The arena center is open by map construction.
         const cx = 3072;
         const cy = 3072;
         placePlayerAt(server.world, player, cx, cy);
@@ -173,7 +173,7 @@ test(
         const farPlayer = server.world.players.get(farClient.id!)!;
         const nearPlayer = server.world.players.get(nearClient.id!)!;
 
-        const farPos = { x: cx + 2200, y: cy + 1350 }; // ~2582 px: вне MIN_VIEW_RADIUS+100, но внутри MAX_VIEW_RADIUS
+        const farPos = { x: cx + 2200, y: cy + 1350 }; // ~2582 px: outside MIN_VIEW_RADIUS+100 but inside MAX_VIEW_RADIUS
         const nearPos = { x: cx + 500, y: cy + 40 }; // ~502 px
         placePlayerAt(server.world, farPlayer, farPos.x, farPos.y);
         placePlayerAt(server.world, nearPlayer, nearPos.x, nearPos.y);
@@ -210,7 +210,7 @@ test(
             const windowSnaps = collected.slice(firstBaselineIdx);
             assert.ok(windowSnaps.length >= 3, `expected >=3 snapshots after baseline, got ${windowSnaps.length}`);
 
-            // Восстанавливаем видимые множества клиента по семантике дельта-снапшотов
+            // Reconstruct the client visible sets using delta snapshot semantics.
             const visibleObjects = new Set<string>();
             const visiblePlayers = new Set<string>();
             for (const s of windowSnaps) {
@@ -242,7 +242,7 @@ test(
             return { visibleObjects, visiblePlayers };
         }
 
-        // Сужаем радиус до 1400: дальний игрок и дальний ящик не видны, ближние видны
+        // Narrow the radius to 1400: the distant player and box are hidden; nearby entities remain visible.
         client.sendJson(inputPayload(4, { viewRadius: 10 }));
         await waitFor(() => player.viewRadius === MIN_VIEW_RADIUS);
         await flushClientSocket(client);
@@ -252,7 +252,7 @@ test(
         assert.ok(!narrow.visibleObjects.has(farBox.id));
         assert.ok(!narrow.visiblePlayers.has(farPlayer.id));
 
-        // На широком радиусе те же дальние игрок и ящик видны — фильтр не скрыл их навсегда
+        // With a wide radius the same distant player and box are visible: filtering did not hide them permanently.
         client.sendJson(inputPayload(5, { viewRadius: 999_999 }));
         await waitFor(() => player.viewRadius === MAX_VIEW_RADIUS);
         await flushClientSocket(client);

@@ -65,7 +65,7 @@ test('convert_atlas.js: формула y сверху origH - offsetY - h, sourc
     assert.equal(f.trimmed, true);
     assert.deepEqual(f.spriteSourceSize, { x: 5, y: 80 - 10 - 30, w: 20, h: 30 });
     assert.deepEqual(f.sourceSize, { w: 100, h: 80 });
-    // Обратное восстановление libGDX offsetY снизу вверх из Phaser spriteSourceSize.y.
+    // Recover the bottom-up libGDX offsetY from Phaser spriteSourceSize.y.
     assert.equal(f.sourceSize.h - f.spriteSourceSize.y - f.spriteSourceSize.h, 10);
 
     const simple = result.frames.simple;
@@ -99,7 +99,7 @@ test('convert_atlas.js: --check на временной копии не пише
     const tmpScript = path.join(tmpDir, 'scripts/convert_atlas.js');
     fs.copyFileSync(scriptSrc, tmpScript);
 
-    // Первая генерация пишет все 5 файлов во временное дерево.
+    // The first generation writes all 5 files to a temporary tree.
     const first = convert.generateAtlases({ rootDir: tmpDir });
     assert.equal(first.written.length, 5);
     assert.deepEqual(convert.generateAtlases({ rootDir: tmpDir, checkOnly: true }), {
@@ -107,7 +107,7 @@ test('convert_atlas.js: --check на временной копии не пише
         written: []
     });
 
-    // Портим guns.json и проверяем, что --check возвращает 1 и НЕ перезаписывает файл.
+    // Corrupt guns.json and verify that --check returns 1 and does NOT overwrite the file.
     const gunsOut = path.join(tmpDir, 'public/assets/ui/guns.json');
     const corrupted = '{"corrupted":true}\n';
     fs.writeFileSync(gunsOut, corrupted, 'utf8');
@@ -124,7 +124,7 @@ test('convert_atlas.js: --check на временной копии не пише
     assert.equal(fs.readFileSync(gunsOut, 'utf8'), beforeContent);
     assert.equal(fs.statSync(gunsOut).mtimeMs, beforeStat.mtimeMs);
 
-    // Обычный запуск без --check чинит файл, после чего --check снова даёт код 0.
+    // A normal run without --check fixes the file, after which --check returns 0 again.
     const cliFix = spawnSync(process.execPath, [tmpScript], { encoding: 'utf8' });
     assert.equal(cliFix.status, 0, `stderr: ${cliFix.stderr}`);
     assert.notEqual(fs.readFileSync(gunsOut, 'utf8'), corrupted);
@@ -152,7 +152,7 @@ test('check_budgets.mjs: политика «бюджет только на кр�
     assert.equal(INITIAL_JS_GZIP_MAX_BYTES, 1_048_576);
     assert.equal(GUNS_IMAGE_MAX_BYTES, 128 * 1024);
 
-    // Даже огромные музыка и общие каталоги НЕ ломают evaluateAssetBudgets (у них нет капов).
+    // Even huge music and general directories do NOT fail evaluateAssetBudgets (they have no caps).
     assert.equal(evaluateAssetBudgets(validMetrics()).ok, true);
     assert.equal(
         evaluateAssetBudgets({
@@ -166,7 +166,7 @@ test('check_budgets.mjs: политика «бюджет только на кр�
         'размеры music/, sound/, public/assets и dist — только информационные метрики без капов'
     );
 
-    // Граница criticalPreload 4 MiB проходит ровно, +1 байт падает.
+    // The 4 MiB criticalPreload boundary passes exactly; one extra byte fails.
     assert.equal(
         evaluateAssetBudgets({ ...validMetrics(), criticalPreloadBytes: CRITICAL_PRELOAD_MAX_BYTES }).ok,
         true

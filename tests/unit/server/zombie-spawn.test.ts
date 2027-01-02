@@ -109,7 +109,7 @@ test('chooseZombieSpawns: большая группа из ZOMBIE_MAX_GROUP_SIZE
                 if (d < minPair) minPair = d;
             }
         }
-        // Для 32 точек вне круга viewRadius потолок 1400 недостижим, но maximin держит большой зазор (замер > 350 px).
+        // For 32 points outside the viewRadius circle, the 1400 cap is unreachable, but maximin maintains a large gap (> 350 px).
         assert.ok(minPair >= 350, `32 зомби разнесены по карте, а не кучкой: minPair=${minPair.toFixed(1)} >= 350`);
         assert.ok(minPair > ZOMBIE_RADIUS * 4, 'тела зомби гарантированно не перекрываются друг другом');
     }
@@ -152,7 +152,7 @@ test('chooseZombieSpawns: детерминизм, фиксированное ч�
             obstacles,
             () => {
                 callsN++;
-                return 0.5; // вырожденный rng — число вызовов всё равно фиксировано, без циклов отклонения
+                return 0.5; // degenerate rng: call count remains fixed, without rejection loops
             },
             world.worldSize
         );
@@ -163,7 +163,7 @@ test('chooseZombieSpawns: детерминизм, фиксированное ч�
         );
     }
 
-    // 4 перекрывающихся viewRadius делают основное множество пустым: fallback максимизирует minPlayerDist.
+    // Four overlapping viewRadius circles leave the main set empty: fallback maximizes minPlayerDist.
     const minDistsA = a.map((pt) => Math.min(...players.map((pl) => Math.hypot(pt.x - pl.x, pt.y - pl.y))));
     const distinctA = new Set(a.map((pt) => `${pt.x}:${pt.y}`));
     assert.equal(distinctA.size, ZOMBIE_MAX_GROUP_SIZE, 'fallback выбирает разные кандидаты, а не одну точку 32 раза');
@@ -183,9 +183,9 @@ test('chooseZombieSpawns: детерминизм, фиксированное ч�
     }
 });
 
-const TARGET_MARGIN = 96; // литерал целевого запаса 96 px — предпосылки тестов не зависят от значения константы
+const TARGET_MARGIN = 96; // literal target margin 96 px: test preconditions do not depend on the constant
 
-// Точный базовый свободный пул chooseZombieSpawns при данном seed (та же сетка и те же 2*RANDOM_CANDIDATES вытяжек rng).
+// Exact base free pool for chooseZombieSpawns at this seed (same grid and 2*RANDOM_CANDIDATES rng draws).
 function freeCandidatePool(
     obstacles: readonly ColliderShape[],
     worldSize: number,
@@ -219,7 +219,7 @@ function inSafetyContour(c: { x: number; y: number }, players: readonly ZombieSp
     });
 }
 
-// Минимальный попарный зазор uncapped-maximin префикса длины count (верхняя граница достижимого минимального зазора в множестве).
+// Minimum pairwise separation of an uncapped-maximin prefix of length count (upper bound on achievable minimum separation).
 function maximinMinPair(pool: readonly { x: number; y: number }[], count: number): number {
     const chosen: { x: number; y: number }[] = [];
     const used = new Uint8Array(pool.length);
@@ -264,7 +264,7 @@ function newSpawnStats(): SpawnStats {
     };
 }
 
-// Единая проверка финальных Matter-позиций после world.step (включая Engine.update тика спавна).
+// Shared check of final Matter positions after world.step (including Engine.update on the spawn tick).
 function assertSpawnBodies(
     world: World,
     players: readonly { x: number; y: number; viewRadius: number }[],
@@ -348,7 +348,7 @@ test('chooseZombieSpawns: вне viewRadius — ЖЁСТКИЙ фильтр до
         }
     }
 
-    // Несколько игроков: проверяется СОБСТВЕННЫЙ viewRadius каждого игрока, никто не попадает внутрь viewRadius ни одного из них.
+    // Multiple players: check EACH player's own viewRadius; nobody spawns inside any of them.
     const multiCases: ZombieSpawnPlayer[][] = [
         [
             { x: 2000, y: 3072, viewRadius: DEFAULT_VIEW_RADIUS },
@@ -404,7 +404,7 @@ test('chooseZombieSpawns и World: стенды с крошечным основ
             { x: 3411, y: 3660, viewRadius: 3300 },
             { x: 3159, y: 4828, viewRadius: 3300 }
         ],
-        // Ветка пустого main при непустом safety: никакого возврата к кольцу 2650 и всегда вне viewRadius.
+        // Empty main with nonempty safety: no fallback to the 2650 ring, always outside viewRadius.
         [
             { x: 5796, y: 3059, viewRadius: 3300 },
             { x: 1275, y: 4470, viewRadius: 2715 },
@@ -471,7 +471,7 @@ test('chooseZombieSpawns и World: стенды с крошечным основ
             assertSpawnBodies(world, actualPlayers, true, `стенд ${s} seed ${seed} World`, stats);
         }
         if (s === 2) {
-            // При пустом main и непустом safety точки остаются вне viewRadius и не притягиваются к кольцу 2650 вплотную.
+            // With empty main and nonempty safety, points stay outside viewRadius without being pulled toward the 2650 ring.
             assert.ok(
                 stats.minClearView >= 0,
                 `ветка safety держит все Matter-тела вне viewRadius (мин. +${stats.minClearView.toFixed(2)} px)`
@@ -489,7 +489,7 @@ function placePlayerAt(world: World, id: string, raw: { x: number; y: number }, 
 test('World: финальные Matter-тела и волновой респавн при ещё лежащих трупах ВСЕГДА вне viewRadius и MIN_DIST (100 mapSeed, один и несколько игроков, 2715/3300 + стресс 3600/3800)', () => {
     assert.ok(ZOMBIE_WAVE_DELAY_MS < ZOMBIE_CORPSE_SNAPSHOT_MS, 'волна 8 с приходит при 30-секундном TTL трупов');
     const stats = newSpawnStats();
-    const canonicalStats = newSpawnStats(); // строго vr = DEFAULT_VIEW_RADIUS (2715) и 3300, где safety непуст всегда
+    const canonicalStats = newSpawnStats(); // exactly vr = DEFAULT_VIEW_RADIUS (2715) and 3300, where safety is always nonempty
     const specialKinds = ['center', 'cut0', 'cut1', 'cut2', 'cut3', 'bunker'] as const;
     let protectedConfigs = 0;
     let canonicalConfigs = 0;
@@ -522,7 +522,7 @@ test('World: финальные Matter-тела и волновой респав
             assertSpawnBodies(world, currentPlayers(), protect0, `${label} старт`, stats);
         }
 
-        // Убиваем всю пачку: 30-секундные трупы ещё лежат, волна приходит по своему таймеру 8 с.
+        // Kill the entire group: 30-second corpses remain, while the wave arrives on its own 8 s timer.
         const tKill = world.lastNowMs + 1000;
         for (const z of world.zombies) world.damageZombie(z, ZOMBIE_MAX_HP * 2, tKill);
         const waveNow = tKill + ZOMBIE_WAVE_DELAY_MS;
@@ -531,7 +531,7 @@ test('World: финальные Matter-тела и волновой респав
             'трупы живут дольше таймера волны'
         );
 
-        world.step(STEP_SECONDS, waveNow - 100); // 7.9 с — ещё до волны (rng зомби не тратится: все мертвы)
+        world.step(STEP_SECONDS, waveNow - 100); // 7.9 s, still before the wave (zombies consume no rng: all dead)
         assert.equal(
             world.buildPlayerStates().filter((s) => isZombieId(s.id) && s.isDead).length,
             3,
@@ -542,7 +542,7 @@ test('World: финальные Matter-тела и волновой респав
             `${label}: волна не раньше ZOMBIE_WAVE_DELAY_MS`
         );
 
-        // Фиксируем RNG непосредственно перед волновым шагом: первый потребитель rng в нём — chooseZombieSpawns.
+        // Capture RNG immediately before the wave step: its first rng consumer is chooseZombieSpawns.
         const waveRngSeed = testRngSeed + 777_777;
         world.rng = mulberry32(waveRngSeed);
         const protectWave = freeCandidatePool(obstacles, world.worldSize, waveRngSeed).some((c) =>
@@ -583,7 +583,7 @@ test('World: финальные Matter-тела и волновой респав
         else if (kind === 'cut2') raw = { x: 700, y: 5444 };
         else if (kind === 'cut3') raw = { x: 5444, y: 5444 };
         else {
-            // Используем бункеры ТОЙ ЖЕ карты (mapSeed), а не чужого seed — иначе точка может попасть в ящик.
+            // Use bunkers from the SAME map (mapSeed), not another seed, or a point could land inside a box.
             const ownWorld = new World({ seed: mapSeed, mapSeed, bossCount: 0, zombieCount: 0 });
             const ownBunkers = [...ownWorld.worldObjects.values()].filter((o) => o.type === 'bunker');
             const b = ownBunkers.length > 0 ? ownBunkers[mapSeed % ownBunkers.length] : fallbackBunker;
@@ -640,7 +640,7 @@ test('chooseZombieSpawns / World при viewRadius = MAX_VIEW_RADIUS (8896, на
             const elapsedMs = performance.now() - t0;
             assert.ok(elapsedMs < 1000, `fallback конечен по времени (${elapsedMs.toFixed(1)} мс)`);
 
-            // Слот 1 выбирает точку с максимальным minPlayerDist после resolveCircle во всём свободном пуле.
+            // Slot 1 chooses the point with maximum minPlayerDist after resolveCircle across the entire free pool.
             const freePool = freeCandidatePool(obstacles, world.worldSize, rngSeed);
             const maxPossibleMinDist = Math.max(
                 ...freePool.map((c) => {

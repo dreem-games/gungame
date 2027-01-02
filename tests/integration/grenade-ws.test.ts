@@ -40,14 +40,14 @@ test(
         c1.sendJson(inputPayload(1, { aimAngle: 0 }));
         await waitFor(() => p1.lastInputSeq >= 1, 2000, 10);
 
-        // Отпускание без старта даже с полями power/x/y — строгий no-op, сокет не закрывается.
+        // Release without start is a strict no-op even with power/x/y fields; the socket stays open.
         c1.sendRaw(JSON.stringify({ v: 3, type: 'grenadeEnd', power: 1, x: 0, y: 0 }));
         const snapsBefore = c1.snapshotCount;
         await waitFor(() => c1.snapshotCount >= snapsBefore + 2, 2000, 10);
         assert.equal(world.grenades.size, 0);
         assert.equal(p1.grenadeAmmo, 2);
 
-        // Зарядка ~300 мс, в grenadeEnd подсовываем ложную мизерную силу и координаты — сервер считает сам.
+        // Charge for ~300 ms and send fake tiny power and coordinates in grenadeEnd; the server calculates them itself.
         c1.sendJson({ v: 3, type: 'grenadeStart' });
         await waitFor(() => p1.grenadeCharging === true, 2000, 5);
         await waitFor(() => world.lastNowMs - p1.grenadeChargeStartMs >= 300, 3000, 10);
@@ -58,7 +58,7 @@ test(
         await waitFor(() => world.grenades.size === 1, 3000, 10);
         const grenade = [...world.grenades.values()][0];
         const grenadeId = grenade.id;
-        // decel = initialSpeed / (GRENADE_STOP_MS/1000): при останове за 1 с это численно initialSpeed (px/s²).
+        // decel = initialSpeed / (GRENADE_STOP_MS/1000): with a 1 s stop, it is numerically initialSpeed (px/s²).
         const initialSpeed = grenade.decel * (GRENADE_STOP_MS / 1000);
         assert.ok(
             initialSpeed > GRENADE_MIN_SPEED_PX_PER_SEC + 100,
@@ -76,7 +76,7 @@ test(
             20
         );
 
-        // Ждём штатный взрыв по фитилю: оба клиента получают событие explosion kind='grenade', граната исчезает.
+        // Wait for the normal fuse explosion: both clients receive explosion kind='grenade' and the grenade disappears.
         await waitFor(
             () =>
                 c1.events.some((e) => e.type === 'explosion' && e.kind === 'grenade' && e.id === grenadeId) &&
@@ -90,7 +90,7 @@ test(
         assert.equal(c1.closed, false);
         assert.equal(c2.closed, false);
 
-        // Оставшаяся 1 граната расходуется, после чего grenadeStart при нулевом ammo не запускает зарядку.
+        // The remaining grenade is consumed, after which grenadeStart at zero ammo does not start charging.
         c1.sendJson({ v: 3, type: 'grenadeStart' });
         await waitFor(() => p1.grenadeCharging === true, 2000, 10);
         c1.sendJson({ v: 3, type: 'grenadeEnd' });

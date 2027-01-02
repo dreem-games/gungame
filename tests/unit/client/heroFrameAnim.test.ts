@@ -77,7 +77,7 @@ test('атлас hero.json содержит ровно 30 кадров рига:
         const f = json.frames[key].frame;
         assert.deepEqual([f.w, f.h], [256, 187], `кадр смерти ${key} имеет размер 256x187`);
     }
-    // Оружие различается по кадрам:
+    // Weapons use different frames:
     assert.equal(new Set(WEAPON_IDS.map((id) => weaponFrameKey(id))).size, 3);
 });
 

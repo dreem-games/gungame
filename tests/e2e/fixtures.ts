@@ -1,6 +1,6 @@
 // oxlint-disable no-await-in-loop, unicorn/consistent-function-scoping
-// Поллинг в E2E по природе последователен, а хелперы внутри page.evaluate/addInitScript
-// обязаны объявляться локально: внешние замыкания Node в браузер не сериализуются.
+// E2E polling is inherently sequential, and helpers inside page.evaluate/addInitScript
+// must be declared locally: external Node closures are not serialized into the browser.
 import { test as base, expect } from '@playwright/test';
 import type { Browser, BrowserContext, Page, TestInfo } from '@playwright/test';
 
@@ -12,8 +12,8 @@ import type { GameScene } from '../../src/scenes/GameScene.ts';
 import type { UIScene } from '../../src/scenes/UIScene.ts';
 
 /**
- * Каждый тест работает только со своими player.id, никогда не полагается на точное общее
- * количество игроков на общем сервере и не меняет глобальные настройки для всех.
+ * Each test uses only its own player.id values, never relies on the exact total
+ * player count on the shared server, and does not change global settings for everyone.
  */
 export interface WsTrace {
     urls: string[];
@@ -116,7 +116,7 @@ export async function installWsTrace(context: BrowserContext): Promise<void> {
     await context.addInitScript(wsTraceInitScript);
 }
 
-// GUNGAME_E2E_BLOOD: '1' — кровь везде включена; незадан — выключена везде, кроме pierce-blood; '0' — выключена строго везде.
+// GUNGAME_E2E_BLOOD: '1' enables blood everywhere; unset disables it except in pierce-blood; '0' disables it everywhere.
 export async function setBloodForE2E(context: BrowserContext, enabled: boolean): Promise<void> {
     await context.addInitScript(
         (args: { key: string; value: string; onlyIfNotOne: boolean }) => {
@@ -125,7 +125,7 @@ export async function setBloodForE2E(context: BrowserContext, enabled: boolean):
                     localStorage.setItem(args.key, args.value);
                 }
             } catch {
-                // localStorage недоступен на about:blank — initScript повторится при навигации на страницу игры.
+                // localStorage is unavailable on about:blank; initScript will run again on navigation to the game page.
             }
         },
         { key: 'gungame.blood', value: enabled ? '1' : '0', onlyIfNotOne: !enabled }
@@ -262,7 +262,7 @@ export function isObjectStateLike(value: unknown): value is ObjectState {
     );
 }
 
-/** Сворачивает поток snapshot/delta кадров в текущий набор видимых сервером объектов. */
+/** Reduces the stream of snapshot/delta frames to the current set of server-visible objects. */
 export function foldVisibleObjectsFromWs(frames: readonly Record<string, unknown>[]): Map<string, ObjectState> {
     const map = new Map<string, ObjectState>();
     for (const frame of frames) {
@@ -332,10 +332,10 @@ export async function requireSelf(page: Page): Promise<SelfState> {
 }
 
 /**
- * Проходит стартовое лобби одним игроком на клавиатуре: Enter (добавить) + Enter (выйти в игру).
- * Работает и на dev (есть __GAME__), и на prod-бандле (где __GAME__ undefined, но есть WS-трейс по addInitScript),
- * и на ручных browser.newContext без трейса (для них достаточно флага сокета в GameScene).
- * Нажатие Enter строго одно за итерацию — на медленных кадрах (DPR 2–3) гарантирован отдельный enterEdge с отпусканием.
+ * Passes the starting lobby with one keyboard player: Enter (add) + Enter (enter the game).
+ * Works in dev (with __GAME__), the prod bundle (__GAME__ undefined, but WS trace via addInitScript),
+ * and manual browser.newContext instances without tracing (the GameScene socket flag suffices).
+ * Press Enter exactly once per iteration so slow frames (DPR 2–3) get a separate enterEdge and release.
  */
 export async function leaveLobbySolo(page: Page, timeoutMs = 10_000): Promise<void> {
     await expect
@@ -361,7 +361,7 @@ export async function leaveLobbySolo(page: Page, timeoutMs = 10_000): Promise<vo
                     };
                 });
                 if (gsState.left) return true;
-                // Авто-resume с sessionToken пропускает лобби (retryNow в create): Enter вызвал бы второй retryNow() со старым токеном.
+                // Auto-resume with sessionToken skips the lobby (retryNow in create): Enter would trigger a second retryNow() with the old token.
                 const hasStoredToken = await page.evaluate((key: string): boolean => {
                     const gs = window.__GAME__?.scene.getScene('GameScene') as GameScene | null;
                     try {
@@ -371,7 +371,7 @@ export async function leaveLobbySolo(page: Page, timeoutMs = 10_000): Promise<vo
                     }
                 }, TOKEN_STORAGE_KEY);
                 if (hasStoredToken) return false;
-                // На prod (без __GAME__) жмём вслепую — первая серия тапов попадёт в открытое пустое лобби и пришлёт hello.
+                // In prod (without __GAME__) press blindly: the first series of taps reaches the open empty lobby and sends hello.
                 await tapKey(page, 'Enter');
                 return false;
             },
@@ -468,7 +468,7 @@ export async function readUiFields(page: Page): Promise<{
     });
 }
 
-/** Надёжный фронт нажатия клавиши: Phaser обрабатывает очередь клавиш по кадрам, мгновенный press теряет edge. */
+/** Reliable key press edge: Phaser processes the key queue per frame, so an instant press loses the edge. */
 export async function tapKey(page: Page, key: string): Promise<void> {
     await page.keyboard.down(key);
     await page.evaluate(
@@ -485,7 +485,7 @@ export async function releaseMoveKeys(page: Page): Promise<void> {
     try {
         await Promise.all(MOVEMENT_KEYS.map((key) => page.keyboard.up(key)));
     } catch {
-        // Страница могла уже закрыться в finally — освобождение клавиш не должно маскировать исходную ошибку.
+        // The page may already be closed in finally; releasing keys must not mask the original error.
     }
 }
 
@@ -531,7 +531,7 @@ export async function moveToward(page: Page, tx: number, ty: number, stopDist = 
                 }
                 const now = Date.now();
                 if (now < sidestepUntil) {
-                    // После бокового обхода даём герою окно прямого движения к цели, иначе неудачный обход сразу запускает следующий.
+                    // After a sideways detour, allow direct movement toward the target; otherwise a failed detour immediately starts another.
                     lastProgressAt = sidestepUntil;
                     await applyHeldKeys(page, held, directionKeys(sidestepDir.x, sidestepDir.y, 0.2));
                 } else {
@@ -647,7 +647,7 @@ export async function waitForPlayersWithin(
         .toBeLessThanOrEqual(maxDist);
 }
 
-/** Экранные CSS-координаты для мировой точки (с проверкой обратного преобразования camera.getWorldPoint). */
+/** Screen CSS coordinates for a world point (with a check of the inverse camera.getWorldPoint transform). */
 export async function screenPointForWorld(page: Page, wx: number, wy: number): Promise<{ x: number; y: number }> {
     const res = await page.evaluate(
         ({ worldX, worldY }): { x: number; y: number; roundTripError: number } => {
@@ -723,7 +723,7 @@ export function buildColliders(objects: readonly ObjectState[]): ColliderShape[]
     return out;
 }
 
-/** Возвращает id первого препятствия на луче выстрела от muzzle к цели (null — луч чистый). */
+/** Returns the ID of the first obstacle on the shot ray from muzzle to target (null means the ray is clear). */
 export function traceShotObstacleId(
     px: number,
     py: number,
@@ -740,7 +740,7 @@ export function traceShotObstacleId(
     return ray.hit ? ray.hit.id : null;
 }
 
-// Все 25 ключей SFX AUDIO_KEYS в точном порядке I.4 (3 выстрела из sound/ в Preload + 22 фоновых из sfx/).
+// All 25 SFX AUDIO_KEYS in exact I.4 order (3 shots from sound/ in Preload + 22 background sounds from sfx/).
 export const ALL_SFX_AUDIO_KEYS = [
     'rifle_shot_sound',
     'smg_shot_sound',
@@ -769,8 +769,8 @@ export const ALL_SFX_AUDIO_KEYS = [
     'robot_turn'
 ] as const;
 
-// Ждём, пока все 25 SFX окажутся в game.cache.audio (иначе тесты звуков, поставившие spy на sound.play,
-// гонятся с фоновым декодированием sfx/ и не видят ранних вызовов). Только для dev (где есть __GAME__).
+// Wait for all 25 SFX in game.cache.audio (otherwise sound tests spying on sound.play
+// race background sfx/ decoding and miss early calls). Dev only (where __GAME__ exists).
 export async function waitForAllSfxDecoded(page: Page): Promise<void> {
     await expect
         .poll(

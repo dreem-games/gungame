@@ -30,7 +30,7 @@ test(
         const cPlayer = world.players.get(client.id!)!;
         const bPlayer = world.players.get(other.id!)!;
 
-        // B ставим недалеко от C, чтобы B попадал в prevPlayers получателя C
+        // Place B near C so B appears in recipient C’s prevPlayers.
         placePlayerAt(world, bPlayer, cPlayer.body.position.x + 160, cPlayer.body.position.y);
         const session = sessionForPlayer(server, client.id!);
         const serverWs = session.socket!;
@@ -53,14 +53,14 @@ test(
         const skipsBefore = server.getStats().backpressureSkips;
         const tickBefore = world.tick;
 
-        // Событие-маркер (damage: 7) и новый объект в радиусе видимости во время залипания буфера
+        // A marker event (damage: 7) and a new object in view while the buffer is stuck.
         world.damagePlayer(bPlayer, 7, server.simulationTimeMs);
         const extraBox = world.spawnObject('box', cPlayer.body.position.x - 320, cPlayer.body.position.y);
 
         server.broadcast();
         server.broadcast();
         server.broadcast();
-        await sleep(90); // периодические рассылки за 90 мс тоже должны пропускать этого получателя
+        await sleep(90); // Periodic broadcasts during these 90 ms must also skip this recipient.
         await flushClientSocket(client);
 
         assert.equal(client.snapshotCount, snapsBefore, 'zero snapshot frames delivered while bufferedAmount > limit');
@@ -88,7 +88,7 @@ test(
             `simulation tick kept advancing during backpressure (${tickBefore} -> ${world.tick})`
         );
 
-        // Снимаем залипание: получателю немедленно приходит полный baseline с актуальным миром и без старых событий
+        // Release backpressure: the recipient immediately receives a full current baseline without old events.
         const recoveryPromise = new Promise<SnapshotMessage>((resolve) => {
             const listener = (s: SnapshotMessage) => {
                 if (s.baseline) {
@@ -191,8 +191,8 @@ test(
             );
         }
 
-        // Прямой синхронный вызов зарегистрированных обработчиков 'close' на серверном сокете:
-        // ни одного вызова broadcast() и ни одного синхронно отправленного байта.
+        // Directly invoke the registered 'close' handlers synchronously on the server socket:
+        // no broadcast() calls and no synchronously sent bytes.
         const s0 = sessionForPlayer(server, clients[0].id!);
         const serverWs0 = s0.socket!;
         assert.ok(serverWs0.readyState === 1);
@@ -216,7 +216,7 @@ test(
         assert.equal(s0.socket, null, 'close handler actually detached session');
         assert.equal(server.onlineCount, onlineBeforeClose - 1);
 
-        // Массовое отключение оставшихся клиентов тоже не создаёт кадровой бури
+        // Disconnecting the remaining clients en masse does not cause a frame storm either.
         clients[0].ws.terminate();
         const sentBeforeMassClose = server.getStats().broadcastMessagesSent;
         const tClose = performance.now();

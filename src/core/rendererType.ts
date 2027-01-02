@@ -1,12 +1,12 @@
-// На программном WebGL (SwiftShader в headless CI, llvmpipe/lavapipe без GPU) 2D-спрайты рисуются медленнее,
-// чем через Canvas2D (Skia на CPU): WebGL растеризует квады по сэмплам, а Skia блиттит текстуры SIMD-ом.
+// With software WebGL (SwiftShader in headless CI, llvmpipe/lavapipe without a GPU), 2D sprites render slower
+// than with Canvas2D (Skia on the CPU): WebGL rasterizes quads per sample, while Skia blits textures with SIMD.
 const SOFTWARE_RENDERER_RE = /swiftshader|llvmpipe|softpipe|lavapipe|software|basic render/i;
 
 export function isSoftwareWebGLRenderer(rendererName: string): boolean {
     return SOFTWARE_RENDERER_RE.test(rendererName);
 }
 
-/** Имя GL-рендерера браузера без создания Phaser.Game (для выбора между WebGL и Canvas2D). */
+/** Browser GL renderer name without creating Phaser.Game (to choose between WebGL and Canvas2D). */
 export function probeWebGLRendererName(createCanvas: () => HTMLCanvasElement): string | null {
     const canvas = createCanvas();
     const gl = canvas.getContext('webgl');

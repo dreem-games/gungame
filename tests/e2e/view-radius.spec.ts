@@ -1,5 +1,5 @@
 // oxlint-disable no-await-in-loop, unicorn/consistent-function-scoping
-// Проверка динамического радиуса прорисовки идёт последовательно в живом клиенте с реальным движением героя.
+// The dynamic view-radius check runs sequentially in a live client with real hero movement.
 import { mkdirSync } from 'node:fs';
 
 import type { Page } from '@playwright/test';
@@ -15,7 +15,7 @@ const WIDE_VIEWPORT = { width: 2560, height: 1440 };
 const SMALL_VIEWPORT = { width: 1280, height: 720 };
 const OLD_MAX_VIEW_RADIUS = 2900;
 const SCREEN_INSET_PX = 24;
-// Статичные неуязвимые шаблоны карты: их серверные id и координаты неизменны всю сессию (mapSeed dev-сервера = 42).
+// Static invulnerable map templates: their server IDs and coordinates stay fixed throughout the session (dev server mapSeed = 42).
 const STATIC_GROUND_TRUTH = generateMap(42)
     .templates.filter((t) => t.type === 'bunker' || t.type === 'weaponBench')
     .map((t) => ({ id: t.id, x: t.x, y: t.y }));
@@ -166,13 +166,13 @@ test('viewRadius подстраивается под реальный worldView 
     mkdirSync(ARTIFACT_DIR, { recursive: true });
     await openAndWaitReady(page);
 
-    // 1. Центр карты: углы worldView на 2560×1440 (полудиагональ ~2938 мировых px) уже за старым потолком 2900.
+    // 1. Map center: the corners of a 2560×1440 worldView (half-diagonal ~2938 world px) already exceed the old 2900 limit.
     await moveToward(page, WORLD_SIZE / 2, WORLD_SIZE / 2, 200, 45_000);
     const center = await expectViewCovered(page);
     expect(center.maxCornerDistSelf).toBeGreaterThan(OLD_MAX_VIEW_RADIUS);
     await page.screenshot({ path: `${ARTIFACT_DIR}/wide-center-2560.png` });
 
-    // 2. Угол карты: камера упирается в границы, герой смещён от центра worldView, дальние углы экрана далеко за 2900 px.
+    // 2. Map corner: the camera reaches the bounds, the hero is off-center in worldView, and far screen corners exceed 2900 px.
     const cornerTarget = WALL_THICKNESS + PLAYER_RADIUS;
     await moveToward(page, cornerTarget, cornerTarget, 350, 45_000).catch(() => undefined);
     await expect.poll(async () => (await probeView(page)).selfX, { timeout: 10_000 }).toBeLessThan(WORLD_SIZE * 0.2);
@@ -182,7 +182,7 @@ test('viewRadius подстраивается под реальный worldView 
     expect(corner.maxCornerDistSelf).toBeGreaterThan(OLD_MAX_VIEW_RADIUS);
     await page.screenshot({ path: `${ARTIFACT_DIR}/wide-corner-2560.png` });
 
-    // 3. Сужение окна до 1280×720: радиус уменьшается, ранее видимые дальние объекты удаляются (без призраков).
+    // 3. Shrink the window to 1280×720: the radius decreases and previously visible distant objects are removed (no ghosts).
     await page.setViewportSize(SMALL_VIEWPORT);
     let narrowSentRadius = 0;
     let removedPreviouslyPresent = 0;
@@ -215,7 +215,7 @@ test('viewRadius подстраивается под реальный worldView 
         'сужение радиуса должно удалить ранее доставленные дальние объекты'
     ).toBeGreaterThan(0);
 
-    // 4. Повторное расширение окна возвращает дальние угловые объекты в состояние клиента.
+    // 4. Expanding the window again restores distant corner objects to client state.
     await page.setViewportSize(WIDE_VIEWPORT);
     await expectViewCovered(page, 1);
 

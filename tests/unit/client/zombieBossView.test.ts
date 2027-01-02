@@ -286,7 +286,7 @@ test('ZombieBossView: 6 слоёв тела с origin/depth из manifest, но�
 
     const rInit = { x: 500, y: 600, rotation: 0.4, hp: 90, teleportSeq: 1 };
     view.update(rInit, 1 / 60, 1000);
-    // Торс, голова и руки всегда scale 1; ноги — ровный scale = leg.scale * scaleFactor на повёрнутом бедре.
+    // Torso, head and arms always have scale 1; legs use uniform scale = leg.scale * scaleFactor at the rotated hip.
     for (const img of [torso, head, armU, armL]) {
         assert.equal(img.scaleX, 1);
         assert.equal(img.scaleY, 1);
@@ -397,7 +397,7 @@ function smokeSpawnDistances(hp: number, rotation: number, durationSec: number) 
     const totalFrames = Math.round(durationSec / dtSec);
     for (let f = 0; f < totalFrames; f++) {
         nowMs += dtSec * 1000;
-        // Медленное движение корпуса (40 px/s) — трубы едут вместе с корпусом.
+        // Slow body movement (40 px/s): the pipes move with the body.
         x += Math.cos(rotation) * 40 * dtSec;
         y += Math.sin(rotation) * 40 * dtSec;
         const before = new Map(smokeImgs.map((i) => [i, i.visible]));
@@ -417,7 +417,7 @@ function smokeSpawnDistances(hp: number, rotation: number, durationSec: number) 
     }
     const meanVisible = visibleCounts.reduce((a, b) => a + b, 0) / Math.max(1, visibleCounts.length);
 
-    // Дрейф назад: смотрим, куда сместились ещё живые клубы, заспавненные ≥ 0.35 с назад, вперёд или назад корпуса.
+    // Backward drift: check whether still-live puffs spawned ≥ 0.35 s ago moved forward or backward relative to the body.
     const backDotSamples: number[] = [];
     for (const rec of spawnRecords) {
         const ageFrames = totalFrames - 1 - rec.frame;
@@ -491,7 +491,7 @@ test('ZombieBossView: огонь двигателя только в стадии
     const engineCenter = animMod.placeLocalOnBody(r4.x, r4.y, rot, art.ZB_ENGINE_LOCAL.x, art.ZB_ENGINE_LOCAL.y);
     const pipeL = animMod.placeLocalOnBody(r4.x, r4.y, rot, art.ZB_EXHAUST_LEFT_LOCAL.x, art.ZB_EXHAUST_LEFT_LOCAL.y);
     const pipeR = animMod.placeLocalOnBody(r4.x, r4.y, rot, art.ZB_EXHAUST_RIGHT_LOCAL.x, art.ZB_EXHAUST_RIGHT_LOCAL.y);
-    // Основания языков (origin у основания) стоят точно по правилу патрубков: выхлопы pipe.x + 12, центр engineLocal.x + 14 (± джиттер 2.5 px).
+    // Flame bases (origin at the base) follow the nozzle rule: exhausts at pipe.x + 12, center at engineLocal.x + 14 (± 2.5 px jitter).
     assert.ok(
         Math.hypot(flames[0].x - pipeL.x, flames[0].y - pipeL.y) < 15,
         'язык 0 у левого выхлопа (без отрыва от среза)'
@@ -524,7 +524,7 @@ test('ZombieBossView: огонь двигателя только в стадии
         assert.ok(f.scaleY > 0.2 && f.scaleY < 1.5);
         assert.equal(f.originX, FLAME_ORIGIN_X);
         assert.equal(f.originY, FLAME_ORIGIN_Y);
-        // Направление острия языка = R(flame.rotation)*(0, -1) = (sin(rot), -cos(rot)) смотрит назад (-dirX, -dirY).
+        // Flame tip direction = R(flame.rotation)*(0, -1) = (sin(rot), -cos(rot)) points backward (-dirX, -dirY).
         const tipX = Math.sin(f.rotation);
         const tipY = -Math.cos(f.rotation);
         const backDot = tipX * -dirX + tipY * -dirY;
@@ -544,7 +544,7 @@ test('ZombieBossView: огонь двигателя только в стадии
     const glowImg = view.eyeGlow as unknown as MockImage;
     assert.equal(glowImg.blendMode, 'ADD');
     const headImg = view.head as unknown as MockImage;
-    // Позиция красного глаза прямо от трансформа спрайта головы (origin + rotate(headEyeLocal, headWorldAngle)):
+    // Red eye position directly from the head sprite transform (origin + rotate(headEyeLocal, headWorldAngle)):
     const expectedEyeX =
         headImg.x +
         Math.cos(headImg.rotation) * art.ZB_HEAD_EYE_LOCAL.x -
@@ -610,7 +610,7 @@ test('ZombieBossView: queueWindup играет zombie_growl 1 раз и даёт
     const span = Math.max(...armAngles) - Math.min(...armAngles);
     assert.ok(span > 0.5, `амплитуда взмаха руки ${span} рад > 0.5`);
 
-    // Повторные queueWindup в переполненной очереди не копят больше 4 (протухшие старые отбрасываются).
+    // Repeated queueWindup calls on a full queue do not accumulate more than 4 entries (expired entries are discarded).
     for (let i = 0; i < 10; i++) view.queueWindup(0.1 * i, nowMs + i);
     view.update(r, 1 / 60, nowMs + 20);
     view.destroy();
@@ -642,7 +642,7 @@ test('ZombieBossView: бег стадии 2 даёт boss_step, не больш�
         'не больше 4 звуков за кадр'
     );
 
-    // HP-drop: кровь по урону теперь делает BloodFxManager по серверному impact.damage — view не вызывает getEffects.
+    // HP drop: BloodFxManager creates damage blood from server impact.damage; the view does not call getEffects.
     assert.equal(bloodEvents.length, 0);
     r.hp = 55;
     view.update(r, 1 / 60, 4200);
@@ -652,7 +652,7 @@ test('ZombieBossView: бег стадии 2 даёт boss_step, не больш�
         'падение HP в ZombieBossView не вызывает фальшивый playerDamaged через getEffects'
     );
 
-    // В low графике (getEffects → undefined) тот же сценарий не падает.
+    // The same scenario does not crash with low graphics (getEffects → undefined).
     const low = makeMockScene();
     const lowView = new ZombieBossView(low.scene, {
         playSound: () => {},
@@ -666,7 +666,7 @@ test('ZombieBossView: бег стадии 2 даёт boss_step, не больш�
 });
 
 test('ZombieBossView: roar через deps.playSound 1 раз на спавн hp=100, без повторов и без рыка на дальнем подходе; isDead без стадийного рыка, с 1 звуком агонии (rate 0.8) и остановкой сердца', () => {
-    // Близкий свежий спавн hp=100 → ровно 1 boss_roar, ни одного вызова removeByKey со стороны view.
+    // Fresh nearby spawn hp=100 → exactly one boss_roar, with no removeByKey calls from the view.
     const a = makeMockScene();
     const sounds: Array<{ key: string; volume: number; rate?: number }> = [];
     const viewA = new ZombieBossView(a.scene, {
@@ -684,7 +684,7 @@ test('ZombieBossView: roar через deps.playSound 1 раз на спавн hp
     assert.ok(roars[0].volume > 0 && roars[0].volume <= 1);
     assert.ok(!a.removedKeys.includes('boss_roar'), 'view во время жизни сам не вызывает removeByKey(boss_roar)');
 
-    // Защитный isDead: стадийных рыков (rate 1) и эскалаций нет, звук агонии (rate 0.8) ровно 1 раз, сердце остановлено.
+    // isDead guard: no stage roars (rate 1) or escalations, exactly one agony sound (rate 0.8), heart stopped.
     for (let f = 0; f < 40; f++) {
         viewA.update({ x: 0, y: 0, rotation: 0, hp: 0, teleportSeq: 1, isDead: true }, 1 / 60, 6000 + f * 16.7);
     }
@@ -702,7 +702,7 @@ test('ZombieBossView: roar через deps.playSound 1 раз на спавн hp
     viewA.destroy();
     viewA.destroy();
 
-    // Дальний спавн (> 3800 px от героя): спавн-рыка нет, при подходе ближе без смены HP рык не играет.
+    // Distant spawn (> 3800 px from the hero): no spawn roar, and approaching without an HP change does not play it.
     const b = makeMockScene();
     const soundsB: string[] = [];
     const viewB = new ZombieBossView(b.scene, {
@@ -820,7 +820,7 @@ test('ZombieBossView.queueWindup с attackKind проигрывает разны
     );
     assert.ok(Math.max(...rAngles) - Math.min(...rAngles) > 0.4, 'правая рука делает выразительный взмах jabR');
 
-    // Легаси вызов без attackKind продолжает работать и добавляет ещё один рык.
+    // A legacy call without attackKind still works and adds another growl.
     view.queueWindup(0.2, nowMs + 10);
     const baseNow = nowMs;
     for (let f = 1; f <= 50; f++) view.update(r, 1 / 60, baseNow + f * 16.7);
@@ -837,7 +837,7 @@ test('ZombieBossView: горение при isDead — 1 агония (без SF
     assert.equal(viewMod.ZB_BURN_RAMP_MS, 1600);
     const { scene, images, loops } = makeMockScene();
     const sounds: Array<{ key: string; volume: number; rate?: number }> = [];
-    const sfxScale = 0.25; // не должен влиять на volume агонии (SFX-множитель применяется в playSfx снаружи)
+    const sfxScale = 0.25; // must not affect agony volume (the SFX multiplier is applied externally in playSfx)
     const view = new ZombieBossView(scene, {
         playSound: (key, volume, rate) => sounds.push({ key, volume, rate }),
         getHeroPos: () => ({ x: 50, y: 0 }),
@@ -856,7 +856,7 @@ test('ZombieBossView: горение при isDead — 1 агония (без SF
 
     const rot = 0.35;
     const aliveBase = { x: 100, y: 200, rotation: rot, hp: 20, teleportSeq: 7 };
-    // Разогреваем сердце и запускаем длинный bull-замах, чтобы на смерти он прервался.
+    // Warm up the heart and start a long bull windup so death interrupts it.
     view.update({ ...aliveBase, isDead: false }, 1 / 60, 1000);
     view.queueWindup(0, 1016, 'bull');
     for (let f = 0; f < 20; f++) view.update({ ...aliveBase, isDead: false }, 1 / 60, 1020 + f * 16.7);
@@ -870,7 +870,7 @@ test('ZombieBossView: горение при isDead — 1 агония (без SF
         animMod.ZB_GROWL_FAR_RATIO
     );
 
-    // Переход в смерть при nowMs = 2000 (у босса ещё идёт замах — должен обнулиться).
+    // Transition to death at nowMs = 2000 (the boss is still winding up; it must reset).
     view.update({ ...aliveBase, hp: 0, isDead: true }, 1 / 60, 2000);
     const deathNewSounds = sounds.slice(soundsBeforeDeath);
     const agonies = deathNewSounds.filter((s) => s.key === 'boss_roar' && s.rate === 0.8);
@@ -892,7 +892,7 @@ test('ZombieBossView: горение при isDead — 1 агония (без SF
     const earlyTorso = { x: (view.torso as unknown as MockImage).x, y: (view.torso as unknown as MockImage).y };
     const earlyHeartPlayCalls = loops.reduce((a, l) => a + l.playCalls, 0);
 
-    // Прогон горения 1.6 с (ramp burnProgress до 1): ноги не переступают, части дрожат, сердце молчит, повторной агонии нет.
+    // Run the 1.6 s burn (ramp burnProgress to 1): legs do not step, parts shake, heart is silent, no repeated agony.
     const torsoPositions: Array<{ x: number; y: number }> = [];
     let nowMs = 2000;
     let minEyeAlpha = Infinity;
@@ -922,7 +922,7 @@ test('ZombieBossView: горение при isDead — 1 агония (без SF
         'углы ног заморожены'
     );
 
-    // Дрожание: соседние кадры сдвигают торс, но в малом диапазоне около серверной позиции.
+    // Shaking: adjacent frames shift the torso within a small range around the server position.
     let movedFrames = 0;
     for (let i = 1; i < torsoPositions.length; i++) {
         const d = Math.hypot(
@@ -964,7 +964,7 @@ test('ZombieBossView: горение при isDead — 1 агония (без SF
             `язык bodyFlames смотрит вверх мира с покачиванием ±0.2 (${bf.rotation})`
         );
     }
-    // eyeGlow дрожит ровно вместе с головой (тот же сдвиг jitter, что у спрайта головы).
+    // eyeGlow shakes exactly with the head (same jitter offset as the head sprite).
     const refPose = animMod.stepZombieBossAnim(animMod.createZombieBossAnimState(), {
         x: aliveBase.x,
         y: aliveBase.y,
@@ -1007,7 +1007,7 @@ test('ZombieBossView: горение при isDead — 1 агония (без SF
         'рыков замаха во время горения не звучит'
     );
 
-    // Возврат в живой режим: bodyFlames прячутся, дрожание выключается, нормальная поза восстанавливается.
+    // Return to the living state: bodyFlames hide, shaking stops, and the normal pose returns.
     view.update({ ...aliveBase, isDead: false }, 1 / 60, nowMs + 16);
     assert.ok(
         bodyFlames.every((b) => !b.visible && !b.active),
@@ -1020,7 +1020,7 @@ test('ZombieBossView: горение при isDead — 1 агония (без SF
         'поза торса вернулась без дрожания'
     );
 
-    // Повторная смерть в той же жизни — снова ровно 1 новая агония.
+    // A repeated death in the same life produces exactly one new agony sound.
     view.update({ ...aliveBase, hp: 0, isDead: true }, 1 / 60, nowMs + 100);
     view.update({ ...aliveBase, hp: 0, isDead: true }, 1 / 60, nowMs + 116);
     assert.equal(
@@ -1048,7 +1048,7 @@ test('ZombieBossView: старт сразу с isDead=true тоже горит �
         playSound: (key, volume, rate) => sounds.push({ key, volume, rate }),
         getHeroPos: () => ({ x: 0, y: 0 })
     });
-    view.queueWindup(0.5, 990, 'bull'); // в очереди до первого кадра смерти — не должен сыграть
+    view.queueWindup(0.5, 990, 'bull'); // queued before the first death frame; must not play
     const deadR = { x: 10, y: 20, rotation: 1.1, hp: 0, teleportSeq: 2, isDead: true };
     view.update(deadR, 1 / 60, 1000);
     for (let f = 1; f < 30; f++) view.update(deadR, 1 / 60, 1000 + f * 16.7);

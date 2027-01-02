@@ -21,7 +21,7 @@ case "$REF_TYPE" in
     *) exit 65 ;;
 esac
 
-# Черновик можно восстановить после сбоя загрузки. Публикация замораживает assets.
+# A draft can be recovered after an upload failure. Publishing freezes assets.
 if is_draft="$(gh release view "$release_tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft')"; then
     case "$is_draft" in
         false)
@@ -46,7 +46,7 @@ if is_draft="$(gh release view "$release_tag" --repo "$GITHUB_REPOSITORY" --json
         *) echo "Unexpected release state: $is_draft" >&2; exit 65 ;;
     esac
 else
-    # При сетевой ошибке или отказе доступа create также завершится ошибкой.
+    # A network error or access denial will also make create fail.
     gh release create "$release_tag" --repo "$GITHUB_REPOSITORY" --draft "${create_args[@]}"
 fi
 

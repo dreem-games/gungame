@@ -18,7 +18,7 @@ export type WalkAnimStep = { gait: HeroGait; phase: number; speedNorm: number };
 
 const IDLE_STEP: WalkAnimStep = { gait: 'idle', phase: 0, speedNorm: 0 };
 
-// rel = aim - travel: при взгляде вправо (aim=0) движение вверх (travel=-PI/2) даёт rel=+PI/2 -> strafeUp.
+// rel = aim - travel: facing right (aim=0), moving up (travel=-PI/2) gives rel=+PI/2 -> strafeUp.
 export function classifyMoveGait(relAngle: number, prev: HeroGait): MoveGait {
     const a = canonicalAngle(relAngle);
     const abs = Math.abs(a);
@@ -31,7 +31,7 @@ export function classifyMoveGait(relAngle: number, prev: HeroGait): MoveGait {
     return a > 0 ? 'strafeUp' : 'strafeDown';
 }
 
-// Фаза цикла зависит только от пройденного пути (speed*dt), никогда от угла прицела мыши: поворот мыши не дёргает плечи.
+// Cycle phase depends only on distance traveled (speed*dt), never on mouse aim angle: turning the mouse does not jerk the shoulders.
 export class HeroWalkAnimator {
     private angle = 0;
     private phase = 0;
@@ -92,7 +92,7 @@ export class HeroWalkAnimator {
                 this.frozen = { ...IDLE_STEP };
                 return this.frozen;
             }
-            // Короткий анти-фликер грейс на снапшотах 30 Гц: поза не падает в покой на один-два пакета.
+            // Short anti-flicker grace for 30 Hz snapshots: the pose does not drop to idle for one or two packets.
             this.phase = (this.phase + ((WALK_MIN_SPEED * 4 * dtSec) / WALK_CYCLE_PX[this.mode]) * TAU) % TAU;
             this.frozen = { gait: this.mode, phase: this.phase, speedNorm: this.frozen.speedNorm };
             return this.frozen;
@@ -110,7 +110,7 @@ export class HeroWalkAnimator {
     }
 }
 
-// Фактическая скорость движения за шаг с учётом стен/срезов/объектов: уперевшись в периметр, герой не «шагает» на месте.
+// Actual movement speed for the step after walls/cuts/objects: the hero does not "walk" in place against the perimeter.
 export function slideVelocity(
     x: number,
     y: number,

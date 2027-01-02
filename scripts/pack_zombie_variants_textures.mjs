@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Упаковка 16 WebP вариантов зомби (b, c), 4 поз трупов, общей ноги зомби и отлетающей каски из tools/zombie-variants-src/.
-// Все PNG уже обрезаны/уменьшены до точных размеров WebP (16 шт.). Старые 6 зомби и 5 zombie-boss не трогаются.
-// Профиль cwebp: -q 90 -m 6 -sharp_yuv -alpha_q 100 -exact.
-// Ручной prepare_zombie_variants_sources.mjs здесь НЕ импортируется. --check полностью pure JS (без convert/cwebp и записи).
+// Pack 16 WebPs for zombie variants (b, c), 4 corpse poses, the shared zombie leg and flying helmet from tools/zombie-variants-src/.
+// All 16 PNGs are already cropped/resized to exact WebP dimensions. The old 6 zombie and 5 zombie-boss textures are untouched.
+// cwebp profile: -q 90 -m 6 -sharp_yuv -alpha_q 100 -exact.
+// The manual prepare_zombie_variants_sources.mjs is NOT imported here. --check is pure JS (no convert/cwebp or writes).
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -21,7 +21,7 @@ const CORPSE_PAGE_H = 1512;
 
 export const ZOMBIE_VARIANT_CORPSE_TARGET_LENGTH_PX = 202.5;
 
-// Канонические пивоты холста 2048 и мировые local-координаты как у варианта a (ZOMBIE_PART_LAYOUT в src/view/zombieAnim.ts).
+// Canonical pivots on the 2048 canvas and local world coordinates as in variant a (ZOMBIE_PART_LAYOUT in src/view/zombieAnim.ts).
 export const ZOMBIE_CANONICAL_PIVOTS = {
     torso: [479.5, 1023],
     head: [525, 1021],
@@ -581,7 +581,7 @@ export function packZombieVariantTextures(rootDir = defaultRootDir) {
                     throw new Error(`${spec.key}: голова не справа (+X) — сравнение цвета концов не прошло`);
                 }
                 if (spec.variant === 'c') {
-                    // На трупах c голова босая в крови (G заметно ниже латунной каски ~101), шлема на трупе нет.
+                    // On c corpses the head is bare and bloody (G is noticeably below the brass helmet's ~101); there is no helmet on the corpse.
                     if (!(rightMean.g < 80 && rightMean.redPx > 100)) {
                         throw new Error(
                             `${spec.key}: голова c не выглядит бесшлемной/окровавленной (${JSON.stringify(rightMean)})`
@@ -602,8 +602,8 @@ export function packZombieVariantTextures(rootDir = defaultRootDir) {
             }
 
             if (spec.key === 'zombie-helmet') {
-                // Силуэт нарисован чистой латунной палитрой без копирования пикселей лица (в исходном RGBA проверено на всех alpha > 0 в prepare;
-                // в lossy WebP хрома 4:2:0 на полупрозрачной кромке alpha<128 может сместиться на 1, поэтому здесь проверяем непрозрачные alpha >= 128).
+                // The silhouette uses a pure brass palette without copied face pixels (prepare checks all alpha > 0 in source RGBA;
+                // lossy WebP 4:2:0 chroma may shift by 1 at translucent alpha<128 edges, so here we check opaque alpha >= 128).
                 for (let i = 0; i < rgba.length; i += 4) {
                     if (rgba[i + 3] >= 128 && !(rgba[i] > rgba[i + 1] && rgba[i + 1] > rgba[i + 2])) {
                         throw new Error('zombie-helmet: непрозрачный пиксель вне латунной палитры');
@@ -628,7 +628,7 @@ export function packZombieVariantTextures(rootDir = defaultRootDir) {
     }
 }
 
-// Алиас во множественном числе для удобства импорта по имени файла скрипта.
+// Plural alias for convenient imports matching the script filename.
 export const packZombieVariantsTextures = packZombieVariantTextures;
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

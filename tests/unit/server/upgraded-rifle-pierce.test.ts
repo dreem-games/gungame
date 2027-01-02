@@ -28,7 +28,7 @@ import {
     placePlayerWithViewRadius as placePlayer
 } from './worldTestUtils.ts';
 
-const LINE_Y = 3072; // центральная горизонталь арены — вдали от наклонных срезов периметра
+const LINE_Y = 3072; // arena center horizontal, far from slanted perimeter cuts
 
 function clearMapObjects(world: World): void {
     for (const id of world.worldObjects.keys()) world.removeWorldObjectNow(id);
@@ -40,7 +40,7 @@ function spawnCleanZombieWorld(zombieCount = 3, bossCount: 0 | 1 = 0): World {
     const world = new World({ seed: 11, mapSeed: 42, bossCount, zombieCount });
     clearMapObjects(world);
     placePlayer(world, 'shooter', 2000, LINE_Y);
-    world.step(STEP_SECONDS, STEP_MS); // первичный спавн зомби на тике 1
+    world.step(STEP_SECONDS, STEP_MS); // initial zombie spawn on tick 1
     for (const z of world.zombies) {
         z.ai.targetId = null;
         z.nextAttackAtMs = Number.POSITIVE_INFINITY;
@@ -102,7 +102,7 @@ test('ZOMBIE_MAX_HP = 100 базовое (в соло 80); реальный вы
     const z0 = world.zombies[0];
     const z1 = world.zombies[1];
     pinBody(z0.body, 2500, LINE_Y);
-    pinBody(z1.body, 3100, LINE_Y); // за первым зомби стоит второй — за ним третий отдельно
+    pinBody(z1.body, 3100, LINE_Y); // second zombie stands behind the first, with a third farther behind
     Matter.Body.setPosition(shooter.body, { x: 2000, y: LINE_Y });
     let angle = Math.atan2(z0.body.position.y - LINE_Y, z0.body.position.x - 2000);
     for (let k = 0; k < 3; k++) {
@@ -117,16 +117,16 @@ test('ZOMBIE_MAX_HP = 100 базовое (в соло 80); реальный вы
     assert.equal(shotBullets.length, 1, 'первый выстрел создал ровно одну пулю винтовки+');
     const firstBulletId = shotBullets[0].id;
 
-    // Проверяем служебный счётчик пробития на реально выпущенной пуле винтовки+ и его отсутствие в JSON снимка.
+    // Check the internal piercing counter on an actually fired upgraded rifle bullet and its absence from snapshot JSON.
     assert.equal(shotBullets[0].pierceBodiesLeft, UPGRADED_RIFLE_PIERCE_BODIES);
     assert.equal('pierceBodiesLeft' in world.buildObjectStates().find((o) => o.id === firstBulletId)!, false);
     world.applyInput(shooter, baseInput({ seq: 2, trigger: false, aimAngle: angle }));
 
-    // Гоним пулю через первого зомби — она должна убить его с 1 попадания и пролететь дальше него.
+    // Send the bullet through the first zombie: it must kill in one hit and continue past it.
     for (let i = 0; i < 22; i++) {
         now += STEP_MS;
         if (z0.inWorld) pinBody(z0.body, 2500, LINE_Y);
-        pinBody(z1.body, 5000, LINE_Y + 800); // второй зомби уведён далеко от линии
+        pinBody(z1.body, 5000, LINE_Y + 800); // second zombie moved far from the line
         pinBody(shooter.body, 2000, LINE_Y);
         shooter.hp = 100;
         world.step(STEP_SECONDS, now);
@@ -171,7 +171,7 @@ test('Винтовка+: пуля убивает первого зомби и п
 
     for (let i = 0; i < 25; i++) {
         now += STEP_MS;
-        pinBody(z0.body, 2500, LINE_Y); // фиксируем позицию на момент полёта (после смерти pin безопасен — тело вне мира)
+        pinBody(z0.body, 2500, LINE_Y); // fix position during flight (pinning after death is safe: body is outside world)
         pinBody(shooter.body, 2000, LINE_Y);
         shooter.hp = 100;
         world.step(STEP_SECONDS, now);
@@ -185,7 +185,7 @@ test('Винтовка+: пуля убивает первого зомби и п
 });
 
 test('Пробитие 1 тела останавливается на укрытии (box), на втором теле/герое после первого, на боссе и не у базовой/ПП+/пуль босса', () => {
-    // A. Зомби 1 пробит, а стоящий за ним ящик box останавливает пулю и защищает зомби 2 за ящиком.
+    // A. Zombie 1 is pierced; the box behind it stops the bullet and protects zombie 2 behind the box.
     {
         const world = spawnCleanZombieWorld(3, 0);
         const z1 = world.zombies[0];
@@ -221,7 +221,7 @@ test('Пробитие 1 тела останавливается на укрыт
         );
     }
 
-    // B. Зомби 1 пробит, за ним живой человек B получает 120 урона через damagePlayer, пуля останавливается в B, зомби C цел.
+    // B. Zombie 1 is pierced; living player B behind it takes 120 damage via damagePlayer and stops the bullet; zombie C is unharmed.
     {
         const world = spawnCleanZombieWorld(3, 0);
         const shooterId = 'shooter';
@@ -262,7 +262,7 @@ test('Пробитие 1 тела останавливается на укрыт
         assert.equal(zC.inWorld, true, 'B: зомби C за человеком B цел (пуля до него не дошла)');
     }
 
-    // C. Зомби 1 пробит, за ним босс получает ровно 120 урона и пуля останавливается (не пролетает сквозь босса).
+    // C. Zombie 1 is pierced; the boss behind it takes exactly 120 damage and stops the bullet.
     {
         const world = spawnCleanZombieWorld(2, 1);
         const boss = world.boss!;
@@ -306,7 +306,7 @@ test('Пробитие 1 тела останавливается на укрыт
         assert.equal(zBehind.inWorld, true, 'C: цель за боссом цела — сквозь босса пуля не пролетает');
     }
 
-    // D. Базовая винтовка и ПП+ НЕ пробивают тело: первый зомби остаётся жив с частичным HP, второй цел на полном HP.
+    // D. The base rifle and upgraded SMG do NOT pierce bodies: the first zombie survives with partial HP, the second has full HP.
     for (const spec of [
         {
             weaponId: 'rifle' as const,
@@ -353,7 +353,7 @@ test('Пробитие 1 тела останавливается на укрыт
         assert.equal(world.projectiles.has(b.id), false);
     }
 
-    // E. Пули босса: pierceBodiesLeft нет, останавливаются о зомби и убивают зомби за ceil(maxHp/26) попаданий (и 80, и 100 — 4).
+    // E. Boss bullets have no pierceBodiesLeft, stop at zombies, and kill in ceil(maxHp/26) hits (4 for both 80 and 100).
     {
         const world = spawnCleanZombieWorld(2, 0);
         const z1 = world.zombies[0];
@@ -436,7 +436,7 @@ test('Признак пробития на сервере берётся тол�
         for (const st of world.buildObjectStates()) {
             assert.equal('pierceBodiesLeft' in st, false, 'в снимке нет pierceBodiesLeft ни у одного объекта');
         }
-        // Отодвигаем стрелка по X, чтобы следующая серия не уперлась в дуло/кулдаун.
+        // Move the shooter along X so the next volley is not blocked by muzzle overlap/cooldown.
         pinBody(p.body, 2500, LINE_Y);
     }
 });

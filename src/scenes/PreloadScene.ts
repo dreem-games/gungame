@@ -16,7 +16,7 @@ export class PreloadScene extends Phaser.Scene {
         this.loadFailed = false;
         this.load.on('loaderror', () => (this.loadFailed = true));
         const base = import.meta.env.BASE_URL.endsWith('/') ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`;
-        // Сброс HTTP-кэша статики из public/ при новом билде: имена файлов там без хеша.
+        // Bust the HTTP cache for public/ assets on a new build: their filenames have no hash.
         const v = `?v=${import.meta.env.VITE_ASSET_VERSION}`;
         for (const key of ['hero', 'level1', 'explosion', 'projectiles']) {
             this.load.atlas(key, `${base}assets/texture/${key}.webp${v}`, `${base}assets/texture/${key}.json${v}`);
@@ -105,7 +105,7 @@ export class PreloadScene extends Phaser.Scene {
                 new Promise((resolve) => setTimeout(resolve, 1500))
             ]);
         } catch {
-            // Fallback на системный шрифт, если Orbitron не успел загрузиться.
+            // Fall back to the system font if Orbitron has not loaded in time.
         }
         if (this.scene.isActive('PreloadScene')) this.scene.start('GameScene');
     }

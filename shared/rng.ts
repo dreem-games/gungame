@@ -1,4 +1,4 @@
-// Детерминированный генератор псевдослучайных чисел mulberry32 (диапазон [0, 1)).
+// Deterministic mulberry32 pseudorandom number generator (range [0, 1)).
 export function mulberry32(seed: number): () => number {
     let state = seed >>> 0;
     return () => {

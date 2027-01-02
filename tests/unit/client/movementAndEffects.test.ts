@@ -25,11 +25,11 @@ test('computeShotVolume: 1 на нуле, 0.5 на 1100, обрезка по min
     assert.equal(computeShotVolume(2200, 2715), 0);
     assert.equal(computeShotVolume(3000, 2715), 0);
 
-    // interestRadius меньше дальности слышимости — звук обрезается раньше.
+    // interestRadius is smaller than hearing range, so sound cuts off earlier.
     assert.equal(computeShotVolume(1500, 1400), 0);
     assert.equal(computeShotVolume(1399, 1400) > 0, true);
 
-    // volume = 1 - d/2200 < 0.05 уже при d >= 2100.
+    // volume = 1 - d/2200 < 0.05 already at d >= 2100.
     assert.equal(computeShotVolume(2100, 2715), 0);
     assert.equal(computeShotVolume(2180, 2715), 0);
     assert.ok(computeShotVolume(2000, 2715) >= 0.05);
@@ -68,11 +68,11 @@ test('computeExplosionFeedback: d=0 даёт volume=1 и shake=0.008, offscreen 
         assert.equal(fb.volume, 0);
     }
 
-    // Граница минимальной громкости 0.05: d = 2380 даёт сырое volume 0.048 < 0.05 -> не играем.
+    // Minimum volume boundary 0.05: d = 2380 gives raw volume 0.048 < 0.05 -> do not play.
     const quiet = computeExplosionFeedback(2380, true);
     assert.equal(quiet.play, false);
     assert.equal(quiet.volume, 0);
-    // Узкий interestRadius также ограничивает воспроизведение.
+    // A narrow interestRadius also limits playback.
     assert.equal(computeExplosionFeedback(1200, true, 1000).play, false);
 });
 
@@ -101,14 +101,14 @@ function makeReloadSoundSelf(patch: Partial<SelfState> = {}): SelfState {
 test('stepReloadSound: серверный старт/цикл/рестарт shotgun/отмена/смерть/офлайн/baseline без фантомов', () => {
     const { stepReloadSound } = effects;
     let prev: ReloadSoundState | null = null;
-    // Первый снапшот и baseline с уже идущей перезарядкой не включают догоняющий звук.
+    // The first snapshot and baseline with a reload already in progress do not play a catch-up sound.
     let r = stepReloadSound(prev, makeReloadSoundSelf({ reloadRemainingMs: 2000 }), true, true);
     assert.deepEqual([r.play, r.stop], [false, false]);
     prev = r.state;
     r = stepReloadSound(prev, makeReloadSoundSelf({ reloadRemainingMs: 1900 }), true, false);
     assert.deepEqual([r.play, r.stop], [false, false], 'после baseline звук из середины цикла сам не стартует');
 
-    // Новый цикл после нуля: 0 -> 2700 -> 2667 -> 0 (естественный конец без обрезки клипа).
+    // New cycle after zero: 0 -> 2700 -> 2667 -> 0 (natural end without cutting off the clip).
     prev = null;
     r = stepReloadSound(prev, makeReloadSoundSelf(), true, true);
     prev = r.state;
@@ -127,7 +127,7 @@ test('stepReloadSound: серверный старт/цикл/рестарт sho
     assert.deepEqual([r.play, r.stop], [false, false]);
     prev = r.state;
 
-    // Shotgun с зажатым триггером перезапускает цикл без промежуточного 0 (остаток вырос).
+    // Shotgun with held trigger restarts the cycle without an intermediate 0 (remaining time increased).
     r = stepReloadSound(prev, makeReloadSoundSelf({ weaponId: 'shotgun', reloadRemainingMs: 12 }), true, false);
     assert.equal(r.play, true);
     prev = r.state;
@@ -135,7 +135,7 @@ test('stepReloadSound: серверный старт/цикл/рестарт sho
     assert.deepEqual([r.play, r.stop], [true, true], 'рестарт цикла заменяет старый клип новым');
     prev = r.state;
 
-    // Отмена сменой оружия на полный слот и смерть останавливают звук один раз.
+    // Cancelling by switching to a full weapon slot and death each stop the sound once.
     r = stepReloadSound(prev, makeReloadSoundSelf({ weaponId: 'rifle', reloadRemainingMs: 0, ammo: 4 }), true, false);
     assert.deepEqual([r.play, r.stop, r.state.playing], [false, true, false]);
     prev = r.state;
@@ -148,7 +148,7 @@ test('stepReloadSound: серверный старт/цикл/рестарт sho
     r = stepReloadSound(prev, makeReloadSoundSelf({ reloadRemainingMs: 0, isDead: true, hp: 0 }), true, false);
     assert.deepEqual([r.play, r.stop], [false, false], 'повторные кадры смерти не шлют лишний stop');
 
-    // Потеря связи гасит активный клип; офлайн-кадр без ready не запускает его заново.
+    // Connection loss stops the active clip; an offline frame without ready does not restart it.
     r = stepReloadSound(prev, makeReloadSoundSelf({ reloadRemainingMs: 2500, teleportSeq: 1 }), true, false);
     prev = r.state;
     r = stepReloadSound(prev, makeReloadSoundSelf({ reloadRemainingMs: 2500, teleportSeq: 1 }), false, false);
@@ -157,7 +157,7 @@ test('stepReloadSound: серверный старт/цикл/рестарт sho
     r = stepReloadSound(prev, makeReloadSoundSelf({ reloadRemainingMs: 2450, teleportSeq: 1 }), true, false);
     assert.deepEqual([r.play, r.stop], [false, false]);
 
-    // Чужой/новый id сессии не тащит звук от старого героя.
+    // A different/new session id does not carry over the old hero’s sound.
     r = stepReloadSound(
         { ...prev, playing: true },
         makeReloadSoundSelf({ id: 'p2', reloadRemainingMs: 2000 }),
@@ -215,14 +215,14 @@ test('Звуки смерти: один раз на переход в смерт
     const heroPos = { x: 1000, y: 1000 };
     const deadEnemy = makeSoundPlayer('e1', true, 1300, 1000);
 
-    // Первый снапшот и baseline синхронизируют состояние молча (уже мёртвые не озвучиваются).
+    // The first snapshot and baseline synchronize state silently (already-dead players make no sound).
     let prev = { selfDead: null as boolean | null, remoteDead: new Map<string, boolean>() };
     let r = stepDeathSounds(prev, 'me', true, [deadEnemy], [], true, heroPos);
     assert.equal(r.volume, 0);
     assert.equal(r.state.selfDead, true);
     assert.equal(r.state.remoteDead.get('e1'), true);
 
-    // Респавн своего героя без baseline, затем новая смерть -> volume=1 ровно один раз.
+    // Local hero respawns without baseline, then dies again -> volume=1 exactly once.
     r = stepDeathSounds(r.state, 'me', false, [], [], false, heroPos);
     assert.equal(r.volume, 0);
     r = stepDeathSounds(r.state, 'me', true, [], [], false, heroPos);
@@ -233,14 +233,14 @@ test('Звуки смерти: один раз на переход в смерт
         r = next;
     }
 
-    // Уже мёртвый игрок вошёл в поле зрения вне baseline (wasDead === undefined) — звука нет.
+    // An already-dead player enters view outside baseline (wasDead === undefined): no sound.
     r = stepDeathSounds(r.state, 'me', true, [deadEnemy], [], false, heroPos);
     assert.equal(r.volume, 0, 'появление уже мёртвого в снапшоте не вызывает звук смерти');
-    // Удаление игрока из снимка чистит карту.
+    // Removing a player from the snapshot clears the map entry.
     r = stepDeathSounds(r.state, 'me', true, [], ['e1'], false, heroPos);
     assert.equal(r.state.remoteDead.has('e1'), false);
 
-    // Живой враг рядом умирает -> слышно с громкостью по дистанции; дальний (>2100 px) — нет.
+    // A nearby living enemy dies -> audible at distance-based volume; a distant one (>2100 px) is not audible.
     prev = r.state;
     const e2 = makeSoundPlayer('e2', false, 1300, 1000);
     r = stepDeathSounds(prev, 'me', true, [e2], [], false, heroPos);
@@ -262,23 +262,23 @@ test('Звуки смерти: переход зомби-босса BOSS_ID isDe
     const humanAlive = makeSoundPlayer('p2', false, 1200, 1000);
 
     const prev = { selfDead: null as boolean | null, remoteDead: new Map<string, boolean>() };
-    // Первый снимок без baseline (prev.selfDead === null) — инициализация молча, BOSS_ID не попадает в remoteDead.
+    // First snapshot without baseline (prev.selfDead === null): silent initialization; BOSS_ID is excluded from remoteDead.
     let r = stepDeathSounds(prev, 'me', false, [bossAlive, humanAlive], [], false, heroPos);
     assert.equal(r.volume, 0);
     assert.equal(r.state.remoteDead.has(BOSS_ID), false, 'BOSS_ID не отслеживается в remoteDead');
 
-    // Горение зомби-босса (isDead: true) и робот на BOSS_ID (isDead: true) не дают человеческий звук death.
+    // A burning zombie boss (isDead: true) and a robot at BOSS_ID (isDead: true) do not play the human death sound.
     r = stepDeathSounds(r.state, 'me', false, [bossBurning, humanAlive], [], false, heroPos);
     assert.equal(r.volume, 0, 'горящий зомби-босс не играет человеческий death');
     r = stepDeathSounds(r.state, 'me', false, [makeSoundPlayer(BOSS_ID, true, 1100, 1000)], [], false, heroPos);
     assert.equal(r.volume, 0, 'переход робота BOSS_ID в isDead тоже молчит');
 
-    // На baseline инициализация тоже исключает BOSS_ID и молчит.
+    // Baseline initialization also excludes BOSS_ID and stays silent.
     r = stepDeathSounds(prev, 'me', false, [bossBurning], [], true, heroPos);
     assert.equal(r.volume, 0);
     assert.equal(r.state.remoteDead.has(BOSS_ID), false);
 
-    // Человеческая смерть другого игрока рядом по-прежнему озвучивается.
+    // A nearby human player’s death still plays a sound.
     r = stepDeathSounds(r.state, 'me', false, [bossBurning, humanAlive], [], false, heroPos);
     assert.equal(r.volume, 0);
     r = stepDeathSounds(
@@ -305,7 +305,7 @@ test('heroFrame: HERO_ORIGIN/HERO_DEAD_ORIGIN, computeHeroOrigin и стабил
     assert.ok(Math.abs(HERO_ORIGIN.x * 212 - 95) < 1e-9 && Math.abs(HERO_ORIGIN.y * 152 - 76) < 1e-9);
     assert.ok(Math.abs(HERO_DEAD_ORIGIN.x * 256 - 46) < 1e-9 && Math.abs(HERO_DEAD_ORIGIN.y * 187 - 89) < 1e-9);
 
-    // Мировая точка якоря (пиксель тела на спрайте) совпадает с (spriteX, spriteY) в обоих кадрах.
+    // The world anchor point (body pixel on the sprite) matches (spriteX, spriteY) in both frames.
     const spritePos = { x: 777, y: 888 };
     const aliveAnchorWorld = {
         x: spritePos.x + (95 - HERO_ORIGIN.x * 212),
@@ -345,19 +345,19 @@ test('setHeroFrame: чинит origin при совпадающем frame.name, 
         }
     };
 
-    // Имя кадра уже 'hero', но origin неверный -> setFrame не нужен, setOrigin вызывается.
+    // The frame is already named 'hero', but origin is wrong -> no setFrame needed, call setOrigin.
     setHeroFrame(sprite, { isDead: false });
     assert.equal(sprite.frameCalls.length, 0);
     assert.deepEqual(sprite.originCalls, [[HERO_ORIGIN.x, HERO_ORIGIN.y]]);
     assert.equal(sprite.originX, HERO_ORIGIN.x);
     assert.equal(sprite.originY, HERO_ORIGIN.y);
 
-    // Повторный вызов без изменений — ни setFrame, ни setOrigin.
+    // A repeated call without changes uses neither setFrame nor setOrigin.
     setHeroFrame(sprite, { isDead: false });
     assert.equal(sprite.frameCalls.length, 0);
     assert.equal(sprite.originCalls.length, 1);
 
-    // Смерть -> hero_dead + HERO_DEAD_ORIGIN.
+    // Death -> hero_dead + HERO_DEAD_ORIGIN.
     setHeroFrame(sprite, { isDead: true });
     assert.deepEqual(sprite.frameCalls, ['hero_dead']);
     assert.equal(sprite.originCalls.length, 2);
@@ -368,7 +368,7 @@ test('setHeroFrame: чинит origin при совпадающем frame.name, 
     assert.equal(sprite.frameCalls.length, 1);
     assert.equal(sprite.originCalls.length, 2);
 
-    // Обратно в живой кадр.
+    // Back to the living frame.
     setHeroFrame(sprite, { isDead: false });
     assert.deepEqual(sprite.frameCalls, ['hero_dead', 'hero']);
     assert.equal(sprite.originX, HERO_ORIGIN.x);

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// РУЧНОЙ скрипт (не вызывается pack_*/тестами/CI): готовит 16 PNG в tools/zombie-variants-src/ из tmp/zombie/zombie_b и zombie_c.
-// Только вывод PNG (плюс проверки масок/PCA/посадки головы). cwebp запускает pack_zombie_variants_textures.mjs.
-// После prepare выполните: node scripts/pack_zombie_variants_textures.mjs
+// MANUAL script (not called by pack_*/tests/CI): prepares 16 PNGs in tools/zombie-variants-src/ from tmp/zombie/zombie_b and zombie_c.
+// PNG output only (plus mask/PCA/head alignment checks). pack_zombie_variants_textures.mjs runs cwebp.
+// After prepare, run: node scripts/pack_zombie_variants_textures.mjs
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -36,7 +36,7 @@ const LIVING = [
     { key: 'zombie-c-arm-l', src: 'zombie_c/arm_r.png', crop: [225, 1214, 1656, 468], pivot: [545, 1425] }
 ];
 
-// Включительные координаты связных компонент на листе 2688x1512; кроп с запасом 8 px, поворот PCA на горизонталь и 180° (голова +X).
+// Inclusive connected-component coordinates on the 2688x1512 sheet; crop with 8 px margin, PCA rotation to horizontal and 180° (head +X).
 const CORPSES = [
     {
         key: 'zombie-b-corpse-1',
@@ -138,7 +138,7 @@ function maskMetrics(buf, w, h) {
             }
         }
     }
-    // Формула плана: угол в градусах = -atan2(2*covXY, varX - varY) / 2 (величина пропорциональна 1/N и сокращается в atan2).
+    // Plan formula: angle in degrees = -atan2(2*covXY, varX - varY) / 2 (the 1/N factor cancels in atan2).
     const rotationDeg = (-Math.atan2(2 * vxy, vxx - vyy) / 2) * (180 / Math.PI);
     const principalDeg = (0.5 * Math.atan2(2 * vxy, vxx - vyy) * 180) / Math.PI;
     return {
@@ -206,7 +206,7 @@ export function prepareZombieVariantSources(rootDir = defaultRootDir) {
     const summary = [];
 
     try {
-        // 1. Выравнивание крупного рендера головы в шлеме на холст 2048x2048 (рецепт III.1).
+        // 1. Align the large helmeted head render to the 2048x2048 canvas (recipe III.1).
         const helmSrc = path.join(srcBase, 'zombie_c/head_helmet.png');
         const alignedHelmetPath = path.join(tmpDir, 'head_helmet_aligned.png');
         exec('convert', [
@@ -245,7 +245,7 @@ export function prepareZombieVariantSources(rootDir = defaultRootDir) {
         }
         summary.push({ check: 'helmetEllipseAlphaCoverage', value: Number(ellipseCoverage.toFixed(5)) });
 
-        // 2. Живые слои b и c (crop по таблице, Lanczos resize round(crop*0.19)).
+        // 2. Living b and c layers (crop by table, Lanczos resize round(crop*0.19)).
         for (const item of LIVING) {
             const [x, y, cw, ch] = item.crop;
             const w = Math.round(cw * 0.19);
@@ -270,14 +270,14 @@ export function prepareZombieVariantSources(rootDir = defaultRootDir) {
             const m = maskMetrics(b, w, h);
             if (m.margins.some((v) => v < 2))
                 throw new Error(`${item.key}: малые alpha-поля ${JSON.stringify(m.margins)}`);
-            // Пивот лежит строго внутри origin живого слоя (originX/Y в (0,1)).
+            // Pivot lies strictly inside the living layer (originX/Y in (0,1)).
             const ox = (item.pivot[0] - x) / cw;
             const oy = (item.pivot[1] - y) / ch;
             if (!(ox > 0 && ox < 1 && oy > 0 && oy < 1)) throw new Error(`${item.key}: pivot вне (0,1)`);
             summary.push({ key: item.key, width: w, height: h, margins: m.margins });
         }
 
-        // 3. Четыре трупа: раздел листа по x=1344, кроп включительных координат с запасом 8, поворот по PCA, 180° (голова +X), fit в 512x288.
+        // 3. Four corpses: split sheet at x=1344, crop inclusive coordinates with margin 8, PCA rotation, 180° (head +X), fit into 512x288.
         for (const c of CORPSES) {
             const sheetPath = path.join(srcBase, c.sheet);
             if (!fs.existsSync(sheetPath)) throw new Error(`Нет листа трупов: ${sheetPath}`);
@@ -365,7 +365,7 @@ export function prepareZombieVariantSources(rootDir = defaultRootDir) {
         fs.rmSync(tmpDir, { recursive: true, force: true });
     }
 
-    // 4. Общая нога зомби 128x40 (только PNG; cwebp делает pack).
+    // 4. Shared 128x40 zombie leg (PNG only; pack runs cwebp).
     const legRgba = drawRgbaPng(outDir, 'zombie-leg', 128, 40, (x, y) => {
         const t = y - 20;
         const h = Math.abs(t);
@@ -385,7 +385,7 @@ export function prepareZombieVariantSources(rootDir = defaultRootDir) {
     if (hipAlpha < 250 || footAlpha < 250)
         throw new Error('zombie-leg: бедро (16,20) или центр стопы (82,20) прозрачны');
 
-    // 5. Отлетающая каска 77x70: силуэт эллипса из выровненной маски, палитра купола с кантом и заклёпками (без пикселей лица).
+    // 5. Flying 77x70 helmet: elliptical silhouette from the aligned mask, dome palette with rim and rivets (no face pixels).
     const helmRgba = drawRgbaPng(outDir, 'zombie-helmet', 77, 70, (x, y) => {
         const u = ((406 * x) / 77 - 203) / 195;
         const v = ((366 * y) / 70 - 183) / 175;

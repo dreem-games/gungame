@@ -1,5 +1,5 @@
-// Визуальная походка ног героя поверх общего движка bipedGait: только клиентские трансформы спрайтов ног.
-// Без value-импорта Phaser и без правок предиктора/физики: курс ног и пятка считаются по фактическому пути корпуса.
+// Visual hero leg gait on the shared bipedGait engine: client-side leg sprite transforms only.
+// No Phaser value import or predictor/physics changes: leg heading and heel follow the body's actual path.
 
 import {
     BIPED_FRAME_JUMP_MARGIN_PX,
@@ -17,26 +17,26 @@ import type { HeroGait } from './walkAnim.ts';
 export const HERO_LEG_RUN_ENTER_SPEED = 400;
 export const HERO_LEG_RUN_EXIT_SPEED = 350;
 export const HERO_LEG_RUN_MAX_SPEED = 900;
-// Мёртвый пояс и лимит скорости удерживающего режима в idle: движение hold всегда ниже порога покоя biped (20 px/s).
+// Deadband and speed limit for idle hold mode: hold always moves below the biped rest threshold (20 px/s).
 export const HERO_LEG_HOLD_BAND_PX = 3.2;
 export const HERO_LEG_HOLD_MAX_RATE_PX_PER_SEC = 18;
-// Вход в активное следование пути из idle — по реальной скорости быстрого шага (дэш/отброс) или по окну реальных позиций
-// с чистым трендом ≥20 px/s и прямолинейностью net/path ≥0.8 (пила у стены ходит туда-сюда: у неё net/path ≤ ~0.56).
+// Enter active path following from idle on actual fast-step speed (dash/knockback) or a real-position window
+// with net trend ≥20 px/s and straightness net/path ≥0.8 (wall jitter goes back and forth, with net/path ≤ ~0.56).
 export const HERO_LEG_IDLE_FAST_STEP_PX = 22;
 export const HERO_LEG_IDLE_TREND_WINDOW_SEC = 0.15;
 export const HERO_LEG_IDLE_TREND_MIN_STRAIGHTNESS = 0.8;
-// Вход в idleDirect из удержания: тренд строго выше 20 px/s покоя biped и реальное отставание |input - hold| за пределами
-// мелкого экспоненциального хвоста renderOffset (1–5 px у стены); удержание активного idleDirect — по trend.speed >= 20.
+// Enter idleDirect from hold when trend is strictly above biped's 20 px/s rest threshold and actual lag |input - hold| exceeds
+// the small exponential renderOffset tail (1–5 px at a wall); keep idleDirect active while trend.speed >= 20.
 export const HERO_LEG_IDLE_TREND_ENTER_SPEED = 24;
 export const HERO_LEG_IDLE_DIRECT_MIN_LAG_PX = 8;
-// Непрерывный (не временно-оконный) потолок скорости маха в idle: мягко ограничивает шаг пятки от feedSpeed без скачка при снятии капа.
+// Continuous (not time-windowed) idle swing speed cap: softly limits heel step from feedSpeed without a jump when removed.
 export const HERO_LEG_IDLE_SWING_SPEED_MULT = 2;
 export const HERO_LEG_IDLE_MIN_SWING_SPEED = 50;
-// Плавный добор остатка (input - feed) в активном режиме: feed движется на реальный шаг dReal + экспоненциальный добор ≤2 px/кадр,
-// поэтому никогда не выплёвывает накопленный лаг hold одним кадром.
+// Smoothly catch up remaining (input - feed) in active mode: feed moves by actual dReal plus exponential catch-up ≤2 px/frame,
+// so it never releases accumulated hold lag in a single frame.
 export const HERO_LEG_FEED_TAU_SEC = 0.18;
 export const HERO_LEG_MAX_CATCHUP_STEP_PX = 2;
-// Макс. сдвиг пятки за кадр на доводке ног к циклу сразу после idle-покоя (до первой посадки якоря каждой ногой).
+// Maximum heel displacement per frame while aligning legs to the cycle immediately after idle rest (until each foot first anchors).
 export const HERO_LEG_RESUME_MAX_STEP_PX = 8;
 export const HERO_LEG_RESUME_MAX_FRAMES = 60;
 
@@ -64,18 +64,18 @@ export const HERO_LEG_GAIT_TUNE: BipedGaitTune = {
     maxAnchorSpeed: 900
 };
 
-// Выше этой реальной скорости корпуса в input.gait:idle (задержка серверного vx/vy) idle-кап маха снимается:
-// при обычном ходе 300 px/s цель маха wp в мире движется быстрее max(50, 2*feedSpeed), и мах не успевает до enteredPhase.
+// Above this actual body speed with input.gait:idle (server vx/vy delay), remove the idle swing cap:
+// at normal 300 px/s walking speed, the world-space swing target wp moves faster than max(50, 2*feedSpeed), so swing misses enteredPhase.
 export const HERO_LEG_IDLE_CAP_MAX_REAL_SPEED = 220;
-// Потолок swingMaxStepSpeed на посадке стрейфа в мировых px на кадр (MAX/dtRaw → maxStepPx подшага MAX/nSub),
-// применяемый через min к уже действующему капу (не повышает более строгий idle-кап). Не абсолютный предел footWorld:
-// forced-возврат reach (cPrev) в bipedGait может сдвинуть стопу дальше maxStepPx.
+// swingMaxStepSpeed cap on strafe landing in world px per frame (MAX/dtRaw → substep maxStepPx MAX/nSub),
+// applied via min to the existing cap (does not raise a stricter idle cap). Not an absolute footWorld limit:
+// forced reach correction (cPrev) in bipedGait can move the foot farther than maxStepPx.
 export const HERO_LEG_STRAFE_LANDING_MAX_STEP_PX = 30;
-// Доворот курса ног на стрейфе быстрее базового HERO_LEG_GAIT_TUNE.headingTurnRate (12 рад/с): 29 рад/с — это до ~0.48 рад
-// за кадр 60 FPS (~0.24 рад за подшаг при 2 подшагах), полный разворот на π ≈ 0.11 с; курс быстрее идёт к пути.
+// Strafe leg heading turns faster than base HERO_LEG_GAIT_TUNE.headingTurnRate (12 rad/s): 29 rad/s gives up to ~0.48 rad
+// per 60 FPS frame (~0.24 rad per substep with 2 substeps), a full π turn in ≈ 0.11 s; heading follows the path sooner.
 export const HERO_LEG_STRAFE_TURN_RATE = 29;
-// Малый внутренний minR на непосадочных активных кадрах вне isReset/badDt (activeStrideFrame: gait !== 'idle' или realSpeed >= 220,
-// включая back и быстрый idle): цель маха не тянется, хорда реже режет диск minR и freeStep не замирает на guard.
+// Small internal minR on active non-landing frames outside isReset/badDt (activeStrideFrame: gait !== 'idle' or realSpeed >= 220,
+// including back and fast idle): swing target is not stretched, the chord less often crosses the minR disk, and freeStep does not stall at the guard.
 export const HERO_LEG_STRAFE_SWING_MIN_SCALE = 0.1;
 
 export type HeroLegGaitInput = {
@@ -158,7 +158,7 @@ export function createHeroLegGaitState(): HeroLegGaitState {
     return st;
 }
 
-// Окно реальных координат: оценка скорости чистого тренда и доли пути (прямолинейности) за ~150 мс.
+// Window of actual coordinates: estimate net trend speed and path ratio (straightness) over ~150 ms.
 function computeRealTrend(state: HeroLegGaitState): { speed: number; straightness: number; covered: boolean } {
     const hist = state.realHist;
     if (hist.length < 3) return { speed: 0, straightness: 0, covered: false };
@@ -187,7 +187,7 @@ export function stepHeroLegGait(state: HeroLegGaitState, input: HeroLegGaitInput
     const b = state.biped;
     const dtRaw = input.dtSec;
     const badDt = !Number.isFinite(dtRaw) || dtRaw <= 0;
-    // Реальный сдвиг корпуса за кадр и остаток лага считаются только от собственных prevRealX/Y и hold.
+    // Compute actual body displacement per frame and remaining lag only from our own prevRealX/Y and hold.
     const prevRealX = state.prevRealX;
     const prevRealY = state.prevRealY;
     const dxReal = input.x - prevRealX;
@@ -210,7 +210,7 @@ export function stepHeroLegGait(state: HeroLegGaitState, input: HeroLegGaitInput
     } else if (!badDt) {
         if (realSpeed < HERO_LEG_RUN_EXIT_SPEED) state.running = false;
         else if (realSpeed >= HERO_LEG_RUN_ENTER_SPEED && realSpeed <= HERO_LEG_RUN_MAX_SPEED) state.running = true;
-        // Выше 900 (dash-перенос) и в полосе гистерезиса [350, 400) предыдущий режим сохраняется.
+        // Above 900 (dash translation) and in hysteresis band [350, 400), retain the previous mode.
     }
 
     const prevFeedX = b.hasLast ? b.lastX : state.holdX;
@@ -226,7 +226,7 @@ export function stepHeroLegGait(state: HeroLegGaitState, input: HeroLegGaitInput
         feedX = input.x;
         feedY = input.y;
     } else if (badDt) {
-        // dt <= 0 / NaN без реального сдвига: окно очищается текущей точкой, feed не двигается, prevReal обновляется ниже.
+        // dt <= 0 / NaN without actual displacement: reset window to current point, do not move feed, update prevReal below.
         state.realHist = [{ t: state.clockSec, x: input.x, y: input.y }];
         state.idleDirect = false;
         state.lastInputGait = input.gait;
@@ -235,7 +235,7 @@ export function stepHeroLegGait(state: HeroLegGaitState, input: HeroLegGaitInput
         feedY = state.holdY;
     } else {
         state.clockSec += dtRaw;
-        // При смене gait окно начинается заново с текущей точки: старые точки прежнего режима не дают ложного тренда.
+        // On gait change, restart the window at the current point so old mode points do not create a false trend.
         if (state.lastInputGait !== input.gait) {
             state.realHist = [{ t: state.clockSec, x: input.x, y: input.y }];
             state.lastInputGait = input.gait;
@@ -255,8 +255,8 @@ export function stepHeroLegGait(state: HeroLegGaitState, input: HeroLegGaitInput
                 trend.straightness >= HERO_LEG_IDLE_TREND_MIN_STRAIGHTNESS;
             const bigStep = distReal >= HERO_LEG_IDLE_FAST_STEP_PX;
             if (state.idleDirect) {
-                // Прямой режим держится только пока есть большой шаг кадра (дэш 3000: 25–50 px/кадр ≥ 22) или чистый
-                // тренд окна ≥20 px/s (прямолинейность ≥0.8); пила у стены не включает ни то, ни другое и остаётся в hold.
+                // Direct mode persists only for a large frame step (dash 3000: 25–50 px/frame ≥ 22) or net window trend
+                // ≥20 px/s (straightness ≥0.8); wall jitter triggers neither and stays in hold.
                 if (!bigStep && !trendActive) {
                     state.idleDirect = false;
                     state.realHist = [{ t: state.clockSec, x: input.x, y: input.y }];
@@ -278,8 +278,8 @@ export function stepHeroLegGait(state: HeroLegGaitState, input: HeroLegGaitInput
 
         const activeFeed = input.gait !== 'idle' || state.idleDirect;
         if (activeFeed) {
-            // Непрерывный шаг feed: реальный шаг корпуса (dxReal, dyReal) + маленький добор остатка (input_prev - hold_prev).
-            // Остаток после шага равен prevErr - catchup (модуль только уменьшается), никогда не выплёвывает бэклог разом.
+            // Continuous feed step: actual body step (dxReal, dyReal) + small catch-up of remaining (input_prev - hold_prev).
+            // Remainder after the step is prevErr - catchup (magnitude only decreases); backlog is never released all at once.
             const prevErrX = prevRealX - state.holdX;
             const prevErrY = prevRealY - state.holdY;
             const errLen = Math.hypot(prevErrX, prevErrY);
@@ -292,7 +292,7 @@ export function stepHeroLegGait(state: HeroLegGaitState, input: HeroLegGaitInput
             state.holdY = feedY;
             state.idleRestHold = false;
         } else {
-            // Удерживающий idle: движение hold всегда ≤18 px/s < 20 px/s порога покоя biped — пятки стоят, пила сглаживается.
+            // Holding idle: hold moves at ≤18 px/s < biped's 20 px/s rest threshold, so heels stay put and jitter is smoothed.
             const hdx = input.x - state.holdX;
             const hdy = input.y - state.holdY;
             const hd = Math.hypot(hdx, hdy);
@@ -316,8 +316,8 @@ export function stepHeroLegGait(state: HeroLegGaitState, input: HeroLegGaitInput
             back = legGait === 'back';
         }
         if (input.gait !== 'idle') {
-            // На стрейфе legHeading доворачивается к пути на 90–180°: кап 8 px/кадр медленнее цели маха на дуге поворота,
-            // из-за чего стопа садится позади корпуса и ломает антифазу далеко за 350 мс перехода.
+            // During strafe legHeading turns 90–180° toward the path: an 8 px/frame cap is slower than the swing target on the arc,
+            // causing the foot to land behind the body and break antiphase well beyond the 350 ms transition.
             if (wasIdleRestHold && input.gait !== 'strafeUp' && input.gait !== 'strafeDown') {
                 state.alignAfterIdle = true;
                 state.alignFrames = 0;
@@ -335,7 +335,7 @@ export function stepHeroLegGait(state: HeroLegGaitState, input: HeroLegGaitInput
     state.previousGait = legGait;
 
     const gait = state.running ? HERO_LEG_RUN_GAIT : HERO_LEG_WALK_GAIT;
-    // Кадр содержит фазовый вход мах→стойку хотя бы одной ноги (u пересекает границу 1→0 за сдвиг feed за кадр).
+    // Frame contains a swing→stance phase entry for at least one foot (u crosses 1→0 during the frame's feed displacement).
     let landingThisFrame = false;
     if (!isReset && !badDt) {
         const distFeed = Math.hypot(feedX - prevFeedX, feedY - prevFeedY);
@@ -366,13 +366,13 @@ export function stepHeroLegGait(state: HeroLegGaitState, input: HeroLegGaitInput
                 : Math.max(HERO_LEG_IDLE_MIN_SWING_SPEED, feedSpd * HERO_LEG_IDLE_SWING_SPEED_MULT);
         tune = { ...tune, swingMaxStepSpeed: Math.min(tune.swingMaxStepSpeed, idleSwingCap) };
     }
-    // Стрейф и ранний боковой переход к нему (угол хода feed к прицелу с |sin| > 0.5; на прямой fwd/back синус ≈ 0).
+    // Strafe and early lateral transition to it (feed travel relative to aim has |sin| > 0.5; straight fwd/back has sin ≈ 0).
     const feedTravelAngle = Math.atan2(feedY - prevFeedY, feedX - prevFeedX);
     const lateralToAim = Math.abs(Math.sin(input.rotation - feedTravelAngle)) > 0.5;
     const isStrafeFrame =
         input.gait === 'strafeUp' || input.gait === 'strafeDown' || (input.gait !== 'back' && lateralToAim);
     if (isStrafeFrame && landingThisFrame && !state.alignAfterIdle) {
-        // min с текущим капом: более строгий idle-кап (медленный idleDirect, ~max(50, 2*feedSpeed) px/s) не повышается на посадке.
+        // min with the current cap: a stricter idle cap (slow idleDirect, ~max(50, 2*feedSpeed) px/s) is not raised on landing.
         tune = {
             ...tune,
             swingMaxStepSpeed: Math.min(tune.swingMaxStepSpeed, HERO_LEG_STRAFE_LANDING_MAX_STEP_PX / dtRaw)
@@ -415,7 +415,7 @@ export function stepHeroLegGait(state: HeroLegGaitState, input: HeroLegGaitInput
     return { ...pose, running: state.running, back, realSpeed };
 }
 
-// Origin (9, 14) у мыска ставится в мировую опору footWorld, ось +X повёрнута к бедру, масштаб всегда 1 (вид сверху, без резины).
+// Place origin (9, 14) at the toe on world-space footWorld, rotate +X toward the hip, scale always 1 (top-down, no stretching).
 export function applyHeroLegsPose(
     legL: HeroLegSpriteLike,
     legR: HeroLegSpriteLike,

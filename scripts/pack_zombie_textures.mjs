@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Упаковка 4 подготовленных слоёв зомби и 2 поз трупа из tools/zombie-src/ в отдельные WebP с альфой для PreloadScene.
+// Pack 4 prepared zombie layers and 2 corpse poses from tools/zombie-src/ into separate WebPs with alpha for PreloadScene.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -41,7 +41,7 @@ export const ZOMBIE_TEXTURE_SPECS = [
     }
 ];
 
-// Общий кроп 1920x1100+65+522 (центр (1025, 1072)) для обеих поз трупа: одинаковый размер WebP и origin (0.5, 0.5).
+// Shared crop 1920x1100+65+522 (center (1025, 1072)) for both corpse poses: identical WebP size and origin (0.5, 0.5).
 export const ZOMBIE_CORPSE_CROP = '1920x1100+65+522';
 const CORPSE_SRC_WIDTH = 2048;
 const CORPSE_SRC_HEIGHT = 2048;
@@ -121,7 +121,7 @@ export function checkZombieTextures(rootDir = defaultRootDir) {
                     `${spec.outFile}: WebP ${webp.width}x${webp.height} != ожидаемых ${spec.width}x${spec.height}`
                 );
             }
-            // Пропорции кадра WebP строго равны пропорциям общего кропа 1920:1100 (равномерный масштаб без искажения).
+            // WebP frame aspect ratio exactly matches the shared 1920:1100 crop (uniform scale without distortion).
             const cropParts = /(\d+)x(\d+)\+/.exec(spec.crop);
             const cw = cropParts ? Number(cropParts[1]) : 0;
             const ch = cropParts ? Number(cropParts[2]) : 1;
@@ -164,7 +164,7 @@ function encodeCorpseWebp(srcPath, spec, tmpDir, quality) {
         );
     }
 
-    // Альфа >= 50% bbox должен целиком лежать внутри кадра с положительными полями со всех сторон.
+    // The alpha >= 50% bbox must lie entirely inside the frame with positive margins on all sides.
     const bboxOut = runTool(
         'convert',
         [tmpPng, '-alpha', 'extract', '-threshold', '50%', '-format', '%@', 'info:'],

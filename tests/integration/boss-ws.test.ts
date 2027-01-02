@@ -1,4 +1,4 @@
-/* oxlint-disable eslint/no-await-in-loop -- последовательный цикл прицеливания и ожидания ответа сервера по WS */
+/* oxlint-disable eslint/no-await-in-loop -- sequential aiming and waiting for the server response over WS */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
@@ -29,7 +29,7 @@ test(
         const c2 = await connectWelcomed(url, {}, bag);
         assert.equal(server.onlineCount, 2);
 
-        // Открытая поляна 3000×1600 без укрытий вокруг центра арены.
+        // An open 3000×1600 clearing without cover around the arena center.
         for (const [id, obj] of world.worldObjects) {
             if (
                 obj.body.position.x > 1500 &&
@@ -54,7 +54,7 @@ test(
         Matter.Body.setPosition(boss.body, { x: 3200, y: 3000 });
         Matter.Body.setVelocity(boss.body, { x: 0, y: 0 });
 
-        // Оба клиента принимают валидатором снимки с PlayerState босса (id 'boss', hp в 0..100).
+        // Both clients validate snapshots containing the boss PlayerState (id 'boss', hp in 0..100).
         await waitFor(
             () =>
                 c1.snapshots.some((s) => s.players.some((p) => p.id === BOSS_ID && p.hp > 0 && p.hp <= 100)) &&
@@ -64,7 +64,7 @@ test(
         );
         assert.equal(world.players.size, 2, 'босс не занимает запись игрока/сессии в world.players');
 
-        // Босс открывает огонь из своих автоматов и ранит игрока (серверный self.hp и события playerShot босса).
+        // The boss fires its automatic weapons and damages the player (server self.hp and boss playerShot events).
         await waitFor(() => c1.events.some((e) => e.type === 'playerShot' && e.playerId === BOSS_ID), 5000, 20);
         await waitFor(
             () => (c1.self !== null && (c1.self.hp < 100 || c1.self.isDead)) || p1.hp < 100 || p1.isDead,
@@ -72,8 +72,8 @@ test(
             20
         );
 
-        // Игрок убивает босса настоящей командой switchWeapon + input(trigger, aimAngle) по живой цели.
-        // Фикстура держит стрелка живым и в простреле, сам бой (магазин, урон, пули, смерть босса) полностью серверный.
+        // The player kills the boss using real switchWeapon + input(trigger, aimAngle) commands against a live target.
+        // The fixture keeps the shooter alive with a clear shot; combat (ammo, damage, bullets, boss death) is entirely server-side.
         boss.hp = 20;
         c1.sendJson({ v: 3, type: 'switchWeapon', weaponId: 'assaultRifle' });
         await waitFor(() => p1.selectedWeapon === 'assaultRifle', 3000, 10);
@@ -106,7 +106,7 @@ test(
         );
         assert.equal(server.onlineCount, 2, 'сессии обоих людей живы, слот босса сессией не являлся');
 
-        // Оба клиента получают explosion с id босса и removedPlayers=['boss'].
+        // Both clients receive explosion with the boss id and removedPlayers=['boss'].
         await waitFor(
             () =>
                 c1.events.some((e) => e.type === 'explosion' && e.id === BOSS_ID) &&

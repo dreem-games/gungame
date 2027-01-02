@@ -1,4 +1,4 @@
-// oxlint-disable no-await-in-loop — шаг фейкового планировщика и кейсы с общей изоляцией идут строго последовательно.
+// oxlint-disable no-await-in-loop — fake scheduler steps and cases sharing isolation run strictly sequentially.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -186,7 +186,7 @@ test('новый build пишет запись в storage ДО вызова relo
         assert.equal(h.state.reloads, 1);
         assert.equal(h.reloader.lastBlockReason, null);
 
-        // Порядок проверяется чтением storage прямо внутри мока reload.
+        // Verify the order by reading storage inside the reload mock.
         assert.ok(h.state.storageRawAtReload !== null, 'к моменту reload запись уже в storage');
         const atReload = JSON.parse(h.state.storageRawAtReload) as Record<string, unknown>;
         assert.deepEqual(atReload, { targetBuild: 'build-b', attempts: 1, lastAtMs: 50_000 });
@@ -212,11 +212,11 @@ test('null, reject и синхронный throw из fetchBuild не перез
         assert.equal(h.state.reloads, 0);
         const callsAfterError = h.state.fetchCalls;
 
-        // Нефорсированный вызов внутри MIN_FETCH_GAP даже после ошибки не спамит fetch.
+        // A non-forced call within MIN_FETCH_GAP does not spam fetch, even after an error.
         assert.equal(await h.reloader.checkVersionNow(false), false);
         assert.equal(h.state.fetchCalls, callsAfterError);
 
-        // Синхронный throw (мок без async) тоже перехватывается контроллером.
+        // The controller also catches a synchronous throw (a non-async mock).
         const syncThrow = createHarness({
             fetchBuild: (() => {
                 throw new Error('sync boom');
@@ -229,7 +229,7 @@ test('null, reject и синхронный throw из fetchBuild не перез
             syncThrow.reloader.stop();
         }
 
-        // После зазора проверка снова работает и перезагружает.
+        // After the gap, the check works again and reloads.
         h.scheduler.advanceClock(AUTO_RELOAD_MIN_FETCH_GAP_MS);
         h.state.fetchError = null;
         h.state.nextBuild = 'build-b';
@@ -276,7 +276,7 @@ test('параллельный checkVersionNow во время in-flight fetch �
         assert.equal(h.state.reloads, 1);
         assert.equal(h.state.fetchCalls, 1);
 
-        // После завершения in-flight флаг сброшен — следующий вызов снова делает fetch.
+        // After the in-flight request completes, the flag resets and the next call fetches again.
         immediate = true;
         h.scheduler.advanceClock(AUTO_RELOAD_MIN_FETCH_GAP_MS);
         assert.equal(await r.checkVersionNow(false), false);
@@ -289,7 +289,7 @@ test('параллельный checkVersionNow во время in-flight fetch �
 test('MIN_FETCH_GAP ограничивает нефорсированные вызовы, force пропускает зазор, часы назад не обходят зазор', async () => {
     const h = createHarness();
     try {
-        // Первый вызов проходит сразу даже при now = 0 (lastFetchAtMs изначально не задан).
+        // The first call runs immediately even at now = 0 (lastFetchAtMs is initially unset).
         h.scheduler.nowMs = 0;
         assert.equal(await h.reloader.checkVersionNow(false), false);
         assert.equal(h.state.fetchCalls, 1);
@@ -305,11 +305,11 @@ test('MIN_FETCH_GAP ограничивает нефорсированные вы
         assert.equal(await h.reloader.checkVersionNow(false), false);
         assert.equal(h.state.fetchCalls, 2);
 
-        // force = true игнорирует MIN_FETCH_GAP (плановый интервал 30 с сам редкий).
+        // force = true ignores MIN_FETCH_GAP (the scheduled 30 s interval is already infrequent).
         assert.equal(await h.reloader.checkVersionNow(true), false);
         assert.equal(h.state.fetchCalls, 3);
 
-        // Перевод часов назад не разрешает внеплановый спам.
+        // Moving the clock backwards does not allow unscheduled request spam.
         h.scheduler.advanceClock(-10_000);
         assert.equal(await h.reloader.checkVersionNow(false), false);
         assert.equal(h.state.fetchCalls, 3);
@@ -325,7 +325,7 @@ test('антицикл при rolling deploy: cooldown 20 с, максимум 3
     let servedBuild = 'build-v2';
     const instances: Array<InstanceType<typeof AutoReloader>> = [];
 
-    // Каждый вызов — новый экземпляр, будто страница реально перезагрузилась (тот же currentBuild старого HTML).
+    // Each call uses a new instance, as if the page actually reloaded (same currentBuild from old HTML).
     const spawn = (): InstanceType<typeof AutoReloader> => {
         const r = new AutoReloader({
             currentBuild: 'build-v1',
@@ -350,40 +350,40 @@ test('антицикл при rolling deploy: cooldown 20 с, максимум 3
         assert.equal(reloads, 1);
         assert.equal(readStoredRecord(storage).attempts, 1);
 
-        // Новая страница через 1 с: статика ещё отдаёт build-v2, но cooldown удерживает.
+        // New page after 1 s: static hosting still serves build-v2, but cooldown prevents reload.
         scheduler.advanceClock(1000);
         const r2 = spawn();
         assert.equal(await r2.checkVersionNow(true), false);
         assert.equal(r2.lastBlockReason, 'cooldown');
         assert.equal(reloads, 1);
 
-        // Ровно на границе MIN_RELOAD_INTERVAL перезагрузка снова разрешена — попытка 2.
+        // At the MIN_RELOAD_INTERVAL boundary, reload is allowed again: attempt 2.
         scheduler.advanceClock(AUTO_RELOAD_MIN_RELOAD_INTERVAL_MS - 1000);
         assert.equal(await r2.checkVersionNow(true), true);
         assert.equal(reloads, 2);
         assert.equal(readStoredRecord(storage).attempts, 2);
 
-        // Третья попытка через MIN_RELOAD_INTERVAL.
+        // Third attempt after MIN_RELOAD_INTERVAL.
         scheduler.advanceClock(AUTO_RELOAD_MIN_RELOAD_INTERVAL_MS);
         const r3 = spawn();
         assert.equal(await r3.checkVersionNow(true), true);
         assert.equal(reloads, 3);
         assert.equal(readStoredRecord(storage).attempts, 3);
 
-        // Четвёртая попытка на тот же targetBuild запрещена уже независимо от cooldown.
+        // A fourth attempt for the same targetBuild is forbidden regardless of cooldown.
         scheduler.advanceClock(AUTO_RELOAD_MIN_RELOAD_INTERVAL_MS);
         const r4 = spawn();
         assert.equal(await r4.checkVersionNow(true), false);
         assert.equal(r4.lastBlockReason, 'max-attempts');
         assert.equal(reloads, 3);
 
-        // И плановые таймеры новой вкладки тоже не пробивают лимит попыток.
+        // Scheduled timers in the new tab do not bypass the attempt limit either.
         r4.start();
         await scheduler.advance(AUTO_RELOAD_INITIAL_CHECK_MS + AUTO_RELOAD_POLL_INTERVAL_MS * 3);
         assert.equal(reloads, 3);
         r4.stop();
 
-        // Даже другой targetBuild внутри глобального cooldown не перезагружает немедленно.
+        // Even a different targetBuild does not reload immediately during the global cooldown.
         scheduler.advanceClock(AUTO_RELOAD_MIN_RELOAD_INTERVAL_MS);
         servedBuild = 'build-v3';
         const r5 = spawn();
@@ -409,7 +409,7 @@ test('другой targetBuild не упирается в max-attempts пред�
         }
         assert.equal(h.state.reloads, AUTO_RELOAD_MAX_ATTEMPTS_PER_TARGET);
 
-        // Сразу (внутри cooldown) новый релиз тоже ждёт общий минимум 20 с.
+        // A new release also waits for the shared 20 s minimum during cooldown.
         h.scheduler.advanceClock(1000);
         h.state.nextBuild = 'build-c';
         assert.equal(await h.reloader.checkVersionNow(true), false);
@@ -431,13 +431,13 @@ test('checkProtocolMismatch перезагружает только при но�
         assert.equal(await h.reloader.checkProtocolMismatch(), false);
         assert.equal(h.state.fetchCalls, 0);
 
-        // Ложный 4002 (build на статике прежний 'build-a'): version.json запрашивается, но перезагрузки НЕТ.
+        // False 4002 (static build is still 'build-a'): version.json is fetched, but there is NO reload.
         mismatch = true;
         assert.equal(await h.reloader.checkProtocolMismatch(), false);
         assert.equal(h.state.fetchCalls, 1);
         assert.equal(h.state.reloads, 0);
 
-        // На статике вышла новая сборка: запрос пропускается зазором MIN_FETCH_GAP, после зазора перезагружает один раз.
+        // A new static build is available: MIN_FETCH_GAP skips the request, then reloads once after the gap.
         h.state.nextBuild = 'build-b';
         assert.equal(await h.reloader.checkProtocolMismatch(), false);
         assert.equal(h.state.fetchCalls, 1, 'внутри MIN_FETCH_GAP повторный fetch не идёт');
@@ -448,7 +448,7 @@ test('checkProtocolMismatch перезагружает только при но�
         assert.equal(rec.targetBuild, 'build-b');
         assert.equal(rec.attempts, 1);
 
-        // Таймер раз в 3 с в течение cooldown перезагрузок не делает, даже если build всё ещё новый (или стал старым).
+        // The 3 s timer does not reload during cooldown, even if the build is still new (or has become old).
         h.state.nextBuild = 'build-c';
         h.reloader.start();
         await h.scheduler.advance(AUTO_RELOAD_MIN_RELOAD_INTERVAL_MS - 100);
@@ -477,14 +477,14 @@ test('start идемпотентен, ставит плановые таймер
     try {
         h.reloader.start();
         h.reloader.start();
-        // До первого тика: начальный timeout + protocol interval.
+        // Before the first tick: initial timeout + protocol interval.
         assert.equal(h.scheduler.activeCount, 2);
         assert.equal(h.scheduler.countIntervals(AUTO_RELOAD_POLL_INTERVAL_MS), 0);
         assert.equal(h.scheduler.countIntervals(AUTO_RELOAD_PROTOCOL_CHECK_INTERVAL_MS), 1);
 
         await h.scheduler.advance(AUTO_RELOAD_INITIAL_CHECK_MS);
         assert.equal(h.state.fetchCalls, 1);
-        // После начального таймаута: poll interval + protocol interval (без дублирующего раннего тика).
+        // After the initial timeout: poll interval + protocol interval (without a duplicate early tick).
         assert.equal(h.scheduler.activeCount, 2);
         assert.equal(h.scheduler.countIntervals(AUTO_RELOAD_POLL_INTERVAL_MS), 1);
         assert.equal(h.scheduler.countIntervals(AUTO_RELOAD_PROTOCOL_CHECK_INTERVAL_MS), 1);
@@ -502,7 +502,7 @@ test('start идемпотентен, ставит плановые таймер
         assert.equal(h.state.fetchCalls, callsAfterStop);
         assert.equal(h.state.reloads, 0);
 
-        // Повторный запуск после stop работает заново, без isProtocolMismatch ставится только version-таймер.
+        // Restart after stop works again; without isProtocolMismatch only the version timer is set.
         const noProto = createHarness();
         try {
             noProto.reloader.start();
@@ -518,7 +518,7 @@ test('start идемпотентен, ставит плановые таймер
             noProto.reloader.stop();
         }
 
-        // stop до срабатывания начального таймаута тоже снимает всё.
+        // stop before the initial timeout fires also clears everything.
         const earlyStop = createHarness();
         try {
             earlyStop.reloader.start();
@@ -574,7 +574,7 @@ test('wall-clock lastAtMs, защита от перевода часов наз�
         assert.equal(rec.lastAtMs, wallClockMs);
         assert.ok(rec.lastAtMs >= 0);
 
-        // Перевод часов назад не обнуляет elapsed в отрицательное значение вне cooldown.
+        // Moving the clock backwards does not make elapsed negative outside cooldown.
         const hBack = createHarness({
             now: () => wallClockMs - 60_000,
             storage: h.storage
@@ -590,7 +590,7 @@ test('wall-clock lastAtMs, защита от перевода часов наз�
         h.reloader.stop();
     }
 
-    // setItem бросает — reload всё равно выполняется, запись не обязана мешать перезагрузке.
+    // If setItem throws, reload still runs; writing storage must not block it.
     let reloadsOnBrokenWrite = 0;
     const brokenWrite = createHarness({
         storage: {
@@ -612,7 +612,7 @@ test('wall-clock lastAtMs, защита от перевода часов наз�
         brokenWrite.reloader.stop();
     }
 
-    // getItem бросает — читается как отсутствие записи.
+    // A getItem failure is treated as a missing record.
     let reloadsOnBrokenRead = 0;
     const brokenRead = createHarness({
         storage: {
@@ -634,7 +634,7 @@ test('wall-clock lastAtMs, защита от перевода часов наз�
         brokenRead.reloader.stop();
     }
 
-    // storage: null — используется внутреннее хранилище в памяти: cooldown на текущем экземпляре работает.
+    // storage: null uses internal in-memory storage: cooldown works on the current instance.
     const memFallback = createHarness({ storage: null });
     try {
         memFallback.state.nextBuild = 'build-b';
@@ -648,7 +648,7 @@ test('wall-clock lastAtMs, защита от перевода часов наз�
 });
 
 test('createCacheRefreshingReload: fetch HTML перед reload, идемпотентность, ошибка fetch и таймаут', async () => {
-    // 1. Успешный fetch: reload ровно 1 раз после резолва, таймер очищен, повторный вызов — no-op.
+    // 1. Successful fetch: reload exactly once after resolution, clear the timer, and ignore repeated calls.
     const s1 = new FakeScheduler();
     const seenUrls: string[] = [];
     let reloads1 = 0;
@@ -678,7 +678,7 @@ test('createCacheRefreshingReload: fetch HTML перед reload, идемпот�
     assert.equal(reloads1, 1);
     assert.equal(s1.activeCount, 0, 'таймер безопасности снят после reload');
 
-    // 2. fetch отклонён ошибкой: reload всё равно происходит немедленно и ровно 1 раз.
+    // 2. Fetch rejects: reload still happens immediately and exactly once.
     const s2 = new FakeScheduler();
     let reloads2 = 0;
     const reloadOnError = createCacheRefreshingReload({
@@ -695,7 +695,7 @@ test('createCacheRefreshingReload: fetch HTML перед reload, идемпот�
     assert.equal(reloads2, 1);
     assert.equal(s2.activeCount, 0);
 
-    // 3. fetch завис навсегда: по таймауту reload вызывается 1 раз, поздний ответ не перезагружает второй раз.
+    // 3. Fetch hangs forever: timeout reloads once, and a late response does not reload again.
     const s3 = new FakeScheduler();
     let reloads3 = 0;
     let resolveLate!: (v: unknown) => void;
@@ -795,14 +795,14 @@ test('stop(); start() во время старого fetch: новый fetch н�
         r.stop();
         r.start();
 
-        // Новый внешний вызов стартует новый fetch, хотя старый ещё летит.
+        // A new external call starts a new fetch while the old one is still in flight.
         const p2 = r.checkVersionNow(true);
         assert.equal(fetchCalls, 2, 'после stop(); start() новый fetch не блокируется старым');
 
         assert.equal(await r.checkVersionNow(true), false);
         assert.equal(fetchCalls, 2, 'параллельный вызов в новом запуске не пускает третий fetch');
 
-        // Старый fetch завершается новым build — reload НЕ вызывается и токен нового fetch НЕ сбрасывается.
+        // The old fetch completes with a new build: it does NOT reload or reset the new fetch token.
         deferreds[0].resolve('build-b');
         assert.equal(await p1, false);
         assert.equal(reloads, 0, 'старый fetch из прошлого запуска не перезагружает страницу');

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Проверка релизного manifest.json и check-runs CI из доверенного checkout ветки web.
+// Verify release manifest.json and CI check-runs from a trusted checkout of the web branch.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';

@@ -50,20 +50,20 @@ test('LobbyMenuTracker: персонаж добавляется по кнопк�
     assert.deepEqual(lobby.state, { players: [], started: false });
     assert.equal(lobby.update(rawLobby()), false);
 
-    // Удержание Enter 10 кадров добавляет ровно одного клавиатурного игрока и НЕ запускает игру.
+    // Holding Enter for 10 frames adds exactly one keyboard player and does NOT start the game.
     for (let i = 0; i < 10; i++) assert.equal(lobby.update(rawLobby(true)), false);
     assert.deepEqual(lobby.state.players, [{ kind: 'keyboard' }]);
     assert.equal(lobby.state.started, false);
 
-    // A на геймпаде индекса 2 добавляет игрока именно на геймпад 2; удержание не дублирует.
+    // A on gamepad index 2 adds a player on gamepad 2; holding does not duplicate it.
     for (let i = 0; i < 5; i++) assert.equal(lobby.update(rawLobby(true, false, [padBtn(2, { a: true })])), false);
     assert.deepEqual(lobby.state.players, [{ kind: 'keyboard' }, { kind: 'gamepad', padIndex: 2 }]);
 
-    // Отпускаем A, нажимаем B на другом (не в лобби) геймпаде — никого не убирает и не стартует.
+    // Release A, press B on another gamepad not in the lobby: nobody is removed and the game does not start.
     assert.equal(lobby.update(rawLobby(false, false, [padBtn(0, { b: true })])).valueOf(), false);
     assert.equal(lobby.state.players.length, 2);
 
-    // Повторный Enter запускает всех вместе ровно один раз.
+    // Pressing Enter again starts everyone together exactly once.
     assert.equal(lobby.update(rawLobby(true, false, [])), true);
     assert.equal(lobby.state.started, true);
     assert.equal(lobby.update(rawLobby(false)), false, 'повторные update после старта не перезапускают игру');
@@ -74,7 +74,7 @@ test('LobbyMenuTracker: вход только с геймпада (повтор�
     assert.equal(gOnly.update(rawLobby(false, false, [padBtn(0, { a: true })])), false);
     assert.equal(gOnly.state.started, false);
     assert.equal(gOnly.update(rawLobby(false, false, [padBtn(0, { a: false })])), false);
-    // Второй A на том же геймпаде — сразу в игру.
+    // A second A on the same gamepad starts the game immediately.
     assert.equal(gOnly.update(rawLobby(false, false, [padBtn(0, { a: true })])), true);
     assert.deepEqual(gOnly.state.players, [{ kind: 'gamepad', padIndex: 0 }]);
 
@@ -97,7 +97,7 @@ test('LobbyMenuTracker: вход только с геймпада (повтор�
     removing.update(rawLobby(false));
     removing.update(rawLobby(false, false, [padBtn(3, { a: true })]));
     removing.update(rawLobby(false, false, []));
-    removing.update(rawLobby(false, false, [padBtn(3, { b: true })])); // B убирает свой геймпад
+    removing.update(rawLobby(false, false, [padBtn(3, { b: true })])); // B removes its own gamepad
     assert.deepEqual(removing.state.players, [{ kind: 'keyboard' }]);
     removing.update(rawLobby(false));
     removing.update(rawLobby(false, true)); // Backspace
@@ -245,16 +245,16 @@ function makePad(): PadLike & { axes: number[]; buttons: { pressed: boolean; val
 test('InputManager: изоляция устройств слотов — свой геймпад по индексу, клава/мышь не текут в геймпадный слот и наоборот', () => {
     const pad0 = makePad();
     const pad1 = makePad();
-    pad0.axes[0] = 1; // pad0 вправо
-    pad1.axes[1] = -1; // pad1 вверх
-    pad1.buttons[7] = { pressed: false, value: 1 }; // R2 на pad1
+    pad0.axes[0] = 1; // pad0 right
+    pad1.axes[1] = -1; // pad1 up
+    pad1.buttons[7] = { pressed: false, value: 1 }; // R2 on pad1
 
     const p1Im = new InputManager(makeInputScene().scene, () => [pad0, pad1], {
         gamepadIndex: 1,
         keyboard: false
     });
     p1Im.update();
-    p1Im.updateTrigger(true); // клик мышью P1 не должен стрелять за геймпад-слот
+    p1Im.updateTrigger(true); // P1 mouse click must not fire for the gamepad slot
     assert.ok(Math.abs(p1Im.moveX) < 1e-6 && p1Im.moveY < -0.9, `pad1 двигает вверх: (${p1Im.moveX}, ${p1Im.moveY})`);
     assert.equal(p1Im.trigger, true, 'R2 своего геймпада стреляет');
 
@@ -262,7 +262,7 @@ test('InputManager: изоляция устройств слотов — сво�
     p1Im.updateTrigger(false);
     assert.equal(p1Im.trigger, false, 'ЛКМ мыши при выключенном mouseAimEnabled не даёт огонь');
 
-    // Клавиатурный слот с gamepadIndex: null игнорирует любые геймпады.
+    // A keyboard slot with gamepadIndex: null ignores all gamepads.
     const h2 = makeInputScene();
     const kIm = new InputManager(h2.scene, () => [pad0, pad1], { gamepadIndex: null, keyboard: true });
     h2.keys.D.isDown = true;
@@ -454,7 +454,7 @@ class CoopHub {
         }
     }
 
-    /** Серверный обрыв конкретного сокета (без закрытия других сокетов): тело убирается из мира, сессия ждёт grace по токену. */
+    /** Server disconnect of one socket (without closing others): the body leaves the world, and the session awaits token-based grace. */
     dropSocket(socket: CoopSocket, code = 1006): void {
         const sess = this.sessions.get(socket);
         this.sessions.delete(socket);
@@ -475,7 +475,7 @@ class CoopHub {
             this.helloPayloads.push(JSON.parse(raw) as Record<string, unknown>);
             const resumed = cmd.sessionToken ? this.byToken.get(cmd.sessionToken) : undefined;
             if (resumed) {
-                // Resume по sessionToken (как GameServer): тот же player.id, ротация токена, новый baseline.
+                // Resume by sessionToken (like GameServer): same player.id, token rotation, new baseline.
                 for (const [k, v] of this.sessions)
                     if (v.player === resumed.player && k !== socket) this.sessions.delete(k);
                 this.byToken.delete(resumed.token);
@@ -833,8 +833,8 @@ test('Сквозной цикл локального кооператива: л�
         tapPadButton(0);
         assert.equal(hub.sockets.length, 0, 'после A на геймпаде оба в лобби, сокетов всё ещё нет');
 
-        // Старт повторным A на геймпаде 0, и кнопка A ЕЩЁ УДЕРЖИВАЕТСЯ следующие 20 кадров:
-        // стартовый фронт уже потреблён — фантомный confirmEdge не должен вызвать retryNow() и пересоздать сокет P2.
+        // Start with a second A on gamepad 0, and keep holding A for the next 20 frames:
+        // the start edge was already consumed; a phantom confirmEdge must not call retryNow() and recreate P2’s socket.
         pad0.buttons[0] = { pressed: true, value: 1 };
         stepFrames(2);
         assert.equal((scene as unknown as { lobbyMenu: unknown }).lobbyMenu, null, 'лобби закрыто после повторного A');
@@ -864,7 +864,7 @@ test('Сквозной цикл локального кооператива: л�
         assert.ok(net1.sessionToken !== null && net1.sessionToken !== net0.sessionToken, 'токены сессий разные');
         assert.ok(Math.hypot(self1.x - net1.self.x, self1.y - net1.self.y) < 650, 'слоты спавнятся рядом');
 
-        // Дополнительный сокет P2 не перезаписал sessionStorage-токен P1 (storage: null у P2).
+        // The extra P2 socket did not overwrite P1’s sessionStorage token (P2 uses storage: null).
         assert.equal(scene.remoteSprites.has(self1.id), false, 'P1 не дублируется в remoteSprites');
         assert.equal(scene.localHero.sprite.visible, true, 'P1 виден после лобби');
         const labels = (scene as unknown as { localLabels: Array<{ visible: boolean }> }).localLabels;
@@ -886,7 +886,7 @@ test('Сквозной цикл локального кооператива: л�
         assert.ok(extraSlots[0].hero !== null, 'для P2 создан локальный герой с предсказанием');
         assert.equal(scene.localHero.sprite.visible, true, 'P1 виден после лобби');
 
-        // Изоляция движения: WASD двигает только P1, стик геймпада 0 — только P2.
+        // Movement isolation: WASD moves only P1, gamepad 0 stick only P2.
         const x1Before = world.players.get(self1.id)!.body.position.x;
         const x2Before = world.players.get(net1.self.id)!.body.position.x;
         e.keys.D.isDown = true;
@@ -909,7 +909,7 @@ test('Сквозной цикл локального кооператива: л�
         assert.ok(p2AfterPad > x2BeforePad + 80, 'P2 сдвинулся от левого стика геймпада');
         assert.ok(Math.abs(p1AfterPad - x1BeforePad) < 15, 'P1 НЕ сдвинулся от геймпада P2');
 
-        // Огонь с R2 геймпада — стреляет только P2.
+        // Gamepad R2 fire: only P2 shoots.
         hub.shotPlayerIds.length = 0;
         pad0.buttons[7] = { pressed: true, value: 1 };
         stepFrames(15);
@@ -918,7 +918,7 @@ test('Сквозной цикл локального кооператива: л�
         assert.ok(hub.shotPlayerIds.includes(net1.self.id), 'выстрелы P2 зарегистрированы на сервере');
         assert.ok(!hub.shotPlayerIds.includes(self1.id), 'P1 не стрелял от чужого триггера R2');
 
-        // Смерть P2: центральный оверлей скрыт (P1 жив), под HUD P2 есть подсказка про A; после кулдауна A возрождает P2.
+        // P2 death: central overlay hidden (P1 alive), P2 HUD shows an A prompt; after cooldown A respawns P2.
         const srvP2 = world.players.get(net1.self.id)!;
         world.damagePlayer(srvP2, 999, e.nowMs());
         stepFrames(10);
@@ -969,8 +969,8 @@ test('Кооп: обрыв сокета P1 → мир/объекты/камер�
         scene.localHero.setVisible(false);
         stepFrames(6);
         tapKeyFrame('ENTER');
-        tapPadButton(0); // первый A добавляет геймпад 0 в лобби
-        tapPadButton(0); // второй A запускает обоих
+        tapPadButton(0); // first A adds gamepad 0 to the lobby
+        tapPadButton(0); // second A starts both players
         stepFrames(30);
 
         const net0 = e.scene.network;
@@ -987,7 +987,7 @@ test('Кооп: обрыв сокета P1 → мир/объекты/камер�
             'ящик виден в общем рендере при живом P1'
         );
 
-        // Оба сокета живы — мировые события/FX обрабатываются ТОЛЬКО от P1 и не чаще одного раза на снимок (не дублируются).
+        // Both sockets are live: world events/FX are processed ONLY from P1 and at most once per snapshot (no duplicates).
         worldEventNets = [];
         stepFrames(11);
         assert.ok(
@@ -995,7 +995,7 @@ test('Кооп: обрыв сокета P1 → мир/объекты/камер�
             'при живом P1 источник мира = P1'
         );
 
-        // Обрываем ТОЛЬКО сокет P1 (сервер убирает тело P1 из мира, P2 остаётся подключённым).
+        // Disconnect ONLY P1’s socket (server removes P1’s body from the world; P2 stays connected).
         const rawWs0 = (net0 as unknown as { ws: CoopSocket }).ws;
         hub.dropSocket(rawWs0, 1006);
         assert.equal(net0.isReady(), false, 'сокет P1 закрыт');
@@ -1011,7 +1011,7 @@ test('Кооп: обрыв сокета P1 → мир/объекты/камер�
             trigger: false,
             dash: false
         });
-        // P2 бежит вправо на геймпаде — камера должна сфокусироваться на живом P2, а не на месте обрыва P1.
+        // P2 runs right on the gamepad: the camera must focus on living P2, not P1’s disconnect position.
         pad0.axes[0] = 1;
         stepFrames(35);
         pad0.axes[0] = 0;
@@ -1047,7 +1047,7 @@ test('Кооп: обрыв сокета P1 → мир/объекты/камер�
         assert.equal(scenePriv.localLabels[0].visible, false, 'метка P1 скрыта вместе с отключённым P1');
         assert.equal(scenePriv.localLabels[1].visible, true, 'метка P2 видна');
 
-        // Уничтоженный на сервере ящик исчезает в рендере P2 даже при мёртвом сокете P1.
+        // A server-destroyed crate disappears from P2’s rendering even with P1’s socket dead.
         world.removeWorldObjectNow(box.id);
         stepFrames(10);
         assert.ok(
@@ -1055,7 +1055,7 @@ test('Кооп: обрыв сокета P1 → мир/объекты/камер�
             'удаление ящика доходит до рендера через сокет P2'
         );
 
-        // P1 переподключается по sessionToken (resume той же сессии и того же player.id) → источник мира возвращается на P1 без дублей.
+        // P1 reconnects via sessionToken (same session and player.id) → world source returns to P1 without duplicates.
         net0.retryNow();
         stepFrames(40);
         assert.equal(net0.isReady(), true, 'P1 переподключился');
@@ -1064,7 +1064,7 @@ test('Кооп: обрыв сокета P1 → мир/объекты/камер�
         assert.equal(scene.remoteSprites.has(self1Id), false, 'P1 не дублируется в remoteSprites после resume');
         assert.equal(scene.remoteSprites.has(net1.self!.id), false, 'P2 не дублируется в remoteSprites');
 
-        // Backspace в корне меню паузы → чистый возврат в лобби: доп. сокеты закрыты, токены забыты, повторный вход чистый.
+        // Backspace at the pause menu root → clean return to the lobby: extra sockets closed, tokens forgotten, re-entry clean.
         tapKeyFrame('ESC');
         assert.equal(scenePriv.pauseMenu.open, true, 'меню паузы открылось');
         keys.BACKSPACE.isDown = true;
@@ -1187,7 +1187,7 @@ test('stepCoopCamera: отдаление применяется сразу (ни
     let cam = stepCoopCamera(null, closePts, 1280, 720, 0.5, WORLD_SIZE, 1 / 60);
     assert.equal(cam.zoom, 0.5);
 
-    // Внезапный разлёт на 4200 px (аналог респавна напарника в другом конце карты): зум падает СРАЗУ до целевого.
+    // Sudden 4200 px separation (like a teammate respawning across the map): zoom drops IMMEDIATELY to the target.
     const farPts = [
         { x: 800, y: 900 },
         { x: 5000, y: 5000 }
@@ -1198,17 +1198,17 @@ test('stepCoopCamera: отдаление применяется сразу (ни
 
     assertCoopCamInFrame(cam, farPts);
 
-    // Быстрое движение одного из игроков во время сглаживания: ни на одном кадре он не выходит за экран.
+    // One player moves quickly during smoothing: they never leave the screen on any frame.
     const moving = [{ x: 800, y: 900 }];
     for (let i = 0; i < 90; i++) {
-        moving[0].x = 800 + i * 40; // 3600 px рывок-спринт
+        moving[0].x = 800 + i * 40; // 3600 px dash/sprint
         moving[0].y = 900 + i * 30;
         const pts = [moving[0], { x: 5400, y: 5200 }];
         cam = stepCoopCamera(cam, pts, 1280, 720, 0.5, WORLD_SIZE, 1 / 60);
         assertCoopCamInFrame(cam, pts);
     }
 
-    // Возврат близко друг к другу: приближение плавное, а не скачок к baseZoom за 1 кадр.
+    // Players return close together: zoom-in is smooth, not a one-frame jump to baseZoom.
     const before = cam.zoom;
     cam = stepCoopCamera(cam, closePts, 1280, 720, 0.5, WORLD_SIZE, 1 / 60);
     assert.ok(cam.zoom > before && cam.zoom < 0.5, `приближение плавное (${before} → ${cam.zoom} < 0.5)`);
@@ -1300,7 +1300,7 @@ test('chooseCoopSpawnNear: чистая точка рядом с напарни�
     const world = new World({ seed: 42, mapSeed: 42, bossCount: 0, zombieCount: 0 });
     const obstacles = world.nonPlayerObstacleShapes();
 
-    // Ищем живую центральную точку на карте с укрытиями.
+    // Find a valid central point on a map with cover.
     let center = { x: 3072, y: 3072 };
     for (let x = 800; x < 5400; x += 256) {
         for (let y = 800; y < 5400; y += 256) {
@@ -1329,7 +1329,7 @@ test('chooseCoopSpawnNear: чистая точка рядом с напарни�
     const spotAgain = chooseCoopSpawnNear(center, [center], obstacles, 6144, mulberry32(99));
     assert.deepEqual(spot, spotAgain, 'одинаковый seed даёт одинаковую точку (детерминизм)');
 
-    // Сплошная стена тел игроков вокруг радиуса всех колец — null (вызывающий делает обычный fallback chooseSpawn).
+    // A solid wall of player bodies around every ring returns null (caller falls back to normal chooseSpawn).
     const crowd: { x: number; y: number }[] = [];
     for (let dx = -700; dx <= 700; dx += 60) {
         for (let dy = -700; dy <= 700; dy += 60) crowd.push({ x: center.x + dx, y: center.y + dy });
@@ -1361,8 +1361,8 @@ test('GameServer.findCoopSpawn: окно 10 с от первой сессии, �
     const spot1 = findCoopSpawn('g-test');
     assert.ok(spot1 !== null && Math.hypot(spot1.x - 3000, spot1.y - 3000) < 650, 'первый напарник спавнится рядом');
 
-    // Симулируем координаты buddy в Matter корректно (через body.position — коллайдеры кругов считаются из body.position):
-    // Проверим, что тело зомби рядом с buddy исключает точку прямо на теле зомби: добавляем зомби в центр лучшей кандидатной точки.
+    // Set buddy coordinates correctly in Matter via body.position (circle colliders use body.position):
+    // Verify that a zombie body near buddy excludes its own position: add a zombie at the center of the best candidate point.
     const zombiePos = { x: spot1.x, y: spot1.y };
     world.zombies.push({
         id: 'z-npc-test',
@@ -1376,10 +1376,10 @@ test('GameServer.findCoopSpawn: окно 10 с от первой сессии, �
         `точка спавна не пересекается с телом зомби (d=${Math.hypot(spotWithNpc.x - zombiePos.x, spotWithNpc.y - zombiePos.y).toFixed(1)})`
     );
 
-    // Offline-сессии группы в grace считаются в лимит мест группы.
+    // Offline group sessions in grace count toward the group size limit.
     for (let i = 2; i <= COOP_GROUP_MAX_MEMBERS; i++) {
         const p = world.addPlayer(`m${i}`);
-        p.connected = i % 2 === 0; // половина в офлайн grace — всё равно занимает место группы
+        p.connected = i % 2 === 0; // half are offline in grace but still occupy group slots
         sessionsByToken.set(`t${i}`, makeFakeCoopSession(p, 1000 + i, !p.connected));
     }
     assert.equal(
@@ -1388,12 +1388,12 @@ test('GameServer.findCoopSpawn: окно 10 с от первой сессии, �
         'при лимите 4 сессий в группе (включая grace) близкий спавн не выдаётся'
     );
 
-    // Освобождаем слот (удаляем t4), но сдвигаем simulationTimeMs за окно 10 с — близкий спавн всё равно закрыт.
+    // Free a slot (remove t4), but advance simulationTimeMs beyond the 10 s window: nearby spawn remains unavailable.
     sessionsByToken.delete('t4');
     serverStub.simulationTimeMs = 1000 + COOP_GROUP_JOIN_WINDOW_MS + 1;
     assert.equal(findCoopSpawn('g-test'), null, 'после окна 10 с от первой сессии близкий спавн не выдаётся');
 
-    // Внутри окна при свободном месте в группе — снова выдаётся.
+    // Within the window with a free group slot, a nearby spawn is available again.
     serverStub.simulationTimeMs = 1000 + COOP_GROUP_JOIN_WINDOW_MS - 100;
     assert.notEqual(findCoopSpawn('g-test'), null, 'внутри окна 10 с при <4 сессиях близкий спавн работает');
 });
@@ -1462,7 +1462,7 @@ test('Кооп P2-полировка: метки строго над голов�
         const net1 = e.extraSlots()[0].network;
         assert.ok(scene.network.self && net1.self, 'оба игрока в мире');
 
-        // Станок в чистом месте, P1 ближе слева (145 px), P2 чуть дальше справа (175 px), оба в радиусе 200 и снаружи коллайдера.
+        // Bench in a clear spot, P1 closer on the left (145 px), P2 farther on the right (175 px), both within 200 and outside the collider.
         world.spawnObject('weaponBench', 3000, 3000, 0);
         Matter.Body.setPosition(world.players.get(scene.network.self.id)!.body, { x: 3000 - 145, y: 3000 });
         Matter.Body.setPosition(world.players.get(net1.self.id)!.body, { x: 3000 + 175, y: 3000 });
@@ -1470,7 +1470,7 @@ test('Кооп P2-полировка: метки строго над голов�
         assert.equal(callBenchPrompt().visible, true, 'у живого ближайшего P1 подсказка станка видна');
         assert.equal(callBenchPrompt().text, '[E / X] Улучшить', 'у P1 обычная подсказка без префикса Игрок 2');
 
-        // Метки при базовом зуме: низ метки на 6 CSS px выше верхней кромки спрайта.
+        // Labels at base zoom: label bottom is 6 CSS px above the sprite’s top edge.
         const assertLabelsAboveHeads = (stage: string): void => {
             const sprites = [
                 scene.localHero.sprite,
@@ -1489,20 +1489,20 @@ test('Кооп P2-полировка: метки строго над голов�
         };
         assertLabelsAboveHeads('базовый зум');
 
-        // Слушатель звуков при живом P1 — позиция P1.
+        // With P1 alive, the audio listener is at P1’s position.
         stepFrames(4);
         const v1 = scene.localHero.predictor.visual();
         const hvAlive = heardListeners.at(-1)!;
         assert.ok(Math.hypot(hvAlive.x - v1.x, hvAlive.y - v1.y) < 1, 'при живом P1 звуки слышны от позиции P1');
 
-        // Разносим игроков далеко: камера отзумируется (< 0.3) — метки всё равно над головами, а не на 29 px выше.
+        // Separate players far apart: camera zooms out (< 0.3), but labels stay above heads rather than 29 px higher.
         Matter.Body.setPosition(world.players.get(scene.network.self!.id)!.body, { x: 800, y: 3000 });
         Matter.Body.setPosition(world.players.get(net1.self!.id)!.body, { x: 5300, y: 3000 });
         stepFrames(15);
         assert.ok(e.cam.zoomX < 0.3, `камера отзумилась при разлёте 4500 px (zoom=${e.cam.zoomX.toFixed(3)})`);
         assertLabelsAboveHeads('сильный отзум');
 
-        // Возвращаем обоих к станку и убиваем ближайшего P1: подсказка должна достаться живому P2, а звуки — идти от центра камеры.
+        // Return both to the bench and kill nearest P1: prompt must go to living P2 and sounds must use the camera center.
         Matter.Body.setPosition(world.players.get(scene.network.self!.id)!.body, { x: 3000 - 145, y: 3000 });
         Matter.Body.setPosition(world.players.get(net1.self!.id)!.body, { x: 3000 + 175, y: 3000 });
         stepFrames(30);
@@ -1546,7 +1546,7 @@ test('chooseCoopRespawnSafeNear: рядом с напарником (не дру
 
     const center = { x: 3000, y: 3000 };
 
-    // 1) Чистое поле: точка в пределах 1000 px от напарника, не внутри укрытия, 1 вызов rng, детерминизм.
+    // 1) Open field: point within 1000 px of teammate, outside cover, 1 rng call, deterministic.
     const wall = makeBoxShape('wall-test', 3000, 3120, 80, 20);
     let rngCalls = 0;
     const rng = mulberry32(42);
@@ -1573,7 +1573,7 @@ test('chooseCoopRespawnSafeNear: рядом с напарником (не дру
         'не внутри укрытия'
     );
 
-    // 2) Не в толпе зомби: компактная толпа на востоке — выбранная точка не в толпе и ближе 1100 px к напарнику.
+    // 2) Avoid zombie crowd: compact crowd to the east; selected point is outside the crowd and within 1100 px of teammate.
     const zombiesEast = Array.from({ length: 12 }, (_, i) => ({
         x: 4150 + (i % 4) * 40,
         y: 3000 + (Math.floor(i / 4) - 1) * 45
@@ -1603,7 +1603,7 @@ test('chooseCoopRespawnSafeNear: рядом с напарником (не дру
         'остаётся рядом с напарником'
     );
 
-    // 3) Не на линии огня босса: босс на востоке в 600 px, укрытий нет — точка обязана быть вне дальности огня босса.
+    // 3) Avoid boss line of fire: boss 600 px east, no cover; point must be outside boss firing range.
     const bossPos = { x: 3600, y: 3000 };
     const spotVsBoss = chooseCoopRespawnSafeNear(
         [center],
@@ -1616,13 +1616,13 @@ test('chooseCoopRespawnSafeNear: рядом с напарником (не дру
     assert.ok(spotVsBoss !== null, 'точка вне линии огня босса найдена');
     const dBoss = Math.hypot(spotVsBoss!.x - bossPos.x, spotVsBoss!.y - bossPos.y);
     assert.ok(dBoss > BOSS_FIRE_RANGE, `не на линии огня босса (dist=${dBoss.toFixed(1)} > ${BOSS_FIRE_RANGE})`);
-    // Контроль не вакуумности: самая близкая к напарнику восточная точка кольца была бы на линии огня босса.
+    // Non-vacuity check: the eastern ring point nearest the teammate would be in the boss’s line of fire.
     assert.ok(
         Math.hypot(center.x + 180 - bossPos.x, center.y - bossPos.y) < BOSS_FIRE_RANGE,
         'без проверки близкий восток попадал бы под огонь босса'
     );
 
-    // 3б) Босс близко, но часть точек закрыта от него бункером — точка либо за укрытием от босса, либо вне дальности огня.
+    // 3b) Boss nearby, but a bunker shields some points: chosen point is either behind cover or outside firing range.
     const cover = makeBoxShape('bunker-cover', 3350, 3000, 120, 1600);
     const spotBehindCover = chooseCoopRespawnSafeNear(
         [center],
@@ -1640,7 +1640,7 @@ test('chooseCoopRespawnSafeNear: рядом с напарником (не дру
         'точка не простреливается боссом (укрытие или вне дальности)'
     );
 
-    // 4) Не на линии огня чужого стрелка: стрелок на западе в 900 px целится строго на восток на напарника (angle = 0).
+    // 4) Avoid another shooter’s line of fire: shooter 900 px west aims directly east at teammate (angle = 0).
     const shooter = { x: 2100, y: 3000, angle: 0 };
     const spotVsShooter = chooseCoopRespawnSafeNear(
         [center],
@@ -1664,7 +1664,7 @@ test('chooseCoopRespawnSafeNear: рядом с напарником (не дру
         'без фильтра ближняя точка перед стволом попадала бы в линию огня'
     );
 
-    // 5) Полное окружение плотной толпой — возвращает null (не ставит в зомби; вызывающий использует обычный chooseSpawn).
+    // 5) Completely surrounded by a dense crowd: returns null instead of spawning in zombies (caller uses normal chooseSpawn).
     const denseZombies: { x: number; y: number }[] = [];
     for (let x = center.x - 1300; x <= center.x + 1300; x += 120) {
         for (let y = center.y - 1300; y <= center.y + 1300; y += 120) denseZombies.push({ x, y });
@@ -1691,7 +1691,7 @@ test('World.respawnPlayer в кооп-группе: рядом с живым н�
     const b = world.addPlayer('dead-b', { x: 3100, y: 3000 });
     a.coopGroup = group;
     b.coopGroup = group;
-    // Прогоняем время, чтобы стартовая группа зомби появилась (гейт ожидания viewRadius), затем расставляем вручную.
+    // Advance time until the initial zombie group appears (viewRadius wait gate), then position them manually.
     let now = world.lastNowMs;
     for (let i = 0; i < 110; i++) {
         now += STEP_MS;
@@ -1700,13 +1700,13 @@ test('World.respawnPlayer в кооп-группе: рядом с живым н�
     const liveZombies = world.zombies.filter((z) => z.inWorld);
     assert.equal(liveZombies.length, 12, '12 живых зомби в мире для проверки безопасного респавна');
 
-    // Напарник a стоит в (3000, 3000), толпа зомби с востока от него (x ≈ 3600..3750).
+    // Teammate a is at (3000, 3000), with a zombie crowd east of them (x ≈ 3600..3750).
     Matter.Body.setPosition(a.body, { x: 3000, y: 3000 });
     liveZombies.forEach((z, i) => {
         Matter.Body.setPosition(z.body, { x: 3650 + (i % 4) * 30, y: 2940 + Math.floor(i / 4) * 45 });
     });
     b.isDead = true;
-    const privWorld = world as unknown as { respawnPlayer(p: typeof b, t: number): void };
+    const privWorld = world.playerLife;
     privWorld.respawnPlayer(b, now);
 
     assert.equal(b.isDead, false, 'b возродился');
@@ -1735,7 +1735,7 @@ test('World.respawnPlayer в кооп-группе: рядом с живым н�
         'место респавна свободно от укрытий'
     );
 
-    // Без живого подключённого напарника (напарник тоже погиб) — обычный спавн без ошибок, isDead сброшен.
+    // Without a living connected teammate (teammate also died), normal spawn succeeds and isDead resets.
     a.isDead = true;
     world.setConnected(a, true);
     const seqBefore = b.teleportSeq;
@@ -1743,7 +1743,7 @@ test('World.respawnPlayer в кооп-группе: рядом с живым н�
     assert.equal(b.isDead, false, 'респавн без живого напарника работает (fallback на штатный chooseSpawn)');
     assert.ok(b.teleportSeq > seqBefore, 'teleportSeq растёт');
 
-    // Лимит группы: 5 участников с одним coopGroup — 5-й не получает близкого респавна (защита от раздувания группы).
+    // Group limit: 5 members with one coopGroup; the fifth gets no nearby respawn (protection against group inflation).
     const world2 = new World({ seed: 12, mapSeed: 42, bossCount: 0, zombieCount: 0 });
     const members = Array.from({ length: COOP_GROUP_MAX_MEMBERS + 1 }, (_, i) => {
         const p = world2.addPlayer(`m${i}`, { x: 3000 + i * 40, y: 3000 });
@@ -1752,7 +1752,7 @@ test('World.respawnPlayer в кооп-группе: рядом с живым н�
     });
     const victim = members[1]!;
     victim.isDead = true;
-    (world2 as unknown as { respawnPlayer(p: typeof victim, t: number): void }).respawnPlayer(victim, 1000);
+    world2.playerLife.respawnPlayer(victim, 1000);
     const nearestBuddy = Math.min(
         ...members
             .filter((m) => m !== victim)
@@ -1765,14 +1765,14 @@ test('World.respawnPlayer в кооп-группе: рядом с живым н�
         `при переполнении группы (> ${COOP_GROUP_MAX_MEMBERS}) близкий респавн не применяется (minBuddyDist=${nearestBuddy.toFixed(0)})`
     );
 
-    // Чужой coopGroup не считается напарником: живой чужой игрок в той же точке не притягивает респавн.
+    // A different coopGroup is not a teammate: a living outsider at the same point does not attract respawn.
     const world3 = new World({ seed: 13, mapSeed: 42, bossCount: 0, zombieCount: 0 });
     const g1 = world3.addPlayer('g1', { x: 3000, y: 3000 });
     g1.coopGroup = 'group-one-000000000001';
     const g2 = world3.addPlayer('g2', { x: 3050, y: 3000 });
     g2.coopGroup = 'group-two-000000000002';
     g2.isDead = true;
-    (world3 as unknown as { respawnPlayer(p: typeof g2, t: number): void }).respawnPlayer(g2, 1000);
+    world3.playerLife.respawnPlayer(g2, 1000);
     assert.ok(
         Math.hypot(g2.body.position.x - g1.body.position.x, g2.body.position.y - g1.body.position.y) > 1200,
         'член другой группы не используется как точка возрождения'
@@ -1812,7 +1812,7 @@ test('Клиент коопа: на месте гибели P2 не остаёт
         assert.equal(labels()[0]?.visible, true, 'метка живого P1 остаётся видна');
 
         stepFrames(130);
-        tapPadButton(0); // A — возрождение P2
+        tapPadButton(0); // A respawns P2
         stepFrames(25);
         assert.equal(net1.self?.isDead, false, 'P2 возродился по A');
         assert.ok(net0.self && net1.self);

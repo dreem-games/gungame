@@ -267,7 +267,7 @@ function makeGameSceneViewMock(remotesRef: { current: RemotePlayerViewState[] })
         },
         localHero: { predictor: { visual: () => ({ x: 3000, y: 3000 }) }, destroy() {} },
         flashManager: { createShotFlash() {} },
-        effects: null, // low графика: EffectsManager отсутствует — все наши view обязаны работать
+        effects: null, // low graphics: EffectsManager is absent; all views must still work
         network: {
             playerId: 'p1',
             self: null,
@@ -346,7 +346,7 @@ test('GameScene.syncRemotePlayers: робот и зомби-босс делят 
         (GameScene.prototype as unknown as BossInternals).syncRemotePlayers.call(gs, 16.7);
     };
 
-    // 1. Зомби-босс: только ZombieBossView, ни BossView, ни human Sprite, ни ZombieView.
+    // 1. Zombie boss: only ZombieBossView, no BossView, human Sprite, or ZombieView.
     callSync();
     const zbView1 = gs.zombieBossView;
     assert.ok(zbView1 !== null, 'создан ZombieBossView');
@@ -364,7 +364,7 @@ test('GameScene.syncRemotePlayers: робот и зомби-босс делят 
     const firstLifeLoops = loops.slice();
     assert.ok(firstLifeLoops.length >= 1, 'на близком боссе сердце запущено');
 
-    // 2. Переход на робота без bossKind: ZombieBossView уничтожен ровно один раз, появляется BossView, сердце и рык сняты.
+    // 2. Transition to robot without bossKind: ZombieBossView destroyed exactly once, BossView appears, heart and roar removed.
     remotesRef.current = [{ id: BOSS_ID, x: 3200, y: 3100, rotation: -0.3, hp: 90, isDead: false, teleportSeq: 2 }];
     callSync();
     assert.ok(removedKeys.includes('boss_roar'), 'при переключении на робота вызван removeByKey(boss_roar)');
@@ -404,14 +404,14 @@ test('GameScene.syncRemotePlayers: робот и зомби-босс делят 
         'removeByKey(boss_roar) зовётся только при снятии вида'
     );
 
-    // 3. Исчезновение босса из remotes (removedPlayers): оба вида убраны.
+    // 3. Boss disappears from remotes (removedPlayers): both views removed.
     remotesRef.current = [];
     callSync();
     assert.equal(gs.bossView, null);
     assert.equal(gs.zombieBossView, null);
     assert.equal(robotBodyImg.destroyCount, 1, 'Image робота уничтожен при исчезновении босса');
 
-    // 4. Снова зомби-босс (новая жизнь), затем cleanupScene уничтожает всё, включая fireFx/bloodFx.
+    // 4. Zombie boss again (new life), then cleanupScene destroys everything, including fireFx/bloodFx.
     remotesRef.current = [
         {
             id: BOSS_ID,
@@ -424,7 +424,7 @@ test('GameScene.syncRemotePlayers: робот и зомби-босс делят 
             bossKind: 'zombie' as const
         }
     ];
-    // SFX-слайдер на 50%: boss_roar идёт через playSfx и масштабируется ровно один раз.
+    // SFX slider at 50%: boss_roar goes through playSfx and is scaled exactly once.
     (gs as unknown as { volumes: { sfx: number; music: number } }).volumes = { sfx: 50, music: 100 };
     callSync();
     const zbView2 = gs.zombieBossView;
@@ -451,7 +451,7 @@ test('GameScene.syncRemotePlayers: робот и зомби-босс делят 
         'после старта рыка removeByKey не вызывался и не оборвал его'
     );
 
-    // Огонь на земле для fireFx — проверяем, что cleanupScene и его тоже уничтожит.
+    // Ground fire for fireFx: verify cleanupScene destroys it too.
     const fireImgsBefore = images.filter(
         (i) => i.name.startsWith('fireGlow:') || i.name.startsWith('fireFlame:')
     ).length;
@@ -518,7 +518,7 @@ test('GameScene.syncRemotePlayers: горящий зомби-босс (isDead: t
     const heartLoops = loops.slice();
     assert.ok(heartLoops.length >= 1 && heartLoops.every((l) => l.stopCalls === 0));
 
-    // Переход в горение: сервер оставляет BOSS_ID в players с isDead: true, hp: 0, bossKind: 'zombie'.
+    // Transition to burning: server retains BOSS_ID in players with isDead: true, hp: 0, bossKind: 'zombie'.
     remotesRef.current = [
         {
             id: BOSS_ID,
@@ -541,7 +541,7 @@ test('GameScene.syncRemotePlayers: горящий зомби-босс (isDead: t
         'сердцебиение начало гаснуть в горении'
     );
 
-    // Симулируем ~1 с горения (60 кадров по 16.7 мс из 1600 мс ZB_DEATH_BURN_MS): вид продолжает жить и обновляться.
+    // Simulate ~1 s of burning (60 frames of 16.7 ms out of 1600 ms ZB_DEATH_BURN_MS): the view remains alive and updates.
     for (let f = 0; f < 60; f++) callSync();
     assert.equal(gs.zombieBossView, zbView, 'ZombieBossView жив на протяжении горения');
     assert.equal(zbTorsoImg.destroyCount, 0);
@@ -559,14 +559,14 @@ test('GameScene.syncRemotePlayers: горящий зомби-босс (isDead: t
     assert.equal(agonyRoars.length, 1, 'агония boss_roar rate 0.8 сыграла ровно 1 раз на переход в смерть');
     assert.ok(!removedKeys.includes('boss_roar'), 'пока тело горит, removeByKey(boss_roar) НЕ вызывается');
 
-    // Следующие кадры горения продолжают update без повторной агонии и без destroy.
+    // Subsequent burning frames continue updating without repeated agony or destroy.
     callSync();
     callSync();
     assert.equal(gs.zombieBossView, zbView);
     assert.equal(soundPlayed.filter((s) => s.key === 'boss_roar' && s.rate === 0.8).length, 1);
     assert.equal(zbTorsoImg.destroyCount, 0);
 
-    // Взрыв: сервер убрал BOSS_ID из players (removedPlayers) → ZombieBossView.destroy() и removeByKey('boss_roar') ровно 1 раз.
+    // Explosion: server removed BOSS_ID from players (removedPlayers) → ZombieBossView.destroy() and removeByKey('boss_roar') exactly once.
     remotesRef.current = [];
     callSync();
     assert.equal(gs.zombieBossView, null, 'после исчезновения boss из remotes ZombieBossView очищен');
@@ -740,7 +740,7 @@ test('GameScene.handleSnapshot: explosion kind:blood → spawnBossBurst(angle) +
     );
     assert.equal(bites.length, 1, 'zombieAttack обычного зомби по-прежнему ушёл в queueBite, не в queueWindup');
 
-    // Реальный GameScene.playSfx → scene.sound.play: barrel_explosion ровно 1 (без дубля из playServerEventsFeedback), impact_flesh 1 с rate 0.72, без boss_step.
+    // Real GameScene.playSfx → scene.sound.play: barrel_explosion exactly once (no duplicate from playServerEventsFeedback), impact_flesh once at rate 0.72, no boss_step.
     assert.deepEqual(
         soundPlayed.filter((s) => s.key === 'barrel_explosion').map((s) => s.volume),
         [1 - 100 / 2500],
@@ -754,7 +754,7 @@ test('GameScene.handleSnapshot: explosion kind:blood → spawnBossBurst(angle) +
     assert.ok(shakes >= 1, 'тряска камеры от взрыва работает');
     assert.equal(fxHandled.flat().length, 0, 'в EffectsManager/ immediateEvents blood и zombieAttack не попали');
 
-    // SFX-слайдер 0% глушит оба звука взрыва через playSfx, но визуальный всплеск и тряска продолжают работать.
+    // SFX slider at 0% mutes both explosion sounds via playSfx, but the visual burst and shake still work.
     (scene as { volumes: { sfx: number; music: number } }).volumes = { sfx: 0, music: 100 };
     const beforeMuteCount = soundPlayed.length;
     const shakesBeforeMute = shakes;
@@ -901,7 +901,7 @@ test('GameScene.handleWorldEvents: impact flesh обычного зомби ид
         }
     ).handleWorldEvents;
 
-    // 1. Текущий источник (netA): noteImpact получают только impact flesh обычных зомби с существующим view.
+    // 1. Current source (netA): noteImpact receives only flesh impacts for ordinary zombies with existing views.
     worldEvents.call(scene, makeMsg(events), netA);
     assert.deepEqual(noteCalls, [
         { zombieId: 'zombie-1', evId: 'zombie-1', seq: 1 },
@@ -910,15 +910,15 @@ test('GameScene.handleWorldEvents: impact flesh обычного зомби ид
     assert.equal(bloodHandled.length, 1, 'bloodFx.handleEvents по-прежнему получает полный массив событий');
     assert.equal(bloodHandled[0].length, events.length);
 
-    // 2. Чужой (не текущий источник мира) netB напрямую — доставки noteImpact нет, views текущего источника не трогаются.
+    // 2. Directly process netB (not the current world source): no noteImpact delivery, current-source views remain untouched.
     noteCalls.length = 0;
     worldEvents.call(scene, makeMsg(events), netB);
     assert.deepEqual(noteCalls, [], 'чужой источник не вызывает доставку noteImpact');
     assert.equal(destroyedMockViews, 0);
 
-    // 3. Смена активного источника на netB (например netA перестал быть worldNetwork): старые views уничтожены ДО событий.
+    // 3. Switch active source to netB (e.g. netA stopped being worldNetwork): old views are destroyed BEFORE events.
     (scene.network as unknown) = netB;
-    netA.isReady = () => false; // теперь worldNetwork() выбирает netB (fallback по isReady)
+    netA.isReady = () => false; // worldNetwork() now selects netB (isReady fallback)
     noteCalls.length = 0;
     worldEvents.call(scene, makeMsg(events), netB);
     assert.equal(destroyedMockViews, 2, 'при смене источника старые ZombieView обоих зомби уничтожены');
@@ -1046,14 +1046,14 @@ test('NetworkManager: bossKind проходит валидатор и интер
         assert.equal(nm.droppedMessages, 0, 'снимки с bossKind/fire/blood прошли валидатор');
         assert.equal(nm.objects.get('fire-7')?.radius, 115, 'fire с radius хранится в NetworkManager.objects');
 
-        nowMs = 1100; // renderTime = 1100 + (5000-1000) - 100 = 5000 (первый сэмпл)
+        nowMs = 1100; // renderTime = 1100 + (5000-1000) - 100 = 5000 (first sample)
         const remotes = nm.getRemotePlayers();
         const boss = remotes.find((r) => r.id === BOSS_ID);
         assert.ok(boss);
         assert.equal(boss.bossKind, 'zombie');
         assert.equal(Object.keys(boss).length, 8);
 
-        // Следующий босс — робот (bossKind опущен): ключ bossKind НЕ присутствует в объекте (deepEqual безопасно).
+        // The next boss is a robot (bossKind omitted): the bossKind key is NOT present in the object (deepEqual is safe).
         nowMs = 1033;
         s.receive({
             v: 3,
@@ -1068,13 +1068,13 @@ test('NetworkManager: bossKind проходит валидатор и интер
             removedObjects: [],
             events: []
         });
-        const robotList = nm.getRemotePlayers(1200); // renderTime ≈ 5100 ≥ 5066 — сэмпл уже робота (bossKind нет)
+        const robotList = nm.getRemotePlayers(1200); // renderTime ≈ 5100 ≥ 5066 — sample is already the robot (no bossKind)
         assert.equal(robotList.length, 1);
         assert.ok(Math.abs(robotList[0].x - 1200) < 1, 'интерполятор уже на позиции робота');
         assert.equal('bossKind' in robotList[0], false, 'у робота ключ bossKind полностью отсутствует');
         assert.equal(Object.keys(robotList[0]).length, 7);
 
-        // Снимок без bossKind должен очистить прежний флаг, если босс сменился/переродился на том же слоте истории.
+        // A snapshot without bossKind must clear the old flag if the boss changed/respawned in the same history slot.
         nm.interpolator.remove(BOSS_ID);
         nowMs = 1066;
         s.receive({
@@ -1136,7 +1136,7 @@ async function startRobotTurningScenario() {
     assert.ok(loop.volume > 0.05, `петля robot_turn играет с слышимой громкостью (${loop.volume})`);
     assert.ok(!m.removedKeys.includes('robot_turn'), 'петля не снимается через removeByKey');
 
-    // applyVolumesToPlaying при смене слайдера SFX пропускает robot_turn — сам планировщик серво пересчитает gain*sfxScale сам.
+    // applyVolumesToPlaying skips robot_turn when the SFX slider changes; the servo scheduler recalculates gain*sfxScale.
     const volBefore = loop.volume;
     let setVolumeCallsOnLoop = 0;
     const origLoopSetVolume = loop.setVolume.bind(loop);
@@ -1156,7 +1156,7 @@ async function startRobotTurningScenario() {
         `applyVolumesToPlaying не меняет volume петли (${loop.volume} === ${volBefore})`
     );
     assert.equal(setVolumeCallsOnLoop, 0, 'applyVolumesToPlaying ни разу не вызывает setVolume у петли robot_turn');
-    // Следующий кадр планировщика подхватывает новый SFX-масштаб (0.2): громкость падает пропорционально.
+    // The next scheduler frame picks up the new SFX scale (0.2): volume drops proportionally.
     const prevVol = loop.volume;
     rot = (rot + 2.4 * 0.0167) % (Math.PI * 2);
     remotesRef.current = [{ id: BOSS_ID, x: 3200, y: 3100, rotation: rot, hp: 80, isDead: false, teleportSeq: 1 }];
@@ -1166,7 +1166,7 @@ async function startRobotTurningScenario() {
         `после кадра серво громкость следует слайдеру 20% (${loop.volume} от ${prevVol})`
     );
 
-    // Возвращаем громкий слайдер, чтобы дальше гасить уже слышимый голос:
+    // Restore the loud slider so the following step fades an audible voice:
     gs.volumes = { sfx: 100, music: 100 };
     for (let k = 0; k < 10; k++) {
         rot = (rot + 2.4 * 0.0167) % (Math.PI * 2);
@@ -1180,7 +1180,7 @@ async function startRobotTurningScenario() {
 test('GameScene: петля robot_turn живёт в BossView, не перезаписывается applyVolumesToPlaying и останавливается при смене вида/удалении/SHUTDOWN/смене net на пустой', async () => {
     const startRobotTurning = startRobotTurningScenario;
 
-    // 1. Смена вида на зомби-босса: BossView уничтожен, петля остановлена и уничтожена по 1 разу.
+    // 1. Switch to zombie boss: BossView destroyed, loop stopped and destroyed once each.
     {
         const { gs, m, remotesRef, loop } = await startRobotTurning();
         const stopBefore = loop.stopCalls;
@@ -1206,7 +1206,7 @@ test('GameScene: петля robot_turn живёт в BossView, не переза
         assert.equal(loop.stopCalls - stopBefore, 1, 'повторный cleanupScene не трогает уже уничтоженную петлю');
     }
 
-    // 2. Удаление босса из remotes: петля остановлена, недоигравший robot_step снят через removeByKey.
+    // 2. Remove boss from remotes: loop stopped, unfinished robot_step removed via removeByKey.
     {
         const { gs, m, remotesRef, loop } = await startRobotTurning();
         const stopBefore = loop.stopCalls;
@@ -1219,7 +1219,7 @@ test('GameScene: петля robot_turn живёт в BossView, не переза
         assert.ok(!m.removedKeys.includes('robot_turn'), 'removeByKey(robot_turn) не вызывается при удалении');
     }
 
-    // 3. SHUTDOWN (cleanupScene): все циклы (включая серво) остановлены и уничтожены ровно по 1 разу.
+    // 3. SHUTDOWN (cleanupScene): all loops (including servo) stopped and destroyed exactly once each.
     {
         const { gs, m, loop } = await startRobotTurning();
         (GameScene.prototype as unknown as BossInternals).cleanupScene.call(gs);
@@ -1229,8 +1229,8 @@ test('GameScene: петля robot_turn живёт в BossView, не переза
         assert.ok(m.loops.every((l) => l.stopCalls === 1 && l.destroyCalls === 1));
     }
 
-    // 4. Смена источника мира на свежий пустой net: syncRemotePlayers(0, freshNet) уничтожает BossView вместе с петлёй
-    // (тот же вызов syncRemotePlayers(0, this.network) с пустым network используется в конце returnToLobby).
+    // 4. Switch world source to a fresh empty net: syncRemotePlayers(0, freshNet) destroys BossView and its loop
+    // (the same syncRemotePlayers(0, this.network) call with an empty network is used at the end of returnToLobby).
     {
         const { gs, remotesRef, loop } = await startRobotTurning();
         remotesRef.current = [];

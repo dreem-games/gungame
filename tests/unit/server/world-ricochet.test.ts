@@ -89,7 +89,7 @@ function injectRiflePlus(
     return b;
 }
 
-// Пуля летит под углом betaDeg к горизонтальной плоскости верхней грани бункера и попадает в (BX, EXPANDED_TOP_Y).
+// The bullet travels at betaDeg to the horizontal plane of the bunker's top face and hits (BX, EXPANDED_TOP_Y).
 function setupBunkerTopShot(world: World, betaDeg: number, beforeDistPx: number, impactOffsetX = 0) {
     const bunker = world.spawnObject('bunker', BX, BY, 0);
     const beta = deg(betaDeg);
@@ -138,7 +138,7 @@ function shootOnce(world: World, p: ServerPlayer, aimAngle: number, nowMs: numbe
     world.applyInput(p, baseInput({ seq: 2, trigger: false, aimAngle, moveX: 0, moveY: 0 }));
 }
 
-// Проверяет, что ни одна пуля не меняет направление полёта и все перечисленные пули удаляются к maxTicks.
+// Check that no bullet changes direction and all listed bullets are removed by maxTicks.
 function assertStraightAndGone(
     world: World,
     ids: readonly string[],
@@ -243,7 +243,7 @@ test('Матрица углов к плоскости bunker: 10°, 20°, 29° �
         const { bunker, startX, startY, dirX, dirY } = setupBunkerTopShot(w, betaDeg, 40);
         const b = injectRiflePlus(w, { x: startX, y: startY, dirX, dirY });
         if (betaDeg === 30) {
-            // Точный sin(30°) = 0.5 без округления Math.sin (0.49999999999999994 < 0.5 в IEEE-754).
+            // Exact sin(30°) = 0.5 without Math.sin rounding (0.49999999999999994 < 0.5 in IEEE-754).
             b.dirX = Math.sqrt(0.75);
             b.dirY = 0.5;
             assert.equal(b.dirY, 0.5);
@@ -273,14 +273,14 @@ test('Согласованность t и pad нормали рикошета с
 });
 
 test('Повёрнутый bunker (angle=0.37), все border-cut-* и осевая border-left отражают по мировой нормали OBB', () => {
-    // 1) Повёрнутый бункер по образцу реальных бункеров.
+    // 1) Rotated bunker modeled after actual bunkers.
     {
         const w = makeCleanWorld(301);
         const angle = 0.37;
         const bunker = w.spawnObject('bunker', BX, BY, angle);
         const c = Math.cos(angle);
         const s = Math.sin(angle);
-        const nx = s; // локальная (0, -1), повёрнутая на +angle: (0*c - (-1)*s, 0*s + (-1)*c)
+        const nx = s; // local (0, -1), rotated by +angle: (0*c - (-1)*s, 0*s + (-1)*c)
         const ny = -c;
         const impactX = BX + nx * (BUNKER_HALF + BULLET_RADIUS);
         const impactY = BY + ny * (BUNKER_HALF + BULLET_RADIUS);
@@ -299,7 +299,7 @@ test('Повёрнутый bunker (angle=0.37), все border-cut-* и осев�
         assert.equal(bunker.health, Number.POSITIVE_INFINITY);
     }
 
-    // 2) Все 4 наклонных среза периметра border-cut-*.
+    // 2) All four slanted border-cut-* perimeter cuts.
     for (const cut of borderWallShapes().filter((s) => s.id.startsWith('border-cut-'))) {
         const w = makeCleanWorld(302);
         const nx = Math.sin(cut.angle);
@@ -317,7 +317,7 @@ test('Повёрнутый bunker (angle=0.37), все border-cut-* и осев�
         const startX = impactX - dirX * 40;
         const startY = impactY - dirY * 40;
 
-        // Проверяем, что вход в срез идёт именно по его OBB с pad = BULLET_RADIUS.
+        // Check that entry into the cut intersects its OBB with pad = BULLET_RADIUS.
         const endX = startX + dirX * RIFLE_PLUS_SPEED * STEP_SECONDS;
         const endY = startY + dirY * RIFLE_PLUS_SPEED * STEP_SECONDS;
         const tCut = segmentShapeT(cut, startX, startY, endX, endY, BULLET_RADIUS);
@@ -334,7 +334,7 @@ test('Повёрнутый bunker (angle=0.37), все border-cut-* и осев�
         assert.equal(b.ricochetsLeft, 0);
     }
 
-    // 3) Осевая полоса border-left: выстрел изнутри арены под 15° к границе.
+    // 3) Axis-aligned border-left strip: shot from inside the arena at 15° to the border.
     {
         const w = makeCleanWorld(303);
         const beta = deg(15);
@@ -353,7 +353,7 @@ test('Повёрнутый bunker (angle=0.37), все border-cut-* и осев�
 });
 
 test('Урон рикошетной пули ровно 120 до и после отскока: игрок гибнет в одном тике (~30 px от стены), босс получает ровно -120', () => {
-    // Прямое попадание по игроку (контроль 120 до отскока).
+    // Direct hit on a player (control: 120 before ricochet).
     {
         const w = makeCleanWorld(401);
         const target = placePlayer(w, 'direct', 3260, 3000);
@@ -367,7 +367,7 @@ test('Урон рикошетной пули ровно 120 до и после �
         assert.equal(ev[0].type === 'playerDamaged' && ev[0].damage, 120);
     }
 
-    // Попадание по игроку на луче отражения в ~36 px от точки отскока (~30 px, внутри остатка шага) — уже после одного step.
+    // Hit a player on the reflected ray ~36 px from the bounce (~30 px, within the remaining step), after one step.
     {
         const w = makeCleanWorld(402);
         const { startX, startY, end0X, end0Y, dirX, dirY, dirOut, impactX, impactY, tHit, bunker } = setupBunkerTopShot(
@@ -378,7 +378,7 @@ test('Урон рикошетной пули ровно 120 до и после �
         );
         const targetX = impactX + dirOut.x * 36;
         const targetY = impactY + dirOut.y * 36;
-        // Цель вне корпуса бункера (не сдвигается физикой) и вне отрезка до стены (не может быть ранена до отскока).
+        // The target is outside the bunker body (not moved by physics) and outside the pre-wall segment (cannot be hit before the bounce).
         assert.ok(targetX - (BX + 64) > 30, 'предусловие: цель вне корпуса бункера и стоит неподвижно');
         const tTargetPass0 = segmentCircleT(
             startX - targetX,
@@ -406,7 +406,7 @@ test('Урон рикошетной пули ровно 120 до и после �
         assert.equal(bunker.health, Number.POSITIVE_INFINITY);
     }
 
-    // Босс: прямое попадание и попадание после рикошета снимают ровно одинаковые 120 HP.
+    // Boss: direct and post-ricochet hits both deal exactly 120 HP.
     const directWorld = makeBossCleanWorld();
     placeBossAt(directWorld, 2400, 3200);
     const directBullet = injectRiflePlus(directWorld, { x: 2340, y: 3200, dirX: 1, dirY: 0 });
@@ -444,7 +444,7 @@ test('Урон рикошетной пули ровно 120 до и после �
 });
 
 test('Не-рикошетные поверхности под 10° к плоскости: box, weaponBench, oilTank, barrel останавливают пулю без отскока', () => {
-    // box (подвижный, HP Infinity).
+    // box (movable, HP Infinity).
     {
         const w = makeCleanWorld(501);
         const box = w.spawnObject('box', BX, BY, 0);
@@ -459,7 +459,7 @@ test('Не-рикошетные поверхности под 10° к плоск
         assert.ok(box.inWorld && box.health === Number.POSITIVE_INFINITY);
     }
 
-    // weaponBench (станция неуязвима, останавливает пулю, стоит на месте).
+    // weaponBench (invulnerable, stops the bullet, remains stationary).
     {
         const w = makeCleanWorld(502);
         const bench = w.spawnObject('weaponBench', BX, BY, 0);
@@ -483,7 +483,7 @@ test('Не-рикошетные поверхности под 10° к плоск
         assert.equal(bench.body.position.y, BY);
     }
 
-    // oilTank: получает 120 урона (HP 100 → разрыв по штатному правилу в этот же тик), пуля удаляется и не летит дальше.
+    // oilTank: takes 120 damage (100 HP → normal rupture in the same tick); the bullet is removed and goes no further.
     {
         const w = makeCleanWorld(503);
         const tank = w.spawnObject('oilTank', BX, BY);
@@ -507,7 +507,7 @@ test('Не-рикошетные поверхности под 10° к плоск
         );
     }
 
-    // barrel: пуля останавливается, бочка уходит во взрыв по обычному правилу, рикошета нет.
+    // barrel: the bullet stops, the barrel explodes under normal rules, and there is no ricochet.
     {
         const w = makeCleanWorld(504);
         const barrel = w.spawnObject('barrel', BX, BY);
@@ -537,7 +537,7 @@ function setupBunkerTopShotForExistingTop(world: World, halfExt: number) {
     const dirY = Math.sin(beta);
     const startX = BX - dirX * 40;
     const startY = BY - halfExt - dirY * 40;
-    // Контроль через существующий segmentShapeT, что сегмент первого тика пересекает плоскость поверхности.
+    // Verify with the existing segmentShapeT that the first-tick segment crosses the surface plane.
     const tProbe = segmentShapeT(
         makeBoxShape('probe', BX, BY, halfExt, halfExt, 0),
         startX,
@@ -625,7 +625,7 @@ test('Реальный выстрел винтовки+ под 10°: muzzleIgnor
 });
 
 test('Ровно 1 рикошет за жизнь: вторая стена останавливает пулю и в том же тике, и в следующие тики', () => {
-    // 1) Вторая стена ближе остатка шага (~40 px при remDist ~54 px) — удалена уже в этом тике без второго отскока.
+    // 1) The second wall is within the remaining step (~40 px at remDist ~54 px): removed this tick without a second bounce.
     {
         const w = makeCleanWorld(601);
         w.spawnObject('bunker', BX, BY, 0);
@@ -649,7 +649,7 @@ test('Ровно 1 рикошет за жизнь: вторая стена ос�
         assert.equal(b.ricochetsLeft, 0);
     }
 
-    // 2) Вторая стена дальше остатка первого тика (~120 px при remDist ~54 px) — пуля летит следующие тики и гибнет о неё без второго отскока.
+    // 2) The second wall is beyond the first tick's remainder (~120 px at remDist ~54 px): the bullet reaches it later without another bounce.
     {
         const w = makeCleanWorld(602);
         w.spawnObject('bunker', BX, BY, 0);
@@ -734,7 +734,7 @@ test('Swept-остаток шага: цель в ~60 px при remDist = 20 px �
 });
 
 test('Иммунитет владельца после отскока (пуля пролетает сквозь стрелка без урона и остановки) и ровно один хит по игрокам', () => {
-    // 1) Отскок направлен обратно точно в стрелка: луч проходит сквозь владельца внутри remDist.
+    // 1) The bounce points exactly back at the shooter: the ray passes through the owner within remDist.
     {
         const w = makeCleanWorld(701);
         const { startX, startY, dirX, dirY, dirOut, impactX, impactY } = setupBunkerTopShot(w, 10, 20, 64);
@@ -754,7 +754,7 @@ test('Иммунитет владельца после отскока (пуля 
         assert.equal(owner.isDead, false);
     }
 
-    // 2) За первым игроком на одной линии стоит второй: пуля удаляется на первом, второй не ранен.
+    // 2) A second player stands behind the first on the same line: the bullet stops at the first and does not wound the second.
     {
         const w = makeCleanWorld(702);
         const { startX, startY, end0X, end0Y, dirX, dirY, dirOut, impactX, impactY, tHit } = setupBunkerTopShot(
@@ -866,7 +866,7 @@ test('Сериализация после рикошета: rotation/vx/vy/upgra
 });
 
 test('Никаких рикошетов у других пуль: базовая винтовка (bunker и border), ПП+, дробовик+, пули босса', () => {
-    // 1) Реальная базовая винтовка под 10° к плоскости бункера.
+    // 1) Real base rifle at 10° to the bunker plane.
     {
         const w = makeCleanWorld(1001);
         const bunker = w.spawnObject('bunker', BX, BY, 0);
@@ -889,10 +889,10 @@ test('Никаких рикошетов у других пуль: базовая
         assertStraightAndGone(w, ids, STEP_MS, 8, 'базовая винтовка об bunker под 10°');
     }
 
-    // 2) Реальная базовая винтовка под 10° к плоскости верхней грани border-top.
+    // 2) Real base rifle at 10° to the border-top upper face.
     {
         const w = makeCleanWorld(1002);
-        const aim = deg(-10); // вверх-вправо почти вдоль верхней стены арены
+        const aim = deg(-10); // up and right, almost along the arena's upper wall
         const offset = muzzlePosition(0, 0, aim);
         const p = placePlayer(w, 'base-border', 3000 - offset.x, 320 - offset.y);
         p.selectedWeapon = 'rifle';
@@ -904,7 +904,7 @@ test('Никаких рикошетов у других пуль: базовая
         assertStraightAndGone(w, ids, STEP_MS, 40, 'базовая винтовка об border-top под 10°');
     }
 
-    // 3) Реальный улучшенный ПП+ под 10° об bunker — не отскакивает.
+    // 3) Real upgraded SMG at 10° against bunker: no bounce.
     {
         const w = makeCleanWorld(1003);
         w.spawnObject('bunker', BX, BY, 0);
@@ -925,7 +925,7 @@ test('Никаких рикошетов у других пуль: базовая
         assertStraightAndGone(w, ids, STEP_MS, 10, 'ПП+ об bunker под 10°');
     }
 
-    // 4) Реальный улучшенный дробовик+ под 10° об bunker — ни одна дробина не отскакивает, дробины бьют bunker и исчезают.
+    // 4) Real upgraded shotgun at 10° against bunker: no pellet bounces; pellets hit the bunker and disappear.
     {
         const w = makeCleanWorld(1004);
         w.spawnObject('bunker', BX, BY, 0);
@@ -962,7 +962,7 @@ test('Никаких рикошетов у других пуль: базовая
         assert.ok(w.projectiles.size < spawned.length, 'дробины дробовика+ долетели до бункера и остановились о него');
     }
 
-    // 5) Пули босса (ownerId: BOSS_ID) под 10° об bunker и об border-top — не отскакивают.
+    // 5) Boss bullets (ownerId: BOSS_ID) at 10° against bunker and border-top do not bounce.
     {
         const w = makeCleanWorld(1005);
         w.spawnObject('bunker', BX, BY, 0);

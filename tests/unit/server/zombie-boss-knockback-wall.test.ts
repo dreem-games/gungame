@@ -126,20 +126,20 @@ test('P1-1 реальный удар lunge/bull зомби-босса у thinWal
         world.respawning.clear();
         world.drainEvents();
 
-        // Вертикальная стена из 41 сегмента thinWall в x = 3072 (полоса ±640 px по Y).
+        // Vertical wall of 41 thinWall segments at x = 3072 (±640 px along Y).
         const wallX = 3072;
         const lineY = 3072;
         for (let i = -20; i <= 20; i++) {
             world.spawnObject('thinWall', wallX, lineY + i * 32, 0);
         }
-        // Игрок между боссом (слева) и стеной (справа). Для выпада стена дальше коридора isCirclePathClear босса,
-        // чтобы реальный ИИ выпада выбирал lunge, а отброс летел в стену; для быка — ближе к грани.
+        // Player between boss (left) and wall (right). For lunge, put the wall beyond the boss's isCirclePathClear corridor
+        // so the real AI chooses lunge and knockback points into the wall; for bull, place it nearer the face.
         const d = kind === 'lunge' ? 150 : 60;
         const startX = wallX - (THIN_WALL_SEGMENT_SIZE / 2 + d + PLAYER_RADIUS);
         const p = placePlayer(world, 'victim', startX, lineY);
         world.step(STEP_SECONDS, STEP_MS);
 
-        // Босс слева от игрока смотрит на +X (стена позади игрока, LOS босс→игрок чистый).
+        // Boss left of the player faces +X (wall behind the player, boss→player LOS clear).
         const bossDist = kind === 'lunge' ? 300 : 600;
         spawnZombieBossAt(world, startX - bossDist, lineY, kind === 'lunge' ? 0.4 : 0.2);
 
@@ -157,7 +157,7 @@ test('P1-1 реальный удар lunge/bull зомби-босса у thinWal
         }
         assert.ok(hit, `${kind}: зомби-босс реально попал по игроку у стены`);
 
-        // 30 тиков после реального удара бежим вдоль отброса (+X) в стену, поддерживая HP против дожигания/повторов.
+        // For 30 ticks after the real hit, run along knockback (+X) into the wall, maintaining HP against fire/repeated hits.
         let maxRelToWall = Number.NEGATIVE_INFINITY;
         let crossed = 0;
         for (let t = 1; t <= 30; t++) {
@@ -190,7 +190,7 @@ test('P1-1 прижатие вплотную к thinWall: реальные уд�
             const wallX = 3072;
             const segCount = kindTarget === 'lunge' ? 25 : 15;
             for (let k = -segCount; k <= segCount; k++) w.spawnObject('thinWall', wallX, 3072 + k * 32, 0);
-            // nSign — направление от оси стены к стороне игрока; lunge бежит в стену с -X стороны (косой выпад ловит у стены).
+            // nSign points from the wall axis toward the player; lunge runs into the wall from -X (an angled lunge catches them there).
             const nSign = kindTarget === 'lunge' ? -1 : 1;
             const startX =
                 kindTarget === 'lunge'
@@ -221,7 +221,7 @@ test('P1-1 прижатие вплотную к thinWall: реальные уд�
             let lastAtkKind: string | null = null;
             let hitTick = -1;
             let crossed = false;
-            // Без pin телу игрока и без инъекций knockback: игрок сам бежит в стену, прижимается и держит бег 30 тиков после удара.
+            // No player-body pinning or knockback injection: the player runs into the wall and keeps running for 30 ticks after the hit.
             for (let t = 1; t <= 900; t++) {
                 w.applyInput(
                     p,
@@ -300,7 +300,7 @@ test('P1-1 старт в естественном контакте с thinWall (
                 const offset = THIN_WALL_SEGMENT_SIZE / 2 + startGap + PLAYER_RADIUS;
                 const p = placePlayer(world, 'victim', cx + nX * offset, cy + nY * offset);
                 p.cheats.invincible = true;
-                // Сначала естественное прижатие бегом 25 тиков (без pin и без ручного knockback) до контакта.
+                // First run naturally into contact for 25 ticks, without pinning or manual knockback.
                 for (let t = 1; t <= 25; t++) {
                     world.applyInput(
                         p,
@@ -318,7 +318,7 @@ test('P1-1 старт в естественном контакте с thinWall (
                 const preN = (contactPos.x - cx) * nX + (contactPos.y - cy) * nY;
                 assert.ok(preN < 46, `контакт установлен естественно: preN=${preN.toFixed(2)} < 46`);
 
-                // Теперь сильный отброс в стену (без телепортов дальше) + продолжаем бег в стену 30 тиков.
+                // Now apply strong knockback into the wall (no further teleports) and keep running into it for 30 ticks.
                 p.knockback.x = -nX * ks;
                 p.knockback.y = -nY * ks;
                 let minProj = preN;
@@ -358,7 +358,7 @@ test('P1-1 скольжение вдоль стены с периодическ�
         const ty = Math.sin(a);
         const nx = -ty;
         const ny = tx;
-        // 81 сегмент (полоса ±1280 px), чтобы 2 с бега вдоль не упёрлись в торец стены.
+        // 81 segments (±1280 px) so 2 s of running alongside does not reach the wall's end.
         for (let i = -40; i <= 40; i++) {
             world.spawnObject('thinWall', cx + tx * i * 32, cy + ty * i * 32, a);
         }
@@ -367,7 +367,7 @@ test('P1-1 скольжение вдоль стены с периодическ�
         const p = placePlayer(world, 'v', cx + tx * startT + nx * startN, cy + ty * startT + ny * startN);
         p.cheats.invincible = true;
 
-        // 5 тиков прижатия к стене + сразу скольжение вдоль неё с inward bumps раз в 12 тиков.
+        // Press against the wall for 5 ticks, then immediately slide along it with inward bumps every 12 ticks.
         let minN = startN;
         let maxN = startN;
         for (let t = 1; t <= 120; t++) {
@@ -400,7 +400,7 @@ test('P1-1 скольжение вдоль стены с периодическ�
         );
     }
 
-    // Обратный отброс ОТ стены: игрок в прижатии свободно удаляется наружу и knockback не обнуляется клампом.
+    // Reverse knockback AWAY from the wall: the pressed player moves outward freely and the clamp does not zero knockback.
     {
         const world = makeCleanWorld(7);
         const cx = 3072;
@@ -414,7 +414,7 @@ test('P1-1 скольжение вдоль стены с периодическ�
         const contactX = p.body.position.x - cx;
         assert.ok(contactX < 46, `прижатие к стене установлено: relX=${contactX.toFixed(2)} < 46`);
 
-        p.knockback = { x: ZB_LUNGE_KNOCKBACK_SPEED, y: 0 }; // отброс +X — ОТ стены наружу
+        p.knockback = { x: ZB_LUNGE_KNOCKBACK_SPEED, y: 0 }; // knockback +X, outward AWAY from the wall
         world.applyInput(p, baseInput({ seq: 21, moveX: 0, moveY: 0, running: false }));
         world.step(STEP_SECONDS, 1000 + 21 * STEP_MS);
         const kbAfterTick1 = Math.hypot(p.knockback.x, p.knockback.y);
@@ -463,11 +463,11 @@ test('P1-1 анти-туннель не срабатывает в дэше: дэ
     p.cheats.invincible = true;
     p.knockback = { x: 0, y: ZB_LUNGE_KNOCKBACK_SPEED };
 
-    // Первый тик с dash:true — принят, дэш идёт в +Y (вверх, сквозь линию стены cy).
+    // First tick with dash:true is accepted; dash goes in +Y (up, across the wall line cy).
     world.applyInput(p, baseInput({ seq: 1, moveX: 0, moveY: 1, aimAngle: Math.PI / 2, running: false, dash: true }));
     world.step(STEP_SECONDS, 1000 + STEP_MS);
     assert.ok(p.dashUntilMs > 1000 + STEP_MS, 'дэш активен после стартового тика');
-    // Пока дэш активен, knockback тает только штатным exp-затуханием и не обнуляется анти-туннелем у стены.
+    // While dash is active, knockback decays only by normal exponential decay, not the wall anti-tunneling guard.
     let minKbRatio = Number.POSITIVE_INFINITY;
     let now = 1000 + STEP_MS;
     for (let t = 2; t <= 10; t++) {
@@ -509,7 +509,7 @@ test('P1-1 двойные отбросы 2200–2600 с малым интерв�
                         const ty = Math.sin(a);
                         const nx = -ty * side;
                         const ny = tx * side;
-                        // Сегменты сдвинуты на полшага: шов между соседями проходит ровно через (3072, 3072).
+                        // Segments are offset by half a step: the seam between neighbors passes exactly through (3072, 3072).
                         for (let k = -20; k < 20; k++) {
                             world.spawnObject('thinWall', 3072 + tx * (k + 0.5) * 32, 3072 + ty * (k + 0.5) * 32, a);
                         }
@@ -548,7 +548,7 @@ test('P1-1 двойные отбросы 2200–2600 с малым интерв�
                             if (projN < -halfContact) crossedFarTicks += 1;
                         };
 
-                        // Два подряд сильных импульса в стену через interval тиков (2–7 тиков), затем бег вдоль стены.
+                        // Two strong impulses into the wall interval ticks apart (2–7 ticks), followed by running along the wall.
                         p.knockback.x = -nx * pair[0];
                         p.knockback.y = -ny * pair[0];
                         for (let t = 0; t < interval; t++) stepWithMove(-nx * 0.8 + tx * 0.6, -ny * 0.8 + ty * 0.6);

@@ -157,7 +157,7 @@ function servoInput(over: Partial<Parameters<typeof servoMod.stepRobotTurnServo>
     return { dtSec: 1 / 60, torsoOmegaRadPerSec: 3, ...SERVO_BASE_INPUT, ...over };
 }
 
-// ---------- Паритет констант с manifest.json (строго === по double) ----------
+// ---------- Constant parity with manifest.json (strict double ===) ----------
 
 test('robotBossArt: origin/pivot/size/crop/RB_EYE_LOCAL/RB_BACKPACK строго равны manifest.json как IEEE-754 double', () => {
     assert.equal(RB_PIVOT_LOCAL.x, manifest.pivotLocal.x);
@@ -188,7 +188,7 @@ test('robotBossArt: origin/pivot/size/crop/RB_EYE_LOCAL/RB_BACKPACK строго
         if (sp.sourceCrop) assert.deepEqual(layer.sourceCrop, sp.sourceCrop);
     }
 
-    // Все варианты ok/dmg делят origin точно со своей парой в manifest.
+    // All ok/dmg variants share the exact origin of their manifest counterpart.
     for (const [layer, okKey, dmgKey] of [
         [RB_TORSO_LAYER, 'robot-boss-torso-ok', 'robot-boss-torso-dmg'],
         [RB_ARM_L_LAYER, 'robot-boss-arm-l-ok', 'robot-boss-arm-l-dmg'],
@@ -216,7 +216,7 @@ test('robotBossArt: origin/pivot/size/crop/RB_EYE_LOCAL/RB_BACKPACK строго
     assert.equal(RB_LEG_LAYER.hipPx + RB_LEG_LAYER.footLength, 104, 'пиксель центра стопы (104, 36)');
 });
 
-// ---------- Геометрия дул и реального пикселя стопы через трансформ Image ----------
+// ---------- Muzzle and actual foot-pixel geometry through the Image transform ----------
 
 interface MockImg {
     texture: string;
@@ -400,7 +400,7 @@ function makeRobotScene() {
     return { scene, images, loops };
 }
 
-// Точка UV (u, v) текстуры спрайта Phaser (без учёта вращения мира камеры) в мировых координатах.
+// Phaser sprite texture UV point (u, v) in world coordinates (excluding camera world rotation).
 function uvToWorld(img: MockImg, texW: number, texH: number, px: number, py: number): { x: number; y: number } {
     const u = px / texW;
     const v = py / texH;
@@ -440,7 +440,7 @@ test('Дула двух рук совпадают с bossMuzzlePosition <0.1 px 
                 [armR, specByKey(RB_ARM_R_LAYER.textureKey), 1]
             ] as const) {
                 const [cx, cy, cw, ch] = spec.sourceCrop!;
-                // Мировая точка на Image руки, где нарисован дул (1888.5, 1020.5 + sign*458) исходного холста:
+                // World point on the arm Image where the muzzle is drawn in the original canvas (1888.5, 1020.5 + sign*458):
                 const muzzlePxX = ((1888.5 - cx) / cw) * spec.width;
                 const muzzlePxY = ((1020.5 + sign * 458 - cy) / ch) * spec.height;
                 const got = uvToWorld(arm, spec.width, spec.height, muzzlePxX, muzzlePxY);
@@ -475,8 +475,8 @@ test('Дула двух рук совпадают с bossMuzzlePosition <0.1 px 
             }
         }
 
-        // С активной подвеской корпуса (сразу после постановки стопы в движении) руки и дула НЕ сдвигаются подвеской.
-        // Отдельный свежий инстанс BossView, чтобы история gait/legHeading с k=0 совпадала с чистой параллельной моделью шаг в шаг.
+        // With active body suspension (just after foot landing while moving), arms and muzzles are NOT displaced by suspension.
+        // Use a separate fresh BossView so gait/legHeading history from k=0 matches the parallel pure model step by step.
         {
             const movingScene = makeRobotScene();
             const viewMove = new bossViewMod.BossView(movingScene.scene as never, {
@@ -522,7 +522,7 @@ test('Дула двух рук совпадают с bossMuzzlePosition <0.1 px 
                             'дуло не затронуто подвеской (<0.1 px)'
                         );
                     }
-                    // Пиксель стопы (104,36) реального трансформа Image в BossView сверяется с footWorld чистой позы движка.
+                    // Compare foot pixel (104,36) from the actual BossView Image transform with the pure engine pose footWorld.
                     for (const [legImg, i] of [
                         [mLegL, 0],
                         [mLegR, 1]
@@ -558,7 +558,7 @@ test('Дула двух рук совпадают с bossMuzzlePosition <0.1 px 
     }
 });
 
-// ---------- Базовая кривая гейта, back-режим и C1 ----------
+// ---------- Base gait curve, back mode and C1 ----------
 
 test('bipedGait.computeBipedLegBase: фазы стойки/маха, C1 на стыках, sign=-1 меняет только e (продольный ход)', () => {
     const g: BipedGaitParams = {
@@ -580,7 +580,7 @@ test('bipedGait.computeBipedLegBase: фазы стойки/маха, C1 на с�
         assert.equal(mid.inStance, false);
         assert.ok(mid.liftPop > 1);
 
-        // Непрерывность и производная fx вдоль фазы: стык стойки→мах (u=0.5) и мах→стойка (u=0/1).
+        // Continuity and fx derivative along phase: stance→swing boundary (u=0.5) and swing→stance (u=0/1).
         for (const seam of [0, 0.5]) {
             const eps = 1e-6;
             const before = computeBipedLegBase(seam - eps, side, g, 1);
@@ -594,7 +594,7 @@ test('bipedGait.computeBipedLegBase: фазы стойки/маха, C1 на с�
             assert.ok(Math.abs(dBefore - -4 * g.strideHalf) < 1, `наклон fx на концах = -4*sh (${dBefore})`);
         }
 
-        // Знак back меняет только e (sign*e внутри fxOffset), fy и liftPop не меняются.
+        // The back sign changes only e (sign*e within fxOffset); fy and liftPop do not change.
         for (const u of [0.1, 0.3, 0.6, 0.8, 0.95]) {
             const fwd = computeBipedLegBase(u, side, g, 1);
             const back = computeBipedLegBase(u, side, g, -1);
@@ -604,11 +604,11 @@ test('bipedGait.computeBipedLegBase: фазы стойки/маха, C1 на с�
             assert.equal(fwd.inStance, back.inStance);
         }
     }
-    // fract-обёртка u
+    // fract wrapping for u
     assert.deepEqual(computeBipedLegBase(-0.25, -1, g, 1), computeBipedLegBase(0.75, -1, g, 1));
 });
 
-// ---------- Численные прогоны II.3 / V.2 для робота (все 5 траекторий 200 + прямая 155, 60/30/20 Гц) ----------
+// ---------- Numerical robot runs II.3 / V.2 (all 5 trajectories at 200 + straight at 155, 60/30/20 Hz) ----------
 
 function trajectoryPoint(
     mode: string,
@@ -680,7 +680,7 @@ test('bipedGait робот: 6 эталонных траекторий × 60/30/2
                     minScale = Math.min(minScale, leg.scale);
                     maxScale = Math.max(maxScale, leg.scale);
 
-                    // Контроль мирового пикселя стопы (104,36) в ноге через трансформ спрайта (origin 0.125, 0.5):
+                    // Check world-space foot pixel (104,36) in the leg via sprite transform (origin 0.125, 0.5):
                     const rot = pose.legHeading + leg.angle;
                     const spritePx = leg.hipWorld.x + Math.cos(rot) * (RB_LEG_LAYER.footLength * leg.scale);
                     const spritePy = leg.hipWorld.y + Math.sin(rot) * (RB_LEG_LAYER.footLength * leg.scale);
@@ -719,7 +719,7 @@ test('bipedGait робот: 6 эталонных траекторий × 60/30/2
                     }
                     const lp = landPoint[i];
                     if (leg.inStance && lp && !phaseEntered) {
-                        // На следующих кадрах той же стойки после входа стопа удерживается <1e−7 от точки посадки.
+                        // On subsequent frames of the same stance after entry, the foot stays within <1e−7 of the landing point.
                         const slip = Math.hypot(f.x - lp.x, f.y - lp.y);
                         if (!leg.stanceReleased) maxHoldSlipAfterEntry = Math.max(maxHoldSlipAfterEntry, slip);
                     }
@@ -799,7 +799,7 @@ test('bipedGait робот: на прямой 200/155 нет срывов/про
                     if (k > 0 && l.inStance && !prevInSt[i]) {
                         phaseEntries++;
                         assert.equal(pose.stanceEntered[i], true, 'каждый фазовый вход дал stanceEntered');
-                        // На прямой точка захвата равна цели goal кривой при фактическом phaseCycles/legHeading.
+                        // On a straight path, the anchor point equals the curve goal at the actual phaseCycles/legHeading.
                         const u = (((pose.phaseCycles + i / 2) % 1) + 1) % 1;
                         const b = computeBipedLegBase(u, i === 0 ? -1 : 1, RB_GAIT, 1);
                         const hip = placeLocalOnBody(
@@ -837,10 +837,10 @@ test('bipedGait робот: на прямой 200/155 нет срывов/про
     }
 });
 
-// ---------- Покой, поворот на месте, пауза в махе, dt=0, 100 мс, телепорт и интерполятор ----------
+// ---------- Rest, turning in place, swing pause, dt=0, 100 ms, teleport and interpolator ----------
 
 test('bipedGait краевые случаи: вращение на месте без сдвига стоп, пауза в махе и рестарт, teleport, dt=0 и 100 мс, интерполятор', () => {
-    // 1. Поворот неподвижного корпуса на 4π: стопы и курс ног неподвижны, скорость 0, без cue.
+    // 1. Rotate stationary body by 4π: feet and leg heading remain still, speed 0, no cue.
     {
         const st = createBipedState();
         stepBipedGait(st, { x: 500, y: 500, rotation: 0, teleportSeq: 1, dtSec: 0 }, RB_GAIT, RB_GAIT_TUNE);
@@ -866,7 +866,7 @@ test('bipedGait краевые случаи: вращение на месте б
         }
     }
 
-    // 2. Пауза ровно посреди маха и последующий повторный старт: фаза и стопы в паузе заморожены, рестарт без сброса и срыва.
+    // 2. Pause exactly mid-swing and restart: phase and feet freeze during pause; restart without reset or release.
     {
         const st = createBipedState();
         const dt = 1 / 60;
@@ -919,7 +919,7 @@ test('bipedGait краевые случаи: вращение на месте б
         assert.ok(landedAfter >= 10, 'после рестарта походка продолжает шагать и сажать ноги');
     }
 
-    // 3. dt = 0 без сдвига сохраняет позу, dt = 0 со сдвигом и смена teleportSeq делают сброс без фронтов.
+    // 3. dt = 0 without movement preserves pose; dt = 0 with movement and teleportSeq change reset without edges.
     {
         const st = createBipedState();
         stepBipedGait(st, { x: 0, y: 0, rotation: 0, teleportSeq: 1, dtSec: 0 }, RB_GAIT, RB_GAIT_TUNE);
@@ -951,7 +951,7 @@ test('bipedGait краевые случаи: вращение на месте б
         assert.ok(Math.abs(tele.legHeading - 1.2) < 1e-12);
         assert.equal(tele.phaseCycles, 0.25);
 
-        // Скачок пути без смены seq > 4000*dt + 200 тоже даёт сброс.
+        // A path jump without seq change > 4000*dt + 200 also resets.
         const jump = stepBipedGait(
             st,
             { x: 1200, y: 100, rotation: 1.2, teleportSeq: 2, dtSec: 1 / 60 },
@@ -961,7 +961,7 @@ test('bipedGait краевые случаи: вращение на месте б
         assert.equal(jump.teleportedThisFrame, true);
         assert.equal(jump.landed, false);
 
-        // dt = 0 со сдвигом — сброс.
+        // dt = 0 with movement resets.
         const dt0Move = stepBipedGait(
             st,
             { x: 1210, y: 100, rotation: 1.2, teleportSeq: 2, dtSec: 0 },
@@ -972,7 +972,7 @@ test('bipedGait краевые случаи: вращение на месте б
         assert.equal(dt0Move.landed, false);
     }
 
-    // 4. Кадр 100 мс (dt = 0.1): разбивается на подшаги, нормальная походка без телепорта и forcedRelease.
+    // 4. A 100 ms frame (dt = 0.1) is subdivided; normal gait without teleport or forcedRelease.
     {
         const st = createBipedState();
         stepBipedGait(st, { x: 0, y: 0, rotation: 0, teleportSeq: 1, dtSec: 0 }, RB_GAIT, RB_GAIT_TUNE);
@@ -992,7 +992,7 @@ test('bipedGait краевые случаи: вращение на месте б
         assert.ok(lands >= 8, 'при 10 FPS подшаги сохраняют переступание');
     }
 
-    // 5. Интерполятор серверных снимков 30 Гц → выборка 60 Гц: scale в пределах, якоря держат <1e−7, без forcedRelease.
+    // 5. Server snapshot interpolator 30 Hz → 60 Hz sampling: scale bounded, anchors hold within <1e−7, no forcedRelease.
     {
         const interp = new RemoteInterpolator({ historyMs: 600, maxExtrapolationMs: 100 });
         for (let s = 0; s <= 30; s++) {
@@ -1033,14 +1033,14 @@ test('bipedGait краевые случаи: вращение на месте б
     }
 });
 
-// ---------- Повороты торса/головы, подвеска и скачки цели (II.4) ----------
+// ---------- Torso/head turns, suspension and aim jumps (II.4) ----------
 
 test('stepRobotBossAnim: торс ровно по серверному rotation, голова мгновенно по headAngle, скачок головы не даёт aimJump', () => {
     const state = createRobotBossAnimState();
     const dt = 1 / 60;
     for (let k = 0; k <= 120; k++) {
-        const rot = k * 0.004; // медленный плавный поворот корпуса
-        const headInput = k < 60 ? 0.2 : 1.4; // посередине скачок headAngle на +1.2 рад при плавном корпусе
+        const rot = k * 0.004; // slow smooth body rotation
+        const headInput = k < 60 ? 0.2 : 1.4; // midway headAngle jumps +1.2 rad while the body turns smoothly
         const pose = stepRobotBossAnim(state, {
             x: 0,
             y: 0,
@@ -1065,7 +1065,7 @@ test('stepRobotBossAnim: торс ровно по серверному rotation,
         }
     }
 
-    // Скачок headAngle на +1.2 рад не обнуляет omega вращающегося корпуса.
+    // A +1.2 rad headAngle jump does not zero the rotating body omega.
     {
         const s = createRobotBossAnimState();
         let omegaBefore = 0;
@@ -1087,7 +1087,7 @@ test('stepRobotBossAnim: торс ровно по серверному rotation,
         assert.ok(Math.abs(p.torsoOmegaRadPerSec - omegaBefore) < 1e-9 && p.torsoOmegaRadPerSec > 1);
     }
 
-    // Кратчайший переход через ±π: голова и корпус идут плавно без оборота на 2π.
+    // Shortest transition across ±π: head and body move smoothly without a 2π turn.
     {
         const s3 = createRobotBossAnimState();
         stepRobotBossAnim(s3, {
@@ -1103,7 +1103,7 @@ test('stepRobotBossAnim: торс ровно по серверному rotation,
         let prevH = Math.PI - 0.1;
         let prevT = Math.PI - 0.1;
         for (let k = 1; k <= 90; k++) {
-            const aim = canonicalAngle(Math.PI - 0.1 + (0.2 * k) / 90); // переходит через +π → −π+δ
+            const aim = canonicalAngle(Math.PI - 0.1 + (0.2 * k) / 90); // crosses +π → −π+δ
             const headTarget = canonicalAngle(Math.PI - 0.1 + (0.25 * k) / 90);
             const p = stepRobotBossAnim(s3, {
                 x: 0,
@@ -1126,7 +1126,7 @@ test('stepRobotBossAnim: торс ровно по серверному rotation,
         assert.ok(totalTorsoTravel < 1.2 * Math.PI, `торс прошёл короткую сторону (${totalTorsoTravel} рад < 1.2π)`);
     }
 
-    // Резкий скачок корпуса на 2 рад за 1 кадр: aimJump, мгновенная синхронизация и omega=0 (сервопривод молчит).
+    // A sudden 2 rad body jump in one frame: aimJump, immediate synchronization and omega=0 (servo silent).
     {
         const s4 = createRobotBossAnimState();
         stepRobotBossAnim(s4, { x: 0, y: 0, rotation: 0.1, teleportSeq: 1, dtSec: dt });
@@ -1149,7 +1149,7 @@ test('stepRobotBossAnim: торс ровно по серверному rotation,
         assert.equal(getAddCalls(), loopBefore, 'на кадре aimJump сервопривод не создаёт новый голос');
     }
 
-    // Подвеска корпуса: формула −1.5·sin(π·age/110) на [0,110) и 0 после 110 мс, фронт landed сбрасывает suspensionAgeMs.
+    // Body suspension: −1.5·sin(π·age/110) on [0,110) and 0 after 110 ms; landed edge resets suspensionAgeMs.
     assert.equal(computeRobotSuspensionOffsetPx(0), 0);
     assert.ok(computeRobotSuspensionOffsetPx(55) < 0, 'смещение отрицательное (назад по +X)');
     assert.ok(Math.abs(computeRobotSuspensionOffsetPx(55) + 1.5) < 1e-12, 'пик подвески ровно −1.5 px на 55 мс');
@@ -1172,7 +1172,7 @@ test('stepRobotBossAnim: торс ровно по серверному rotation,
     }
 });
 
-// ---------- Звук шагов на постановку (II.6.1) ----------
+// ---------- Footstep sound on landing (II.6.1) ----------
 
 test('stepRobotBossSounds: на прямой 200 и 155 (60 и 30 Гц) cue = фазовым входам (25=25, 19=19), интервалы ≥200 мс и без лишних фронтов', () => {
     for (const v of [200, 155]) {
@@ -1235,7 +1235,7 @@ test('stepRobotBossSounds: на прямой 200 и 155 (60 и 30 Гц) cue = ф
         }
     }
 
-    // Цикл rate [0.94, 1.0, 1.06] детерминирован и повторяется.
+    // The rate cycle [0.94, 1.0, 1.06] is deterministic and repeats.
     {
         const st = createRobotStepSoundState();
         const rates: number[] = [];
@@ -1259,7 +1259,7 @@ test('stepRobotBossSounds: на прямой 200 и 155 (60 и 30 Гц) cue = ф
         );
     }
 
-    // Дальность >= MAX_DIST: ни cue, ни взвода таймера. stepReady=false: 0 cue. Телепорт и первый кадр: 0 cue.
+    // Distance >= MAX_DIST: no cue or timer update. stepReady=false: 0 cues. Teleport and first frame: 0 cues.
     {
         const st = createRobotStepSoundState();
         let lastTimer = st.lastStepSoundAtMs;
@@ -1280,7 +1280,7 @@ test('stepRobotBossSounds: на прямой 200 и 155 (60 и 30 Гц) cue = ф
         assert.equal(st.stepSoundCount, 0);
         lastTimer = st.lastStepSoundAtMs;
 
-        // Сначала взведём обычный звук на близкой дистанции, затем проверим, что дальний landed его не сбрасывает.
+        // First trigger a normal nearby sound, then verify that a distant landed event does not reset it.
         const near = stepRobotBossSounds(st, {
             dtSec: 0.25,
             landed: true,
@@ -1323,7 +1323,7 @@ test('stepRobotBossSounds: на прямой 200 и 155 (60 и 30 Гц) cue = ф
             });
             assert.equal(c.length, 0);
         }
-        // Первый кадр и телепорт → 0 cue.
+        // First frame and teleport → 0 cues.
         const sTel = createRobotStepSoundState();
         const first = stepRobotBossSounds(sTel, {
             dtSec: 0,
@@ -1347,7 +1347,7 @@ test('stepRobotBossSounds: на прямой 200 и 155 (60 и 30 Гц) cue = ф
             teleportSeq: 1
         });
         assert.equal(tel.length, 0);
-        // Новая жизнь (смена teleportSeq) сбрасывает историю — первый кадр новой жизни молчит.
+        // A new life (teleportSeq change) resets history; its first frame is silent.
         const newLifeFirst = stepRobotBossSounds(sTel, {
             dtSec: 1 / 60,
             landed: true,
@@ -1359,7 +1359,7 @@ test('stepRobotBossSounds: на прямой 200 и 155 (60 и 30 Гц) cue = ф
             teleportSeq: 2
         });
         assert.equal(newLifeFirst.length, 0, 'первый кадр новой жизни молчит');
-        // Смерть → 0 cue.
+        // Death → 0 cues.
         const deadCue = stepRobotBossSounds(sTel, {
             dtSec: 0.3,
             landed: true,
@@ -1374,15 +1374,15 @@ test('stepRobotBossSounds: на прямой 200 и 155 (60 и 30 Гц) cue = ф
     }
 });
 
-// ---------- Чистый планировщик петли robot_turn (II.6.2 и V.2) ----------
+// ---------- Pure robot_turn loop scheduler (II.6.2 and V.2) ----------
 
 test('robotServo: гистерезис 0.2–0.35, непрерывные 10 с = 1 голос, слайдер SFX 1→0.5→0→1, гейты unlocked/keyReady/teleport/dead/aimJump', () => {
-    // 1. Гистерезис.
+    // 1. Hysteresis.
     {
         const { mgr, handles } = makeFakeServoManager('ok');
         const st = createRobotTurnServoState();
         for (let i = 0; i < 60; i++)
-            stepRobotTurnServo(mgr, st, servoInput({ torsoOmegaRadPerSec: ROBOT_TURN_ENTER_OMEGA - 0.2 })); // ниже входа из false
+            stepRobotTurnServo(mgr, st, servoInput({ torsoOmegaRadPerSec: ROBOT_TURN_ENTER_OMEGA - 0.2 })); // below entry threshold from false
         assert.equal(
             handles.length,
             0,
@@ -1392,11 +1392,11 @@ test('robotServo: гистерезис 0.2–0.35, непрерывные 10 с 
         assert.equal(handles.length, 1, 'разгон до 1.6 включает петлю');
         const h = handles[0];
         assert.ok(st.voice === h && h.isPlaying);
-        for (let i = 0; i < 30; i++) stepRobotTurnServo(mgr, st, servoInput({ torsoOmegaRadPerSec: 0.28 })); // между 0.2 и 0.35 держит
+        for (let i = 0; i < 30; i++) stepRobotTurnServo(mgr, st, servoInput({ torsoOmegaRadPerSec: 0.28 })); // between 0.2 and 0.35 remains active
         assert.equal(st.voice, h, 'в полосе 0.2–0.35 держит прошлое состояние (0.28 продолжает звучать)');
         assert.ok(h.isPlaying && h.stopCalls === 0);
 
-        // Падение <EXIT → затухание и остановка за <0.8 с, ровно 1 stop и 1 destroy, без повторных касаний handle.
+        // Drop below EXIT → fade and stop within <0.8 s, exactly 1 stop and 1 destroy, no repeated handle access.
         let stopFrame = -1;
         for (let i = 1; i <= 60; i++) {
             stepRobotTurnServo(mgr, st, servoInput({ torsoOmegaRadPerSec: ROBOT_TURN_EXIT_OMEGA * 0.5 }));
@@ -1414,7 +1414,7 @@ test('robotServo: гистерезис 0.2–0.35, непрерывные 10 с 
         assert.equal(h.isPlaying, false);
         const elapsedAtStop = st.elapsedMs;
 
-        // Вращение сразу вернулось: до истечения 150 мс запрета рестарт не происходит, после 150 мс — происходит один раз.
+        // Rotation returns immediately: no restart before the 150 ms lock expires, then exactly one restart.
         let restarted = false;
         for (let i = 0; i < 30; i++) {
             stepRobotTurnServo(mgr, st, servoInput({ torsoOmegaRadPerSec: 3 }));
@@ -1432,13 +1432,13 @@ test('robotServo: гистерезис 0.2–0.35, непрерывные 10 с 
         assert.equal(h.destroyCalls, 1);
     }
 
-    // 2. Непрерывное вращение 10 с → ровно 1 add и 1 play, без щелчков петли.
+    // 2. Continuous rotation for 10 s → exactly 1 add and 1 play, no loop clicks.
     {
         const { mgr, handles, getAddCalls } = makeFakeServoManager('ok');
         const st = createRobotTurnServoState();
         for (let i = 0; i < 600; i++) {
             stepRobotTurnServo(mgr, st, servoInput({ torsoOmegaRadPerSec: 2.4 }));
-            // небольшие колебания omega внутри полосы гистерезиса и вокруг цели громкости
+            // small omega fluctuations within the hysteresis band and around the volume target
             stepRobotTurnServo(mgr, st, servoInput({ torsoOmegaRadPerSec: 1.2, dtSec: 1 / 60 }));
         }
         assert.equal(getAddCalls(), 1, '10 с колебаний внутри гистерезиса дают ровно 1 add');
@@ -1448,7 +1448,7 @@ test('robotServo: гистерезис 0.2–0.35, непрерывные 10 с 
         assert.ok(handles[0].volume > 0.2);
     }
 
-    // 3. Точность цели 0.640523 при 100 px, ω=3 и 0.320261 при 50%; 13 кадров до остановки при ω=0.
+    // 3. Target accuracy 0.640523 at 100 px, ω=3 and 0.320261 at 50%; 13 frames to stop at ω=0.
     {
         const { mgr, handles } = makeFakeServoManager('ok');
         const st = createRobotTurnServoState();
@@ -1473,7 +1473,7 @@ test('robotServo: гистерезис 0.2–0.35, непрерывные 10 с 
         assert.equal(stopFrame, 13, 'от установившейся громкости при ω=0 остановка ровно за 13 кадров 60 Гц');
     }
 
-    // 4. Слайдер SFX 1 → 0.5 → 0 → 1 и сохранение срока запрета после предыдущего отказа.
+    // 4. SFX slider 1 → 0.5 → 0 → 1 and preserving the lock deadline after an earlier failure.
     {
         const { mgr, handles } = makeFakeServoManager('ok');
         const st = createRobotTurnServoState();
@@ -1489,13 +1489,13 @@ test('robotServo: гистерезис 0.2–0.35, непрерывные 10 с 
         assert.equal(handles[0].stopCalls, 1);
         assert.equal(handles[0].destroyCalls, 1, 'при SFX 0% голос остановлен и уничтожен в тот же кадр');
 
-        // Возврат слайдера к 1 при вращении стартует новый голос (через порог старта).
+        // Returning the slider to 1 during rotation starts a new voice (through the start threshold).
         for (let i = 0; i < 10; i++)
             stepRobotTurnServo(mgr, st, servoInput({ torsoOmegaRadPerSec: 3, sfxVolumeScale: 1 }));
         assert.equal(handles.length, 2, 'после возврата слайдера к 1 стартовал новый голос');
         assert.equal(st.voice, handles[1]);
 
-        // Теперь запрет после отказа + краткое мутирование сохраняет nextStartMs (не сбрасывает и не укорачивает его).
+        // Now failure lock + brief mute preserves nextStartMs (neither resets nor shortens it).
         stopRobotTurnServo(st);
         const { mgr: fmgr } = makeFakeServoManager('false');
         const fst = createRobotTurnServoState();
@@ -1503,14 +1503,14 @@ test('robotServo: гистерезис 0.2–0.35, непрерывные 10 с 
         assert.ok(fst.voice === null);
         const bannedUntil = fst.nextStartMs;
         assert.ok(bannedUntil > fst.elapsedMs + 490);
-        // Краткая блокировка (keyReady=false / mute) не сбрасывает срок запрета.
+        // A brief block (keyReady=false / mute) does not reset the lock deadline.
         stepRobotTurnServo(fmgr, fst, servoInput({ keyReady: false }));
         assert.equal(fst.nextStartMs, bannedUntil, 'срок запрета сохраняется при краткой блокировке');
         stepRobotTurnServo(fmgr, fst, servoInput({ sfxVolumeScale: 0 }));
         assert.equal(fst.nextStartMs, bannedUntil, 'mute сохраняет срок запрета');
     }
 
-    // 5. Жёсткие гейты: audioUnlocked=false, keyReady=false, teleported, isDead, aimJump, dt=0, negative omega.
+    // 5. Hard gates: audioUnlocked=false, keyReady=false, teleported, isDead, aimJump, dt=0, negative omega.
     {
         for (const key of ['audioUnlocked', 'teleported', 'isDead', 'aimJump'] as const) {
             const { mgr, handles } = makeFakeServoManager('ok');
@@ -1523,21 +1523,21 @@ test('robotServo: гистерезис 0.2–0.35, непрерывные 10 с 
             assert.equal(h.stopCalls, 1);
             assert.equal(h.destroyCalls, 1);
         }
-        // keyReady=false с самого начала: add не вызывается вообще.
+        // keyReady=false from the start: add is never called.
         {
             const { mgr, getAddCalls } = makeFakeServoManager('ok');
             const st = createRobotTurnServoState();
             for (let i = 0; i < 120; i++) stepRobotTurnServo(mgr, st, servoInput({ keyReady: false }));
             assert.equal(getAddCalls(), 0, 'при keyReady=false add не вызывается');
         }
-        // dt=0 без hard stop не запускает голос даже при omega=3 и высоком targetFinal.
+        // dt=0 without hard stop does not start a voice even at omega=3 and high targetFinal.
         {
             const { mgr, getAddCalls } = makeFakeServoManager('ok');
             const st = createRobotTurnServoState();
             for (let i = 0; i < 30; i++) stepRobotTurnServo(mgr, st, servoInput({ dtSec: 0 }));
             assert.equal(getAddCalls(), 0, 'dt=0 не запускает голос');
         }
-        // Отрицательная скорость поворота (omega = abs) тоже звучит (обе стороны вращения).
+        // Negative angular velocity also plays (omega = abs, both rotation directions).
         {
             const { mgr } = makeFakeServoManager('ok');
             const st = createRobotTurnServoState();
@@ -1576,7 +1576,7 @@ test('robotServo: отказ play()=false/null/throw за 3 с даёт ровн
                 );
             }
 
-            // Успех на следующей (7-й) разрешённой попытке и удержание петли после успеха.
+            // Succeed on the next (7th) allowed attempt and retain the loop after success.
             let callNo = 0;
             const liveHandles: Array<{
                 stopCalls: number;
@@ -1625,7 +1625,7 @@ test('robotServo: отказ play()=false/null/throw за 3 с даёт ровн
         }
     }
 
-    // null возвращает 6 add и строго 0 вызовов play (счётчик play отдельный).
+    // null produces 6 add and exactly 0 play calls (play has a separate counter).
     {
         let adds = 0;
         const mgr = {
@@ -1642,12 +1642,12 @@ test('robotServo: отказ play()=false/null/throw за 3 с даёт ровн
         assert.equal(st.voice, null);
     }
 
-    // Краткое возвращение вращения до конца затухания продолжает ТОТ ЖЕ голос без рестарта.
+    // A brief return of rotation before fade-out completes continues the SAME voice without restart.
     {
         const { mgr, handles } = makeFakeServoManager('ok');
         const st = createRobotTurnServoState();
         for (let i = 0; i < 120; i++) stepRobotTurnServo(mgr, st, servoInput({ torsoOmegaRadPerSec: 3 }));
-        // Несколько кадров omega=0 (затухание ещё не завершено: gain пока >= 0.01), затем возврат omega=3:
+        // Several frames of omega=0 (fade not complete: gain still >= 0.01), then omega=3 returns:
         for (let i = 0; i < 4; i++) stepRobotTurnServo(mgr, st, servoInput({ torsoOmegaRadPerSec: 0 }));
         assert.ok(st.voice !== null, 'затухание ещё не дошло до остановки');
         for (let i = 0; i < 60; i++) stepRobotTurnServo(mgr, st, servoInput({ torsoOmegaRadPerSec: 3 }));
@@ -1663,7 +1663,7 @@ test('robotServo + stepRobotBossAnim: непрерывность петли че
         const servo = createRobotTurnServoState();
         let prevOmegaAvg = 0;
         for (let k = 0; k < 180; k++) {
-            const aim = canonicalAngle(2.9 + dir * 2.4 * (k / 60)); // пересекает π и -π
+            const aim = canonicalAngle(2.9 + dir * 2.4 * (k / 60)); // crosses π and -π
             const pose = stepRobotBossAnim(st, { x: 0, y: 0, rotation: aim, teleportSeq: 1, dtSec: 1 / 60 });
             if (k > 0) {
                 assert.equal(pose.aimJump, false, `монотонный переход через ±π не даёт aimJump на кадре ${k}`);
@@ -1688,7 +1688,7 @@ test('robotServo + stepRobotBossAnim: непрерывность петли че
         assert.equal(getAddCalls(), 1, 'при непрерывном повороте через ±π создан ровно 1 голос и он не прерывался');
         assert.ok(handles[0].isPlaying && handles[0].stopCalls === 0);
 
-        // Смена жизни (seq) останавливает петлю мгновенно (телепорт/sinc без звука).
+        // A life change (seq) immediately stops the loop (teleport/sync without sound).
         const poseNewLife = stepRobotBossAnim(st, { x: 900, y: 900, rotation: 0, teleportSeq: 2, dtSec: 1 / 60 });
         stepRobotTurnServo(
             mgr,
@@ -1703,7 +1703,7 @@ test('robotServo + stepRobotBossAnim: непрерывность петли че
         assert.equal(handles[0].stopCalls, 1);
         assert.equal(handles[0].destroyCalls, 1);
 
-        // isDead гасит голос мгновенно и не создаёт новых при isDead=true.
+        // isDead immediately stops the voice and creates no new ones while isDead=true.
         for (let i = 0; i < 60; i++)
             stepRobotTurnServo(mgr, servo, servoInput({ torsoOmegaRadPerSec: 3, isDead: true }));
         assert.equal(servo.voice, null);
@@ -1711,10 +1711,10 @@ test('robotServo + stepRobotBossAnim: непрерывность петли че
     }
 });
 
-// ---------- Внешние параметры зомби (III.4) и героя (IV.2) на общем API bipedGait (контракт для C и D) ----------
+// ---------- External zombie (III.4) and hero (IV.2) parameters on the shared bipedGait API (contract for C and D) ----------
 
 test('bipedGait API принимает без правок параметры зомби (III.4) и героя шаг/бег/back (II.3/IV.2): базовые инварианты V.3/V.4', () => {
-    // Таблица II.3 — зомби.
+    // Table II.3: zombie.
     const Z_GAIT: BipedGaitParams = {
         strideHalf: 32,
         fxOffset: -64,
@@ -1732,7 +1732,7 @@ test('bipedGait API принимает без правок параметры з
         swingMaxStepSpeed: 2100,
         maxAnchorSpeed: Infinity
     };
-    // Таблица II.3 — герой шаг / бег.
+    // Table II.3: hero walk / run.
     const H_WALK: BipedGaitParams = {
         strideHalf: 26,
         fxOffset: -34,
@@ -1752,7 +1752,7 @@ test('bipedGait API принимает без правок параметры з
         maxAnchorSpeed: 900
     };
 
-    // Зомби 630 прямо: 59 входов каждой частоты, ≥290/115/55 пар, scale [0.6,1.6], 0 срывов, пиксель (82,20).
+    // Zombie straight at 630: 59 entries at each frequency, ≥290/115/55 pairs, scale [0.6,1.6], 0 releases, pixel (82,20).
     for (const [hz, minPairs] of [
         [60, 290],
         [30, 115],
@@ -1786,7 +1786,7 @@ test('bipedGait API принимает без правок параметры з
                     const mv = Math.hypot(l.footWorld.x - prevF[i].x, l.footWorld.y - prevF[i].y);
                     maxMove = Math.max(maxMove, mv);
                     if (prevAnch[i] && l.anchored) pairs++;
-                    // Контрольный пиксель ботинка (82,20): относительно бедра (16,20) — (66*scale, 0) вдоль поворота.
+                    // Boot reference pixel (82,20): relative to hip (16,20), (66*scale, 0) along rotation.
                     const rot = p.legHeading + l.angle;
                     const px = l.hipWorld.x + Math.cos(rot) * (66 * l.scale);
                     const py = l.hipWorld.y + Math.sin(rot) * (66 * l.scale);
@@ -1803,7 +1803,7 @@ test('bipedGait API принимает без правок параметры з
         assert.ok(pairs >= minPairs, `зомби 630 @${hz}: пар ${pairs} ≥ ${minPairs}`);
     }
 
-    // Герой 300 fwd/back и 540 fwd/back: 35/35 и 51/51 успешных постановок, 0 срывов, scale в [0.5,1.4].
+    // Hero 300 fwd/back and 540 fwd/back: 35/35 and 51/51 successful landings, 0 releases, scale in [0.5,1.4].
     for (const [v, gait, expected] of [
         [300, H_WALK, 35],
         [540, H_RUN, 51]
@@ -1843,7 +1843,7 @@ test('bipedGait API принимает без правок параметры з
         }
     }
 
-    // Dash героя (speed > maxAnchorSpeed = 900): перенос стоп на (dx, dy) без шага, смены курса и cue; переносы 50/100/150 px за кадр.
+    // Hero dash (speed > maxAnchorSpeed = 900): translate feet by (dx, dy) without a step, heading change or cue; 50/100/150 px per frame.
     {
         const st = createBipedState();
         stepBipedGait(st, { x: 0, y: 0, rotation: 0.3, teleportSeq: 1, dtSec: 0 }, H_WALK, H_TUNE);
@@ -1871,7 +1871,7 @@ test('bipedGait API принимает без правок параметры з
     }
 });
 
-// ---------- Видимость ботинка и посадка на бедро программно по WebP альфа-маскам (II.5 строка 401, VII.4) ----------
+// ---------- Boot visibility and hip placement computed from WebP alpha masks (II.5 line 401, VII.4) ----------
 
 function isOpaque(buf: Uint8Array, w: number, h: number, px: number, py: number): boolean {
     if (px < 0 || py < 0 || px >= w || py >= h) return false;
@@ -1898,8 +1898,8 @@ const covers = (
     return isOpaque(buf, w, h, Math.floor(lx + spec.originX * w), Math.floor(ly + spec.originY * h));
 };
 
-// Читаем исходные RGBA PNG tools/robot-boss-src/<name>.png (уже целевого размера w×h, см. pack_robot_boss_textures.mjs):
-// альфа-канал WebP (alpha_q 100) совпадает с ними побайтово, поэтому маски α≥128 идентичны без внешних утилит.
+// Read source RGBA PNG tools/robot-boss-src/<name>.png (already target size w×h, see pack_robot_boss_textures.mjs):
+// the WebP alpha channel (alpha_q 100) matches byte for byte, so α≥128 masks are identical without external utilities.
 function readRobotPartRgba(name: string, w: number, h: number): Uint8Array {
     const abs = fileURLToPath(new URL(`../../../tools/robot-boss-src/${name}.png`, import.meta.url));
     const png = readPngRgba(abs);
@@ -2087,7 +2087,7 @@ test('P1-1 регрессия bipedGait: кадр dtSec=0 / <0 / NaN без сд
             );
         }
 
-        // Следующий обычный кадр движения: нога продолжает стоять на своём якоре.
+        // Next normal movement frame: the foot continues to hold its anchor.
         const nextPose = stepBipedGait(
             st,
             { x: xNow + 200 / 60, y: 0, rotation: 0, teleportSeq: 1, dtSec: 1 / 60 },
@@ -2104,7 +2104,7 @@ test('P1-1 регрессия bipedGait: кадр dtSec=0 / <0 / NaN без сд
         );
     }
 
-    // dtSec <= 0 / NaN СО сдвигом обязан идти в reset-ветку, а не в ветку сохранения позы.
+    // dtSec <= 0 / NaN WITH movement must enter the reset branch, not the pose-preservation branch.
     for (const dtBad of [0, -1 / 60, Number.NaN]) {
         const { st, xNow } = findAnchoredRobotStep();
         const shifted = stepBipedGait(
@@ -2124,7 +2124,7 @@ test('P1-1 регрессия bipedGait: кадр dtSec=0 / <0 / NaN без сд
 });
 
 test('P2-4 регрессия robotServo: исключение setVolume при старте и в ходе игры гасит и уничтожает голос, сбрасывает lastVolume и взводит retry 500 мс', () => {
-    // Случай 1: исключение setVolume на стартовом вызове после успешного play().
+    // Case 1: setVolume throws on the initial call after successful play().
     {
         let throwSetVolume = true;
         let addCalls = 0;
@@ -2177,7 +2177,7 @@ test('P2-4 регрессия robotServo: исключение setVolume при 
         assert.equal(handles[0].destroyCalls, 1, 'упавший handle уничтожен ровно 1 раз');
         assert.ok(Math.abs(st.nextStartMs - (st.elapsedMs + 500)) < 1e-6, 'retry назначен через 500 мс');
 
-        // В первые 500 мс запрета повторов add не вызывается; после истечения при исправном setVolume — стартует чистый новый голос.
+        // During the first 500 ms retry lock add is not called; after expiry with working setVolume, a clean new voice starts.
         stepRobotTurnServo(mgr, st, servoInput({ torsoOmegaRadPerSec: 3, dtSec: 0.2 }));
         assert.equal(addCalls, 1, 'в период запрета 500 мс повторного add нет');
         throwSetVolume = false;
@@ -2191,7 +2191,7 @@ test('P2-4 регрессия robotServo: исключение setVolume при 
         assert.ok(handles[1].volume > 0);
     }
 
-    // Случай 2: исключение setVolume в уже звучащем голосе (при изменении слайдера SFX) — остановка по тому же правилу.
+    // Case 2: setVolume throws on an already-playing voice (when the SFX slider changes): stop under the same rule.
     {
         let throwSetVolume = false;
         const live: Array<{ volume: number; stopCalls: number; destroyCalls: number }> = [];
@@ -2240,7 +2240,7 @@ test('P2-5 регрессия подвески: suspensionAgeMs растёт р�
     let tSec = 0;
     let checkedBigDtFrames = 0;
     for (let k = 0; k < 240; k++) {
-        const dt = k % 3 === 0 ? 0.15 : k % 3 === 1 ? 0.12 : 1 / 60; // все dt <= 0.25 — без сброса по dt
+        const dt = k % 3 === 0 ? 0.15 : k % 3 === 1 ? 0.12 : 1 / 60; // all dt <= 0.25, so no reset due to dt
         const prevAge = st.suspensionAgeMs;
         const hadLast = st.biped.hasLast;
         tSec += dt;
@@ -2266,7 +2266,7 @@ test('P2-5 регрессия подвески: suspensionAgeMs растёт р�
         'проверены кадры с dt > 0.1 с (0.12/0.15 с), которые раньше ошибочно клампились до 100 мс'
     );
 
-    // Звуковые часы по-прежнему используют потолок клампа 0.1 с из II.6.1.
+    // Sound clocks still use the 0.1 s clamp ceiling from II.6.1.
     const sst = createRobotStepSoundState();
     stepRobotBossSounds(sst, {
         dtSec: 0.5,

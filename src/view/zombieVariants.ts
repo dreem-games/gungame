@@ -1,5 +1,5 @@
-// Чистые правила вариантов обычного зомби (a/b/cBare/cHelmet), параметры ног и модель отлетевшей каски.
-// Без Phaser и без .mjs-импортов: все числа литералами/формулами пакера, паритет с manifest.json проверяется юнит-тестом (===).
+// Pure normal zombie variant rules (a/b/cBare/cHelmet), leg parameters and detached helmet model.
+// No Phaser or .mjs imports: all numbers are packer literals/formulas, with manifest.json parity checked by unit test (===).
 
 import { ZOMBIE_CORPSE_SCALE, WORLD_SIZE } from '../../shared/constants.ts';
 import {
@@ -52,7 +52,7 @@ export const ZOMBIE_LEG_TUNE: BipedGaitTune = {
     maxAnchorSpeed: Number.POSITIVE_INFINITY
 };
 
-// Постоянный единый масштаб спрайта ноги зомби (scaleX = scaleY, без пульсации размера).
+// Constant uniform zombie leg sprite scale (scaleX = scaleY, no size pulsing).
 export const ZOMBIE_LEG_DRAW_SCALE = 0.62;
 
 export const ZOMBIE_HELMET_SPEC = {
@@ -71,10 +71,10 @@ export const ZOMBIE_HELMET_IMPACT_FRESH_MS = 250;
 export const ZOMBIE_HELMET_FLY_MS = 480;
 export const ZOMBIE_HELMET_SLIDE_MS = 280;
 export const ZOMBIE_HELMET_TOTAL_MS = ZOMBIE_HELMET_FLY_MS + ZOMBIE_HELMET_SLIDE_MS;
-// Абсолютный дедлайн от старта полёта, который не сдвигается при перенацеливаниях (защита от вечного воздуха).
+// Absolute deadline from flight start, unchanged by retargeting (prevents remaining airborne forever).
 export const ZOMBIE_HELMET_FLIGHT_DEADLINE_MS = 1500;
 export const ZOMBIE_HELMET_LAND_MAX_DIST = 210;
-// Смещение точки рождения каски от пивота последней видимой головы в её локальных осях.
+// Helmet spawn offset from the last visible head pivot in its local axes.
 export const ZOMBIE_HELMET_HEAD_OFFSET = { x: 3.325, y: 0.095 } as const;
 
 const LIVING_WORLD_PER_CROP_PX = 0.095;
@@ -197,7 +197,7 @@ export function computeZombieVariantCorpse(id: string, teleportSeq: number): Zom
     };
 }
 
-// ---------- Каска: попадание, геометрия посадки и поза ----------
+// ---------- Helmet: impact, landing geometry and pose ----------
 
 export interface ZombieHelmetImpact {
     seq: number;
@@ -205,7 +205,7 @@ export interface ZombieHelmetImpact {
     dir: Point | null;
 }
 
-// Направление отлёта: pierce с конечным angle — по углу пули, иначе unit(center − hit) при длине > 1, иначе null.
+// Flight direction: pierce with finite angle uses bullet angle; otherwise unit(center − hit) if length > 1, else null.
 export function computeZombieImpactDirection(
     ev: Pick<ImpactEvent, 'x' | 'y' | 'pierce' | 'angle'>,
     center: Point
@@ -255,7 +255,7 @@ function borderShapesFor(worldSize: number): readonly ColliderShape[] {
     return worldSize === WORLD_SIZE ? DEFAULT_BORDER_SHAPES : borderWallShapes(worldSize);
 }
 
-// Все проверочные фигуры: укрытия + периметр borderWallShapes ровно один раз.
+// All shapes to check: cover plus borderWallShapes perimeter exactly once.
 export function zombieHelmetCheckShapes(
     colliders: readonly ColliderShape[],
     worldSize: number = WORLD_SIZE
@@ -264,7 +264,7 @@ export function zombieHelmetCheckShapes(
     return [...nonBorder, ...borderShapesFor(worldSize)];
 }
 
-// Независимый предикат свободной земли под каску (круг r = 27 + отступ от периметра).
+// Independent predicate for clear ground under the helmet (circle r = 27 plus perimeter clearance).
 export function isZombieHelmetPointClear(p: Point, all: readonly ColliderShape[], size: number = WORLD_SIZE): boolean {
     const r = ZOMBIE_HELMET_CLEAR_RADIUS;
     if (!(p.x >= r && p.y >= r && p.x <= size - r && p.y <= size - r)) return false;
@@ -310,7 +310,7 @@ function isRouteClearInShapes(
     );
 }
 
-// Маршрут посадки в полёте/скольжении: единый критерий для отбора веера и для перепроверки в ZombieView.
+// Flight/slide landing route: shared criterion for fan candidate selection and ZombieView rechecking.
 export function isZombieHelmetRouteClear(
     route: { land: Point; touch: Point },
     colliders: readonly ColliderShape[],
@@ -345,7 +345,7 @@ export function computeZombieHelmetSpec(input: ZombieHelmetSpecInput): ZombieHel
             const raw = { x: center.x + rad * dx, y: center.y + rad * dy };
             const candidates: Point[] = [resolveCircle(raw.x, raw.y, r, all, worldSize)];
 
-            // Если сырой луч ушёл за периметр — дополнительно пробуем отражённое от стены направление.
+            // If the raw ray goes beyond the perimeter, also try a direction reflected off the wall.
             const perim = resolveCircle(raw.x, raw.y, r, [], worldSize);
             const pnx = perim.x - raw.x;
             const pny = perim.y - raw.y;
@@ -364,7 +364,7 @@ export function computeZombieHelmetSpec(input: ZombieHelmetSpecInput): ZombieHel
                 const dist = Math.hypot(p.x - center.x, p.y - center.y);
                 if (dist > ZOMBIE_HELMET_LAND_MAX_DIST + 1e-6) continue;
                 if (!isZombieHelmetPointClear(p, all, worldSize)) continue;
-                // В fallback попадают только точки, проходящие и нулевой сегмент в едином предикате маршрута.
+                // Fallback includes only points passing even the zero-length segment in the shared route predicate.
                 if (isHelmetSlideSegmentClear(p, p, all)) fallbacks.push({ point: p, dist });
                 const touch = { x: center.x + 0.8 * (p.x - center.x), y: center.y + 0.8 * (p.y - center.y) };
                 const spec = makeVerifiedSpec(p, touch);
@@ -373,7 +373,7 @@ export function computeZombieHelmetSpec(input: ZombieHelmetSpecInput): ZombieHel
         }
     }
 
-    // Резерв без доскальзывания (touch = land): ближайшая точка, которая сама проходит тот же маршрут-предикат.
+    // Fallback without sliding (touch = land): nearest point that itself passes the same route predicate.
     if (fallbacks.length > 0) {
         let best = fallbacks[0];
         for (let i = 1; i < fallbacks.length; i++) {
@@ -426,7 +426,7 @@ export function computeZombieHelmetPose(spec: ZombieHelmetSpec, ageMs: number): 
     };
 }
 
-// Точка рождения летящей каски: последняя видимая голова + R(head.rotation)(3.325, 0.095), иначе центр тела.
+// Flying helmet spawn point: last visible head + R(head.rotation)(3.325, 0.095), otherwise body center.
 export function computeZombieHelmetStart(
     headPose: { x: number; y: number; rotation: number } | null,
     bodyCenter: Point

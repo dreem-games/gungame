@@ -20,7 +20,7 @@ function phrase(firstBar: number) {
     return notes;
 }
 
-// Сравниваем интервалы между шестью опорами в исходном ритме; пропуск опоры — несовпадение.
+// Compare intervals between six beats in the original rhythm; a missing beat is a mismatch.
 function contour(notes: ReturnType<typeof phrase>) {
     const pitches = [0, 4, 12, 16, 20, 24].map((step) => notes.find((n) => n.step === step)?.pitch ?? NaN);
     return pitches.slice(1).map((pitch, i) => pitch - pitches[i]);

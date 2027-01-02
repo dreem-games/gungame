@@ -1,8 +1,8 @@
 import { MIN_PLAY_VOLUME, computeAdaptiveVolume } from './effects.ts';
 import type { BossStage } from './zombieBossAnim.ts';
 
-// Чистый планировщик фазовых сердцебиений зомби-босса без импорта Phaser (тестируется в Node на мок-менеджере).
-// Кроссфейд 450 мс по накопленному dtSec (elapsedMs) — детерминированно и не зависит от скачков системных часов.
+// Pure zombie boss stage heartbeat scheduler without a Phaser import (tested in Node with a mock manager).
+// The 450 ms crossfade uses accumulated dtSec (elapsedMs), deterministic and independent of system clock jumps.
 
 export type HeartTrackKey = 'boss_heart_ok' | 'boss_heart_high' | 'boss_heart_fire';
 
@@ -72,7 +72,7 @@ function applyVolume(voice: HeartVoice, volume: number): void {
     }
 }
 
-// Останавливает и уничтожает голос строго один раз — вызывается только вместе с удалением из state.voices.
+// Stop and destroy a voice exactly once; called only when removing it from state.voices.
 function killVoice(voice: HeartVoice): void {
     voice.handle.stop();
     voice.handle.destroy();
@@ -110,7 +110,7 @@ function startMainVoice(
     });
 }
 
-// Идемпотентная полная остановка и очистка всех живых экземпляров (вызывается из ZombieBossView.destroy()).
+// Idempotently stop and clean up all live instances (called from ZombieBossView.destroy()).
 export function stopZombieBossHeart(state: ZombieBossHeartState): void {
     for (let i = 0; i < state.voices.length; i++) killVoice(state.voices[i]);
     state.voices.length = 0;
@@ -139,7 +139,7 @@ export function stepZombieBossHeart(
         targetVol < MIN_PLAY_VOLUME;
 
     if (silent) {
-        // Плавный fade-out 450 мс всех живых голосов к 0, после чего stop+destroy; в тишине новые голосы не стартуют.
+        // Fade all live voices smoothly to 0 over 450 ms, then stop+destroy; do not start new voices in silence.
         for (const v of state.voices) {
             if (v.role !== 'out') {
                 v.role = 'out';
@@ -158,7 +158,7 @@ export function stepZombieBossHeart(
         }
 
         if (main && main.key !== track) {
-            // Новый переход до конца прежнего кроссфейда: хвосты догашаются немедленно → одновременно ≤ 2 голосов.
+            // A new transition before the previous crossfade ends immediately stops outgoing tails → at most 2 voices at once.
             removeOutgoingNow(state);
             main.role = 'out';
             main.startVol = main.lastVol;
@@ -171,7 +171,7 @@ export function stepZombieBossHeart(
         }
     }
 
-    // Единый проход по голосам с конца: main идёт к живому targetVol * p, хвосты — к startVol * (1 - p) и удаляются на p >= 1.
+    // Single reverse pass over voices: main approaches current targetVol * p, tails approach startVol * (1 - p) and are removed at p >= 1.
     for (let i = state.voices.length - 1; i >= 0; i--) {
         const v = state.voices[i];
         const p = Math.min(1, Math.max(0, (state.elapsedMs - v.startedAtMs) / ZB_HEART_CROSSFADE_MS));
@@ -182,7 +182,7 @@ export function stepZombieBossHeart(
             applyVolume(v, targetVol * p);
             v.lastScale = sfxScale;
         } else {
-            // Хвост следует текущему SFX-слайдеру; при 0% или заблокированном аудио громкость сразу 0 (без слышимого хвоста).
+            // Tail follows the current SFX slider; at 0% or with locked audio, volume immediately becomes 0 (no audible tail).
             const scaleRatio = params.audioUnlocked && sfxScale > 0 && v.startScale > 0 ? sfxScale / v.startScale : 0;
             applyVolume(v, v.startVol * (1 - p) * scaleRatio);
         }

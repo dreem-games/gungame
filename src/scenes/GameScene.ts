@@ -200,7 +200,7 @@ export class GameScene extends Phaser.Scene {
     private hordeAudioPrefetch: HordeAudioPrefetch | null = null;
     private sfxAudioPrefetch: HordeAudioPrefetch | null = null;
     private hordeAudioPrefetchLastKickMs = 0;
-    // Стартовое значение для старых моков сцены без create(); реальный create() выставляет бэкенд в setupBackgroundAudioPrefetch().
+    // Initial value for old scene mocks without create(); real create() sets the backend in setupBackgroundAudioPrefetch().
     private audioPrefetchBackend: AudioBackendKind = 'webaudio';
     private html5PrefetchShared: Html5AudioSharedState = { busy: false };
     private electricFx: ElectricFxManager | null = null;
@@ -218,7 +218,7 @@ export class GameScene extends Phaser.Scene {
     private localLabels: Phaser.GameObjects.Text[] = [];
     private coopCloseHint = false;
     private prevLobbyExitBackspace = false;
-    // Локальное отображение переключателей меню читов; меняется только после успешного sendCheat и сбрасывается на welcome.
+    // Local cheat menu toggle display; changes only after successful sendCheat and resets on welcome.
     private cheatFlags: CheatFlags = createDefaultCheatFlags();
     private volumes: VolumeSettings = defaultVolumeSettings();
     private graphicsQuality: GraphicsQuality = 'normal';
@@ -306,7 +306,7 @@ export class GameScene extends Phaser.Scene {
         this.setupBackgroundAudioPrefetch();
         this.inputManager = new InputManager(this);
         this.flashManager = new FlashManager(this, () => this.colliders, this.graphicsQuality === 'low');
-        // Подключение откладываем до выхода из лобби (если нет sessionToken на resume) — на сервере герой не спавнится.
+        // Defer connection until leaving the lobby (unless a sessionToken resumes the session), so the server does not spawn a hero.
         if (!this.network) this.network = new NetworkManager({ viewRadius: DEFAULT_VIEW_RADIUS, autoConnect: false });
 
         this.localHero = new LocalHeroController(this, WORLD_SIZE / 2, WORLD_SIZE / 2);
@@ -333,7 +333,7 @@ export class GameScene extends Phaser.Scene {
             this.localHero.predictor.reconcile(this.network.self, 0);
         }
         if (this.network.isReady() || this.network.sessionToken !== null) {
-            // F5 / автообновление сборки с sessionToken — сразу продолжаем сессию, минуя лобби.
+            // F5 / automatic build reload with sessionToken: resume immediately, bypassing the lobby.
             if (!this.network.isReady()) this.network.retryNow();
         } else if (this.network.self === null) {
             this.lobbyMenu = new LobbyMenuTracker();
@@ -375,12 +375,12 @@ export class GameScene extends Phaser.Scene {
                 decode: async (buf) => ctx.decodeAudioData(buf.slice(0)),
                 has: (key) => this.cache?.audio?.exists(key) ?? false,
                 put: (key, decoded) => {
-                    // Тот же путь, что и штатный WebAudioSoundManager Phaser: cache.audio.add(key, audioBuffer).
+                    // Same path as Phaser's standard WebAudioSoundManager: cache.audio.add(key, audioBuffer).
                     this.cache?.audio?.add(key, decoded as AudioBuffer);
                 },
                 now: () => performance.now(),
                 isCacheAlive: () => Boolean(this.cache?.audio),
-                // Только warn (никогда console.error), частота ограничена HORDE_AUDIO_RETRY_MS на ключ.
+                // Warn only (never console.error), rate limited to HORDE_AUDIO_RETRY_MS per key.
                 onError: (err) => {
                     console.warn('background audio prefetch retry:', err instanceof Error ? err.message : String(err));
                 }
@@ -395,7 +395,7 @@ export class GameScene extends Phaser.Scene {
         this.sfxAudioPrefetch?.start();
     }
 
-    // Общий локальный метод HTML5-очереди для обоих списков: единый пакет 22 SFX + 2 хорды (SFX первыми) и один load.start() на пакет.
+    // Shared local HTML5 queue method for both lists: one batch of 22 SFX + 2 horde tracks (SFX first) and one load.start() per batch.
     private createSceneHtml5Prefetch(items: readonly { key: string; url: string }[]): HordeAudioPrefetch {
         return createHtml5AudioPrefetch(items, {
             loader: {
@@ -435,7 +435,7 @@ export class GameScene extends Phaser.Scene {
             this.updateLobby();
             return;
         }
-        // Возврат всей группы в стартовое лобби: Backspace в корне открытого меню паузы.
+        // Return the entire group to the initial lobby: Backspace at the root of the open pause menu.
         const lobbyExitDown =
             typeof this.inputManager.readLobbyRaw === 'function' ? this.inputManager.readLobbyRaw().backspace : false;
         const lobbyExitEdge = lobbyExitDown && !this.prevLobbyExitBackspace;
@@ -453,7 +453,7 @@ export class GameScene extends Phaser.Scene {
         const menuRight = this.inputManager.consumeMenuRight?.() ?? false;
         const menuBack = this.inputManager.consumeMenuBack?.() ?? false;
         const confirmEdge = this.inputManager.consumeConfirm();
-        // O читается безусловно каждый кадр до проверки inputEnabled: в открытом меню игровой ввод выключен.
+        // Read O unconditionally each frame before checking inputEnabled: gameplay input is disabled in the open menu.
         const cheatMenuEdge = this.inputManager.consumeCheatMenuToggle?.() ?? false;
         const menuWasOpen = this.pauseMenu.open;
         const step = stepPauseMenu(
@@ -488,7 +488,7 @@ export class GameScene extends Phaser.Scene {
         }
         if (step.cheatToggle) {
             const { cheat, enabled: nextEnabled } = step.cheatToggle;
-            // Локальный флаг меняется только после успешной постановки команды на сервер (иначе UI врёт о состоянии).
+            // Change the local flag only after successfully sending the command to the server (otherwise the UI misrepresents state).
             if (this.network.sendCheat(cheat, nextEnabled)) {
                 this.cheatFlags[cheat] = nextEnabled;
                 this.pushMenu();
@@ -531,7 +531,7 @@ export class GameScene extends Phaser.Scene {
             this.prevTriggerLevel = triggerNow;
         }
         this.triggerWeaponId = self ? self.weaponId : null;
-        // Кадр закрытия меню по B (кнопка 1) не должен одновременно давать рывок.
+        // Closing the menu with B (button 1) must not also trigger a dash on the same frame.
         const dashEdge = this.inputManager.consumeDash() && !menuWasOpen;
         const reloadEdge = this.inputManager.consumeReload();
         const interactEdge = this.inputManager.consumeInteract();
@@ -547,7 +547,7 @@ export class GameScene extends Phaser.Scene {
         if (inputEnabled && reloadEdge) this.network.sendReload();
         if (inputEnabled && interactEdge) this.network.sendInteract();
         if (inputEnabled && grenadeStartEdge && self && self.grenadeAmmo > 0) this.network.sendGrenadeStart();
-        // Отпускание G шлём и в открытом меню, иначе начатая до меню зарядка на сервере зависнет.
+        // Send G release even with the menu open, or a charge started before the menu would get stuck on the server.
         if (enabled && grenadeEndEdge) this.network.sendGrenadeEnd();
         if (inputEnabled && self && self.grenadeAmmo > 0 && this.inputManager.grenadeHeld) {
             this.grenadeChargeMs += delta > 0 ? delta : 0;
@@ -573,7 +573,7 @@ export class GameScene extends Phaser.Scene {
         this.localHero.applyPendingReconcile(ageNowMs);
         for (const s of this.extraLocalSlots ?? []) s.hero?.applyPendingReconcile(s.network.getSnapshotServerAgeMs());
         this.updateCoopCamera(delta);
-        // Разблокировка рывка: серверная стамина (с запасом на расход бега, пока сервер может исполнять бег), серверный кулдаун (self.dash) и нет неподтверждённого рывка.
+        // Dash gate: server stamina (allowing for running drain while the server may still run), server cooldown (self.dash), and no pending dash.
         const pingMs = typeof this.network.getPingMs === 'function' ? this.network.getPingMs() : null;
         const oneWayMs = pingMs !== null ? pingMs / 2 : 0;
         const serverMayDrain =
@@ -614,16 +614,16 @@ export class GameScene extends Phaser.Scene {
         let dashSentOk = false;
         if (this.inputAccumMs >= 33 || (inputEnabled && dashEdge) || step.action === 'opened') {
             this.inputAccumMs = 0;
-            // До первого авторитетного self input не отправляем (ранний пропуск только sendInput — остальной update идёт дальше).
+            // Do not send input before the first authoritative self (skip only sendInput; the rest of update continues).
             if (self !== null) {
                 const cam = this.cameras.main;
-                // Ожидаемый клампнутый worldView ТЕКУЩЕГО кадра от predictor.visual() после advance (не worldView прошлого кадра
-                // из preRender, который до первого render равен (0,0,0,0)). displayWidth = cam.width / zoom не зависит от DPR.
+                // Expected clamped worldView for the CURRENT frame from predictor.visual() after advance (not the previous frame's
+                // preRender worldView, which is (0,0,0,0) before the first render). displayWidth = cam.width / zoom is DPR-independent.
                 const viewPos = this.localHero.predictor.visual();
                 const hw = cam.displayWidth / 2;
                 const hh = cam.displayHeight / 2;
-                // В локальном кооперативе viewRadius слота 0 накрывает общий экран камеры, чтобы объекты/события
-                // вокруг второго героя приходили с одного снимка (без дублей мира и звуков).
+                // In local co-op, slot 0's viewRadius covers the shared camera screen so objects/events
+                // around the second hero arrive from one snapshot (without duplicate world or sounds).
                 const isCoop = (this.extraLocalSlots?.length ?? 0) > 0;
                 const viewCenter = isCoop && this.coopCam ? this.coopCam : viewPos;
                 const expectedView = computeClampedWorldViewRect(viewCenter.x, viewCenter.y, hw, hh, WORLD_SIZE);
@@ -647,7 +647,7 @@ export class GameScene extends Phaser.Scene {
                     aimAngle: this.localHero.predictor.renderAngle,
                     running: inputEnabled && this.inputManager.running,
                     trigger: inputEnabled && (triggerNow || this.triggerPressedSinceInput),
-                    // На сервер уходит только фактически предсказанный рывок — сервер не дэшится там, где клиент не дэшился.
+                    // Send only an actually predicted dash, so the server never dashes where the client did not.
                     dash: dashStarted,
                     ...viewFields
                 });
@@ -718,7 +718,7 @@ export class GameScene extends Phaser.Scene {
             dtSec,
             teleportSeq: self?.teleportSeq ?? 0
         });
-        // В коопе не рисуем «призрак» при обрыве и не оставляем тело мёртвого на месте гибели (респавн рядом с напарником).
+        // In co-op, do not draw a disconnected "ghost" or leave a dead body at the death location (respawn is near a teammate).
         if ((this.extraLocalSlots?.length ?? 0) > 0 && (!ready || isDead)) this.localHero.setVisible(false);
         const sp = this.localHero.sprite;
         if (speed > RUN_SPEED + 100) {
@@ -839,7 +839,7 @@ export class GameScene extends Phaser.Scene {
         this.network.onWelcome = () => this.onNetworkWelcome();
     }
 
-    /** Активный источник общего мира: свежий сокет P1 в приоритете, иначе первый свежий сокет напарника (не замирает при обрыве P1). */
+    /** Active shared-world source: prefer a fresh P1 socket, otherwise the first fresh teammate socket (no freeze when P1 disconnects). */
     private worldNetwork(): NetworkManager {
         if (isFreshWorldSource(this.network)) return this.network;
         for (const s of this.extraLocalSlots ?? []) if (isFreshWorldSource(s.network)) return s.network;
@@ -895,12 +895,12 @@ export class GameScene extends Phaser.Scene {
             this.lastAmmoKey = ammoKey;
             this.pushHud();
         }
-        // Мировую часть применяем только от выбранного источника мира — иначе эффекты/звуки продублируются при переключении.
+        // Apply world data only from the selected world source, or effects/sounds will duplicate on switching.
         if (this.worldNetwork() === this.network) this.handleWorldEvents(msg, this.network);
         this.pushOverlay();
     }
 
-    /** Общие для экрана объекты/коллайдеры/события/FX/звуки от одного активного сетевого источника net. */
+    /** Screen-wide objects/colliders/events/FX/sounds from one active network source net. */
     private handleWorldEvents(msg: SnapshotMessage, net: NetworkManager): void {
         const isWorldSource = this.worldNetwork() === net;
         if (isWorldSource) this.syncZombieViewsSource(net);
@@ -914,7 +914,7 @@ export class GameScene extends Phaser.Scene {
         }
         this.rebuildColliders(net);
 
-        // Слушатель общего экрана: живая позиция P1, а если источник — напарник или P1 погиб — центр общей камеры (где живые).
+        // Shared-screen listener: living P1 position, or shared camera center (where the living players are) if source is a teammate or P1 died.
         const heroVisual =
             net === this.network && !self.isDead
                 ? this.localHero.predictor.visual()
@@ -970,7 +970,7 @@ export class GameScene extends Phaser.Scene {
             }
         );
 
-        // Выстрелы босса проигрываются с задержкой INTERP_DELAY_MS внутри BossView под интерполированное тело.
+        // Boss shots play inside BossView after INTERP_DELAY_MS to match the interpolated body.
         const immediateEvents: GameEvent[] = [];
         const bossShots: PlayerShotEvent[] = [];
         for (const ev of msg.events) {
@@ -986,7 +986,7 @@ export class GameScene extends Phaser.Scene {
         }
         const nowPerfMs = performance.now();
         this.bloodFx?.handleEvents(msg.events, nowPerfMs, this.colliders);
-        // Взрыв смерти зомби-босса kind:'blood': брызги/части/лужи и звук взрыва с мясным разрывом без огненного шара.
+        // Zombie boss death explosion kind:'blood': splashes/parts/pools and explosion with a flesh tear, without a fireball.
         let bloodBursts = 0;
         for (const ev of msg.events) {
             if (ev.type !== 'explosion' || ev.kind !== 'blood' || bloodBursts >= 2) continue;
@@ -1035,7 +1035,7 @@ export class GameScene extends Phaser.Scene {
             }
         }
         if (bossShots.length > 0) {
-            // performance.now() идёт и при остановленном RAF в фоновой вкладке — часы очереди не замирают.
+            // performance.now() advances even when RAF stops in a background tab, so the queue clock does not freeze.
             if (this.bossView) this.bossView.queueShots(bossShots, performance.now());
             else {
                 playServerEventsFeedback(
@@ -1066,7 +1066,7 @@ export class GameScene extends Phaser.Scene {
         const dx = worldPoint.x - px;
         const dy = worldPoint.y - py;
         if (dx * dx + dy * dy <= BARREL_LOCAL_X ** 2 + BARREL_LOCAL_Y ** 2) return currentAngle;
-        // Точное решение (T - m(a))×dir(a) = 0: итерация от m(currentAngle) даёт колебания периода 2.
+        // Exact solution (T - m(a))×dir(a) = 0: iteration from m(currentAngle) oscillates with period 2.
         return Math.atan2(dy, dx) - Math.asin(BARREL_LOCAL_Y / Math.hypot(dx, dy));
     }
 
@@ -1137,7 +1137,7 @@ export class GameScene extends Phaser.Scene {
         for (const r of remotes) {
             if (r.id === BOSS_ID) continue;
             if (isZombieId(r.id)) {
-                // Живой зомби и труп (isDead) ведут один ZombieView; труп не исчезает по клиентскому таймеру — только по уходу id.
+                // Living zombie and corpse (isDead) share one ZombieView; the corpse disappears only when its id leaves, not on a client timer.
                 seenZombies.add(r.id);
                 let view = this.zombieViews.get(r.id);
                 if (!view) {
@@ -1347,7 +1347,7 @@ export class GameScene extends Phaser.Scene {
         let chosenBox = firstCandidate;
         let nearestBox: ObjectState | null = null;
         let bestBoxDist = Number.POSITIVE_INFINITY;
-        // Только живые и подключённые кандидаты: мёртвый/отключённый напарник у объекта не должен скрывать подсказку живому.
+        // Only living, connected candidates: a dead/disconnected teammate near an object must not hide a living player's prompt.
         for (const c of candidates) {
             for (const o of objects) {
                 const d = Math.hypot(o.x - c.x, o.y - c.y);
@@ -1453,7 +1453,7 @@ export class GameScene extends Phaser.Scene {
     private onNetworkWelcome(): void {
         this.localHero.resetPrediction();
         this.remoteLegGaits?.clear();
-        // Сервер сбрасывает читы на смене сокета/сессии (setConnected) — UI переключателей синхронизирован с ним.
+        // The server resets cheats on socket/session changes (setConnected); synchronize the toggle UI with it.
         this.cheatFlags = createDefaultCheatFlags();
         if (this.pauseMenu.open) this.pushMenu();
     }
@@ -1483,7 +1483,7 @@ export class GameScene extends Phaser.Scene {
         this.pushOverlay();
     }
 
-    /** Выход из игры обратно в стартовое лобби (Backspace в корне меню паузы): закрывает все локальные сессии и забывает токен P1. */
+    /** Return from the game to the initial lobby (Backspace at the pause menu root): close all local sessions and forget P1's token. */
     private returnToLobby(): void {
         this.pauseMenu = initialPauseMenuState();
         this.cheatFlags = createDefaultCheatFlags();
@@ -1503,7 +1503,7 @@ export class GameScene extends Phaser.Scene {
         this.coopCam = null;
         this.collidersNet = null;
         this.coopCloseHint = false;
-        this.prevLobbyExitBackspace = true; // пока Backspace удерживается, лобби не удаляет игрока на следующем кадре
+        this.prevLobbyExitBackspace = true; // while Backspace is held, the lobby does not remove a player on the next frame
         for (let i = 0; i < 4; i++) {
             emitHudPlayerStatus(this.game, { slot: i, text: '', visible: i === 0 });
         }
@@ -1541,7 +1541,7 @@ export class GameScene extends Phaser.Scene {
         try {
             globalThis.sessionStorage?.removeItem(TOKEN_STORAGE_KEY);
         } catch {
-            // Без sessionStorage токена и так нет — лобби откроется в чистом состоянии.
+            // Without sessionStorage there is no token anyway; the lobby opens in a clean state.
         }
         this.network = new NetworkManager({ viewRadius: DEFAULT_VIEW_RADIUS, autoConnect: false });
         this.bindPrimaryNetwork();
@@ -1581,8 +1581,8 @@ export class GameScene extends Phaser.Scene {
             im.keyboardEnabled = !isolate;
             im.mouseAimEnabled = false;
         }
-        // Пересчитываем prevKeys/prevPadButtons уже для НОВОГО устройства до потребления фронтов: зажатая в лобби кнопка
-        // (A, которой стартовали, или Start) на первом игровом кадре не даёт ложный confirm/menuToggle/dash.
+        // Recompute prevKeys/prevPadButtons for the NEW device before consuming edges: a button held in the lobby
+        // (A used to start, or Start) does not cause a false confirm/menuToggle/dash on the first game frame.
         if (typeof im.update === 'function') im.update();
         im.consumeConfirm();
         im.consumeDash();
@@ -1603,13 +1603,13 @@ export class GameScene extends Phaser.Scene {
         const first = devices[0];
         if (!first) return;
         this.configureSlotInput(this.inputManager, first, devices.length > 1);
-        // Только многопользовательский вход из лобби шлёт coopGroup (у соло hello прежний бит-в-бит и спавн chooseSpawn).
+        // Only multiplayer lobby entry sends coopGroup (solo hello is bit-for-bit unchanged and spawns via chooseSpawn).
         const coopGroup = devices.length > 1 ? makeCoopGroupId() : undefined;
         this.network.coopGroup = coopGroup;
         this.extraLocalSlots = [];
         for (let i = 1; i < devices.length; i++) {
             const device = devices[i];
-            // storage: null → память только этого слота: P2 не читает и не перезаписывает sessionToken первого игрока.
+            // storage: null → this slot's memory only: P2 neither reads nor overwrites the first player's sessionToken.
             const net = new NetworkManager({
                 viewRadius: DEFAULT_VIEW_RADIUS,
                 storage: null,
@@ -1684,7 +1684,7 @@ export class GameScene extends Phaser.Scene {
             });
             emitHudGrenades(this.game, { grenadeAmmo: self.grenadeAmmo, slot: hudSlot });
         }
-        // Если этот сокет сейчас выбран активным источником общего мира (слот 0 офлайн/завис) — мир и события берём от него.
+        // If this socket is the active shared-world source (slot 0 offline/stalled), take the world and events from it.
         if (net !== this.network && this.worldNetwork() === net) this.handleWorldEvents(msg, net);
         this.pushOverlay();
     }
@@ -1883,7 +1883,7 @@ export class GameScene extends Phaser.Scene {
         const extras = this.extraLocalSlots ?? [];
         if (extras.length === 0) return;
         const points: { x: number; y: number }[] = [];
-        // Камера следует только за живыми подключёнными локальными игроками: отключённый сокет не тянет камеру в точку обрыва.
+        // The camera follows only living connected local players: a disconnected socket cannot pull it toward the disconnect point.
         const self0 = this.network.self;
         if (this.network.isReady() && self0 && !self0.isDead) points.push(this.localHero.predictor.visual());
         for (const s of extras) {
@@ -1918,14 +1918,14 @@ export class GameScene extends Phaser.Scene {
             WORLD_SIZE,
             dtSec
         );
-        // У камеры Phaser clampX/подсчёт scroll смешивает width и displayWidth при zoom != 1 — центр задаём сами без bounds.
+        // Phaser camera clampX/scroll calculation mixes width and displayWidth when zoom != 1, so set the center ourselves without bounds.
         cam.useBounds = false;
         cam.stopFollow();
         cam.setZoom(this.coopCam.zoom);
         cam.centerOn(this.coopCam.x, this.coopCam.y);
     }
 
-    /** Метки P1..P4 постоянного экранного размера над локальными героями + флаг мягкой подсказки о сближении при сильном отзуме. */
+    /** Constant screen-size P1..P4 labels above local heroes and a gentle move-closer hint flag at extreme zoom-out. */
     private updateLocalLabels(): void {
         const extras = this.extraLocalSlots ?? [];
         if (extras.length === 0) {
@@ -1966,7 +1966,7 @@ export class GameScene extends Phaser.Scene {
             const sprite = isFirst ? this.localHero.sprite : s?.hero?.sprite;
             const show = Boolean(net?.isReady() && net.self !== null && !net.self.isDead && sprite);
             if (show && net && sprite) {
-                // Низ метки — над верхом спрайта + 6 CSS px (при базовом зуме совпадает с прежним sprite.y - 88).
+                // Bottom of label is 6 CSS px above the sprite top (at base zoom this matches the old sprite.y - 88).
                 label.setPosition(sprite.x, sprite.y - sprite.displayHeight * sprite.originY - (6 * effDpr) / zoomX);
                 label.setScale(scale, scale);
             }
@@ -2071,7 +2071,7 @@ export class GameScene extends Phaser.Scene {
         const sfxScale = this.sfxVolumeScale();
         if (sfxScale !== prevSfxScale && typeof this.sound.getAllPlaying === 'function') {
             for (const item of this.sound.getAllPlaying()) {
-                // Петля серво сама пересчитывает gain * sfxScale каждый кадр; общий слайдер ей не перезаписывает громкость.
+                // The servo loop recalculates gain * sfxScale each frame; the global slider does not overwrite its volume.
                 if (item.key === HORDE_MUSIC_AUDIO_KEY || item.key === 'robot_turn') continue;
                 const sound = adjustableSound(item);
                 if (!sound) continue;
@@ -2127,7 +2127,7 @@ export class GameScene extends Phaser.Scene {
                 }
                 return;
             }
-            // Ни один локальный слот сейчас не ready — ниже общий баннер потери соединения.
+            // No local slot is currently ready; show the shared connection-loss banner below.
         }
         const next = computeOverlayState({
             state: this.network.connectionState,

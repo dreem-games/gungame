@@ -63,7 +63,7 @@ test('checkGrenadeBoxTextures на неполном/битом каталоге 
         assert.equal(corruptWebp.ok, false);
         assert.ok(corruptWebp.errors.some((e) => e.includes('заголовка')));
 
-        // Валидный WebP с неверным размером (скопированный от zomби) — отлавливается по размерам/весу.
+        // A valid WebP with incorrect dimensions (copied from a zombie) is rejected by dimension/size checks.
         fs.copyFileSync(path.join(rootDir, 'public/assets/texture/zombie-torso.webp'), webpAbs);
         const wrongDims = checkGrenadeBoxTextures(tmpRoot);
         assert.equal(wrongDims.ok, false);

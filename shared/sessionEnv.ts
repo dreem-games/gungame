@@ -23,7 +23,7 @@ export function defaultTokenStorage(): TokenStorage {
             return sessionStorage;
         }
     } catch {
-        // Хранилище недоступно — используем память.
+        // Storage is unavailable; use memory.
     }
     return createMemoryStorage();
 }
@@ -38,7 +38,7 @@ export function defaultLocalStorage(): TokenStorage {
             return localStorage;
         }
     } catch {
-        // Хранилище недоступно — используем общую память на время жизни вкладки.
+        // Storage is unavailable; use shared memory for the lifetime of the tab.
     }
     fallbackLocalStorage ??= createMemoryStorage();
     return fallbackLocalStorage;

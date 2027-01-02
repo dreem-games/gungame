@@ -2,15 +2,15 @@ import type Phaser from 'phaser';
 
 import { DEPTHS } from '../view/depths.ts';
 
-// Базовая векторная текстура ноги (бедро/наколенник/берец), одна на игру: переиспользуется между рестартами сцены.
+// Base vector leg texture (thigh/knee pad/boot), one per game: reused across scene restarts.
 export const LEG_TEXTURE_KEY = 'hero-leg';
 export const LEG_W = 68;
 export const LEG_H = 28;
-// Шаг задаётся от пятки (9, 14); брючина уходит под корпус.
+// The step is defined from the heel (9, 14); the trouser leg extends under the body.
 export const LEG_ORIGIN_X = 9 / LEG_W;
 export const LEG_ORIGIN_Y = 0.5;
 
-// Стойка относительно центра головы в локальных осях корпуса.
+// Stance relative to the head center in body-local axes.
 export const LEG_HIP_LOCAL_X = -45;
 export const LEG_HIP_LOCAL_Y = -1;
 export const LEG_HIP_HALF = 29;
@@ -32,7 +32,7 @@ export function ensureHeroLegTexture(scene: Phaser.Scene): void {
         ctx.stroke();
     };
 
-    // Брючина от бедра к голеностопу с мягким бликом ткани.
+    // Trouser leg from thigh to ankle with a soft fabric highlight.
     box(18, 2, 48, 24, 11, '#514f42', '#1b1b18');
     ctx.beginPath();
     ctx.moveTo(32, 10);
@@ -41,10 +41,10 @@ export function ensureHeroLegTexture(scene: Phaser.Scene): void {
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    // Наколенник.
+    // Knee pad.
     box(39, 4, 14, 20, 6, '#373731', '#181816');
 
-    // Берец с носом вперёд (+X в локальных осях корпуса).
+    // Boot with toe forward (+X in body-local axes).
     box(1, 4, 31, 20, 9, '#202126', '#101114');
     box(17, 6, 13, 16, 6, '#393a3d', '#16171b');
     ctx.fillStyle = '#535458';

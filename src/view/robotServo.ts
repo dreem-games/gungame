@@ -1,5 +1,5 @@
-// Чистый управляемый планировщик петли сервопривода поворота робота (`robot_turn`).
-// Без импорта Phaser: работает через узкий адаптер менеджера звука, детерминирован на накопленном dtSec.
+// Pure controlled scheduler for the robot turn servo loop (`robot_turn`).
+// No Phaser import: uses a narrow sound manager adapter and is deterministic from accumulated dtSec.
 
 import { MIN_PLAY_VOLUME, computeAdaptiveVolume } from './effects.ts';
 
@@ -64,21 +64,21 @@ export function createRobotTurnServoState(): RobotTurnServoState {
     };
 }
 
-// Останавливает и уничтожает ровно один раз handle; ссылка в state обнуляется ДО вызовов наружу.
+// Stop and destroy the handle exactly once; clear the state reference BEFORE external calls.
 function killHandle(handle: ServoLoopSoundLike): void {
     try {
         handle.stop();
     } catch {
-        // Игнорируем ошибки чужого handle при остановке — destroy всё равно выполняется.
+        // Ignore errors stopping an external handle; destroy still runs.
     }
     try {
         handle.destroy();
     } catch {
-        // Повторный вызов не допускается обнулением ссылки выше.
+        // Clearing the reference above prevents a second call.
     }
 }
 
-// Идемпотентная остановка голоса сервопривода (единственный владелец голоса — владелец RobotTurnServoState).
+// Idempotently stop the servo voice (the owner of RobotTurnServoState is its sole owner).
 export function stopRobotTurnServo(state: RobotTurnServoState): void {
     const handle = state.voice;
     state.voice = null;
@@ -102,7 +102,7 @@ export function stepRobotTurnServo(
     const omega = Math.abs(Number.isFinite(input.torsoOmegaRadPerSec) ? input.torsoOmegaRadPerSec : 0);
     const sfxScale = Number.isFinite(input.sfxVolumeScale) ? Math.min(1, Math.max(0, input.sfxVolumeScale)) : 0;
 
-    // Hard stop до сглаживания: мгновенное гашение без хвоста; nextStartMs сохраняется при краткой блокировке.
+    // Hard stop before smoothing: silence immediately without a tail; preserve nextStartMs during a brief lock.
     const hardStop =
         input.aimJump ||
         input.teleported ||
@@ -118,7 +118,7 @@ export function stepRobotTurnServo(
         return;
     }
 
-    // Исчезновение звука извне: не трогаем уже уничтоженный handle повторно, ограничиваем повтор как при отказе.
+    // Sound removed externally: do not touch the destroyed handle again; throttle retry as on failure.
     if (state.voice && isHandleExternallyGone(state.voice)) {
         state.voice = null;
         state.gain = 0;
@@ -126,7 +126,7 @@ export function stepRobotTurnServo(
         state.nextStartMs = state.elapsedMs + ROBOT_TURN_FAILURE_RETRY_DELAY_MS;
     }
 
-    // Гистерезис вращения ROBOT_TURN_EXIT_OMEGA..ROBOT_TURN_ENTER_OMEGA рад/с (нормировка громкости — прежняя REF).
+    // Rotation hysteresis ROBOT_TURN_EXIT_OMEGA..ROBOT_TURN_ENTER_OMEGA rad/s (volume normalization uses the existing REF).
     if (omega >= ROBOT_TURN_ENTER_OMEGA) state.turning = true;
     else if (omega < ROBOT_TURN_EXIT_OMEGA) state.turning = false;
 
@@ -164,7 +164,7 @@ export function stepRobotTurnServo(
         return;
     }
 
-    // Без голоса: dt = 0 не запускает; нужны rawTarget > 0, достаточная итоговая громкость и истечение запрета повтора.
+    // Without a voice, dt = 0 cannot start one; require rawTarget > 0, sufficient final volume and an expired retry delay.
     if (dt <= 0) return;
     if (!(rawTarget > 0) || targetFinal < MIN_PLAY_VOLUME || state.elapsedMs + TIME_EPS_MS < state.nextStartMs) return;
 
@@ -186,7 +186,7 @@ export function stepRobotTurnServo(
             state.voice = handle;
             state.lastVolume = targetFinal;
         } catch {
-            // Исключение setVolume на старте: останавливаем и уничтожаем handle, ограничиваем повтор 500 мс.
+            // setVolume threw on start: stop and destroy the handle, then delay retry by 500 ms.
             state.voice = handle;
             stopRobotTurnServo(state);
             state.gain = 0;
@@ -195,7 +195,7 @@ export function stepRobotTurnServo(
         return;
     }
 
-    // Отказ старта: обнуляем ссылку до stop/destroy, уничтожаем полученный handle один раз, запрет повтора 500 мс.
+    // Start failed: clear the reference before stop/destroy, destroy the handle once, and delay retry by 500 ms.
     state.voice = null;
     if (handle) killHandle(handle);
     state.gain = 0;
